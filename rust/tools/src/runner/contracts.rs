@@ -8,9 +8,10 @@ use crate::{
     scenario::Scenario,
 };
 use loom_compiler::{
-    ActionOp, Document, Lexer, NodeKind, Options, Prelude, PropKey, PropValue, StateSlot,
-    TokenKind, Trust, libraries::Libraries,
+    ActionOp, Document, NodeKind, Options, Prelude, PropKey, PropValue, StateSlot,
+    Trust, libraries::Libraries,
 };
+use loom_strings::canonical;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -92,26 +93,11 @@ pub(super) fn probe_component(name: &str, sample: &str) -> Result<(String, Vec<S
 }
 
 fn probe_state(sample: &str) -> Result<(String, Vec<StateSlot>)> {
-    let mut state = Vec::new();
-    let mut source = String::new();
-    if sample.contains('$') {
-        let tokens = Lexer::new(sample, 0, 1)
-            .tokens()
-            .map_err(|e| e.to_string())?;
-        let mut seen = BTreeSet::new();
-        for pair in tokens.windows(2) {
-            if pair[0].kind == TokenKind::Symbol("$")
-                && let TokenKind::Ident(name) = &pair[1].kind
-                && seen.insert(name)
-            {
-                state.push(StateSlot {
-                    name: name.as_str().into(),
-                    initial: Value::string(""),
-                });
-                source.push_str(&format!("state {name} = \"\"\n"))
-            }
-        }
-    }
+    let (source, names) = loom_compiler::probe_declarations(sample).map_err(|e| e.to_string())?;
+    let state = names.into_iter().map(|name| StateSlot {
+        name: name.as_str().into(),
+        initial: Value::string(""),
+    }).collect();
     Ok((source, state))
 }
 
@@ -206,17 +192,17 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
             let mut visited = BTreeSet::new();
             let mut actions = Vec::new();
             let mut finite = true;
-            let mut drawn = BTreeMap::new();
             for (i, inst) in screen.runtime.instances().iter().enumerate() {
                 let Some(node) = screen.doc.nodes.get(inst.node.0 as usize) else {
                     continue;
                 };
-                if let Some(Value::String(id)) = screen.property(i, PropKey::Id) {
-                    result.ids.insert(id.to_string());
+                if let Some(Value::String(id)) = screen.property(i, PropKey::Id)
+                    && result.ids.insert(canonical(&id).into_owned())
+                {
                     let f = screen.viewport.bounds(i).0;
-                    drawn
-                        .entry(id.to_string())
-                        .or_insert([f.x, f.y, f.width, f.height]);
+                    result
+                        .frames
+                        .insert(id.to_string(), [f.x, f.y, f.width, f.height]);
                 }
                 let role = screen.property(i, PropKey::AccessibilityRole);
                 let role = role.as_ref().and_then(Value::as_str).unwrap_or("");
@@ -238,11 +224,10 @@ fn exercise(c: &Value, prelude: &Prelude) -> Result<Outcome> {
                     }
                 }
             }
-            for (id, frame) in drawn {
-                result.frames.entry(id).or_insert(frame);
-            }
             sizes(c, sample, prelude, screen, &mut result)?;
-            result.events.extend(emitted.into_keys());
+            for name in emitted.into_keys() {
+                result.events.insert(name);
+            }
             screen.events.clear();
             let mut last_action_error: Option<String> = None;
             for (i, key) in actions {
@@ -453,6 +438,22 @@ mod tests {
                 "event missing open"
             ]
         );
+    }
+
+    #[test]
+    fn a_fired_reference_event_cannot_excuse_its_loss_under_an_equivalent_name() {
+        let lost = Prelude::parse(&BUTTON.replace(".onTap { emit(\"open\") }", "")).unwrap();
+        for (required, emitted) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {
+            let catalog = catalog::decode(CATALOG.replace("open", required).as_bytes()).unwrap();
+            let contract = &catalog["Action"];
+            let reference = Prelude::parse(&BUTTON.replace("open", emitted)).unwrap();
+            let (result, conditional) = compare(contract, &lost, Some(&reference)).unwrap();
+            assert_eq!(result.failures, [format!("event missing {required}")]);
+            assert!(conditional.is_empty());
+            let live = exercise(contract, &reference).unwrap();
+            assert!(live.failures.is_empty());
+            assert_eq!(live.fired.len(), 1);
+        }
     }
 
     #[test]
@@ -678,6 +679,6 @@ pub fn test(
     report.set("failures", list(outcome.failures));
     report.set("frames", Value::Record(Record::from_pairs(frames)));
     report.set("conditional", list(conditional));
-    report.set("fired", list(outcome.fired.into_iter().collect()));
+    report.set("fired", list(outcome.fired.spellings()));
     Ok(Value::Record(report))
 }

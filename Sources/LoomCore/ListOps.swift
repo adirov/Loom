@@ -281,33 +281,28 @@ public enum LoomListMerge {
     }
 
     public static func diffUpdateOp(key: Value, old: Value, new: Value, at index: Int) -> LoomListOp? {
-        if LazyEdit.same(old, new) { return nil }
         let update = LoomListOp.update(key: key, record: new, at: index)
-        guard case let .record(a) = old, case let .record(b) = new else { return update }
+        guard case let .record(a) = old, case let .record(b) = new else { return LazyEdit.same(old, new) ? nil : update }
+        if a.sameStorage(as: b) { return nil }
         let limit = loom_list_patch_limit(a.count, b.count)
-        var changed: [Int] = []
-        if a.shape.hasSameKeys(as: b.shape) {
-            let left = a.values, right = b.values
-            for i in right.indices where !LazyEdit.same(left[i], right[i]) {
-                guard changed.count < limit else { return update }
-                changed.append(i)
+        let left = a.values, right = b.values, aligned = a.shape.hasSameKeys(as: b.shape)
+        if limit == 0 && a.count != b.count { return update }
+        var first = 0, changed = 0, unmatched = aligned ? 0 : a.count, rest: [Int] = []
+        for i in right.indices {
+            if aligned {
+                if LazyEdit.same(left[i], right[i]) { continue }
+            } else if let prior = a[b.shape.keys[i]] {
+                unmatched -= 1
+                if LazyEdit.same(prior, right[i]) { continue }
             }
-        } else {
-            var matched = 0
-            for i in b.values.indices {
-                if let prior = a[b.shape.keys[i]] {
-                    matched += 1
-                    if LazyEdit.same(prior, b.values[i]) { continue }
-                }
-                guard changed.count < limit else { return update }
-                changed.append(i)
-            }
-            guard matched == a.count else { return update }
+            guard changed < limit else { return update }
+            if changed == 0 { first = i } else { rest.append(i) }
+            changed += 1
         }
-        if changed.isEmpty { return nil }
-        var fields: [String: Value] = [:]
-        fields.reserveCapacity(changed.count)
-        for i in changed { fields[b.shape.keys[i]] = b.values[i] }
+        guard unmatched == 0 else { return update }
+        guard changed != 0 else { return nil }
+        var fields = [b.shape.keys[first]: right[first]]
+        for i in rest { fields[b.shape.keys[i]] = right[i] }
         return .patch(key: key, fields: fields, at: index)
     }
 

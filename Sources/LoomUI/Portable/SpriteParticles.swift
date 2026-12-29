@@ -5,23 +5,19 @@ struct SpriteParticles {
     let image: String
     let foreground: ColorRef?
     let options: Value
-    private let fields: LoomRecord?
 
     init(_ options: Value, image: String, foreground: ColorRef?) {
-        if case let .record(record) = options { fields = record } else { fields = nil }
         self.options = options
         self.image = image
         self.foreground = foreground
     }
 
-    static func isFile(_ name: String) -> Bool { name.hasSuffix(".sks") }
-
-    var isFile: Bool { Self.isFile(image) }
-    var texture: String { fields?["image"]?.text ?? image }
+    var isFile: Bool { image.hasSuffix(".sks") }
+    var texture: String { LoomParticles.field(options, "image")?.text ?? image }
     var textureSize: CGFloat { number("size", 8) }
     var isAdditive: Bool { LoomParticles.isAdditive(options) }
-    var tint: ColorRef? { fields?["color"].flatMap { ColorRef($0) } ?? foreground }
-    var ramp: [ColorRef?] { (fields?["colors"]?.asList ?? []).map { ColorRef($0) } }
+    var tint: ColorRef? { LoomParticleCell.color(options) ?? foreground }
+    var ramp: [ColorRef?] { (LoomParticles.field(options, "colors")?.asList ?? []).map { ColorRef($0) } }
     var shownColors: [ColorRef?] {
         guard !isFile else { return [] }
         let ramp = ramp
@@ -42,11 +38,10 @@ struct SpriteParticles {
         return values.isEmpty ? nil : SpriteTrack(values: values, times: times(values.count))
     }
 
-    private func number(_ key: String, _ fallback: CGFloat) -> CGFloat { fields?[key]?.asCoordinate ?? fallback }
+    private func number(_ key: String, _ fallback: CGFloat) -> CGFloat { LoomParticles.field(options, key)?.asCoordinate ?? fallback }
 
     private func list(_ key: String) -> [Double] {
-        guard case let .list(items)? = fields?[key] else { return [] }
-        return items.map { $0.asDouble ?? 0 }
+        (LoomParticles.field(options, key)?.asList ?? []).map { $0.asDouble ?? 0 }
     }
 }
 
@@ -80,11 +75,4 @@ struct SpriteLimit {
         let most = Int(particles) * 100
         return count == 0 || count > most ? most : count
     }
-}
-
-struct SpriteLook: Equatable {
-    let options: Value
-    let image: String
-    let isDark: Bool
-    let colors: [[CGFloat]]
 }

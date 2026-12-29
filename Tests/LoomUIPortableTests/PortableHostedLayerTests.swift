@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import CLoomBridge
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -724,11 +725,18 @@ final class PortableHostedLayerTests: HeldMotionTestCase {
                 }
             }
         }
-        var masked = above, empty = above.empty(), coverage = LoomLayerCoverage(top: 0)
-        for column in 0 ..< 256 { coverage.add(column ..< column + 1, Float(column) / 255) }
-        coverage.endRow()
-        for _ in 1 ..< 4 { coverage.repeatRow() }
-        masked.keep(coverage)
+        var masked = above, empty = above.empty()
+        var runs: [Double] = []
+        for row in 0 ..< 4 {
+            for column in 0 ..< 256 {
+                runs += [Double(row), Double(column), Double(column + 1), Double(column) / 255]
+            }
+        }
+        masked.edit { layer in
+            let applied = loom_picture_layer_mask(layer, runs, runs.count)
+            XCTAssertTrue(applied)
+            return applied
+        }
         XCTAssertEqual(masked.pixels[255], above.pixels[255])
         XCTAssertEqual(masked.pixels[128].w, 64)
         XCTAssertEqual(masked.pixels[0], .zero)

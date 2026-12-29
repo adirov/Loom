@@ -1,3 +1,5 @@
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+use super::apple_math::inverse;
 use super::*;
 use loom_terrain_particles::{
     Error,
@@ -163,5 +165,57 @@ impl<'a> Terrain<'a> {
             start = next
         }
         None
+    }
+}
+
+pub struct Ground<'g, 'a> {
+    terrain: &'g Terrain<'a>,
+    matrix: Matrix,
+    inverse: Matrix,
+    direction: V,
+    start: f32,
+    vertical: bool,
+}
+
+impl Ground<'_, '_> {
+    #[inline]
+    pub fn height(&self, x: f32, z: f32) -> Option<f32> {
+        let origin = xyz(transform(self.inverse, [x, self.start, z, 1.]));
+        let [x, y, z] = if self.vertical {
+            let hit = self
+                .terrain
+                .grid
+                .surface_with_normal(origin[0], origin[2], |n| n)?;
+            [origin[0], hit.height, origin[2]]
+        } else {
+            let (distance, _) = self.terrain.ray(origin, self.direction)?;
+            add(origin, scale(self.direction, distance))
+        };
+        Some(transform(self.matrix, [x, y, z, 1.])[1])
+    }
+}
+
+impl<'a> Terrain<'a> {
+    pub fn placed(&self, matrix: Matrix) -> Option<Ground<'_, 'a>> {
+        let inverse = inverse(matrix)?;
+        let direction = xyz(inverse[1]).map(|n| -n);
+        let vertical = direction[0] == 0. && direction[2] == 0.;
+        let start = if vertical {
+            0.
+        } else {
+            let extent = matrix[0][1].abs() * -self.origin[0]
+                + matrix[1][1].abs() * 1100.
+                + matrix[2][1].abs() * -self.origin[1];
+            let top = matrix[3][1] + extent;
+            top + (top.abs() * f32::EPSILON * 2.).max(1.)
+        };
+        Some(Ground {
+            terrain: self,
+            matrix,
+            inverse,
+            direction,
+            start,
+            vertical,
+        })
     }
 }

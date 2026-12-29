@@ -406,14 +406,6 @@ extension RowSwipes {
         }
     }
 
-    func resume(_ held: LoomRustSwipe.Held, on e: Element) {
-        switch held.kind {
-        case .row: break
-        case .drag: gesture = .drag(LoomSwipeDragSession(width: e.frame.width, samples: held.samples) { e })
-        case .view: gesture = .view(e, held.moved)
-        }
-    }
-
     private func known(_ row: LoomRustSwipe) -> RowSwipe? { ([open] + closing).lazy.compactMap { $0 }.first { $0.rustId == row.id && $0.direction == row.run.direction } }
 }
 #endif

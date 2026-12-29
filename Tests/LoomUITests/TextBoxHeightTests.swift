@@ -6,14 +6,8 @@ import XCTest
 
 final class TextBoxHeightTests: XCTestCase {
     private func textHeight(_ source: String, width: CGFloat = 240) throws -> CGFloat {
-        let view = try rendered("VStack(alignment: .leading, spacing: 0) { \(source) }.frame(width: \(Int(width)), height: 400)", width: width, height: 400)
-        var found: CGFloat?
-        func visit(_ e: Element) {
-            if found == nil, e.kind == .text { found = e.frame.height }
-            e.children.forEach(visit)
-        }
-        visit(view.runtime.root)
-        return try XCTUnwrap(found)
+        let view = try rendered("VStack(alignment: .leading, spacing: 0) { \(source).id(\"title\") }.frame(width: \(Int(width)), height: 400)", width: width, height: 400)
+        return try XCTUnwrap(view.rustPage?.frame(of: "title")).height
     }
 
     private func legacyHeight(size: CGFloat, lines: Int) -> CGFloat {

@@ -17,15 +17,6 @@ final class LoomGroupMask: LoomActionlessCALayer {
 
 final class LoomGroupBand: LoomActionlessCALayer {}
 
-extension LoomRasterSpace {
-    static func holdsDeepRaster(_ layer: CALayer, depth: Int = 0) -> Bool {
-        if layer is ImageLayer, isDeep(layer.contents) { return true }
-        guard depth < maxDeepRasterDepth else { return false }
-        for s in layer.sublayers ?? [] where holdsDeepRaster(s, depth: depth + 1) { return true }
-        return false
-    }
-}
-
 extension LoomGlassTemplates {
     static var available: Bool = {
         #if arch(x86_64)
@@ -463,12 +454,6 @@ enum LoomWindowActivity {
     }
 
     static let occlusionChange = LoomNativeWindowChanges.occlusion
-}
-
-enum VoiceBlobFrame {
-    static func scheduleStart(_ flush: @escaping () -> Void) {
-        if !LoomFrameCommit.inNextFrame(flush) { DispatchQueue.main.async(execute: flush) }
-    }
 }
 
 #if (DEBUG || LOOM_BENCH) && os(macOS)

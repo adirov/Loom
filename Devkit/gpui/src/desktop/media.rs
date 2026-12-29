@@ -1102,7 +1102,7 @@ pub fn loom_image_paint(
 ) -> bool {
     let data = image_data(id, time, iw, ih, tint, grows, stage::scale());
     let Some(data) = data else { return false };
-    let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data };
+    let whole = Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data };
     match strips::place(id, seen(tint), &whole) {
         Some(strips) => strips.into_iter().for_each(stage::image),
         None => stage::image(whole),
@@ -1161,6 +1161,10 @@ pub(super) fn image_data(id: u32, time: f64, iw: f32, ih: f32, tint: u32, grows:
 
 fn seen(tint: u32) -> u32 {
     if tint & 0xff == 0 { 0 } else { tint }
+}
+
+pub(super) fn unit_opacity(opacity: f32) -> f32 {
+    if opacity.is_finite() { opacity.clamp(0., 1.) } else { 0. }
 }
 
 #[ffi_export]
@@ -2487,6 +2491,44 @@ pub mod tests {
         retired_ptrs.sort();
         expected_ptrs.sort();
         assert_eq!(retired_ptrs, expected_ptrs);
+    }
+
+    pub(super) fn assert_unit_opacity_scene(mut paint: impl FnMut(f32) -> bool) {
+        let mut frame = |opacity: f32| {
+            stage::begin(rect(0., 0., 64., 32.), 1.);
+            assert!(paint(opacity));
+            let scene = stage::end();
+            assert_eq!(scene.len(), 1);
+            scene
+        };
+        let zero = frame(0.);
+        let half = frame(0.5);
+        let one = frame(1.);
+        assert!(!half.looks_like(&zero) && !half.looks_like(&one));
+        assert!(!one.looks_like(&zero));
+        for (input, expected) in [
+            (f32::NAN, &zero),
+            (f32::INFINITY, &zero),
+            (f32::NEG_INFINITY, &zero),
+            (-1., &zero),
+            (0.5, &half),
+            (2., &one),
+        ] {
+            assert!(frame(input).looks_like(expected), "unexpected opacity for input {input}");
+        }
+    }
+
+    #[test]
+    fn image_paint_sanitizes_non_finite_and_out_of_range_opacity() {
+        let _guard = exclusive();
+        reset();
+        stage::reset();
+        let id = still::loom_image_from((&[200u8, 100, 50, 255][..]).into(), 1);
+        assert_unit_opacity_scene(|opacity| {
+            loom_image_paint(id, 0., 0., 0., 16., 16., 0., 0., 16., 16., 0., 0., 0., 0., 0, opacity, 1.)
+        });
+        reset();
+        stage::reset();
     }
 }
 

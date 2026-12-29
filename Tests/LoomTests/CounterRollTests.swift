@@ -91,8 +91,8 @@ final class CounterRollTests: XCTestCase {
             XCTAssertTrue(grows(smaller, larger), "\(smaller) -> \(larger)")
             XCTAssertFalse(grows(larger, smaller), "\(larger) -> \(smaller)")
         }
-        XCTAssertTrue(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("999 views", count: "999"), to: LoomCounterText.segments("1K views", count: "1K")))
-        XCTAssertFalse(LoomCounterText.isNondecreasing(from: LoomCounterText.segments("1K views", count: "1K"), to: LoomCounterText.segments("999 views", count: "999")))
+        XCTAssertEqual(plan("999 views", "1K views", oldCount: "999", newCount: "1K").direction, 1)
+        XCTAssertEqual(plan("1K views", "999 views", oldCount: "1K", newCount: "999").direction, -1)
     }
 
     func testLocalizedCountsKeepTheirGlyphsAndRollLikeASCIIDigits() throws {
@@ -142,13 +142,12 @@ final class CounterRollTests: XCTestCase {
     }
 
     func testMatchKeepsTheEndsAndPairsTheRestFromTheRight() {
-        let grow = LoomCounterText.Match(["9", "9"], ["1", "0", "0"])
-        XCTAssertEqual(grow.replaced, [1: 0, 2: 1])
-        XCTAssertTrue(grow.kept.isEmpty)
-        let shrink = LoomCounterText.Match(["1", ",", "0", "0", "0"], ["9", "9", "9"])
-        XCTAssertEqual(shrink.replaced, [0: 2, 1: 3, 2: 4])
+        let grow = plan("99", "100")
+        XCTAssertEqual(grow.steps, [.enter(replacing: nil), .enter(replacing: 0), .enter(replacing: 1)])
+        let shrink = plan("1,000", "999")
+        XCTAssertEqual(shrink.steps, [.enter(replacing: 2), .enter(replacing: 3), .enter(replacing: 4)])
         XCTAssertEqual(shrink.removed, [0, 1])
-        XCTAssertEqual(LoomCounterText.Match(["1", "2", "3"], ["1", "3"]).kept, [0: 0, 1: 2])
+        XCTAssertEqual(plan("123", "13").steps, [.keep(0), .keep(2)])
     }
 
     func testAMinusBeforeACurrencySymbolMakesTheCountNegative() {
@@ -158,8 +157,15 @@ final class CounterRollTests: XCTestCase {
         }
     }
 
+    private func plan(_ old: String, _ new: String, oldCount: String? = nil, newCount: String? = nil) -> LoomCounterRoll.Plan {
+        func glyphs(_ text: String, _ count: String?) -> [LoomCounterRoll.Plan.Glyph] {
+            LoomCounterText.segments(text, count: count ?? text).map { .init(segment: $0, position: .zero) }
+        }
+        return .init(from: glyphs(old, oldCount), leaving: [], to: glyphs(new, newCount), animated: false, reversed: false)
+    }
+
     private func grows(_ old: String, _ new: String) -> Bool {
-        LoomCounterText.isNondecreasing(from: LoomCounterText.segments(old, count: old), to: LoomCounterText.segments(new, count: new))
+        plan(old, new).direction == 1
     }
 
     func testOnlyDifferentDigitsMoveInTheDirectionOfTheChange() throws {

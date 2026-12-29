@@ -3,23 +3,6 @@
 use crate::{LoomBridgeAnswer, find, keep};
 use loom_render::picture::PictureBitmap;
 
-pub(crate) fn quote(
-    width: usize,
-    height: usize,
-    points: [f64; 2],
-    radius: f64,
-    bar_width: f64,
-    header_height: f64,
-    fill: u32,
-    header: u32,
-    tint: u32,
-    secondary: u64,
-    tertiary: u64,
-) -> Option<Vec<u8>> {
-    quote_slice(width, height, points, radius, bar_width, header_height, fill, header, tint, secondary, tertiary,
-                [0., 0., points[0], points[1]])
-}
-
 pub(crate) fn quote_slice(
     width: usize,
     height: usize,
@@ -284,9 +267,9 @@ mod tests {
     fn quote_background_header_and_stripes_keep_top_left_coordinates_at_both_scales() {
         for scale in [1, 2] {
             let w = 64 * scale;
-            let data = super::quote(
+            let data = super::quote_slice(
                 w, 60 * scale, [64., 60.], 3., 3., 22., 0x00ff0040, 0xff000080, 0x0000ffff,
-                0xff0000ff, u64::MAX,
+                0xff0000ff, u64::MAX, [0., 0., 64., 60.],
             ).unwrap();
             let at = |x: usize, y: usize| &data[(y * w + x) * scale * 4..][..4];
             assert_eq!(at(1, 20), [255, 0, 0, 255]);
@@ -339,8 +322,9 @@ mod tests {
 
     #[test]
     fn quote_rejects_invalid_dimensions_and_handles_monochrome_ink() {
-        let bar = |w, h, points| super::quote(
+        let bar = |w, h, points: [f64; 2]| super::quote_slice(
             w, h, points, 3., 3., 0., 0, 0, 0x0000ffff, 0x0000ff33, 0x00ff00ff,
+            [0., 0., points[0], points[1]],
         );
         assert!(bar(8193, 4, [3., 60.]).is_none());
         assert!(bar(3, 60, [3., f64::NAN]).is_none());

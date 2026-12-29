@@ -4,6 +4,7 @@ import Foundation
 import LoomCoreAnimation
 
 public enum LoomTiming: Hashable, Sendable {
+    fileprivate static let names = ["", "linear", "easeIn", "easeOut", "easeInOut", "default"]
     case named(String)
     case bezier(Double, Double, Double, Double)
 
@@ -23,11 +24,7 @@ public enum LoomTiming: Hashable, Sendable {
 private extension LoomParsedCurve {
     var timing: LoomTiming? {
         switch kind {
-        case 1: return .named("linear")
-        case 2: return .named("easeIn")
-        case 3: return .named("easeOut")
-        case 4: return .named("easeInOut")
-        case 5: return .named("default")
+        case 1...5: return .named(LoomTiming.names[Int(kind)])
         case 6: return .bezier(a, b, c, d)
         default: return nil
         }
@@ -187,16 +184,9 @@ public struct LoomKeyframes: Hashable {
 
     public static func parse(_ v: Value) -> LoomKeyframes? {
         guard case .record = v else { return nil }
-        memoLock.lock()
-        if let memo, memo.0 == v {
-            memoLock.unlock()
-            return memo.1
-        }
-        memoLock.unlock()
+        if let hit = memoLock.withLock({ memo?.0 == v ? memo : nil }) { return hit.1 }
         let parsed = parseRecord(v)
-        memoLock.lock()
-        memo = (v, parsed)
-        memoLock.unlock()
+        memoLock.withLock { memo = (v, parsed) }
         return parsed
     }
 
@@ -211,7 +201,7 @@ public struct LoomKeyframes: Hashable {
         let copies = hasCopies == 0 ? nil : reader.copies()
         guard let values = reader.frameTracks({ $0.frameNumbers() }), let params = reader.frameTracks({ $0.frameNumbers() }),
               let colors = reader.frameTracks({ $0.values() }), var lists = reader.frameTracks({ $0.values() }),
-              let texts = reader.items({ $0.text().map(Value.string) }),
+              let texts = reader.items({ $0.utf8().map(Value.string) }),
               let events: [LoomKeyframeEvent] = reader.items({ r in
                   guard let at = r.double(), let name = r.text(), let args = r.values() else { return nil }
                   return LoomKeyframeEvent(at: at, name: name, arguments: args)
@@ -252,20 +242,17 @@ public struct LoomKeyframes: Hashable {
 }
 
 public struct LoomTimingCurve {
-    let x1: Double, y1: Double, x2: Double, y2: Double
+    private static let points = LoomTiming.names.map { loom_host_timing($0, $0.utf8.count).points }
+    @usableFromInline let x1: Double, y1: Double, x2: Double, y2: Double
 
     public init(_ timing: LoomTiming) {
         switch timing {
         case let .bezier(a, b, c, d): (x1, y1, x2, y2) = (a, b, c, d)
-        case let .named(name): (x1, y1, x2, y2) = (LoomCurve.Preset(rawValue: name) ?? .linear).controlPoints
+        case let .named(name): (x1, y1, x2, y2) = Self.points[LoomTiming.names.firstIndex(of: name) ?? 0]
         }
     }
 
-    public func value(at progress: Double) -> Double {
-        let x = min(1, max(0, progress))
-        if x == 0 || x == 1 || (x1 == y1 && x2 == y2) { return x }
-        return LoomCurve.bezier(x1, y1, x2, y2, x)
-    }
+    @inlinable public func value(at progress: Double) -> Double { loom_timing_value(x1, y1, x2, y2, progress) }
 }
 
 public struct LoomSpringCurve: Hashable {
@@ -290,61 +277,66 @@ public struct LoomSpringCurve: Hashable {
 }
 
 extension LoomCurve {
-    public static func matched(styleCurve: LoomCurve?, styleDuration: Double, limit: Double = .infinity, updateCurve: LoomCurve?, updateDuration: Double) -> LoomCurve {
-        if let styleCurve { return styleCurve }
-        if styleDuration > 0 { return LoomCurve(kind: .timing("default"), duration: min(styleDuration, limit), delay: 0) }
-        return updateCurve ?? LoomCurve(kind: .timing("easeOut"), duration: updateDuration, delay: 0)
+    @inlinable public static func matched(styleCurve: LoomCurve?, styleDuration: Double, limit: Double = .infinity, updateCurve: LoomCurve?, updateDuration: Double) -> LoomCurve {
+        let timing = loom_match_timing(styleCurve != nil, styleDuration, limit, updateCurve != nil, updateDuration)
+        if timing.source == 1, let styleCurve { return styleCurve }
+        if timing.source == 2, let updateCurve { return updateCurve }
+        return LoomCurve(kind: .timing(timing.source == 3 ? "default" : "easeOut"), duration: timing.seconds, delay: 0)
     }
 }
 
 public struct LoomMatchedViews<Place> {
-    private typealias Noted = (id: String, link: ElementLink, place: Place)
-
-    private weak var root: Element?
-    private var shown: [Noted] = []
-    private var before: [Noted] = []
-    private var left: [String: Noted] = [:]
-    private var hasLeft = false
-    private var taken: [ObjectIdentifier: ElementLink] = [:]
+    @usableFromInline internal typealias Noted = (link: ElementLink, place: Place)
+    @usableFromInline internal weak var root: Element?
+    @usableFromInline internal var shown: [Noted] = [], before: [Noted] = []
+    @usableFromInline internal var taken: [ElementLink] = []
+    @usableFromInline internal var indexed = false
+    @usableFromInline internal var state: LoomBridgeObject?
 
     public init() {}
-
     public var isEmpty: Bool { before.isEmpty }
 
-    public mutating func begin(_ root: Element, leaving: Bool) {
+    @inlinable internal mutating func writable() -> UInt64 {
+        if !isKnownUniquelyReferenced(&state) { state = try? LoomBridgeObject(loom_match_copy(state?.id ?? 0)) }
+        return state?.id ?? 0
+    }
+
+    @inlinable public mutating func begin(_ root: Element, leaving: Bool) {
+        if state != nil { loom_match_begin(writable(), leaving) }
         if !leaving { taken.removeAll(keepingCapacity: true) }
         self.root = root
         swap(&shown, &before)
         shown.removeAll(keepingCapacity: true)
-        left.removeAll(keepingCapacity: true); hasLeft = false
+        indexed = false
     }
 
-    public mutating func note(_ e: Element, _ place: Place) { shown.append((id: e.style.matchedGeometry, link: e.link, place: place)) }
+    @inlinable public mutating func note(_ e: Element, _ place: Place) { add(e, place, false) }
+    @inlinable public mutating func addLeft(_ e: Element, _ place: Place) { add(e, place, true) }
 
-    public mutating func addLeft(_ e: Element, _ place: Place) { if !e.style.matchedGeometry.isEmpty { before.append((id: e.style.matchedGeometry, link: e.link, place: place)) } }
+    @inlinable internal mutating func add(_ e: Element, _ place: Place, _ left: Bool) {
+        let id = e.style.matchedGeometry, link = e.link
+        guard loom_match_add(writable(), left, id, id.utf8.count, UInt64(UInt(bitPattern: ObjectIdentifier(link))), left ? before.count : shown.count) else { return }
+        if left { before.append((link, place)) } else { shown.append((link, place)) }
+    }
 
-    public mutating func take(_ id: String) -> Place? {
+    @inlinable public mutating func take(_ id: String) -> Place? {
         guard !id.isEmpty, !before.isEmpty else { return nil }
-        if !hasLeft {
-            hasLeft = true
-            for noted in before where !isInside(noted.link.element) { left[noted.id] = noted }
+        let attached: [UInt8] = indexed ? [] : before.map { [root] in
+            guard var top = $0.link.element else { return 0 }
+            while let parent = top.parent { top = parent }
+            return top === root ? 1 : 0
         }
-        guard let noted = left.removeValue(forKey: id) else { return nil }
-        taken[ObjectIdentifier(noted.link)] = noted.link
-        return noted.place
+        indexed = true
+        let result = loom_match_take(writable(), id, id.utf8.count, attached, attached.count)
+        let i = result.index - 1
+        guard before.indices.contains(i) else { return nil }
+        if result.retain { taken.append(before[i].link) }
+        return before[i].place
     }
 
-    public func isTaken(_ e: Element) -> Bool { taken[ObjectIdentifier(e.link)] != nil }
-
-    public mutating func clear() {
-        root = nil
-        shown.removeAll(keepingCapacity: true); before.removeAll(keepingCapacity: true)
-        left.removeAll(keepingCapacity: true); taken.removeAll(keepingCapacity: true); hasLeft = false
+    @inlinable public func isTaken(_ e: Element) -> Bool {
+        withExtendedLifetime(state) { loom_match_taken(state?.id ?? 0, UInt64(UInt(bitPattern: ObjectIdentifier(e.link)))) }
     }
 
-    private func isInside(_ e: Element?) -> Bool {
-        guard var top = e else { return false }
-        while let parent = top.parent { top = parent }
-        return top === root
-    }
+    @inlinable public mutating func clear() { self = Self() }
 }

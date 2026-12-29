@@ -37,8 +37,6 @@ public enum LoomShaderCode {
     public static let curated: Set<String> = ["identity", "grayscale", "tint", "shimmer", "wave", "pixellate", "mosaic", "ripple", "aurora", "meshGradient", "blob", "glow", "noise", "gradient", "atlas", "quad", "scatter"]
     public static let instanced: Set<String> = ["atlas", "quad"]
     public static let scattered: Set<String> = ["scatter"]
-    public static let maxScatterBlocks = 65536
-    public static let maxAppScatterBlocks = 1_048_576
     public static let maxUntrustedArgument: Float = 64
     public static let maxInstances = 512
     public static let maxAppInstances = 16384

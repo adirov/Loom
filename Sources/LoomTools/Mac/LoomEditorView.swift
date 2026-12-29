@@ -277,7 +277,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         compile(immediately: true)
     }
 
-    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, startsCompilation: Bool = false, unsaved: Bool = false) {
+    init(_ config: LoomEditorConfiguration, frame: NSRect, backgroundCompilation: Bool, unsaved: Bool = false) {
         self.backgroundCompilation = backgroundCompilation
         self.dirty = unsaved
         self.layoutStore = config.layoutStore
@@ -316,7 +316,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
             self?.debuggerStatus.stringValue = action.map { "Paused before action \($0)" } ?? ""
             self?.updateDebugBarVisibility()
         }
-        if startsCompilation { compile(immediately: true, text: config.source) }
         build()
         codeView.string = config.source
         codeView.setSelectedRange(NSRange(location: 0, length: 0))

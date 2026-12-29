@@ -349,11 +349,23 @@ final class SceneTests: SceneTestCase {
         XCTAssertEqual(events, [])
     }
 
-    func testASlowSceneSpendsAtMostHalfOfTheTimeDrawing() {
-        XCTAssertEqual(Scenes.frameRate(drawMs: 1), 60)
-        XCTAssertEqual(Scenes.frameRate(drawMs: 20), 20)
+    func testASlowSceneSpendsAtMostHalfOfTheTimeDrawing() throws {
+        func frameRate(drawMs: Double) throws -> Double {
+            loom_host_scene_draw_ms(drawMs)
+            let screen = try open(scene("Mesh(.box).spin([0, 0, 90])") + whole)
+            let handle = try XCTUnwrap(screen.hostedPage?.handle)
+            var interval = 0.0
+            _ = try paintedData(size) { scale in
+                screen.frame(self.size, scale: scale, time: 0.02)
+                XCTAssertEqual(loom_host_scene_count(handle), 1)
+                interval = loom_host_scene_tick(handle, 0, 0)
+            }
+            return 1 / interval
+        }
+        XCTAssertEqual(try frameRate(drawMs: 1), 60)
+        XCTAssertEqual(try frameRate(drawMs: 20), 20)
         for drawMs in [60.0, 300, 700, 2500] {
-            let rate = Scenes.frameRate(drawMs: drawMs)
+            let rate = try frameRate(drawMs: drawMs)
             XCTAssertGreaterThan(rate, 0)
             XCTAssertLessThanOrEqual(rate * drawMs, 500.000001, "\(drawMs)")
         }

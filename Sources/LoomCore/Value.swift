@@ -1,5 +1,7 @@
 import Foundation
 
+typealias ValueBuffer = [Value]
+
 public enum Value: Hashable {
     case null
     case bool(Bool)
@@ -184,8 +186,6 @@ public struct SlotSet: Hashable {
 
     public init() { bits = 0; overflowRun = [] }
     public init(_ slot: Int) { self.init(); insert(slot) }
-
-    public static let empty = SlotSet()
 
     public var overflow: [UInt64] {
         guard let first = overflowRun.first else { return [] }

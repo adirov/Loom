@@ -449,3 +449,68 @@ fn accepts_native_cube_roots_for_oklch() {
     };
     assert!(Library::new(replies, false).is_some());
 }
+
+pub(crate) fn blur_limit(code: u8) -> f64 {
+    use loom_runtime::{display::MotionLimits, model::Trust};
+    MotionLimits::of(super::trust(code.into()).unwrap_or(Trust::Untrusted)).blur
+}
+
+pub(crate) fn sensitive_reason(code: u8) -> crate::LoomBridgeAnswer {
+    crate::bytes(|| Some(match code {
+        0 => "signs in or out",
+        1 => "changes the passcode, two-step verification or other sign-in protection",
+        2 => "ends sessions or signs other devices out",
+        3 => "deletes or resets the account",
+        4 => "reveals secret keys or sign-in data",
+        5 => "moves money (payments, Stars, TON or gifts)",
+        6 => "changes developer settings, opens developer tools, crashes the app or resets its data",
+        7 => "changes how the app connects (proxy servers)",
+        _ => return None,
+    }.into()))
+}
+
+pub(crate) fn allows(trust: u8, access: u8) -> bool {
+    matches!((super::trust(trust.into()), super::trust(access.into())), (Some(t), Some(a)) if t >= a)
+}
+
+pub(crate) fn restricted(access: u8) -> bool {
+    use loom_runtime::model::Trust;
+    super::trust(access.into()).is_none_or(|a| a > Trust::User)
+}
+
+pub(crate) fn grants(kind: u8, access: u8, sensitive: bool) -> u64 {
+    let mut rights = [u8::MAX; 8];
+    for trust in 0..=2 {
+        if allows(trust, access) {
+            rights[trust as usize] = kind;
+            rights[4 + trust as usize] = if sensitive { 254 } else { kind };
+        }
+    }
+    u64::from_le_bytes(rights)
+}
+
+#[test]
+fn host_grants_follow_trust_and_block_sensitive_overloads_independently() {
+    for kind in 0..=3 {
+        for access in 0..=2 {
+            assert_eq!(restricted(access), access > 1);
+            for trust in 0..=2 {
+                let allow = if access <= trust { kind } else { u8::MAX };
+                let deny = if access <= trust { 254 } else { u8::MAX };
+                let a = grants(kind, access, true).to_le_bytes();
+                let b = grants(kind, access, false).to_le_bytes();
+                let index = trust as usize;
+                assert_eq!(a[index], allow);
+                assert_eq!(a[4 + index], deny);
+                assert_eq!(b[index], allow);
+                assert_eq!(b[4 + index], allow);
+            }
+        }
+    }
+    assert!(!allows(3, 0));
+    assert!(!allows(2, 3));
+    assert!(restricted(3));
+    assert_eq!(blur_limit(0), 30.0);
+    assert_eq!(blur_limit(1), 200.0);
+    assert_eq!(blur_limit(2), 200.0);
+}

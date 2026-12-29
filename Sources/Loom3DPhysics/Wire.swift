@@ -37,7 +37,6 @@ enum P3WireOp {
 
     static let step: UInt8 = 0x40
     static let getSnapshot: UInt8 = 0x41
-    static let sleepIslands: UInt8 = 0x42
 
     static let rayCastClosest: UInt8 = 0x50
     static let overlap: UInt8 = 0x51
@@ -48,7 +47,6 @@ enum P3WireOp {
     static let memoryReport: UInt8 = 0x56
     static let contactImpulse: UInt8 = 0x57
     static let inverseAngularMass: UInt8 = 0x58
-    static let shapeAabb: UInt8 = 0x59
 
     static let sceneGround: UInt8 = 0x60
     static let sceneTower: UInt8 = 0x61
@@ -57,12 +55,6 @@ enum P3WireOp {
     static let sceneHeightfieldGround: UInt8 = 0x64
     static let sceneWalls: UInt8 = 0x65
     static let sceneMixed: UInt8 = 0x66
-
-    static let inspectWorld: UInt8 = 0x70
-    static let shapeMass: UInt8 = 0x73
-    static let listedContacts: UInt8 = 0x74
-    static let contactEndsContacts: UInt8 = 0x75
-    static let mutateTestState: UInt8 = 0x76
 
     static let statelessHeightSamplesPatchRanges: UInt8 = 0x07
     static let statelessMassOp: UInt8 = 0x11
@@ -389,10 +381,6 @@ struct P3WireReader {
 
     mutating func contactEvent() -> P3ContactEvent {
         P3ContactEvent(shapeA: i32(), shapeB: i32(), bodyA: i32(), bodyB: i32(), point: v3(), normal: v3(), speed: f32())
-    }
-
-    mutating func massData() -> P3MassData {
-        P3MassData(mass: f32(), center: v3(), inertia: m3())
     }
 
     @inline(__always) mutating func skip(_ count: Int) {

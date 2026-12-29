@@ -8,39 +8,25 @@ enum LoomStageChange {
 
     init(from model: Double, to target: Double, running: Bool, shown: @autoclosure () -> Double?, duration: TimeInterval, animated: Bool) {
         let from = running ? shown() ?? model : model
-        if loomRustControls {
-            let step = loom_nav_stage_change(model, target, running, from, duration, animated)
-            if step != 2 { self = step == 1 ? .stop : .keep; return }
-        }
-        if let animation = LoomBasicAnimation(from: from, to: target, duration: duration, animated: animated) {
-            self = .run(animation)
-        } else if running, !animated || !duration.isFinite || duration <= 0 || target != model {
-            self = .stop
-        } else {
-            self = .keep
+        switch loom_nav_stage_change(model, target, running, from, duration, animated) {
+        case 1: self = .stop
+        case 2: self = LoomBasicAnimation(from: from, to: target, duration: duration).map(Self.run) ?? .keep
+        default: self = .keep
         }
     }
 }
 
 struct LoomHeaderRows {
-    private var reserved: CGFloat = 0, bottom: CGFloat = 0, extra: CGFloat = 0
-    var overflow: CGFloat { loomRustControls ? extra : max(0, bottom - reserved) }
+    private var rows = LoomHeaderStep()
+    var overflow: CGFloat { rows.overflow }
 
     mutating func add(height: CGFloat, realHeight: CGFloat) -> CGFloat {
-        if loomRustControls {
-            let step = loom_nav_header(reserved, bottom, height, realHeight)
-            (reserved, bottom, extra) = (CGFloat(step.reserved), CGFloat(step.bottom), CGFloat(step.overflow))
-            return step.top
-        }
-        let top = max(reserved, bottom)
-        bottom = top + realHeight
-        reserved += height
-        return top
+        rows = loom_nav_header(rows.reserved, rows.bottom, height, realHeight)
+        return rows.top
     }
 
     static func dismissal(top: CGFloat, height: CGFloat) -> CGFloat? {
-        if loomRustControls { let travel = loom_nav_dismiss(top, height); return travel.isNaN ? nil : travel }
-        let travel = height + top
-        return travel == 0 ? nil : travel
+        let travel = loom_nav_dismiss(top, height)
+        return travel.isNaN ? nil : travel
     }
 }

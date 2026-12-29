@@ -61,8 +61,3 @@ extension TextBox {
         }
     }
 }
-public extension LoomHostTextLayout {
-    static func drawQuoteBar(_ ctx: CGContext, frame: CGRect, radius: CGFloat, lineWidth: CGFloat, tint: CGColor, secondary: CGColor?, tertiary: CGColor?) {
-        ctx.placeQuote(TextQuoteMetrics.barFrame(in: frame, width: lineWidth), radius: radius, line: lineWidth, tint: tint, secondary: secondary, tertiary: tertiary)
-    }
-}

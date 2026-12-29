@@ -6,19 +6,17 @@ final class GlassInteractionPlanTests: XCTestCase {
     private final class Node {
         var speed: Float
         var parent: Node?
-        let id: String
 
-        init(_ id: String, speed: Float = 1, parent: Node? = nil) {
-            self.id = id
+        init(speed: Float = 1, parent: Node? = nil) {
             self.speed = speed
             self.parent = parent
         }
     }
 
     func testHasUnitLayerSpeedRequiresEveryAncestorToBeOne() {
-        let root = Node("root", speed: 1)
-        let mid = Node("mid", speed: 1, parent: root)
-        let leaf = Node("leaf", speed: 1, parent: mid)
+        let root = Node(speed: 1)
+        let mid = Node(speed: 1, parent: root)
+        let leaf = Node(speed: 1, parent: mid)
         XCTAssertTrue(GlassInteractionPlan.hasUnitLayerSpeed(from: leaf, speed: { $0.speed }, superlayer: { $0.parent }))
 
         mid.speed = 0.5
@@ -27,17 +25,6 @@ final class GlassInteractionPlanTests: XCTestCase {
         mid.speed = 1
         root.speed = 0
         XCTAssertFalse(GlassInteractionPlan.hasUnitLayerSpeed(from: leaf, speed: { $0.speed }, superlayer: { $0.parent }))
-    }
-
-    func testPressedAncestorReturnsNearestMatchingParentAndSkipsSelf() {
-        let outer = Node("outer")
-        let inner = Node("inner", parent: outer)
-        let leaf = Node("leaf", parent: inner)
-        let entries: [String: String] = ["outer": "outerEntry", "inner": "innerEntry", "leaf": "selfEntry"]
-
-        XCTAssertEqual(GlassInteractionPlan.pressedAncestor(over: leaf, parent: { $0.parent }, lookup: { entries[$0.id] }), "innerEntry")
-        XCTAssertEqual(GlassInteractionPlan.pressedAncestor(over: inner, parent: { $0.parent }, lookup: { entries[$0.id] }), "outerEntry")
-        XCTAssertNil(GlassInteractionPlan.pressedAncestor(over: outer, parent: { $0.parent }, lookup: { entries[$0.id] }))
     }
 
     func testPicksLongestEndingPrefersStrictlyLaterEndTime() {

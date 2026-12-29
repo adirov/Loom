@@ -8,11 +8,6 @@ final class SegmentsBox {
     let boxes: [TextBox]
     let sizes: [CGSize]
 
-    var overlappingFrames: [CGRect] {
-        let height = key.compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
-        return LoomSegmentsGeometry.overlappingFrames(labelWidths: sizes.map { $0.width }, height: height)
-    }
-
     init(key: Key, boxes: [TextBox]) {
         self.key = key
         self.boxes = boxes

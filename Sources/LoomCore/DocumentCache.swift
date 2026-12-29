@@ -44,17 +44,13 @@ struct LoomDocumentScan {
 
 final class LoomPreparedDocument {
     let scan: LoomDocumentScan
-    fileprivate let key: ObjectIdentifier
-    fileprivate var bytes = 0
+    fileprivate var owner: LoomDocumentFacts
     fileprivate var lastUse: UInt64 = 0
 
-    init(_ document: Document, key: ObjectIdentifier) {
+    init(_ document: Document) {
         scan = LoomDocumentScan(document)
-        self.key = key
-        bytes = LoomPreparedDocument.entryBytes
+        owner = document.cacheIdentity
     }
-
-    static let entryBytes = 256
 }
 
 public enum LoomDocumentCache {
@@ -63,161 +59,96 @@ public enum LoomDocumentCache {
         public var evictions = 0
     }
 
+    private static let lock = NSLock()
+    private static let entryBytes = 256
+    private static var enabled = true
+    private static var maxDocuments = 32
+    private static var maxBytes = 4 << 20
+    private static var entries: [ObjectIdentifier: LoomPreparedDocument] = [:]
+    private static var clock: UInt64 = 0
+    private static var evictions = 0
+
     public static var isEnabled: Bool {
-        get { registry.withLock { $0.enabled } }
+        get { lock.withLock { enabled } }
         set {
-            registry.withLock { state in
-                state.enabled = newValue
-                if !newValue { state.removeAll() }
+            lock.withLock {
+                enabled = newValue
+                if !enabled { entries.removeAll() }
             }
         }
     }
 
     public static var documentLimit: Int {
-        get { registry.withLock { $0.documentLimit } }
+        get { lock.withLock { maxDocuments } }
         set {
-            registry.withLock { state in
-                state.documentLimit = max(1, newValue)
-                state.trim(keeping: nil)
+            lock.withLock {
+                maxDocuments = max(1, newValue)
+                trim()
             }
         }
     }
 
     public static var byteLimit: Int {
-        get { registry.withLock { $0.byteLimit } }
+        get { lock.withLock { maxBytes } }
         set {
-            registry.withLock { state in
-                state.byteLimit = max(0, newValue)
-                state.trim(keeping: nil)
+            lock.withLock {
+                maxBytes = max(0, newValue)
+                trim()
             }
         }
     }
 
     public static var statistics: Statistics {
-        registry.withLock { $0.statistics() }
+        lock.withLock {
+            Statistics(documents: entries.count, bytes: entries.count * entryBytes, evictions: evictions)
+        }
     }
 
     public static func purge() {
-        registry.withLock { $0.removeAll() }
+        lock.withLock { entries.removeAll() }
+    }
+
+    private static func trim() {
+        let limit = min(maxDocuments, maxBytes / entryBytes)
+        while entries.count > limit, let oldest = entries.min(by: { $0.value.lastUse < $1.value.lastUse }) {
+            entries.removeValue(forKey: oldest.key)
+            evictions += 1
+        }
+    }
+
+    private static func touch(_ entry: LoomPreparedDocument) -> LoomPreparedDocument {
+        clock &+= 1
+        entry.lastUse = clock
+        return entry
     }
 
     static func prepared(_ document: Document) -> LoomPreparedDocument? {
-        registry.prepared(document)
+        lock.lock()
+        guard enabled else {
+            lock.unlock()
+            return nil
+        }
+        if let entry = entries[ObjectIdentifier(document.cacheIdentity)] {
+            let hit = touch(entry)
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        return register(LoomPreparedDocument(document))
     }
 
-    static let registry = Registry()
-
-    final class Registry {
-        private let lock = NSLock()
-        private var state = State()
-
-        final class Entry {
-            var owner: LoomDocumentFacts
-            let prepared: LoomPreparedDocument
-
-            init(owner: LoomDocumentFacts, prepared: LoomPreparedDocument) {
-                self.owner = owner
-                self.prepared = prepared
+    static func register(_ prepared: LoomPreparedDocument) -> LoomPreparedDocument? {
+        lock.withLock {
+            guard enabled else { return nil }
+            let key = ObjectIdentifier(prepared.owner)
+            if let entry = entries[key] { return touch(entry) }
+            var released: [ObjectIdentifier] = []
+            for (key, entry) in entries where isKnownUniquelyReferenced(&entry.owner) {
+                released.append(key)
             }
-        }
-
-        struct State {
-            var enabled = true
-            var documentLimit = 32
-            var byteLimit = 4 << 20
-            var entries: [ObjectIdentifier: Entry] = [:]
-            var clock: UInt64 = 0
-            var bytes = 0
-            var evictions = 0
-
-            mutating func touch(_ prepared: LoomPreparedDocument) {
-                clock &+= 1
-                prepared.lastUse = clock
-            }
-
-            mutating func trim(keeping kept: ObjectIdentifier?) {
-                if let kept, let entry = entries[kept], entry.prepared.bytes > byteLimit {
-                    remove(kept)
-                    evictions += 1
-                }
-                while entries.count > documentLimit || bytes > byteLimit {
-                    var victim: ObjectIdentifier?
-                    var oldest = UInt64.max
-                    for (key, entry) in entries where key != kept && entry.prepared.lastUse < oldest {
-                        victim = key
-                        oldest = entry.prepared.lastUse
-                    }
-                    guard let victim else { return }
-                    remove(victim)
-                    evictions += 1
-                }
-            }
-
-            mutating func removeReleasedDocuments() {
-                var released: [ObjectIdentifier] = []
-                for (key, entry) in entries where isKnownUniquelyReferenced(&entry.owner) {
-                    released.append(key)
-                }
-                for key in released { remove(key) }
-            }
-
-            mutating func remove(_ key: ObjectIdentifier) {
-                guard let entry = entries.removeValue(forKey: key) else { return }
-                bytes -= entry.prepared.bytes
-                entry.prepared.bytes = 0
-            }
-
-            mutating func removeAll() {
-                for key in Array(entries.keys) { remove(key) }
-            }
-
-            func statistics() -> Statistics {
-                var out = Statistics()
-                out.documents = entries.count
-                out.bytes = bytes
-                out.evictions = evictions
-                return out
-            }
-        }
-
-        func withLock<T>(_ body: (inout State) -> T) -> T {
-            lock.lock()
-            defer { lock.unlock() }
-            return body(&state)
-        }
-
-        func prepared(_ document: Document) -> LoomPreparedDocument? {
-            let owner = document.cacheIdentity
-            let key = ObjectIdentifier(owner)
-            lock.lock()
-            guard state.enabled else {
-                lock.unlock()
-                return nil
-            }
-            if let entry = state.entries[key] {
-                state.touch(entry.prepared)
-                lock.unlock()
-                return entry.prepared
-            }
-            lock.unlock()
-            let prepared = LoomPreparedDocument(document, key: key)
-            return register(prepared, owner: owner)
-        }
-
-        func register(_ prepared: LoomPreparedDocument, owner: LoomDocumentFacts) -> LoomPreparedDocument? {
-            let key = prepared.key
-            lock.lock()
-            defer { lock.unlock() }
-            guard state.enabled else { return nil }
-            if let entry = state.entries[key] {
-                state.touch(entry.prepared)
-                return entry.prepared
-            }
-            state.removeReleasedDocuments()
-            state.entries[key] = Entry(owner: owner, prepared: prepared)
-            state.bytes += prepared.bytes
-            state.touch(prepared)
-            state.trim(keeping: key)
+            for key in released { entries.removeValue(forKey: key) }
+            entries[key] = touch(prepared)
+            trim()
             return prepared
         }
     }

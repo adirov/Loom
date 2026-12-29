@@ -243,12 +243,16 @@ final class LanguageFeaturesTests: XCTestCase {
         lists.append([.string(long + "б"), .string(long + "А"), "я", .string(long + "а"), "А"])
         for list in lists {
             for name in ["upper", "lower"] {
-                func key(_ value: Value) -> Value {
-                    if case let .record(record) = value { return record[name] ?? .null }
-                    guard let text = value.asString else { return .null }
-                    return .string(name == "upper" ? text.uppercased() : text.lowercased())
+                func key(_ value: Value) -> String? {
+                    if case let .record(record) = value { return record[name]?.asString }
+                    guard let text = value.asString else { return nil }
+                    return name == "upper" ? text.uppercased() : text.lowercased()
                 }
-                let expected = list.sorted { VM.sortOrder(key($0), key($1)) < 0 }
+                let expected = list.sorted {
+                    guard let a = key($0) else { return false }
+                    guard let b = key($1) else { return true }
+                    return a < b
+                }
                 XCTAssertTrue(runtime.handle("sortRows", [.list(list), .string(name)]))
                 let result = try XCTUnwrap(runtime.value(of: "result")?.asList)
                 XCTAssertEqual(result, expected, name)
@@ -494,7 +498,7 @@ final class LanguageFeaturesTests: XCTestCase {
         state rejected = regexMatches("aaaa!", "(?=a)")
         Text(hash)
         """)
-        XCTAssertEqual(VM.field(runtime.value(of: "grouped") ?? .null, "1"), .list([.int(1), .int(3)]))
+        XCTAssertEqual(runtime.value(of: "grouped"), .record(["1": .list([1, 3]), "0": .list([2])]))
         XCTAssertEqual(runtime.value(of: "distinct"), .list([.int(3), .int(1), .int(2)]))
         XCTAssertEqual(runtime.value(of: "pairs"), .list([.list([.int(1), .string("a")])]))
         XCTAssertEqual(runtime.value(of: "hash"), .string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
@@ -515,7 +519,7 @@ final class LanguageFeaturesTests: XCTestCase {
         Text("")
         """)
         _ = runtime.handle("run")
-        XCTAssertEqual(VM.field(runtime.value(of: "groups") ?? .null, "other"), .list(runtime.value(of: "rows")?.asList ?? []))
+        XCTAssertEqual(runtime.value(of: "groups"), .record(["other": try XCTUnwrap(runtime.value(of: "rows"))]))
         XCTAssertEqual(runtime.value(of: "text"), .string("Sections: 0"))
     }
 

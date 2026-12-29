@@ -51,43 +51,18 @@ public enum LoomDocs {
     }
 
     public static func librariesReference(_ libraries: LoomLibraries) -> String {
-        var out = "# Loom libraries (generated from the host's libraries)\n\n"
-        out += "Use a library with `import <name>` at the top of the file, then call `name.function(…)`: pure functions in expressions, actions in action blocks.\n\n"
-        out += "Access: `public` works in every document, including untrusted ones such as third-party widgets; `user` needs a user or app document; `app` only screens the host ships at app trust. A document whose trust is lower than a function's access does not compile, does not load, and the call does nothing at run time. `sensitive` after the access marks a function that signs in or out, changes sign-in protection, ends sessions, deletes the account, reveals secrets or moves money: a user's change to a screen can't call it, even when the screen runs at app trust.\n\n"
-        for library in libraries.libraries.values.sorted(by: { $0.name < $1.name }) {
-            out += "## \(library.name)\n\n\(library.summary)\n\n| Function | Kind | Access | What it does |\n|---|---|---|---|\n"
-            for f in library.functions {
-                let kindName = f.kind == .pure ? "value" : f.kind.name
-                let access = f.sensitive == nil ? f.access.name : f.access.name + ", sensitive"
-                out += "| `\(f.signature)` | \(kindName) | \(access) | \(f.summary) |\n"
-            }
-            out += "\n"
-        }
-        return out
+        var answer = Documentation.request("librariesReference", [.list(libraries.libraries.values.map { libraryRecord($0) })])
+        return answer.text() ?? ""
     }
 
     public static func reference(prelude: String?, components: String?, host: HostVocabulary) -> String {
-        var out = "# Loom reference (generated from the running engine)\n\n"
-        out += "## Views\n\n" + LoomSyntax.views.joined(separator: ", ") + "\n\n"
-        let properties = PropKey.allCases.filter { !$0.isInternal }.map { String(describing: $0) }.sorted()
-        out += "## Properties (use as `.name(value)` or `name:`)\n\n" + properties.joined(separator: ", ") + "\n\n"
-        let aliases = PropKey.aliases.map { "\($0.key) → \(String(describing: $0.value))" }.sorted()
-        out += "Aliases: " + aliases.joined(separator: ", ") + "\n\n"
-        out += "Shorthand modifiers: bold(), fillWidth(), fillHeight(), grow(), border(), shadow(), animation(), padding(h:v:top:bottom:leading:trailing:), margin(h:v:top:bottom:leading:trailing:), lineHeight(n)/lineHeight(points:), cornerRadius(topLeading:topTrailing:bottomLeading:bottomTrailing:), border(color, top:bottom:leading:trailing:), border(color, width, dash:), frame(width:height:min…:max…:), offset(x:y:), font(size:weight:)\n\n"
-        out += "## Functions\n\n" + Builtin.allCases.filter { !$0.isInternal }.map { String(describing: $0) }.joined(separator: ", ") + " (aliases: len, string, tr, sorted, reversed, where)\n\nWith a lambda (`x => e`, `(x, i) => e`): " + LoomSyntax.lambdaFunctions.joined(separator: ", ") + "\n\n"
-        out += "## Keywords\n\n" + LoomSyntax.keywords.sorted().joined(separator: ", ") + "\n\n"
-        for (title, source) in [("Prelude components", prelude), ("User components", components)] {
-            guard let source = source, !source.isEmpty else { continue }
-            out += "## \(title)\n\n"
-            for c in LoomSyntax.components(source) {
-                out += "- `\(c.name)(\(c.parameters.joined(separator: ", ")))`\n"
-            }
-            out += "\n```\n" + source.trimmingCharacters(in: .whitespacesAndNewlines) + "\n```\n\n"
-        }
-        if !host.colors.isEmpty { out += "## Theme colour tokens\n\n" + host.colors.sorted().joined(separator: ", ") + "\n\n" }
-        if !host.fonts.isEmpty { out += "## Font styles\n\n" + host.fonts.sorted().joined(separator: ", ") + "\n\n" }
-        if !host.images.isEmpty { out += "## Images\n\n" + host.images.sorted().joined(separator: ", ") + "\n\nAny other name is drawn as an SF Symbol.\n\n" }
-        if !host.capabilities.isEmpty { out += "## Host capabilities\n\n" + host.capabilities.sorted().joined(separator: ", ") + "\n\n" }
-        return out
+        let properties = PropKey.allCases.filter { !$0.isInternal }.map { String(describing: $0) }
+        let aliases = PropKey.aliases.map { [$0.key, String(describing: $0.value)] }.flatMap { $0 }
+        let functions = Builtin.allCases.filter { !$0.isInternal }.map { String(describing: $0) }
+        let vocabulary = [LoomSyntax.views, properties, aliases, functions, LoomSyntax.lambdaFunctions, Array(LoomSyntax.keywords),
+                          host.colors, host.fonts, host.images, host.capabilities]
+        var answer = Documentation.request("reference", [.string(prelude ?? ""), .string(components ?? ""),
+                                                          .list(vocabulary.map { .list($0.map(Value.string)) })])
+        return answer.text() ?? ""
     }
 }

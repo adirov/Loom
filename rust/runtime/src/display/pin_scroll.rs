@@ -16,12 +16,68 @@ impl PinPosition {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PinBounds {
     pub start: f64,
     pub end: f64,
     pub height: f64,
     pub line: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PinLayer {
+    pub bounds: PinBounds,
+    pub level: isize,
+    pub edge: u8,
+}
+
+impl PinLayer {
+    pub fn moved(from: f64, old_end: f64, offset: f64, end: f64, handler: bool) -> bool {
+        handler && from != offset && (old_end - from - end + offset).abs() > 0.01
+    }
+
+    pub fn keeps(origin: f64, at: f64, old: f64, previous: f64, distance: f64) -> bool {
+        (origin + at - old - previous - distance).abs() < 0.01
+    }
+
+    #[inline]
+    pub fn resolve(
+        start_y: f64, end_y: f64, last_height: f64, origin: f64, viewport: f64,
+        first: isize, target: isize, before: bool, lower: bool,
+        level: isize, rule: PinBounds,
+    ) -> Option<Self> {
+        let start = usize::try_from(first).ok()?;
+        let last = usize::try_from(target).ok()?;
+        if last < start || last == start && before {
+            return None;
+        }
+        let mut end = end_y;
+        if !before {
+            end += last_height;
+        }
+        let bounds = PinBounds {
+            start: origin + start_y + rule.start,
+            end: origin + end - rule.end,
+            height: rule.height,
+            line: if lower { viewport - rule.line - rule.height } else { rule.line },
+        };
+        Some(Self { bounds, level, edge: if lower { 2 } else { 1 } })
+    }
+
+    pub fn leaders(&self, layers: &[Self], out: &mut [usize]) -> usize {
+        if self.edge == 0 || self.level == 0 || out.len() < layers.len() {
+            return 0;
+        }
+        let mut count = 0;
+        for (index, layer) in layers.iter().enumerate() {
+            if layer.edge == self.edge && layer.level < self.level {
+                out[count] = index;
+                count += 1;
+            }
+        }
+        count
+    }
 }
 
 impl PinBounds {

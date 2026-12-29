@@ -21,7 +21,7 @@ public struct MorphTarget3D {
 }
 
 public final class ModelMorph3D {
-    private let morph: LoomBridgeObject
+    let morph: LoomBridgeObject
     public let targets: [MorphTarget3D]
     public let rest: [Float]
     let byteCost: Int
@@ -76,41 +76,4 @@ final class MorphedMesh3D {
         morph.applyChanged(self.weights, to: base, into: &vertices)
         upload = nil
     }
-}
-
-struct MorphReach3D {
-    private let lo: [F3]
-    private let hi: [F3]
-
-    static func all(_ payload: ModelPreviewPayload) -> [MorphReach3D?] {
-        var ranges = payload.meshes.map { $0.morphWeights.map { ($0, $0) } }
-        for clip in payload.morphClips {
-            for track in clip.tracks {
-                let mesh = Int(track.meshIndex), targets = ranges[mesh].count
-                for (i, weight) in track.weights.enumerated() {
-                    let range = ranges[mesh][i % targets]
-                    ranges[mesh][i % targets] = (min(range.0, weight), max(range.1, weight))
-                }
-            }
-        }
-        return zip(payload.meshes, ranges).map { MorphReach3D($0, $1) }
-    }
-
-    private init?(_ mesh: ModelPreviewPayload.Mesh, _ ranges: [(Float, Float)]) {
-        guard ranges.contains(where: { $0.0 != $0.1 }) else { return nil }
-        var lo = [F3](repeating: .zero, count: mesh.vertexCount), hi = lo
-        for (k, target) in mesh.morphTargets.enumerated() where target.positions.count == mesh.positions.count {
-            let from = ranges[k].0 - mesh.morphWeights[k], to = ranges[k].1 - mesh.morphWeights[k]
-            guard from != to else { continue }
-            for i in lo.indices {
-                let move = F3(target.positions[i * 3], target.positions[i * 3 + 1], target.positions[i * 3 + 2])
-                lo[i] += simd_min(move * from, move * to)
-                hi[i] += simd_max(move * from, move * to)
-            }
-        }
-        self.lo = lo
-        self.hi = hi
-    }
-
-    func box(_ vertex: Int, _ p: F3) -> (F3, F3) { (p + lo[vertex], p + hi[vertex]) }
 }

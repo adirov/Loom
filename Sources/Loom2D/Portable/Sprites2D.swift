@@ -84,7 +84,7 @@ extension LoomPhysicsSimulation {
                 var mode: String?
                 if let c = game.controllerIndex(bodies[at].id) {
                     mode = game.controllers[c].state.mode.name
-                } else if bodies[at].steering != nil || bodies[at].walking {
+                } else if bodies[at].walking {
                     mode = "walk"
                 } else if s.sheet.clipIndex("walk") == s.animator.clip {
                     mode = "idle"

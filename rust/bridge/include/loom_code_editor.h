@@ -53,6 +53,10 @@ LoomBridgeAnswer loom_code_chrome(bool dark);
 LoomCodeColor loom_code_hex(const char *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_code_format_hex(double red, double green, double blue, double alpha);
 
+typedef struct { size_t count, length; bool nonASCII; } LoomCodeLineInfo;
+LoomCodeLineInfo loom_code_lines(const uint8_t *_Nonnull text, size_t length, size_t *_Nonnull starts, size_t count);
+LoomCodeLineInfo loom_code_lines_edit(size_t *_Nonnull starts, size_t count, size_t oldLength, LoomCodeSpan range, const uint8_t *_Nonnull text, size_t length, size_t newLength);
+size_t loom_code_lines_locate(const size_t *_Nonnull starts, size_t count, size_t length, size_t offset);
 double loom_code_map_width(void);
 LoomCodeMapInfo loom_code_map_info(const char *_Nonnull text, size_t length, double width);
 size_t loom_code_map_rows(const char *_Nonnull text, size_t length, double width, LoomCodeMapBar *_Nonnull bars, size_t count);

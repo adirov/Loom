@@ -75,7 +75,6 @@ bool loom_menu_numbered(intptr_t kind);
 LoomMenuOpening loom_menu_opening(size_t count, intptr_t kind, bool numbered, bool hover, bool stay, bool motion);
 LoomControlRect loom_menu_panel_bounds(LoomControlRect rect, LoomControlRect owner, LoomControlRect screen, LoomControlRect parent, bool inside, bool full, bool rtl, bool keep, bool stay);
 bool loom_popover_source(bool window, bool same);
-bool loom_popover_clip_parent(bool scroll, bool clip, bool transparent);
 LoomBubbleFrame loom_menu_pose(double opened, double closed, double time, bool still, double radius, double width, double height);
 typedef struct { double rim, hairline, ground; bool glass, hosts, raster, veiled; } LoomPanelLook;
 LoomPanelLook loom_panel_look(bool wantsGlass, bool veil, bool glass, bool dark, bool hosts, bool raster);
@@ -101,7 +100,6 @@ bool loom_menu_cancel(intptr_t revision, intptr_t current, intptr_t index, bool 
 uint8_t loom_menu_exit(bool inside, bool pending);
 uint8_t loom_menu_child(bool closed, intptr_t index, intptr_t count, intptr_t parent, intptr_t row, intptr_t length);
 uint8_t loom_menu_child_source(bool empty, bool canLoad, intptr_t pending, intptr_t row);
-double loom_menu_child_delta(double offset, double rest);
 typedef struct { double value, middle; bool valid; } LoomMenuSliderBounds;
 LoomMenuSliderBounds loom_menu_slider(double low, double high, double value, bool hasMid, double mid);
 double loom_menu_tile_size(double size);

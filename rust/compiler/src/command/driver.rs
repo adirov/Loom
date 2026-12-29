@@ -71,7 +71,12 @@ pub fn missing_module(path: &Path) -> String {
     "module file not found or unreadable".into()
 }
 
-fn resolve_file(root: &Path, name: &str, importer: Option<&str>, host_errors: bool) -> Result<ModuleSource, String> {
+pub(super) fn resolve_file(
+    root: &Path,
+    name: &str,
+    importer: Option<&str>,
+    host_errors: bool,
+) -> Result<(String, Vec<u8>), String> {
     use std::io::Read;
     use std::path::Component;
     const UNREADABLE: &str = "module file not found or unreadable";
@@ -115,11 +120,10 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>, host_errors: bo
     }
     let mut bytes = Vec::with_capacity(info.len() as usize);
     open(&file).and_then(|file| file.take(SIZE + 1).read_to_end(&mut bytes)).map_err(|_| UNREADABLE)?;
-    let text = String::from_utf8(bytes)
-        .ok()
-        .filter(|text| text.len() as u64 <= SIZE)
-        .ok_or("module must be UTF-8 and at most 1 MiB")?;
-    Ok(ModuleSource { id: source_identifier(&file).into_owned(), text: decoded_text(text) })
+    if bytes.len() as u64 > SIZE {
+        return Err("module must be a regular file of at most 1 MiB".into());
+    }
+    Ok((source_identifier(&file).into_owned(), bytes))
 }
 
 pub(super) fn module_root(root: &Path) -> &Path {
@@ -134,7 +138,9 @@ pub(super) fn resolve_import(module_root: &Path, name: &str, importer: Option<&s
     if !(asset || name.starts_with("./") || name.starts_with("../")) {
         return Err("expected a relative .loom module path or a built-in loom: module".into());
     }
-    resolve_file(module_root, name, importer, host_errors)
+    let (id, bytes) = resolve_file(module_root, name, importer, host_errors)?;
+    let text = String::from_utf8(bytes).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
+    Ok(ModuleSource { id, text: decoded_text(text) })
 }
 
 pub(super) fn resource(root: &Path, name: &str) -> Option<String> {
@@ -293,8 +299,19 @@ impl Profile {
 
         let mut out = Output::default();
         let resources = |name: &str| resource(root, name);
+        let assets = |name: &str, importer: Option<&str>| {
+            resolve_file(module_root, name, importer, !self.host.is_empty()).map(|(_, bytes)| bytes)
+        };
         let capture = source_map.map_or(crate::codegen::Capture::Document, crate::codegen::Capture::SourceMap);
-        match crate::codegen::compile(&source, &options, self.performance_checks, None, Some(&resources), None, capture) {
+        match crate::codegen::compile(
+            &source,
+            &options,
+            self.performance_checks,
+            None,
+            Some(&resources),
+            Some(&assets),
+            capture,
+        ) {
             Ok(mut result) => {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));

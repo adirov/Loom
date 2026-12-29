@@ -582,7 +582,7 @@ public final class LoomLayerHost {
     public var onUpdate: (() -> Void)?
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public private(set) var intrinsicSize = CGSize.zero
-    public let foreground = LoomPlaneLayer.make()
+    public let foreground: SimpleLayer = LoomPlaneLayer.make()
     weak var foregroundSlot: LoomLayerHostSlot?
     weak var contentSlot: LoomLayerHostSlot?
     private var arranging = false
@@ -598,6 +598,7 @@ public final class LoomLayerHost {
         view.playsHostedLayers = false
         view.hostedLayers = layers
         layer.host = self
+        (foreground as? LoomPlaneLayer)?.host = self
         view.documentLayer = layer
         layer.anchorPoint = .zero
         layer.bounds.size = size
@@ -678,9 +679,10 @@ public final class LoomLayerHost {
     }
 }
 
-enum LoomPlaneLayer {
+public final class LoomPlaneLayer: SimpleLayer {
+    public internal(set) weak var host: LoomLayerHost?
     static func make() -> SimpleLayer {
-        let layer = SimpleLayer()
+        let layer = LoomPlaneLayer()
         layer.anchorPoint = .zero
         return layer
     }

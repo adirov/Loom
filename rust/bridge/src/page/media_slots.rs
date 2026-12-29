@@ -10,6 +10,8 @@ struct Ancestry {
     unsupported: bool,
     tracks: Vec<u32>,
     matrices: Vec<u32>,
+    tilts: bool,
+    ancestors: Vec<u32>,
     raised: bool,
     own: [f64; 2],
     opacity: f64,
@@ -178,6 +180,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
                     _ => found.unsupported = true,
                 },
                 84 if p.value != Value::Null => found.matrices.push(i as u32),
+                250 if p.value != Value::Null => found.tilts = true,
                 81 | 116 if !stays && i != at => found.unsupported |= p.value != Value::Null && number() != Some(1.),
                 73 if !stays && i != at && p.value != Value::Null => return None,
                 _ => {}
@@ -187,6 +190,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
             next = parent.parent.map(|n| n as usize);
             continue;
         }
+        found.ancestors.push(i as u32);
         if scale != 1. { *found.media_scale.get_or_insert(1.) *= scale; }
         let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
@@ -367,9 +371,10 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
         None => None,
     };
-    let local = found.host.as_ref().filter(|_| found.matrices.is_empty() && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
+    let has_projection = !found.matrices.is_empty() || found.tilts;
+    let local = found.host.as_ref().filter(|_| !has_projection && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
     let inspect = |page: &mut Page<'_>, index| {
-        if !found.matrices.is_empty() || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
+        if has_projection || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
         else if found.path_scale.is_some() { page.scroll_frame(index, None).ok()? }
         else { page.inspected_frame_in(index, local).ok() }
     };
@@ -382,8 +387,8 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         found.shift[0] += offset.x;
         found.shift[1] += offset.y;
     }
-    let path_scale = found.path_scale.filter(|_| found.matrices.is_empty()).unwrap_or(1.);
-    let keeps_bounds = media && !found.unsupported && !found.moves && found.matrices.is_empty() && cube.is_none() && path_scale >= 0.;
+    let path_scale = found.path_scale.filter(|_| !has_projection).unwrap_or(1.);
+    let keeps_bounds = media && !found.unsupported && !found.moves && !has_projection && cube.is_none() && path_scale >= 0.;
     let scale = if keeps_bounds { path_scale * found.media_scale.unwrap_or(1.) } else { path_scale };
     found.unsupported |= found.media_scale.is_some();
     frame.x += found.shift[0] + pad.leading * scale;
@@ -404,18 +409,24 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     }
     let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
     let mut matrix = None;
-    if !found.matrices.is_empty() && !found.unsupported {
+    if has_projection && !found.unsupported {
         let mut total = Matrix::IDENTITY;
-        for &index in &found.matrices {
+        for &index in &found.ancestors {
             let bounds = page.unposed_frame(index).ok()?;
             let layout = page.snapshot().ok()?.layout;
-            let Some(own) = layout.mounted_transform(layout.element(index as usize)?, bounds) else {
+            let element = layout.element(index as usize)?;
+            let Some((own, visible)) = layout.mounted_transform(element, bounds, found.matrices.contains(&index)) else {
                 found.unsupported = true;
                 break;
             };
-            total = total.concat(own);
+            if !visible {
+                found.opacity = 0.;
+            }
+            if let Some(own) = own {
+                total = total.concat(own);
+            }
         }
-        if !found.unsupported {
+        if !found.unsupported && total != Matrix::IDENTITY {
             matrix = Some(total);
         }
     }
@@ -939,5 +950,174 @@ fn hosted_controls_stay_mounted_while_an_ancestor_is_busy() {
     }
     assert_eq!(frames[..2], frames[2..4]);
     assert_eq!(frames[..2], frames[4..]);
+}
+
+#[cfg(test)]
+fn project_corners(frame: [f64; 4], m: Matrix) -> [[f64; 2]; 4] {
+    let [x, y, w, h] = frame;
+    let m = m.0;
+    [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(|[px, py]| {
+        let pw = px * m[3] + py * m[7] + m[15];
+        [(px * m[0] + py * m[4] + m[12]) / pw, (px * m[1] + py * m[5] + m[13]) / pw]
+    })
+}
+
+#[cfg(test)]
+fn drawn_twin_corners(id: u64) -> [[f64; 2]; 4] {
+    use loom_runtime::display::{Effect, Step};
+    super::with_page_snapshot(id, |s| {
+        let scene = s.display.drawing().unwrap();
+        let mut stack: Vec<(usize, Matrix)> = Vec::new();
+        for (i, cmd) in scene.commands.iter().enumerate() {
+            while stack.last().is_some_and(|&(end, _)| i >= end) { stack.pop(); }
+            match cmd.step {
+                Step::Group { effect: Effect::Transform(t), end } => stack.push((
+                    end as usize,
+                    Matrix([t.a, t.b, 0., 0., t.c, t.d, 0., 0., 0., 0., 1., 0., t.tx, t.ty, 0., 1.]),
+                )),
+                Step::Group { effect: Effect::Project { matrix, anchor: [ax, ay] }, end } => {
+                    let m = scene.matrices[matrix as usize];
+                    stack.push((end as usize, m.translated(-ax, -ay, 0.).concat(Matrix::IDENTITY.translated(ax, ay, 0.))));
+                }
+                Step::Fill { shell, .. } if s.layout.id(s.session, cmd.element) == "twin" => {
+                    let total = stack.iter().rev().fold(Matrix::IDENTITY, |acc, &(_, m)| acc.concat(m));
+                    let f = shell.frame;
+                    return project_corners([f.x, f.y, f.width, f.height], total);
+                }
+                _ => {}
+            }
+        }
+        panic!("twin not drawn");
+    }).unwrap()
+}
+
+#[cfg(test)]
+fn slot_probe_corners(id: u64) -> ([[f64; 2]; 4], u8) {
+    let packet = super::queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+    assert_eq!(u32::from_le_bytes(packet[..4].try_into().unwrap()), 1);
+    let f = |at: usize| f64::from_le_bytes(packet[at..at + 8].try_into().unwrap());
+    let frame = [f(25), f(33), f(41), f(49)];
+    let flags = packet[65];
+    let matrix = if flags & 32 != 0 {
+        Matrix(std::array::from_fn(|i| f(74 + i * 8)))
+    } else {
+        Matrix::IDENTITY
+    };
+    (project_corners(frame, matrix), flags)
+}
+
+#[cfg(test)]
+fn assert_corners_near(got: [[f64; 2]; 4], want: [[f64; 2]; 4], label: &str) {
+    for (g, w) in got.iter().zip(&want) {
+        assert!((g[0] - w[0]).abs() < 1e-6 && (g[1] - w[1]).abs() < 1e-6, "{label}: got {got:?} want {want:?}");
+    }
+}
+
+#[cfg(test)]
+fn pointer_at(id: u64, time: f64, point: Option<[f64; 2]>) {
+    use loom_runtime::controls::{Point, actions::Tap, batch::{Input as Control, TimedInput}};
+    let handle = super::find::<super::PageHandle>(id).unwrap();
+    let mut guard = handle.lock().unwrap();
+    let live = guard.as_mut().unwrap();
+    live.surface.now = time;
+    let event = match point {
+        Some([x, y]) => Control::Hover { point: Point { x, y }, leave_local: None, content_changed: false },
+        None => Control::LeaveLook,
+    };
+    live.page.step_inputs(&[], &[TimedInput { time, event }], live.surface, &mut live.metrics, |_, _, _| Tap::default()).unwrap();
+    super::perform(live, live.surface, &[], &[], super::Output::Advance).unwrap();
+}
+
+#[cfg(test)]
+fn max_corner_shift(a: [[f64; 2]; 4], b: [[f64; 2]; 4]) -> f64 {
+    a.iter().zip(&b).fold(0_f64, |best, (p, q)| best.max((p[0] - q[0]).hypot(p[1] - q[1])))
+}
+
+#[test]
+fn a_hosted_media_slot_matches_the_drawn_twin_under_pointer_tilt() {
+    use super::{Output, motion_tests::{schedule, test_page}, step};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            ZStack { Rect().fill("blue").frame(width: 30, height: 20).id("twin") }.frame(width: 30, height: 20)
+                .offset(x: 40, y: 30).pointerTransform(reference: "card", parallaxX: 4, parallaxY: 4, returnSpring: 0.2)
+            ZStack { Media("probe").frame(width: 30, height: 20) }.frame(width: 30, height: 20)
+                .offset(x: 40, y: 30).pointerTransform(reference: "card", parallaxX: 4, parallaxY: 4, returnSpring: 0.2)
+        }.frame(width: 200, height: 120)
+            .pointerTransform(reference: "card", pitch: 6.5, yaw: 6.5, perspective: 800, origin: [0, 0], returnSpring: 0.2)
+            .transform(matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.0005, 0, 0, 0, 1]).id("face")
+    }.frame(width: 200, height: 120).id("card")"#);
+    let advance = |time: f64| {
+        let bytes = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
+    };
+    advance(1.0);
+    let (rest, rest_flags) = slot_probe_corners(id);
+    assert_eq!(rest_flags & 1, 0);
+    assert!(!schedule(id).0);
+    assert_corners_near(rest, drawn_twin_corners(id), "rest");
+    pointer_at(id, 1.0, Some([180., 10.]));
+    let mut peak = 0_f64;
+    for frame in 1..=30 {
+        advance(1.0 + f64::from(frame) / 60.);
+        let (slot, flags) = slot_probe_corners(id);
+        assert_eq!(flags & 1, 0);
+        assert_corners_near(slot, drawn_twin_corners(id), &format!("tilt frame={frame}"));
+        peak = peak.max(max_corner_shift(slot, rest));
+    }
+    assert!(peak > 2., "peak shift was {peak}");
+    pointer_at(id, 1.6, None);
+    for frame in 1..=90 {
+        advance(1.6 + f64::from(frame) / 60.);
+        let (slot, flags) = slot_probe_corners(id);
+        assert_eq!(flags & 1, 0);
+        assert_corners_near(slot, drawn_twin_corners(id), &format!("return frame={frame}"));
+    }
+    assert!(!schedule(id).0);
+    assert_corners_near(slot_probe_corners(id).0, rest, "settled");
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_hosted_media_slot_matches_fit_thickness_shift_rotate_raw_and_roll() {
+    use super::{Output, motion_tests::{schedule, test_page}, queries, step};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().fill("blue").frame(width: 40, height: 24).id("twin")
+            Media("probe").frame(width: 40, height: 24)
+        }.frame(width: 160, height: 100)
+            .pointerTransform(reference: "card", pitch: 14, yaw: 18, perspective: 300, fit: true, thickness: 12, shift: true, parallaxX: 5, parallaxY: -3, rotate: 12, raw: true, returnSpring: 0).id("face")
+    }.frame(width: 160, height: 100).id("card")"#);
+    let advance = |time: f64| {
+        let bytes = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
+        assert_eq!(step(id, Some(&bytes), Output::Advance).state, crate::DONE);
+    };
+    advance(1.0);
+    let (rest, rest_flags) = slot_probe_corners(id);
+    assert_eq!(rest_flags & 33, 0);
+    assert!(!schedule(id).0);
+    assert_corners_near(rest, drawn_twin_corners(id), "rest");
+    assert_eq!(queries::query(id, &[Input::Text("pointerTransform"), Input::Text("roll"), Input::Text("card"), Input::Double(0.25)]), Some(vec![3]));
+    pointer_at(id, 1.0, Some([140., 15.]));
+    let mut peak = 0_f64;
+    for frame in 1..=30 {
+        advance(1.0 + f64::from(frame) / 60.);
+        let (slot, flags) = slot_probe_corners(id);
+        assert_eq!(flags & 1, 0);
+        assert_corners_near(slot, drawn_twin_corners(id), &format!("rich frame={frame}"));
+        peak = peak.max(max_corner_shift(slot, rest));
+    }
+    assert!(peak > 2., "rich peak shift was {peak}");
+    assert_eq!(queries::query(id, &[Input::Text("pointerTransform"), Input::Text("roll"), Input::Text("card"), Input::Double(0.)]), Some(vec![3]));
+    pointer_at(id, 1.6, None);
+    for frame in 1..=90 {
+        advance(1.6 + f64::from(frame) / 60.);
+        let (slot, flags) = slot_probe_corners(id);
+        assert_eq!(flags & 1, 0);
+        assert_corners_near(slot, drawn_twin_corners(id), &format!("rich return frame={frame}"));
+    }
+    let (settled, settled_flags) = slot_probe_corners(id);
+    assert_eq!(settled_flags & 33, 0);
+    assert!(!schedule(id).0);
+    assert_corners_near(settled, rest, "rich settled");
     assert!(crate::free(id));
 }

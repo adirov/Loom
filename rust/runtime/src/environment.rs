@@ -39,7 +39,7 @@ pub struct Query<'a> {
     pub arguments: &'a [Value],
 }
 
-pub use crate::builtins::color::{Adjustment, Blend, Color, cube_root_inputs, hsl};
+pub use crate::builtins::color::{Adjustment, Blend, Color, cube_root_inputs, hsl, pack_components};
 pub use crate::builtins::format_batch::FormatBatch;
 pub use crate::builtins::locale_integer::LocaleInteger;
 
@@ -548,8 +548,40 @@ pub fn asks_letters(name: &str) -> bool {
     measures(name) || text_rows::answers(name)
 }
 
+pub use crate::builtins::text_rows::{
+    InkBounds, LIMITS, TextLimits, container_room, ink_scale, line_limit, outline, positive_width,
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TextMeasurement {
+    pub drawing: bool,
+    pub rounded: bool,
+    pub shape: bool,
+}
+
+impl TextMeasurement {
+    pub fn new(name: &str, spans: bool, rendered: bool) -> Option<Self> {
+        let (drawing, rounded) = match name {
+            "text.measure" => (false, true),
+            "text.size" => (false, false),
+            "text.drawingSize" => (true, false),
+            _ => return None,
+        };
+        Some(Self { drawing, rounded, shape: spans && !drawing && (!rendered || !rounded) })
+    }
+
+    #[inline]
+    pub fn width(self, width: f64, height: f64, lines: i64) -> Option<f64> {
+        if !width.is_finite() || !height.is_finite() || width < 0. || height < 0. || lines < 0 {
+            return None;
+        }
+        Some(if self.rounded { width.ceil() } else { width })
+    }
+}
+
 fn measures(name: &str) -> bool {
-    matches!(name, "text.measure" | "text.size" | "text.drawingSize")
+    TextMeasurement::new(name, false, false).is_some()
 }
 
 fn measured(
@@ -564,7 +596,7 @@ fn measured(
         arena: a,
     };
     let text = text_rows::source(v, args)?;
-    let bounded = name != "text.drawingSize";
+    let bounded = !TextMeasurement::new(name, false, false).ok_or(Error::InvalidReference)?.drawing;
     let query = text_rows::query(v, name, if bounded { args } else { &args[..args.len().min(2)] });
     let measured = match host.text_facts(&query) {
         Some(crate::host::TextFacts::Size(size, lines)) => Some((size, lines)),
@@ -594,26 +626,17 @@ fn measurement(c: &Constants<'_>, a: &mut Arena, name: &str, facts: &[Value]) ->
         constants: c,
         arena: a,
     };
-    let dimension = |value| {
-        values
-            .double(value)
-            .filter(|v| v.is_finite() && *v >= 0.)
-            .ok_or(Error::InvalidReference)
+    let plan = TextMeasurement::new(name, false, false).ok_or(Error::InvalidReference)?;
+    let count = match (plan.drawing, rest) {
+        (true, []) => 0,
+        (false, [Value::Int(lines)]) => *lines,
+        _ => return Err(Error::InvalidReference),
     };
-    let width = dimension(*width)?;
-    let height = Value::Double(dimension(*height)?);
-    match (name, rest) {
-        ("text.drawingSize", []) => a.list(&[Value::Double(width), height]),
-        ("text.size" | "text.measure", [Value::Int(lines)]) if *lines >= 0 => {
-            let width = if name == "text.measure" {
-                width.ceil()
-            } else {
-                width
-            };
-            a.list(&[Value::Double(width), height, Value::Int(*lines)])
-        }
-        _ => Err(Error::InvalidReference),
-    }
+    let height = values.double(*height).ok_or(Error::InvalidReference)?;
+    let width = plan.width(values.double(*width).ok_or(Error::InvalidReference)?, height, count)
+        .ok_or(Error::InvalidReference)?;
+    let result = [Value::Double(width), Value::Double(height), Value::Int(count)];
+    a.list(&result[..if plan.drawing { 2 } else { 3 }])
 }
 
 fn clusters(input: &[(u32, u32, bool)]) -> Result<Vec<Cluster>> {

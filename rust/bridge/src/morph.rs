@@ -13,6 +13,29 @@ pub struct LoomModelVertex3D {
     padding: [u32; 2],
 }
 
+impl LoomModelVertex3D {
+    #[inline]
+    pub(crate) fn new(
+        position: [f32; 3],
+        normal: [f32; 3],
+        [u, v]: [f32; 2],
+        weights: [f32; 4],
+        joints: [u16; 4],
+        card: u32,
+        color: u32,
+    ) -> Self {
+        Self {
+            position,
+            u,
+            normal,
+            v,
+            weights,
+            joints,
+            padding: [card, color],
+        }
+    }
+}
+
 impl MorphVertex for LoomModelVertex3D {
     fn position(&mut self) -> &mut [f32; 3] {
         &mut self.position

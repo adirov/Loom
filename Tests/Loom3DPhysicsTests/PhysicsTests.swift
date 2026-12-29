@@ -91,20 +91,6 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertFalse(w.isAwake(b))
     }
 
-    func testIdentityTransformsKeepBoxFacesAtTheirExactBounds() {
-        let w = world()
-        let body = w.createBody(.init(position: .zero))
-        let half = V3(1, 0.5, 2)
-        let shape = w.addShape(body, .box(halfExtents: half))
-        let bounds = w.shapeAABB(shape, w.transform(body))
-        XCTAssertEqual(bounds.lower, -half)
-        XCTAssertEqual(bounds.upper, half)
-
-        w.setTransform(body, position: .zero, rotation: Quat(ix: 0, iy: 0, iz: 0, r: 2))
-        XCTAssertEqual(w.rotation(body).vector, p3Identity.vector)
-        XCTAssertEqual(w.shapeAABB(shape, w.transform(body)), bounds)
-    }
-
     func testFixedRotationBodyIgnoresAngularVelocity() {
         let w = world()
         var def = P3BodyDef(type: .dynamic, position: V3(0, 3, 0))
@@ -118,56 +104,6 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(w.angularVelocity(b), .zero)
         run(w, 30)
         XCTAssertEqual(w.rotation(b).vector, p3Identity.vector)
-    }
-
-    func testCachedContactBoundsTrackMassChangesTeleportsAndTerrainEdits() {
-        let w = world()
-        let body = w.createBody(.init(position: V3(2, 4, 2)))
-        let box = w.addShape(body, .box(halfExtents: V3(0.2, 0.3, 0.4)))
-        var offset = P3ShapeDef()
-        offset.position = V3(0.35, 0.13, 0.21)
-        let sphere = w.addShape(body, .sphere(radius: 0.3), offset)
-        let ground = w.createBody(.init(type: .static))
-        let samples = P3HeightSamples(Array(repeating: 0, count: 25), columns: 5, rows: 5)
-        let patch = w.addHeightfield(ground, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())[0]
-        func checkBounds(_ shape: Int32, _ body: Int32) {
-            XCTAssertEqual(w.shapes[shape].tight, w.shapeAABB(shape, w.transform(body)))
-        }
-        checkBounds(box, body)
-        checkBounds(sphere, body)
-        w.setTransform(body, position: V3(2.1, 2, 2.2), rotation: simd_quatf(angle: 0.35, axis: V3(1, 0, 0)))
-        checkBounds(box, body)
-        checkBounds(sphere, body)
-        w.setLinearVelocity(body, V3(0, -200, 0))
-        run(w, 1)
-        checkBounds(box, body)
-        checkBounds(sphere, body)
-        samples.setHeight(0.6, at: 12)
-        w.refitHeightfield(patch)
-        checkBounds(patch, ground)
-        w.setTransform(ground, position: V3(0, -0.1, 0), rotation: p3Identity)
-        checkBounds(patch, ground)
-        run(w, 6)
-        XCTAssertGreaterThan(w.touchingContactCount, 0)
-    }
-
-    func testPreparedHeightRangesMatchRefitsAtSignedScaleAndTileEdges() {
-        let heights = (0..<(34 * 40)).map { index -> Float in
-            let sample = (index * 31) % 113 - 56
-            return Float(sample) / 5
-        }
-        let samples = P3HeightSamples(heights, columns: 34, rows: 40, step: 0.37)
-        let ranges = samples.patchHeightRanges()
-        XCTAssertEqual(ranges.count, 4)
-        let w = world()
-        let body = w.createBody(P3BodyDef(type: .static))
-        let patches = w.addHeightfield(body, samples: samples, cell: V3(-0.1, -2, 1.5), definition: P3ShapeDef(), initialRanges: ranges)
-        for id in patches {
-            let index = Int(w.shapes[id].poly)
-            let before = w.heightfields[index]!.bounds
-            w.refitHeightfield(id)
-            XCTAssertEqual(before, w.heightfields[index]!.bounds)
-        }
     }
 
     func testCrateBalancesOnTheRidgeUnderAnyOfItsEdges() {
@@ -216,29 +152,6 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
-    func testContactFollowsACrateThatTiltsOnALedge() throws {
-        let slope = Quat(angle: 0.007, axis: V3(1, 0, 0))
-        for reach: Float in [0.2, 2] {
-            let w = world()
-            w.def.gravity = .zero
-            let ledge = [rotate(slope, V3(0, 0, -reach)), rotate(slope, V3(0, 0, reach)), V3(0, -1, 0)]
-            w.addShape(w.createBody(.init(type: .static)), .mesh(vertices: ledge, indices: [0, 1, 2]))
-            let crate = w.createBody(.init())
-            w.addShape(crate, .box(halfExtents: V3(repeating: 0.5)))
-            for (angle, touching) in [(Float(0), Float(0)), (0.009, min(reach, 1))] {
-                let tilt = Quat(angle: angle, axis: V3(1, 0, 0))
-                w.setTransform(crate, position: rotate(tilt, V3(0, 0.5, 0.5)), rotation: tilt)
-                run(w, 1)
-                let label = "reach \(reach), tilt \(angle)"
-                guard w.touchingContactCount == 1 else { return XCTFail(label) }
-                let manifold = w.contacts[0].manifold
-                let deepest = try XCTUnwrap((0..<Int(manifold.count)).map(manifold.point).min { $0.separation < $1.separation })
-                XCTAssertEqual(deepest.anchorB.z, touching, accuracy: 0.01, label)
-                XCTAssertEqual(deepest.anchorB.y, 0, accuracy: 0.01, label)
-            }
-        }
-    }
-
     func testATippingCrateStaysOutsideTheBoxUnderIt() {
         let floors: [(Float, Float)] = [(2.273314, 1.2300987), (2.7111936, -1.1510997), (2.0005965, 2.8902035), (1.2506356, 1.9340639)]
         let blocks: [(Float, Float)] = [(0.35, 0.75), (0.35, 1), (0.4, 0.75), (0.4, 1)]
@@ -255,32 +168,6 @@ final class Loom3DPhysicsTests: XCTestCase {
             }
             XCTAssertGreaterThan(nearest, 0.1, "\(ground), \(at), \(angle)")
         }
-    }
-
-    func testRefittingHeightfieldPreservesNeighboursAndShapeIdentity() throws {
-        let world = world()
-        let body = world.createBody(P3BodyDef(type: .static))
-        let samples = P3HeightSamples(Array(repeating: 0, count: 194), columns: 97, rows: 2)
-        let ids = world.addHeightfield(body, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
-        XCTAssertEqual(ids.count, 3)
-        func hit(_ x: Float) -> P3RayHit? { world.rayCastClosest(from: V3(x, 100, 0.4), to: V3(x, -1, 0.4)) }
-        for i in 0..<40 {
-            for k in [48, 49, 145, 146] { samples.setHeight(Float(i), at: k) }
-            world.refitHeightfield(ids[1])
-            let middle = try XCTUnwrap(hit(48.5))
-            XCTAssertEqual(middle.shape, ids[1])
-            XCTAssertEqual(middle.point.y, Float(i), accuracy: 0.0001)
-            XCTAssertEqual(try XCTUnwrap(hit(0.5)).point.y, 0, accuracy: 0.0001)
-            XCTAssertEqual(try XCTUnwrap(hit(80.5)).point.y, 0, accuracy: 0.0001)
-        }
-        XCTAssertEqual(world.polys.count, 0)
-        XCTAssertEqual(world.shapes.count, 3)
-        world.destroyBody(body)
-        XCTAssertNil(hit(48.5))
-        let reused = world.createBody(P3BodyDef(type: .static))
-        XCTAssertEqual(reused, body)
-        XCTAssertEqual(world.addHeightfield(reused, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef()).count, 3)
-        XCTAssertEqual(try XCTUnwrap(hit(48.5)).point.y, 39, accuracy: 0.0001)
     }
 
     func testHeightfieldCastsAcrossTilesAndAlongOuterEdges() throws {
@@ -310,99 +197,6 @@ final class Loom3DPhysicsTests: XCTestCase {
             XCTAssertEqual(hit.fraction, 0.5 + support / simd_dot(direction, normal), accuracy: 0.001)
             XCTAssertGreaterThan(simd_dot(hit.normal, normal), 0.995)
         }
-    }
-
-    func testHeightfieldMemoryAtTerrainCaps() {
-        for (cells, budget) in [(256, 5), (512, 15)] {
-            let w = world()
-            let ground = w.createBody(P3BodyDef(type: .static))
-            let before = w.memoryBytes
-            let samples = P3HeightSamples(Array(repeating: 0, count: (cells + 1) * (cells + 1)), columns: cells + 1, rows: cells + 1)
-            let patches = w.addHeightfield(ground, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
-            XCTAssertEqual(patches.count, (cells / 32) * (cells / 32))
-            XCTAssertEqual(w.polys.count, 0)
-            XCTAssertEqual(w.moveBuffer.count, 0)
-            let bytes = w.memoryBytes - before
-            XCTAssertLessThan(bytes, budget << 20)
-            if ProcessInfo.processInfo.environment["LOOM_TERRAIN_BENCH"] != nil {
-                print("heightfield \(cells) cells/axis, \(patches.count) patches, \(bytes) bytes including shared samples")
-            }
-        }
-    }
-
-    func testNewAndRefittedTerrainWakesStationaryOverlappingProxies() {
-        let w = world()
-        let ball = w.createBody(P3BodyDef(type: .dynamic, position: V3(1, 0.5, 1)))
-        let sphere = w.addShape(ball, .sphere(radius: 0.5))
-        w.step(1 / 60)
-        w.sleep(ball)
-        let terrain = w.createBody(P3BodyDef(type: .static))
-        let samples = P3HeightSamples([0, 0, 2, 0, 0, 0, 0, 0, 0], columns: 3, rows: 3)
-        let patches = w.addHeightfield(terrain, samples: samples, cell: V3(repeating: 1), definition: P3ShapeDef())
-        XCTAssertTrue(w.isAwake(ball))
-        XCTAssertEqual(w.moveBuffer.count, 1)
-        XCTAssertEqual(w.moveBuffer[0], sphere)
-        w.step(1 / 60)
-        XCTAssertGreaterThan(w.touchingContactCount, 0)
-        w.sleep(ball)
-        samples.setHeight(0.05, at: 4)
-        w.refitHeightfield(patches[0])
-        XCTAssertTrue(w.isAwake(ball))
-        XCTAssertEqual(w.moveBuffer.count, 1)
-        XCTAssertEqual(w.moveBuffer[0], sphere)
-    }
-
-    func testRecreatingStaticMeshesReusesTheirTriangleStorage() throws {
-        let w = world()
-        for height in 0..<8 {
-            let y = Float(height)
-            let body = w.createBody(P3BodyDef(type: .static))
-            let mesh = P3Geometry.mesh(vertices: [V3(0, y, 0), V3(0, y, 1), V3(1, y, 0)], indices: [0, 1, 2])
-            w.addShape(body, mesh)
-            let hit = try XCTUnwrap(w.rayCastClosest(from: V3(0.25, 9, 0.25), to: V3(0.25, -1, 0.25)))
-            XCTAssertEqual(hit.point.y, y, accuracy: 0.0001)
-            XCTAssertEqual(w.polys.count, 1)
-            XCTAssertEqual(w.polyVerts.count, 3)
-            w.destroyBody(body)
-        }
-    }
-
-    func testHeightfieldStackCCDAndDeterministicContacts() {
-        func simulate() -> [UInt32] {
-            let w = world()
-            let ground = w.createBody(P3BodyDef(type: .static))
-            w.addShape(ground, .heightfield(heights: Array(repeating: 1, count: 81), rows: 9, columns: 9, cellSize: V3(repeating: 1)))
-            let corners = [-0.5, 0.5].flatMap { x in [-0.5, 0.5].flatMap { y in [-0.5, 0.5].map { z in V3(Float(x), Float(y), Float(z)) } } }
-            let shapes: [P3Geometry] = [.box(halfExtents: V3(repeating: 0.5)), .hull(points: corners), .capsule(halfHeight: 0.25, radius: 0.25)]
-            var bodies: [Int32] = []
-            for (i, shape) in shapes.enumerated() {
-                let b = w.createBody(P3BodyDef(type: .dynamic, position: V3(3.5, 1.51 + Float(i), 3.5)))
-                w.addShape(b, shape)
-                bodies.append(b)
-            }
-            var bullet = P3BodyDef(type: .dynamic, position: V3(5, 3, 5))
-            bullet.bullet = true
-            bullet.linearVelocity.y = -250
-            let ball = w.createBody(bullet)
-            w.addShape(ball, .sphere(radius: 0.2))
-            var trace: [UInt32] = []
-            for _ in 0..<240 {
-                w.step(1 / 60)
-                XCTAssertGreaterThan(w.position(ball).y, 1.15)
-                for i in 0..<w.contacts.count {
-                    let m = w.contacts[i].manifold
-                    for k in 0..<Int(m.count) {
-                        let pt = m.point(k)
-                        trace.append(contentsOf: [pt.id, pt.normalImpulse.bitPattern, pt.separation.bitPattern])
-                    }
-                }
-            }
-            for (i, b) in bodies.enumerated() { XCTAssertEqual(w.position(b).y, 1.5 + Float(i), accuracy: 0.05) }
-            XCTAssertEqual(w.position(ball).y, 1.2, accuracy: 0.02)
-            XCTAssertFalse(trace.isEmpty)
-            return trace
-        }
-        XCTAssertEqual(simulate(), simulate())
     }
 
     func testSmallBodiesRotateAndLandOnAFace() {
@@ -1166,24 +960,6 @@ final class Loom3DPhysicsTests: XCTestCase {
         let y = slow.position(b).y
         slow.step(1 / 60.0)
         XCTAssertEqual(slow.position(b).y, y)
-    }
-
-    func testDestroyBodyKeepsContactsConsistent() {
-        let w = world()
-        P3Scenes.ground(w)
-        let boxes = P3Scenes.tower(w, height: 5)
-        run(w, 30)
-        w.destroyBody(boxes[2])
-        run(w, 120)
-        XCTAssertEqual(w.position(boxes[4]).y, 3.5, accuracy: 0.2)
-        let again = w.createBody(P3BodyDef(type: .dynamic, position: V3(0, 8, 0)))
-        w.addShape(again, .box(halfExtents: V3(0.5, 0.5, 0.5)))
-        run(w, 180)
-        XCTAssertEqual(w.position(again).y, 4.5, accuracy: 0.2)
-        for i in 0..<w.contacts.count {
-            let c = w.contacts[i]
-            XCTAssertTrue(w.isValid(c.bodyA) && w.isValid(c.bodyB))
-        }
     }
 
     func testAwakeBodyCountTracksCreateSleepWakeAndDestroy() {

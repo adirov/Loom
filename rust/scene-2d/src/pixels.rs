@@ -33,6 +33,16 @@ impl Pixels {
             bytes,
         })
     }
+    pub fn copy(size: [i64; 2], bytes: &[u8]) -> Option<Self> {
+        let (width, height) = dimensions(size)?;
+        if bytes.len() != width * height * 4 {
+            return None;
+        }
+        Self::new(size, bytes.to_vec())
+    }
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
     pub fn size(&self) -> [i64; 2] {
         [self.width as i64, self.height as i64]
     }
@@ -47,6 +57,22 @@ impl Pixels {
             return None;
         }
         let (width, height) = dimensions(size)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(width * height * 4).ok()?;
+        bytes.resize(width * height * 4, 0);
+        self.draw_sprite(part, size, flip, &mut bytes)?;
+        Some(Self {
+            width,
+            height,
+            bytes,
+        })
+    }
+
+    pub fn draw_sprite(&self, part: Frame, size: [i64; 2], flip: bool, bytes: &mut [u8]) -> Option<()> {
+        let (width, height) = dimensions(size)?;
+        if !self.valid(part) || bytes.len() != width * height * 4 {
+            return None;
+        }
         let copy_rows = width as i64 == part.width && !flip;
         let columns = (!copy_rows).then(|| {
             let mut columns = texels(part.x, part.width, width);
@@ -57,32 +83,28 @@ impl Pixels {
             }
             columns
         });
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(width * height * 4).ok()?;
-        let row_bytes = width * 4;
+        let pixels = bytes.as_chunks_mut::<4>().0;
+        let source = self.bytes.as_chunks::<4>().0;
         let mut last = -1;
-        for line in texels_iter(part.y, part.height, height) {
+        for (y, line) in texels_iter(part.y, part.height, height).enumerate() {
+            let start = y * width;
             if last == line {
-                bytes.extend_from_within(bytes.len() - row_bytes..);
-            } else {
-                let base = line as usize * self.width;
-                if let Some(columns) = &columns {
-                    for &x in columns {
-                        let from = (base + x as usize) * 4;
-                        bytes.extend_from_slice(&self.bytes[from..from + 4]);
-                    }
-                } else {
-                    let from = (base + part.x as usize) * 4;
-                    bytes.extend_from_slice(&self.bytes[from..from + row_bytes]);
-                }
-                last = line;
+                pixels.copy_within(start - width..start, start);
+                continue;
             }
+            let base = line as usize * self.width;
+            let row = &mut pixels[start..start + width];
+            if let Some(columns) = &columns {
+                for (dest, &x) in row.iter_mut().zip(columns) {
+                    *dest = source[base + x as usize];
+                }
+            } else {
+                let from = base + part.x as usize;
+                row.copy_from_slice(&source[from..from + width]);
+            }
+            last = line;
         }
-        Some(Self {
-            width,
-            height,
-            bytes,
-        })
+        Some(())
     }
 }
 
@@ -176,6 +198,87 @@ impl Sheet {
     }
 }
 
+pub struct ChunkImage {
+    sheet: Sheet,
+    left: i64,
+    top: i64,
+}
+
+fn chunk_size(map: &Tilemap) -> Option<[i64; 2]> {
+    let size = [
+        map.tile_width.checked_mul(CHUNK)?,
+        map.tile_height.checked_mul(CHUNK)?,
+    ];
+    dimensions(size)?;
+    Some(size)
+}
+
+impl ChunkImage {
+    pub fn new(map: &Tilemap, index: usize, part: Frame, size: [i64; 2]) -> Option<Self> {
+        chunk_size(map)?;
+        dimensions(size)?;
+        dimensions([part.width, part.height])?;
+        let layout = Layout::new(map, [0.; 2], 1.)?;
+        if index >= layout.columns() * layout.rows() {
+            return None;
+        }
+        let size = if size[0] * size[1] >= 2 * part.width * part.height {
+            [size[0].min(part.width), size[1].min(part.height)]
+        } else {
+            size
+        };
+        Some(Self {
+            sheet: Sheet::new(part, size)?,
+            left: (index % layout.columns()) as i64 * CHUNK,
+            top: (index / layout.columns()) as i64 * CHUNK,
+        })
+    }
+
+    pub fn layer<'a>(
+        &mut self,
+        map: &Tilemap,
+        dimensions: [i64; 2],
+        gids: &[u32],
+        opacity: f32,
+        atlas: impl Fn(usize) -> Option<&'a Pixels>,
+    ) {
+        let [w, h] = dimensions;
+        let side = 1..=loom_game::MAX_SIDE as i64;
+        if !side.contains(&w)
+            || !side.contains(&h)
+            || w * h != gids.len() as i64
+            || gids.len() > loom_game::MAX_CELLS
+        {
+            return;
+        }
+        let (left, top) = (self.left, self.top);
+        for y in top..(top + CHUNK).min(h) {
+            for x in left..(left + CHUNK).min(w) {
+                let gid = gids[(y * w + x) as usize];
+                let Some((k, local)) = map.tileset(gid) else {
+                    continue;
+                };
+                let Some(atlas) = atlas(k) else { continue };
+                let r = map.tilesets[k].source_rect(local);
+                if atlas.valid(r) {
+                    self.sheet.draw(
+                        atlas,
+                        r,
+                        (x - left) * map.tile_width,
+                        (y - top + 1) * map.tile_height - r.height,
+                        gid,
+                        opacity,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn image(self) -> Option<Pixels> {
+        (!self.sheet.empty).then_some(self.sheet.image)
+    }
+}
+
 pub struct Picture<'a> {
     pub map: &'a Tilemap,
     pub draw: Option<&'a BTreeSet<String>>,
@@ -184,30 +287,11 @@ pub struct Picture<'a> {
 
 impl Picture<'_> {
     pub fn chunk_size(&self) -> Option<[i64; 2]> {
-        let size = [
-            self.map.tile_width.checked_mul(CHUNK)?,
-            self.map.tile_height.checked_mul(CHUNK)?,
-        ];
-        dimensions(size)?;
-        Some(size)
+        chunk_size(self.map)
     }
     pub fn drawn(&self, index: usize, part: Frame, size: [i64; 2]) -> Option<Pixels> {
         let m = self.map;
-        self.chunk_size()?;
-        dimensions(size)?;
-        dimensions([part.width, part.height])?;
-        let layout = Layout::new(m, [0.0; 2], 1.0)?;
-        if index >= layout.columns() * layout.rows() {
-            return None;
-        }
-        let left = (index % layout.columns()) as i64 * CHUNK;
-        let top = (index / layout.columns()) as i64 * CHUNK;
-        let size = if size[0] * size[1] >= 2 * part.width * part.height {
-            [size[0].min(part.width), size[1].min(part.height)]
-        } else {
-            size
-        };
-        let mut sheet = Sheet::new(part, size)?;
+        let mut sheet = ChunkImage::new(m, index, part, size)?;
         for layer in &m.layers {
             if !layer.visible
                 || !layer.has_valid_extent()
@@ -218,34 +302,15 @@ impl Picture<'_> {
             {
                 continue;
             }
-            for y in top..(top + CHUNK).min(layer.height) {
-                for x in left..(left + CHUNK).min(layer.width) {
-                    let gid = layer.gid(x, y);
-                    if gid == 0 {
-                        continue;
-                    }
-                    let Some((k, local)) = m.tileset(gid) else {
-                        continue;
-                    };
-                    let Some(Some(atlas)) = self.atlases.get(k) else {
-                        continue;
-                    };
-                    let tiles = &m.tilesets[k];
-                    let r = tiles.source_rect(local);
-                    if atlas.valid(r) {
-                        sheet.draw(
-                            atlas,
-                            r,
-                            (x - left) * m.tile_width,
-                            (y - top + 1) * m.tile_height - r.height,
-                            gid,
-                            layer.opacity,
-                        );
-                    }
-                }
-            }
+            sheet.layer(
+                m,
+                [layer.width, layer.height],
+                &layer.gids,
+                layer.opacity,
+                |k| self.atlases.get(k)?.as_ref(),
+            );
         }
-        (!sheet.empty).then_some(sheet.image)
+        sheet.image()
     }
     pub fn pixels(&self, index: usize, part: Frame, size: [i64; 2]) -> Option<Pixels> {
         let image = self.drawn(index, part, size)?;

@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 
@@ -27,31 +29,15 @@ public struct LoomLibraryManifest: Codable {
     let binding: String?
     let functions: [Function]
 
+    private static let kinds = Dictionary(uniqueKeysWithValues: LoomFunction.Kind.allCases.map { ($0.name, $0) })
+    private static let sensitivities = Dictionary(uniqueKeysWithValues: LoomSensitivity.allCases.map { (String(describing: $0), $0) })
+
     public static func load(_ file: URL) throws -> LoomLibrary {
         let manifest = try LoomPortableJSON.decode(Self.self, file: file, Self.init)
-        var seen = Set<String>()
-        guard !manifest.name.isEmpty, !manifest.name.contains(".") else {
-            throw LoomToolError("invalid library name \(manifest.name)")
-        }
         let functions = try manifest.functions.map { function -> LoomFunction in
-            guard let kind = LoomFunction.Kind(named: function.kind) else {
-                throw LoomToolError("invalid function kind \(function.kind)")
-            }
-            let dedupeKey = function.name + "#" + (kind == .async ? "async" : "sync")
-            guard function.name.hasPrefix(manifest.name + "."), seen.insert(dedupeKey).inserted,
-                  (0...function.parameters.count).contains(function.optional) else {
-                throw LoomToolError("invalid library declaration for \(function.name)")
-            }
-            guard let access = LoomAccess(named: function.access) else {
-                throw LoomToolError("invalid function access \(function.access)")
-            }
-            var sensitive: LoomSensitivity?
-            if let name = function.sensitive {
-                guard let value = LoomSensitivity(named: name) else {
-                    throw LoomToolError("invalid function sensitivity \(name)")
-                }
-                sensitive = value
-            }
+            let sensitive = function.sensitive.flatMap { sensitivities[$0] }
+            guard function.sensitive == nil || sensitive != nil, let kind = kinds[function.kind],
+                  let access = LoomAccess(named: function.access) else { throw LoomBridgeError.failed }
             let types: [String]
             if let details = function.parameterDetails, details.map(\.name) == function.parameters {
                 types = details.map { $0.type + ($0.nullable ? "?" : "") }
@@ -83,37 +69,26 @@ public struct LoomLibraryManifest: Codable {
 }
 
 extension LoomLibraryManifest {
-    init(_ value: Value) throws {
-        let fields = try LoomRecordFields(value)
-        name = try fields.text("name")
-        summary = try fields.text("summary")
-        binding = try fields.optionalText("binding")
-        functions = try fields.list("functions", Function.init)
+    init(_ data: Data) throws {
+        let bytes = try loom_cli_request(2, Array(data), data.count).bytes()
+        guard bytes.first == 0 else { throw LoomToolError(String(decoding: bytes.dropFirst(), as: UTF8.self)) }
+        var input = LoomRustReader(bytes, start: 1)
+        guard let name = input.text(), let summary = input.text() else { throw LoomBridgeError.failed }
+        let binding = input.text()
+        guard let functions = input.items(Function.read), input.isAtEnd else { throw LoomBridgeError.failed }
+        self.init(name: name, summary: summary, binding: binding, functions: functions)
     }
 }
 
 extension LoomLibraryManifest.Function {
-    init(_ value: Value) throws {
-        let fields = try LoomRecordFields(value)
-        name = try fields.text("name")
-        parameters = try fields.list("parameters", LoomRecordFields.text)
-        parameterDetails = try fields.optional("parameterDetails") { try LoomRecordFields.list($0, Parameter.init) }
-        optional = try fields.integer("optional")
-        kind = try fields.text("kind")
-        access = try fields.text("access")
-        summary = try fields.text("summary")
-        permission = try fields.optionalText("permission")
-        returnType = try fields.optionalText("returnType")
-        examples = try fields.optionalTexts("examples")
-        sensitive = try fields.optionalText("sensitive")
-    }
-}
-
-extension LoomLibraryManifest.Function.Parameter {
-    init(_ value: Value) throws {
-        let fields = try LoomRecordFields(value)
-        name = try fields.text("name")
-        type = try fields.text("type")
-        nullable = try fields.flag("nullable")
+    static func read(_ input: inout LoomRustReader) -> Self? {
+        guard let name = input.text(), let kind = input.text(), let access = input.text(), let summary = input.text(),
+              let optional = input.count(), let parameters = input.items({ $0.text() }) else { return nil }
+        let details = input.items { item -> Parameter? in
+            guard let name = item.text(), let type = item.text(), let flag = item.byte() else { return nil }
+            return Parameter(name: name, type: type, nullable: flag != 0)
+        }
+        return Self(name: name, parameters: parameters, parameterDetails: details, optional: optional, kind: kind, access: access,
+                    summary: summary, permission: input.text(), returnType: input.text(), examples: input.items { $0.text() }, sensitive: input.text())
     }
 }

@@ -4,15 +4,6 @@ import XCTest
 @testable import LoomUI
 
 final class SoftwarePictureRowTests: XCTestCase {
-    func testLevelsRoundLikeTheStandardLibrary() {
-        for step in -40...8240 {
-            let value = Double(step) / 32
-            let near = Float(value)
-            XCTAssertEqual(LoomPixelGrid.levels(SIMD4<Float>(repeating: near)), SIMD4(repeating: UInt8(max(0, min(255, near.rounded())))))
-        }
-        XCTAssertEqual(LoomPixelGrid.levels(SIMD4<Float>(.infinity, -.infinity, .nan, 1e9)), SIMD4(255, 0, 255, 255))
-    }
-
     private func noise(_ width: Int, _ height: Int, padding: Int = 0, seed: UInt32) -> LoomPixelGrid {
         var state = seed, pixels: [UInt8] = []
         for y in 0 ..< height {

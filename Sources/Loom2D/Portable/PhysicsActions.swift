@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGame
@@ -50,7 +51,7 @@ extension LoomPhysicsSimulation {
             return extraTargets(id) ?? target().map { [$0] } ?? []
         }
         func takenOver() -> [Int32] {
-            if let i = args.first?.asString.flatMap({ body(named: $0) }) { endGlide(i) }
+            if let i = args.first?.asString.flatMap({ body(named: $0) }), i < motions.count, motions[i].gliding != 0 { setMotion(i, .init()) }
             return targets()
         }
         switch name {
@@ -69,38 +70,18 @@ extension LoomPhysicsSimulation {
         case "p2d.velocity":
             guard let vx = num(1), let vy = num(2) else { return }
             for b in takenOver() { world.setLinearVelocity(b, V2(vx, vy) / s) }
-        case "p2d.glide":
-            guard let id = args.first?.asString, let i = body(named: id),
-                  case let .record(spec) = bodies[i].spec, spec["type"]?.asString == "kinematic",
-                  let x = num(1), let y = num(2), let seconds = num(3),
-                  abs(x) <= 100_000, abs(y) <= 100_000 else { return }
-            let b = bodies[i].id
-            let destination = V2(x, y) / s
-            let delta = destination - world.position(b)
-            let duration = max(min(seconds, 60), length(delta) * s / 20_000)
-            guard let count = Int(exactly: (duration * config.hz).rounded(.up)) else { return }
-            let steps = max(1, count)
-            endSteering(i)
-            if bodies[i].drive == nil { driveCount += 1 }
-            bodies[i].drive = Drive(destination: destination, steps: steps)
-            world.setLinearVelocity(b, delta * (config.hz / Float(steps)))
-        case "p2d.steer":
-            guard let id = args.first?.asString, let i = body(named: id), world.bodyType(bodies[i].id) != .static, let x = num(1), abs(x) <= 100_000 else { return }
-            let y = num(2).map { min(max($0, -100_000), 100_000) }
-            let speed = min(max(num(3) ?? 0, 0), 2000)
-            if endGlide(i) { world.setLinearVelocity(bodies[i].id, .zero) }
-            guard speed > 0 else {
-                if endSteering(i) {
-                    let v = world.linearVelocity(bodies[i].id)
-                    world.setLinearVelocity(bodies[i].id, V2(0, y == nil ? v.y : 0))
-                }
-                return
+        case "p2d.glide", "p2d.steer":
+            guard let id = args.first?.asString, let i = body(named: id), let x = num(1) else { return }
+            let glide = name == "p2d.glide"
+            let y = num(2), speed = num(3), acceleration = num(4)
+            if glide {
+                guard y != nil, speed != nil, case let .record(spec) = bodies[i].spec, spec["type"]?.asString == "kinematic" else { return }
             }
-            let acceleration = min(max(num(4) ?? speed * 4, 1), 20_000)
-            if bodies[i].steering == nil { steerCount += 1 }
-            let here = world.position(bodies[i].id)
-            bodies[i].steering = Steering(target: V2(x / s, y.map { $0 / s } ?? .nan), speed: speed / s, acceleration: acceleration / s)
-            if world.linearVelocity(bodies[i].id) == .zero, length(V2(x / s, y.map { $0 / s } ?? here.y) - here) > 0 { world.wake(bodies[i].id) }
+            while motions.count <= i { motions.append(.init()) }
+            let plan = LoomDrivePlan(body: bodies[i].id, scale: s, hz: config.hz, x: x, y: y ?? 0, speed: speed ?? 0,
+                                     acceleration: acceleration ?? 0, horizontal: y == nil, glide: glide, automatic: acceleration == nil)
+            setMotion(i, world.plan(plan, motions[i]))
+            if motions[i].active == 0 { return }
         case "p2d.spin":
             guard let w = num(1) else { return }
             for b in targets() { world.setAngularVelocity(b, world.angularVelocity(b) + w * .pi / 180) }

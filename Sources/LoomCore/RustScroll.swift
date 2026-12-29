@@ -39,7 +39,6 @@ package struct LoomRustPlace {
     package private(set) weak var element: Element?, rows: Element?
     package var instance: Int
     package let offset: CGPoint, row: LoomRustScroll.Row?, count: Int, content: CGSize, size: CGSize
-    package var isSameList: Bool { rows.map { $0.rowCount == count } ?? false }
     package var bounce: CGFloat { element.map { $0.rendered && $0.kind == .scroll ? $0.overscroll : 0 } ?? 0 }
 
     package var pull: CGFloat { offset.y - min(max(0, offset.y), max(0, content.height - size.height)) }

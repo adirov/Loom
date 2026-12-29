@@ -323,7 +323,7 @@ final class HostWebEngineTests: XCTestCase {
     private var sent: [String] = []
     private var closed: [UInt32] = []
 
-    private func recordOpen(sending succeeds: Bool) {
+    private func recordCommands(sending succeeds: Bool) {
         engine.sendCommand = { [weak self] in
             self?.sent.append($0)
             return succeeds
@@ -331,8 +331,25 @@ final class HostWebEngineTests: XCTestCase {
         engine.closeSheet = { [weak self] in self?.closed.append($0) }
     }
 
+    func testViewportRetriesAfterARejectedSizeCommand() throws {
+        XCTAssertTrue(engine.start("helper"))
+        let pane = HostWebPageTests.Pane()
+        pane.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let page = HostWebPage([:], pane: pane, client: Client())
+        defer { page.close() }
+        recordCommands(sending: false)
+        page.show(in: 1, area: pane.frame, clip: pane.frame)
+        XCTAssertEqual(sent.count, 1)
+        recordCommands(sending: true)
+        page.show(in: 1, area: pane.frame, clip: pane.frame)
+        XCTAssertEqual(sent.count, 2)
+        page.show(in: 1, area: pane.frame, clip: pane.frame)
+        let commands = try sent.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        XCTAssertEqual(commands.map { $0?["do"] as? String }, ["size", "size"])
+    }
+
     func testOpenRemovesPageAndClosesSheetWhenSendFails() {
-        recordOpen(sending: false)
+        recordCommands(sending: false)
 
         XCTAssertTrue(engine.start("helper"))
         let page = makePage(client: Client())
@@ -350,7 +367,7 @@ final class HostWebEngineTests: XCTestCase {
     }
 
     func testOpenWithInvalidJSONRemovesPageAndClosesSheetWithoutSending() {
-        recordOpen(sending: true)
+        recordCommands(sending: true)
 
         XCTAssertTrue(engine.start("helper"))
         let page = HostWebPage(["invalid": Date()], pane: nil, client: Client(), releaseFocus: { _ in }, releaseHold: { _ in })
@@ -363,7 +380,7 @@ final class HostWebEngineTests: XCTestCase {
     }
 
     func testHostWebViewsOpenReturnsNilAndCleansPaneWhenOpenSendFails() {
-        recordOpen(sending: false)
+        recordCommands(sending: false)
 
         let savedPane = HostWebViews.makePane
         let pane = HostWebPageTests.Pane()
@@ -402,7 +419,7 @@ final class HostWebEngineTests: XCTestCase {
     }
 
     func testFailedLoadReportsCrashAndRemovesThePage() {
-        recordOpen(sending: true)
+        recordCommands(sending: true)
         XCTAssertTrue(engine.start("helper"))
         let client = Client()
         let page = makePage(client: client)

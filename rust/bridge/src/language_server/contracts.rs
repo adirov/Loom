@@ -1,6 +1,7 @@
 use super::contract_rules::{self as rules, Outcome, strings};
 use loom_compiler::{PropKey, Record, Value, json, language::Fields};
-use std::collections::{BTreeMap, BTreeSet};
+use loom_strings::canonical;
+use std::collections::BTreeMap;
 
 fn list(items: impl IntoIterator<Item = String>) -> Value {
     Value::list(items.into_iter().map(|name| Value::string(&name)).collect())
@@ -34,7 +35,6 @@ fn sample(c: &Value, row: &Value, outcome: &mut Outcome) -> Result<(), String> {
     }
     let mut frames = BTreeMap::new();
     let mut finite = true;
-    let mut seen = BTreeSet::new();
     for item in row.field("elements").as_list().ok_or("missing elements")? {
         let Some([Value::String(id), Value::String(role), button, frame]) = item.as_list() else {
             return Err("invalid element".into());
@@ -45,19 +45,21 @@ fn sample(c: &Value, row: &Value, outcome: &mut Outcome) -> Result<(), String> {
         }
         let Some([x, y, w, h]) = frame.as_list() else {
             finite = false;
-            seen.insert(&**id);
+            frames.entry(canonical(id)).or_insert(None);
             continue;
         };
         let [Some(x), Some(y), Some(w), Some(h)] = [x, y, w, h].map(Value::as_finite_double) else {
             return Err("invalid frame".into());
         };
-        if seen.insert(&**id) {
-            frames.insert(&**id, [x, y, w, h]);
-        }
+        frames.entry(canonical(id)).or_insert(Some([x, y, w, h]));
     }
-    for id in strings(c, "ids").filter(|id| seen.contains(id)) {
-        outcome.ids.insert(id.to_owned());
-        if let Some(frame) = frames.get(id) {
+    for id in strings(c, "ids") {
+        let key = canonical(id);
+        let Some(frame) = frames.get(&key) else {
+            continue;
+        };
+        outcome.ids.insert(key.into_owned());
+        if let Some(frame) = frame {
             outcome.frames.entry(id.to_owned()).or_insert(*frame);
         }
     }
@@ -70,11 +72,11 @@ fn sample(c: &Value, row: &Value, outcome: &mut Outcome) -> Result<(), String> {
                 .parse()
                 .ok()
         },
-        |id| frames.get(id).map(|f| (f[2], f[3])),
+        |id| frames.get(&canonical(id))?.map(|f| (f[2], f[3])),
     );
-    outcome
-        .events
-        .extend(strings(row, "events").map(str::to_owned));
+    for name in strings(row, "events") {
+        outcome.events.insert(name.to_owned());
+    }
     for event in row.field("emitted").as_list().ok_or("missing events")? {
         let Some([Value::String(name), Value::Int(n)]) = event.as_list() else {
             return Err("invalid emission".into());
@@ -110,9 +112,9 @@ pub(super) fn call(request: &Value) -> Result<String, String> {
             )
         });
         result.set("frames", Value::Record(Record::from_pairs(frames)));
-        result.set("events", list(outcome.events));
-        result.set("roles", list(outcome.roles));
-        result.set("fired", list(outcome.fired));
+        result.set("events", list(outcome.events.spellings()));
+        result.set("roles", list(outcome.roles.spellings()));
+        result.set("fired", list(outcome.fired.spellings()));
         result.set("failures", list(outcome.failures));
         result.set("conditional", Value::list(Vec::new()));
     } else {
@@ -125,4 +127,31 @@ pub(super) fn call(request: &Value) -> Result<String, String> {
     let mut text = String::new();
     json::write_value(&Value::Record(result), &mut text);
     Ok(text)
+}
+
+#[test]
+fn equivalent_names_use_the_first_frame_and_count_one_event() {
+    let request = json::parse(
+        r#"{
+            "contract":{"ids":["café"],"roles":["café"],"events":{"café":[0]},"sizes":{"café":{"height":"32"}}},
+            "complete":true,
+            "samples":[{
+                "elements":[["cafe\u0301","cafe\u0301",false,[0,0,80,32]],["café","cafz",false,[0,0,80,48]]],
+                "sizes":{"size.0":"32"},"events":["cafe\u0301"],"emitted":[["cafe\u0301",0],["café",0]]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let report = json::parse(&call(&request).unwrap()).unwrap();
+    assert_eq!(report.field("failures"), &Value::list(vec![]));
+    assert_eq!(
+        report.field("fired"),
+        &Value::list(vec![Value::string("cafe\u{301}")])
+    );
+    assert_eq!(
+        report.field("roles"),
+        &Value::list(vec![Value::string("cafe\u{301}"), Value::string("cafz")])
+    );
+    let frame = report.field("frames").field("café").as_list().unwrap();
+    assert_eq!(frame[3].as_double(), Some(32.0));
 }

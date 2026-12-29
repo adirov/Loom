@@ -236,7 +236,17 @@ impl Output {
                 self.fields.push(("text", Value::string(&result)));
                 return Ok(());
             }
-            "implementation" | "layout" => {
+            "implementation" | "layout" | "layer" => {
+                if text("operation") == Some("layer") {
+                    let current = text("definition").and_then(|_| request.get("version")?.as_int());
+                    crate::layer_contract(
+                        text("name").ok_or_else(input)?,
+                        current,
+                        request.get("requested").and_then(Value::as_int),
+                        flag("protected"),
+                        flag("official"),
+                    )?;
+                }
                 let definition = text("definition").ok_or_else(input)?;
                 let implementation = if text("operation") == Some("layout") {
                     crate::skin::layout(source, definition)?
@@ -246,8 +256,13 @@ impl Output {
                 self.fields.push(("text", Value::string(&implementation)));
                 return Ok(());
             }
-            "bindings" => {
-                let names = crate::skin::bindings(source)?;
+            "bindings" | "probe" => {
+                let (mut probe, names) = crate::probe_declarations(source)?;
+                if text("operation") == Some("probe") {
+                    let name = text("name").ok_or_else(input)?;
+                    probe.push_str(&format!("{name}({source})"));
+                    self.fields.push(("text", Value::string(&probe)));
+                }
                 self.fields.push(("bindings", list(names, |name| Value::string(&name))));
                 return Ok(());
             }

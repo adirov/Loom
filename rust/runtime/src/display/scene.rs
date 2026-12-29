@@ -216,12 +216,12 @@ struct ShaderPlayback {
     frames: Option<Arc<EffectFrames>>,
 }
 
-struct PiePointer {
+struct PointerBox {
     frame: Frame,
     inverse: Affine,
 }
 
-impl PiePointer {
+impl PointerBox {
     fn local(&self, point: Option<[f64; 2]>) -> Option<[f64; 2]> {
         let [x, y] = point?;
         let back = self.inverse;
@@ -232,6 +232,35 @@ impl PiePointer {
         ];
         ((0.0..frame.width).contains(&local[0]) && (0.0..frame.height).contains(&local[1]))
             .then_some(local)
+    }
+}
+
+struct PiePointer {
+    bounds: PointerBox,
+    layout: loom_charts::PieLayout,
+    sectors: Vec<loom_charts::Sector>,
+    follows: bool,
+    moving: bool,
+}
+
+impl PiePointer {
+    fn local(&self, point: Option<[f64; 2]>) -> Option<[f64; 2]> {
+        self.bounds.local(point)
+    }
+
+    fn place(&self, point: Option<[f64; 2]>) -> Option<usize> {
+        let [x, y] = self.local(point)?;
+        self.layout.place_at(loom_charts::Point { x, y }, &self.sectors)
+    }
+
+    fn changed(&self, previous: Option<[f64; 2]>, point: Option<[f64; 2]>) -> bool {
+        if self.local(previous) == self.local(point) {
+            return false;
+        }
+        if !self.follows || self.moving {
+            return true;
+        }
+        self.place(previous) != self.place(point)
     }
 }
 
@@ -292,6 +321,9 @@ pub struct Scene {
     pub(super) strips: Remembered<super::segments::Strip>,
     pub(super) pies: Remembered<super::pie::Motion>,
     pie_pointers: Vec<PiePointer>,
+    tilt_pointers: Vec<PointerBox>,
+    tilt_refs: Vec<u32>,
+    tilt_named_boxes: Vec<(u32, PointerBox)>,
     has_scene3d: bool,
     waves: Remembered<Box<super::glass_wave::Motion>>,
     voices: Remembered<Box<super::voice_blob::Motion>>,
@@ -708,21 +740,44 @@ impl Scene {
         self.shown.is_some_and(|(stamp, ..)| !layout.matches_scene_layout(stamp))
     }
 
+    fn pointer_touches_dynamic_scene(&self, layout: &PageLayout) -> bool {
+        self.shown.is_none()
+            || self.is_behind(layout)
+            || self.has_scene3d
+            || self.shaders.iter().flat_map(|shader| shader.textures.iter().flatten())
+                .any(|texture| matches!(texture.source, super::TextureSource::Element(_)))
+    }
+
+    pub(crate) fn tilt_pointer_changed(
+        &self,
+        layout: &PageLayout,
+        previous: Option<[f64; 2]>,
+        point: Option<[f64; 2]>,
+    ) -> bool {
+        self.pointer_touches_dynamic_scene(layout)
+            || self.replayed_rows > 0
+            || self
+                .tilt_pointers
+                .iter()
+                .any(|tilt| tilt.local(previous).is_some() || tilt.local(point).is_some())
+            || (!self.tilt_refs.is_empty()
+                && self.tilt_named_boxes.iter().any(|(name, bounds)| {
+                    self.tilt_refs.contains(name)
+                        && (bounds.local(previous).is_some() || bounds.local(point).is_some())
+                }))
+    }
+
     pub(crate) fn pie_pointer_changed(
         &self,
         layout: &PageLayout,
         previous: Option<[f64; 2]>,
         point: Option<[f64; 2]>,
     ) -> bool {
-        self.shown.is_none()
-            || self.is_behind(layout)
+        self.pointer_touches_dynamic_scene(layout)
             || self
                 .pie_pointers
                 .iter()
-                .any(|pie| pie.local(previous) != pie.local(point))
-            || self.has_scene3d
-            || self.shaders.iter().flat_map(|shader| shader.textures.iter().flatten())
-                .any(|texture| matches!(texture.source, super::TextureSource::Element(_)))
+                .any(|pie| pie.changed(previous, point))
     }
 
     pub fn window_active(&self) -> Option<bool> {
@@ -872,6 +927,9 @@ impl Scene {
         self.front = 0;
         self.scrubbers.clear();
         self.pie_pointers.clear();
+        self.tilt_pointers.clear();
+        self.tilt_refs.clear();
+        self.tilt_named_boxes.clear();
         self.has_scene3d = false;
         self.icons.clear();
         self.specks.clear();
@@ -1694,7 +1752,7 @@ impl PageLayout {
         self.on_path(e, frame, self.turn_of(e, frame))
     }
 
-    fn turn_of(&self, e: u32, frame: Frame) -> Option<Affine> {
+    pub(super) fn turn_of(&self, e: u32, frame: Frame) -> Option<Affine> {
         let turn = self.turn(e);
         (turn != Turn::STILL).then(|| self.turned(e, turn, frame))
     }
@@ -2699,9 +2757,14 @@ impl Traversal<'_> {
     fn compose_body(&mut self, e: u32, kind: Kind, own: Frame, leaf: bool, name: u32, scope: &Scope<'_>, into: &mut Scene) {
         #[cfg(test)]
         into.visited.push(e);
-        if let Self::Layout(page) = self && page.tilts.aims() && name != NIL {
+        if let Self::Layout(page) = self && name != NIL && page.effects.has_tilts() {
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
-            page.tilts.aim(name, frame, scope.transform());
+            if page.tilts.aims() {
+                page.tilts.aim(name, frame, scope.transform());
+            }
+            if into.shown.is_some() && let Some(inverse) = scope.transform().inverse() {
+                into.tilt_named_boxes.push((name, PointerBox { frame, inverse }));
+            }
         }
         let paint = &self.paints[e as usize];
         let has_effects = !self.effects.is_empty() && self.effects.get(&e).is_some();
@@ -3271,16 +3334,26 @@ impl Traversal<'_> {
         } else {
             None
         };
-        if let Some(mut tilt) = tilt {
-            self.tilts.apply_roll(&mut tilt);
+        if let Some(tilt) = tilt {
             let mut light_moves = false;
-            if let Self::Layout(page) = self && page.tilts.follow(e, &tilt, scope.stage(), around(own), scope.transform()) {
+            let bounds = around(own);
+            if let Self::Layout(page) = self && page.tilts.follow(e, &tilt, scope.stage(), bounds, scope.transform()) {
                 into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
                 light_moves = tilt.argument.is_some();
             }
-            let unit = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref))
-                .and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(self.layout.tree.n(e).has(bit::RTL)));
-            let look = self.tilts.look(e, &tilt, [layer.width, layer.height], grid.density().max(1.), unit);
+            if into.shown.is_some() && tilt.tracks_pointer() {
+                if let Some(reference) = tilt.reference {
+                    if !into.tilt_refs.contains(&reference) {
+                        into.tilt_refs.push(reference);
+                    }
+                } else if let Some(inverse) = scope.transform().inverse() {
+                    into.tilt_pointers.push(PointerBox { frame: bounds, inverse });
+                }
+            }
+            let current = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
+            let Some(look) = self.tilt_look(e, current, [layer.width, layer.height], grid.density().max(1.)) else {
+                return;
+            };
             if !look.is_visible {
                 return;
             }
@@ -5473,13 +5546,16 @@ impl PageLayout {
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie().as_ref() {
                 let inks = super::pie::inks(paint, &self.theme);
-                let pointer = scope.transform().inverse().and_then(|inverse| {
-                    let pie = PiePointer { frame, inverse };
-                    let local = pie.local(self.tilts.point());
-                    if pen.into.shown.is_some() {
-                        pen.into.pie_pointers.push(pie);
-                    }
-                    local
+                let inverse = scope.transform().inverse();
+                let pointer = inverse.and_then(|inverse| {
+                    let [x, y] = self.tilts.point()?;
+                    let local = [
+                        inverse.a * x + inverse.c * y + inverse.tx - frame.x,
+                        inverse.b * x + inverse.d * y + inverse.ty - frame.y,
+                    ];
+                    ((0.0..frame.width).contains(&local[0])
+                        && (0.0..frame.height).contains(&local[1]))
+                    .then_some(local)
                 });
                 let active = scope.stage().is_none_or(|stage| stage.active);
                 let view = self.view(e);
@@ -5488,6 +5564,23 @@ impl PageLayout {
                     .pies
                     .of(view)
                     .sample(pie, inks, frame, pointer, self.movers.loops().filter(|_| !scope.stage().is_some_and(|stage| stage.rests)), active);
+                if let Some(inverse) = inverse
+                    && pen.into.shown.is_some()
+                {
+                    let follows = pen.into.pies.of(view).follows();
+                    let kept_sectors = if follows && !running {
+                        sectors.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    pen.into.pie_pointers.push(PiePointer {
+                        bounds: PointerBox { frame, inverse },
+                        layout: pie.layout(frame),
+                        sectors: kept_sectors,
+                        follows,
+                        moving: running,
+                    });
+                }
                 if running { pen.again(FRAME); }
                 let arts = pie.draw(sectors, frame, paint, &self.theme, pen);
                 pen.into.pies.of(view).set_arts(arts);

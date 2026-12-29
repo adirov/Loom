@@ -2,69 +2,56 @@ import LoomCore
 import XCTest
 @testable import LoomUI
 
+private extension LoomTheme {
+    func with(_ change: (inout LoomTheme) -> Void) -> LoomTheme {
+        var copy = self
+        change(&copy)
+        return copy
+    }
+}
+
 final class ThemeIdentityTests: XCTestCase {
-    private final class Icons {}
-
-    private struct Theme: LoomThemePalette {
-        var colors: [String: [CGFloat]] = ["text": [0, 0, 0, 1], "accent": [0, 0.5, 1, 1]]
-        var fontSizes: LoomThemeIdentity.FontSizes = ["body": (13, "regular"), "title": (20, "semibold")]
-        var nativeFonts: [String: Int] = [:]
-        var isDark = false
-        var colorFilter: LoomColorFilter?
-        var family: String?
-        var symbolsOnly = false
-        var imageScale: CGFloat?
-        var icons: Icons?
-        var compactSegmentStyle: Int?
-
-        var identity: Int {
-            LoomThemeIdentity.hash(colors: colors, fontSizes: fontSizes, nativeFonts: nativeFonts, isDark: isDark, filter: colorFilter, family: family) { ($0.count, $0) }
-        }
-
-        func sameFonts(_ other: Theme) -> Bool {
-            nativeFonts == other.nativeFonts && family == other.family && LoomThemeIdentity.sameSizes(fontSizes, other.fontSizes)
-        }
-
-        func with(_ change: (inout Theme) -> Void) -> Theme {
-            var copy = self
-            change(&copy)
-            return copy
-        }
+    private let accent = LoomColor.loomSRGB(red: 0, green: 0.5, blue: 1, alpha: 1)
+    private var theme: LoomTheme {
+        LoomTheme(colors: ["text": .black, "accent": accent], fontSizes: ["body": (13, "regular"), "title": (20, "semibold")], isDark: false)
     }
 
     func testTheIdentityDoesNotDependOnTheOrderOfColorsAndFonts() {
-        var reordered = Theme(colors: [:], fontSizes: [:])
-        for index in 0..<40 { reordered.colors["extra\(index)"] = [1] }
-        reordered.colors["accent"] = [0, 0.5, 1, 1]
-        reordered.colors["text"] = [0, 0, 0, 1]
+        var reordered = LoomTheme(colors: [:], fontSizes: [:], isDark: false)
+        for index in 0..<40 { reordered.colors["extra\(index)"] = .white }
+        reordered.colors["accent"] = accent
+        reordered.colors["text"] = .black
         for index in 0..<40 { reordered.colors["extra\(index)"] = nil }
         reordered.fontSizes["title"] = (20, "semibold")
         reordered.fontSizes["body"] = (13, "regular")
-        XCTAssertEqual(reordered.identity, Theme().identity)
-        XCTAssertTrue(reordered.looksLike(Theme()))
+        XCTAssertEqual(reordered.identity, theme.identity)
+        XCTAssertTrue(reordered.samePalette(theme))
     }
 
     func testEveryInputChangesTheIdentity() {
-        let base = Theme()
+        let base = theme
         let changed = [
-            base.with { $0.colors["text"] = [0, 0, 0, 0.5] }, base.with { $0.colors["text"] = nil },
-            base.with { $0.colors = ["text": [0, 0.5, 1, 1], "accent": [0, 0, 0, 1]] },
+            base.with { $0.colors["text"] = LoomTheme.rgb(0, 0.5) }, base.with { $0.colors["text"] = nil },
+            base.with { $0.colors = ["text": accent, "accent": .black] },
             base.with { $0.fontSizes["body"] = (14, "regular") }, base.with { $0.fontSizes["body"] = (13, "bold") },
-            base.with { $0.nativeFonts["body"] = 1 }, base.with { $0.isDark = true },
-            base.with { $0.colorFilter = LoomColorFilter(saturation: 0.5) }, base.with { $0.family = "host" },
+            base.with { $0.nativeFonts["body"] = .systemFont(ofSize: 13) }, base.with { $0.isDark = true },
+            base.with { $0.colorFilter = LoomColorFilter(saturation: 0.5) }, base.with { $0.fontFamily = .system },
         ]
         XCTAssertEqual(Set(changed.map(\.identity) + [base.identity]).count, changed.count + 1)
-        for theme in changed { XCTAssertFalse(theme.looksLike(base)) }
+        for theme in changed { XCTAssertFalse(theme.samePalette(base)) }
     }
 
-    func testThemesWithTheSameIdentityStillDifferByScaleSymbolsIconsAndSegments() {
-        let icons = Icons(), base = Theme(icons: icons)
-        let changed = [base.with { $0.symbolsOnly = true }, base.with { $0.imageScale = 2 }, base.with { $0.icons = Icons() }, base.with { $0.compactSegmentStyle = 1 }]
+    func testThemesWithTheSameIdentityStillDifferByScaleSymbolsIconsAndSegments() throws {
+        let icons = try LoomIconSet(bytes: LoomVectorTable.encode([LoomVectorTable.Entry]()))
+        let base = theme.with { $0.icons = icons }
+        let segments = LoomCompactSegmentStyle(height: 24, fontSize: 12, minimumSlotWidth: 10, titleInset: 2, selectionInset: 1,
+                                               springDuration: 0.2, track: .token("track"), selection: .token("active"), inactiveText: .token("text"))
+        let changed = [base.with { $0.symbolsOnly = true }, base.with { $0.imageScale = 2 }, base.with { $0.icons = LoomIconSet(table: icons.table) }, base.with { $0.compactSegmentStyle = segments }]
         for theme in changed {
             XCTAssertEqual(theme.identity, base.identity)
-            XCTAssertFalse(theme.looksLike(base))
+            XCTAssertFalse(theme.samePalette(base))
         }
-        XCTAssertTrue(base.looksLike(Theme(icons: icons)))
+        XCTAssertTrue(base.samePalette(theme.with { $0.icons = icons }))
     }
 
     func testFontSizesCompareSizeWeightAndNames() {

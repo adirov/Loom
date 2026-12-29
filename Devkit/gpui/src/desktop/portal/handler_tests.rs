@@ -2,7 +2,7 @@ use super::{PATH, SERVICE, handler, loom_portal_connect, loom_portal_open_file, 
 use safer_ffi::prelude::char_p;
 use std::{
     env, fs,
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
@@ -285,6 +285,36 @@ fn a_late_portal_does_not_open_the_link_twice() {
     assert!(loom_portal_connect(event, located));
     assert!(!open_uri(LINK));
     session.nothing_before_the_sentinel();
+}
+
+#[test]
+fn failed_waiter_spawn_does_not_leak_or_claim_success() {
+    let before = thread_children();
+    let mut command = Command::new("/bin/sleep");
+    command.arg("5");
+    let opened = handler::open_with(command, |_| Err(io::Error::other("no thread")));
+    let after = thread_children();
+    assert!(!opened, "expected open_with to return false; leftover children: {after:?}");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn dropped_waiter_kills_and_reaps_child() {
+    let before = thread_children();
+    let mut command = Command::new("/bin/sleep");
+    command.arg("5");
+    let opened = handler::open_with(command, |_| Ok(()));
+    let after = thread_children();
+    assert!(!opened, "expected open_with to return false; leftover children: {after:?}");
+    assert_eq!(after, before);
+}
+
+fn thread_children() -> Vec<String> {
+    fs::read_to_string("/proc/thread-self/children")
+        .unwrap()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]

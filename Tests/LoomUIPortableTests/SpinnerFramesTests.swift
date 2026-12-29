@@ -37,16 +37,6 @@ final class SpinnerFramesTests: XCTestCase {
         XCTAssertEqual(cache.frames(key(0)) { _ in -1 }?.first, -1)
     }
 
-    func testASpinnerKeepsItsPhaseWhileItsElementIsKnown() {
-        var phases = LoomSpinnerPhases<Int>()
-        XCTAssertEqual(phases.start(of: 1, now: 5), 5)
-        XCTAssertEqual(phases.start(of: 1, now: 9), 5)
-        for id in 2 ... 65 { _ = phases.start(of: id, now: Double(id)) }
-        XCTAssertEqual(phases.start(of: 1, now: 9), 5)
-        XCTAssertEqual(phases.start(of: 66, now: 66), 66)
-        XCTAssertEqual(phases.start(of: 1, now: 9), 9)
-    }
-
     func testARunningSpinnerRestartsOnlyForANewLook() {
         var run = LoomSpinnerRun()
         XCTAssertTrue(run.restarts(key(), isRunning: true))

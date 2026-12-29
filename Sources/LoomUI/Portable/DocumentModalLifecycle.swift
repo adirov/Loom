@@ -55,9 +55,9 @@ extension LoomDocumentModal {
     }
 
     struct Closing {
-        let kind: LoomDocumentModalDismissKind
+        let kind: Dismissal
 
-        init?(_ kind: LoomDocumentModalDismissKind, isClosing: inout Bool) {
+        init?(_ kind: Dismissal, isClosing: inout Bool) {
             guard !isClosing else { return nil }
             isClosing = true
             self.kind = kind
@@ -76,6 +76,24 @@ extension LoomDocumentModal {
             }
             before?()
         }
+
+        func cancelsMorph(live: Bool, heldRegionLands: Bool) -> Bool { live || heldRegionLands }
+
+        func finish(layerMotion: Double?, delayed: (CGFloat) -> Void, animate: (Double?) -> Void,
+                    flyView: (LoomPlatformView, CGRect) -> Void, flyLayer: (LoomPlatformLayer, CGRect, LoomPlatformView, CGRect) -> Void) {
+            if case let .noneDelayed(duration) = kind {
+                delayed(duration)
+                return
+            }
+            animate(layerMotion)
+            switch kind {
+            case let .scaleToRect(rect, view): flyView(view, rect)
+            case let .scaleLayerToRect(destination, layer, source, rect): flyLayer(layer, rect, source, destination)
+            default: break
+            }
+        }
+
+        static func shouldFlyLayer(oldRect: CGRect) -> Bool { !oldRect.isEmpty }
 
         func landing(traits: Traits?, animated: Bool, reduced: Bool, layerMotion: Double?, hasSource: Bool, hasRegion: Bool) -> LoomRecord {
             LoomDocumentModal.evaluate("modalLanding", [.bool(kind == .common), .bool(animated), .bool(reduced),

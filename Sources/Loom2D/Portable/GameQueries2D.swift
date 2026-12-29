@@ -17,14 +17,3 @@ extension P2World {
                            velocity: answer.vector(at + 6), oneWay: answer[at + 2] != 0)
     }
 }
-
-struct P2PlatformerWorld: LoomPlatformerWorld {
-    unowned let world: P2World
-    let body: Int32
-    let category: UInt32
-    let mask: UInt32
-
-    func cast(halfSize: SIMD2<Float>, from: SIMD2<Float>, by: SIMD2<Float>, oneWay: Bool) -> LoomCastHit? {
-        world.castBox(halfSize: halfSize, from: from, translation: by, ignore: body, category: category, mask: mask, oneWay: oneWay, ignoringSeparatingInitialHits: true)
-    }
-}

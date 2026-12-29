@@ -62,10 +62,9 @@ final class DocumentCacheTests: DocumentCacheTestCase {
 
     func testDisablingCacheRejectsAnInFlightPreparation() throws {
         let doc = try document()
-        let owner = doc.cacheIdentity
-        let pending = LoomPreparedDocument(doc, key: ObjectIdentifier(owner))
+        let pending = LoomPreparedDocument(doc)
         LoomDocumentCache.isEnabled = false
-        XCTAssertNil(LoomDocumentCache.registry.register(pending, owner: owner))
+        XCTAssertNil(LoomDocumentCache.register(pending))
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 0)
         XCTAssertEqual(LoomDocumentCache.statistics.bytes, 0)
         LoomDocumentCache.isEnabled = true

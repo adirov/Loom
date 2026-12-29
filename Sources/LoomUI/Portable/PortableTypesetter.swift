@@ -109,10 +109,6 @@ extension LoomCoreTextBackend {
     }
 }
 
-extension NSMutableAttributedString {
-    func replaceFields(_ fields: [NSAttributedString.Key: Any], _ range: NSRange) { setAttributes(fields, range: range) }
-}
-
 #if LOOM_PORTABLE
 extension LoomCoreTextBackend {
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }

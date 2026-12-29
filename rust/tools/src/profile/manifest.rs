@@ -1,4 +1,5 @@
-use crate::{Value, protocol::Fields};
+use loom_compiler::{Value, language::Fields};
+use loom_strings::canonical;
 use std::fmt::Arguments;
 
 #[derive(Clone, Copy)]
@@ -158,22 +159,23 @@ fn fields(v: &Value, path: Arguments<'_>, schema: Schema, source: &str) -> Resul
     Ok(())
 }
 
-pub(super) fn validate(value: &Value, source: &str) -> Result<(), String> {
+pub fn validate(value: &Value, source: &str) -> Result<(), String> {
     fields(value, format_args!(""), LIBRARY, source)?;
     let name = value.string("name").unwrap();
     if name.is_empty() || name.contains('.') {
         return Err(format!("invalid library name {name}"));
     }
     let mut seen = std::collections::HashSet::new();
-    let prefix = format!("{name}.");
+    let prefix = format!("{}.", canonical(name));
     for f in value.field("functions").as_list().unwrap() {
         let full = f.string("name").unwrap();
         let kind = f.string("kind").unwrap();
         if !matches!(kind, "pure" | "source" | "action" | "async") {
             return Err(format!("invalid function kind {kind}"));
         }
-        if !full.starts_with(&prefix)
-            || !seen.insert((full, kind == "async"))
+        let key = canonical(full);
+        if !key.starts_with(&prefix)
+            || !seen.insert((key, kind == "async"))
             || !(0..=f.field("parameters").as_list().unwrap().len() as i64)
                 .contains(&f.integer("optional").unwrap())
         {
@@ -200,4 +202,25 @@ pub(super) fn validate(value: &Value, source: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composed_names_share_their_namespace_and_duplicate_check() {
+        let function = |name: &str| format!(
+            r#"{{"name":"{name}","kind":"action","parameters":[],"optional":0,"access":"app","summary":""}}"#
+        );
+        let check = |functions: String| {
+            let source = format!(r#"{{"name":"café","summary":"","functions":[{functions}]}}"#);
+            let value = loom_compiler::json::read(source.as_bytes(), 65536, 24, true).unwrap();
+            validate(&value, &source)
+        };
+        let first = function("cafe\u{301}.buy");
+        assert!(check(first.clone()).is_ok());
+        let second = function("café.buy");
+        assert_eq!(check(format!("{first},{second}")).unwrap_err(), "invalid library declaration for café.buy");
+    }
 }

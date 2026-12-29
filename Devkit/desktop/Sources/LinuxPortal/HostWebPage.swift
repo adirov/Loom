@@ -77,6 +77,7 @@ public final class HostWebPage: LinuxWebPage {
     private var offering = false
     private var ending = false
     private var ended = false
+    private var awaitingNavigationStart = false
     private var loadAttempt: UInt64 = 0
     private let pasteText: () -> String
     private let releaseFocus: (UInt32) -> Void
@@ -106,9 +107,9 @@ public final class HostWebPage: LinuxWebPage {
         guard let pane, case let width = pane.bounds.width, width > 0 else { return }
         let next = (width: Int(area.width.rounded()), height: Int(area.height.rounded()), scale: Double(area.width / width), isDark: pane.isDark)
         guard place.map({ $0 != next }) ?? true, next.width > 0, next.height > 0 else { return }
+        guard send("size", ["width": next.width, "height": next.height, "scale": next.scale, "dark": next.isDark]) else { return }
         place = next
         scale = next.scale
-        send("size", ["width": next.width, "height": next.height, "scale": next.scale, "dark": next.isDark])
     }
 
     public func hide() {
@@ -148,9 +149,17 @@ public final class HostWebPage: LinuxWebPage {
         case "message" where keys.hears(values["body"] as? String ?? ""): break
         case "crashed": end()
         default:
-            if event == "started" { ended = false }
+            if event == "started" {
+                ended = false
+                awaitingNavigationStart = false
+            }
+            if awaitingNavigationStart, event == "progress" { return }
             if event == "history" { change(history: values) }
-            self.event(event, values).map { client?.receive($0) }
+            if pane == nil || pane?.page === self {
+                self.event(event, values).map { client?.receive($0) }
+            } else if let question = values["question"] as? Int {
+                send("answer", ["question": question, "value": false])
+            }
         }
     }
 
@@ -305,6 +314,7 @@ public final class HostWebPage: LinuxWebPage {
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
     private func prepareNavigation() {
+        awaitingNavigationStart = true
         if field != nil || !composed.isEmpty {
             field = nil
             compose("")

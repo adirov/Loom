@@ -166,17 +166,52 @@ public final class P2World {
         border.ask(length) { $0.add(command); more(&$0) }
     }
 
-    func control(_ body: Int32, step: (UInt64) -> LoomControllerState) -> LoomControllerState {
+    private func useWorld<Output>(_ action: (UInt64) -> Output) -> Output? {
         if !border.commands.isEmpty { ask() }
-        guard !border.hasFailed, let world = border.kept else { return .init() }
-        let state = world.use(step)
+        guard !border.hasFailed, let world = border.kept else { return nil }
+        return world.use(action)
+    }
+
+    func control(_ body: Int32, step: (UInt64) -> LoomControllerState) -> LoomControllerState {
+        guard let state = useWorld(step) else { return .init() }
         changed(body)
         return state
     }
 
+    func plan(_ request: LoomDrivePlan, _ old: LoomDrive) -> LoomDrive {
+        let result = useWorld { loom_drive_plan($0, old, request) }
+        changed(request.body)
+        return result ?? old
+    }
+
+    func advance(_ entries: inout [LoomDrive], scale: Float, step: Float, gliding: Bool) -> Bool {
+        let changed = useWorld { loom_drive_step($0, &entries, entries.count, scale, step, gliding) } ?? false
+        if changed { changedAll() }
+        return changed
+    }
+
+    func connect(_ attachment: LoomLinkAttachment, _ bytes: [UInt8]) -> (LoomLinkInstalled, LoomBridgeObject, [Int32], [Int32])? {
+        if attachment.target < 0 { _ = groundBody }
+        guard let link = useWorld({ loom_link_install($0, attachment, bytes, bytes.count) }),
+              let handle = try? LoomBridgeObject(link.handle) else { return nil }
+        var ids = [Int32](repeating: 0, count: link.handle.length)
+        guard handle.use({ loom_link_ids($0, &ids, ids.count) }) == LOOM_BRIDGE_DONE else { return nil }
+        changedAll()
+        ask()
+        let links = Array(ids.suffix(link.links))
+        for id in links { added(id, .dynamic) }
+        return (link, handle, Array(ids.prefix(link.joints)), links)
+    }
+
+    func couple(_ tie: LoomBridgeObject, _ owner: Int32, _ target: Int32, _ step: Float) -> Float {
+        guard let impulse = useWorld({ world in tie.use { loom_link_solve(world, $0, step) } }) else { return 0 }
+        changed(owner)
+        changed(target)
+        return impulse
+    }
+
     func listed(_ what: P2Listing) -> LoomBridgeAnswer? {
-        if !border.commands.isEmpty { ask() }
-        return border.hasFailed ? nil : border.kept.map { loom_physics_2d_list($0.id, what.rawValue) }
+        useWorld { loom_physics_2d_list($0, what.rawValue) }
     }
 
     private func count(_ what: P2Count) -> Int {

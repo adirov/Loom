@@ -310,8 +310,6 @@ public enum LoomLocaleFormatters {
                               hour: c.hour ?? 0, minute: c.minute ?? 0, second: c.second ?? 0, weekday: c.weekday ?? 1, offset: offset)
     }
 
-    static let unitsDigitLimit = 80
-
     private static func foundationText(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let environmentLocale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
         let environmentZone = env?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone

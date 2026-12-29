@@ -25,7 +25,10 @@ out.mkdir(exist_ok=True, parents=True)
 crate = Path(__file__).resolve().parent
 root = crate.parents[1]
 target = out / "target"
+compare_models = args.suite in ("models", "all") and not args.bench_only
 swift = out / "scene-reference"
+if compare_models or (args.reuse_reference and not swift.is_file()):
+    swift = out / "scene-model-reference"
 rust = target / "release/examples/scene_compare"
 env = dict(os.environ, CARGO_TARGET_DIR=str(target))
 
@@ -41,15 +44,37 @@ def cargo(package, *extra):
     subprocess.run(["cargo", "build", "-j", "5", "--release", "-p", package, *extra],
                    env=env, cwd=crate, check=True)
 
+def swift_models():
+    revision = "18a11261481f6d4e0cc0b776a0f05c257d4060d7"
+    def source(name):
+        path = f"{revision}:Sources/Loom3D/Portable/{name}.swift"
+        result = subprocess.run(["git", "show", path], cwd=root, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+                                capture_output=True, encoding="utf-8")
+        if result.returncode:
+            sys.exit(f"Swift model reference needs {path}. Use a checkout with that commit in its history.")
+        return result.stdout
+    asset = source("ModelAsset3D")
+    morph = source("MorphTargets3D")
+    return "\n".join([
+        asset[asset.index("extension ModelVertex3D {"):asset.index("protocol ModelUpload3D")],
+        "enum SwiftModels {",
+        morph[morph.index("struct MorphReach3D {"):],
+        asset[asset.index("public final class ModelSubmesh3D {"):asset.index("extension LoomRigVector {")],
+        "}",
+    ])
+
 def build_reference():
+    models = swift_models() if compare_models else ""
+    library = swift_bridge.library(target)
     scratch = out / "swift"
     if not args.reuse_modules:
         for module in ("LoomCompiler", "Loom3D"):
-            run_swift(["env", "LOOM_PORTABLE=1", "swift", "build", "--target", module, "--scratch-path", scratch, "-c", "release",
+            run_swift(["env", "LOOM_PORTABLE=1", f"LOOM_RUST_LIBRARY={target / 'release'}",
+                       "swift", "build", "--target", module, "--scratch-path", scratch, "-c", "release",
                        "-Xswiftc", "-enable-testing", "-j", "5"], "scene-swift")
     release = scratch / "release"
     main = out / "main.swift"
-    main.write_text((crate / "reference.txt").read_text())
+    main.write_text((crate / "reference.txt").read_text(encoding="utf-8") + "\n" + models, encoding="utf-8")
     objects = [p for p in sorted(release.glob("*.build/*.o"))
                if not p.parent.name.endswith("-tool.build") and p.parent.name not in ("loom_plans.build", "loom-plans.build")]
     modules = [s for m in release.glob("*.build/module.modulemap") for s in ("-Xcc", "-fmodule-map-file=" + str(m))]
@@ -60,8 +85,10 @@ def build_reference():
         objects = sorted(products.glob("*.o"))
         maps = scratch / "out/Intermediates.noindex/GeneratedModuleMaps"
         modules = [s for m in maps.glob("LoomAtomic.modulemap") for s in ("-Xcc", "-fmodule-map-file=" + str(m))]
+    if compare_models:
+        modules.extend(["-D", "SWIFT_MODELS"])
     run_swift(["swiftc", "-O", "-package-name", "loom", "-I", include, *swift_bridge.include(target), *modules,
-               main, *objects, *swift_bridge.library(target), "-lz", "-o", swift], "scene-link")
+               main, *objects, *library, "-lz", "-o", swift], "scene-link")
 
 def bits(x):
     return struct.unpack("<I", struct.pack("<f", x))[0]
@@ -134,9 +161,23 @@ def scenes():
     for n in (0,1,17,1000):
         yield f"4 {n}"
 
+def fits_bridge(row):
+    fields = row.split()
+    if fields[0] == "4":
+        return True
+    positions = fields[3:3 + 3 * int(fields[1])]
+    limit = bits(1e9)
+    return all((int(x) & 0x7fffffff) <= limit for x in positions)
+
+def boundary_models():
+    for axis in range(3):
+        for limit in (1e9, -1e9):
+            points = [0,0,0,1,0,0,0,1,0]
+            points[axis] = limit
+            yield " ".join(map(str, [10,3,0,*map(bits,points),0,1,2]))
+
 def compare():
-    import itertools
-    import tempfile
+    models = []
     suites = {"1":"camera","2":"voxels","3":"emitters","4":"models","5":"panels","6":"ticks","7":"terrain","8":"sprites","9":"phases","10":"models","11":"lighting"}
     def selected():
         remaining = 0
@@ -151,12 +192,23 @@ def compare():
             else:
                 suite = suites[first]
             if args.suite in ("all",suite):
+                if suite == "models":
+                    models.append(row)
                 yield row
+    compare_rows(args.suite, selected())
+    if models:
+        eligible = [row for row in models if fits_bridge(row)]
+        compare_rows(f"model bridge ({len(eligible)} of {len(models)})", eligible, "bridge")
+        compare_rows("model bridge at the position limit", boundary_models(), "bridge")
+
+def compare_rows(label, source, *mode):
+    import itertools
+    import tempfile
     with tempfile.TemporaryFile(dir=out) as inputs, tempfile.TemporaryFile(dir=out) as reference:
-        for row in selected():
+        for row in source:
             inputs.write(row.encode()+b"\n")
         inputs.seek(0)
-        subprocess.run([swift], stdin=inputs, stdout=reference, check=True)
+        subprocess.run([swift, *mode], stdin=inputs, stdout=reference, check=True)
         reference.seek(0)
         inputs.seek(0)
         rows = words = 0
@@ -173,7 +225,7 @@ def compare():
                 words += len(a.split())
             if candidate.wait():
                 sys.exit("Rust driver failed")
-    print(f"{args.suite}: {rows} rows, {words} equal words",flush=True)
+    print(f"{label}: {rows} rows, {words} equal words",flush=True)
 
 def compare_page(fixture):
     import itertools
@@ -214,6 +266,8 @@ def benchmark():
 
 if not args.reuse_reference:
     build_reference()
+elif not swift.is_file():
+    sys.exit(f"Missing {swift}. Run --suite {args.suite} without --reuse-reference first.")
 cargo("loom-scene-3d", "--example", "scene_compare")
 if not args.bench_only:
     if args.suite != "page":

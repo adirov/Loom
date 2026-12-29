@@ -310,14 +310,6 @@ public enum LoomColorPickerPalette {
         return (h, s, v)
     }
 
-    public static func rgb(_ value: UInt32, alpha: CGFloat) -> CGColor {
-        deviceColor(value, alpha: alpha).cgColor
-    }
-
-    public static func background(_ brightness: CGFloat) -> CGColor {
-        NSColor(white: brightness, alpha: 1).cgColor
-    }
-
     package static let cardShade = NSColor(red: 0, green: 0x3a / 255.0, blue: 0x80 / 255.0, alpha: 1).cgColor
 
     package static func darkened(_ color: CGColor, by factor: CGFloat) -> CGColor {
@@ -326,10 +318,6 @@ public enum LoomColorPickerPalette {
         color.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return NSColor(hue: h, saturation: s, brightness: max(0, min(1, b * factor)), alpha: a).cgColor
     }
-
-    public static var white: CGColor { NSColor.white.cgColor }
-    public static var black: CGColor { NSColor.black.cgColor }
-    public static var clear: CGColor { NSColor.clear.cgColor }
 }
 
 public enum LoomMainScreen {
@@ -460,11 +448,6 @@ public final class LoomOffscreenWindow {
     }
 }
 
-public enum LoomGrabCursor {
-    public static func push() { NSCursor.closedHand.push() }
-    public static func pop() { NSCursor.pop() }
-}
-
 public enum LoomApplicationFocus {
     public static let gained = [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification]
     public static let lost = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification]
@@ -573,7 +556,6 @@ public final class LoomDeformableShape {
 }
 
 extension CALayer {
-    package var isHostFlipped: Bool? { (delegate as? NSView)?.isFlipped }
     package var isHostDark: Bool { (delegate as? NSView)?.effectiveAppearance.loomIsDark == true }
 
     package var hostMaterial: LoomNativeMaterial? {
@@ -595,10 +577,6 @@ extension CALayer {
         }
         return color
     }
-}
-
-extension LoomFont {
-    package func width(of text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: self]).width }
 }
 
 open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {

@@ -554,3 +554,71 @@ fn a_parameter_hides_equivalent_state_completions_only_in_its_scope() {
     let source = "state cafe = 1\nfunc title(cafE) = caf‸E";
     assert!(client.inserted(source).starts_with("cafE cafe"));
 }
+
+#[test]
+fn a_local_does_not_hide_its_initializer() {
+    let mut client = Client::new(Host::default());
+    for body in [
+        "VStack { let grid = gr‸; Text(str(grid)) }",
+        "on load() { let grid = gr‸; emit(\"loaded\", grid) }",
+    ] {
+        let source = format!("func grid() = 42\n{body}");
+        assert!(client.inserted(&source).starts_with("grid()"));
+    }
+}
+
+#[test]
+fn local_completion_and_hover_use_the_same_binding() {
+    let mut client = Client::new(Host::default());
+    for (source, signature) in [
+        (
+            "state grid = 1\non load() { var grid = gr‸id + 1 }",
+            "state grid",
+        ),
+        (
+            "component Card(grid: string) { VStack { let grid = 1; Text(gr‸id) } }",
+            "let grid",
+        ),
+        (
+            "func grid() = 1\nVStack { let grid = gr‸id(); Text(grid) }",
+            "func grid()",
+        ),
+        (
+            "func grid() = 1\nVStack { let grid = grid(); Text(gr‸id) }",
+            "let grid",
+        ),
+        (
+            "func grid() = 1\nVStack { let grid = grid(); Text(str(gr‸id())) }",
+            "func grid()",
+        ),
+        (
+            "func grid() = 1\nVStack { let grid = grid(); Text(\"\\(gr‸id())\") }",
+            "func grid()",
+        ),
+        (
+            "state grid = 1\non start() { let grid = after(grid) { gr‸id.cancel() } }",
+            "let grid",
+        ),
+        (
+            "func grid(n) = n\nVStack { let grid = n => n + 1; Text(gr‸id(1)) }",
+            "let grid",
+        ),
+    ] {
+        let list = client.at_mark("completion", source);
+        let mut matches = list
+            .field("items")
+            .as_list()
+            .unwrap()
+            .iter()
+            .filter(|item| item.string("label") == Some("grid"));
+        let item = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        let resolved = client.ask("completionItem/resolve", &encode(item));
+        let text = resolved.field("documentation").string("value").unwrap();
+        assert_eq!(text.lines().nth(1), Some(signature), "{source}");
+        assert!(
+            client.hover(source).starts_with(&format!("{signature} *")),
+            "{source}"
+        );
+    }
+}

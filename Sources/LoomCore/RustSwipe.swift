@@ -24,8 +24,6 @@ package struct LoomRustSwipe {
             (self.id, self.node) = (id, Int32(truncatingIfNeeded: node))
             if case let .list(report) = items[2] { argument = LoomSwipeSamples.report(report) } else { argument = items[2] }
         }
-
-        package var isReport: Bool { argument.asInt == nil }
     }
 
     package var id: Int

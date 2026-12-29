@@ -176,6 +176,18 @@ impl PageLayout {
         self.movers.moves(element)
     }
 
+    pub fn slides(&self, element: u32) -> bool {
+        let nodes = &self.layout.tree.nodes;
+        self.movers.moves(element)
+            || std::iter::successors(nodes.get(element as usize).map(|node| node.parent), |&at| nodes.get(at as usize).map(|node| node.parent))
+                .take(super::list::MAX_DEPTH)
+                .take_while(|&at| nodes.get(at as usize).is_some())
+                .any(|at| self.movers.shown_pose(at).is_some_and(|(shown, _)| {
+                    let rests = self.layer(at, nodes[at as usize].frame);
+                    (shown.x - rests.x).abs() > 1e-6 || (shown.y - rests.y).abs() > 1e-6
+                }))
+    }
+
     pub fn text_morph_lasts(&self, element: u32, seconds: f64) {
         if let Some(active) = self.text_morphs.active.get(&element) {
             active.lasts.set(Some(seconds));

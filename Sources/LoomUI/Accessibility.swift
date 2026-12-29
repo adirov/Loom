@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 struct LoomAccessibilityGroupContext: Equatable {
-    let voiceOver: Bool, segmentParent: ObjectIdentifier?
+    let voiceOver: Bool, segmentParent: ObjectIdentifier?, focus: UInt64?
 }
 
 extension LoomView: LoomAccessibilityHost {
@@ -11,7 +11,7 @@ extension LoomView: LoomAccessibilityHost {
     func hasOwnParts(_ e: Element) -> Bool {
         let live = rustPage?.isLive == true
         switch e.kind {
-        case .segments: return e.style.overlapping && (live || e.renderObject is SegmentsLayer)
+        case .segments: return e.style.overlapping && live
         case .timePicker: return live || e.renderObject is TimePickerLayer
         case .keyEntry: return live || e.renderObject is KeyEntryLayer
         case .codeField: return live || e.renderObject is CodeFieldLayer

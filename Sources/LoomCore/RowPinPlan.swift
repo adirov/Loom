@@ -26,27 +26,32 @@ public struct LoomRowPinSpec: Equatable {
         level = fields["level"]?.asInt ?? 0
     }
 
-    public func pin(in rows: LoomPinRows, height: CGFloat, viewport: CGFloat) -> LoomSpanPin? {
-        guard let first = rows.index(of: from) else { return nil }
-        let end: CGFloat
-        switch reach {
-        case .end: guard let last = rows.bottom(of: rows.offsets.count - 1) else { return nil }; end = last
-        case let .row(key):
-            guard let last = key == from ? first : rows.index(of: key), last >= first, let y = rows.bottom(of: last) else { return nil }
-            end = y
-        case let .before(key):
-            guard let next = rows.index(of: key), next > first else { return nil }
-            end = rows.offsets[next]
-        }
-        return LoomSpanPin(start: rows.origin + rows.offsets[first] + top, end: rows.origin + end - bottom,
-                           height: height, line: edge == .top ? line : viewport - line - height)
+    @inlinable public func pin(in rows: LoomPinRows, height: CGFloat, viewport: CGFloat) -> LoomSpanPin? {
+        layer(rows, height, viewport).pin
     }
+
+    @inlinable func layer(_ rows: LoomPinRows, _ height: CGFloat, _ viewport: CGFloat) -> LoomPinLayer {
+        guard let first = rows.index(of: from) else { return LoomPinLayer() }
+        let target: Int?, before: Bool
+        switch reach {
+        case .end: (target, before) = (rows.offsets.count - 1, false)
+        case let .row(key): (target, before) = (rows.index(of: key), false)
+        case let .before(key): (target, before) = (rows.index(of: key), true)
+        }
+        guard let target, target < rows.heights.count else { return LoomPinLayer() }
+        return loom_span_layer(rows.offsets[first], rows.offsets[target], rows.heights[target], rows.origin, viewport, first, target, before,
+                               edge == .bottom, level, LoomPinBounds(start: top, end: bottom, height: height, line: line))
+    }
+}
+
+extension LoomPinLayer {
+    @inlinable var pin: LoomSpanPin? { edge == 0 ? nil : LoomSpanPin(start: bounds.start, end: bounds.end, height: bounds.height, line: bounds.line) }
 }
 
 public struct LoomPinRows: Equatable {
     public let offsets, heights: [CGFloat]
     public let origin: CGFloat
-    private var indices: [Value: Int]
+    @usableFromInline var indices: [Value: Int]
 
     public init(offsets: [CGFloat], heights: [CGFloat], origin: CGFloat, indices: [Value: Int]) {
         (self.offsets, self.heights, self.origin, self.indices) = (offsets, heights, origin, indices)
@@ -70,24 +75,18 @@ public struct LoomPinRows: Equatable {
         }
     }
 
-    public func index(of key: Value) -> Int? {
-        indices[key].flatMap { $0 < min(offsets.count, heights.count) ? $0 : nil }
-    }
-
-    func bottom(of row: Int) -> CGFloat? {
-        offsets.indices.contains(row) && heights.indices.contains(row) ? offsets[row] + heights[row] : nil
+    @inlinable public func index(of key: Value) -> Int? {
+        indices[key].flatMap { offsets.indices.contains($0) && $0 < heights.count ? $0 : nil }
     }
 
     public func keepsRow(of old: LoomPinRows, from top: CGFloat, to bottom: CGFloat, movedBy way: CGFloat) -> Bool {
         guard let seen = old.rows(from: top, to: bottom) else { return false }
         return old.indices.contains { key, row in
-            seen.contains(row) && index(of: key).map { abs(origin + offsets[$0] - old.origin - old.offsets[row] - way) < 0.01 } == true
+            seen.contains(row) && index(of: key).map { loom_span_keeps(origin, offsets[$0], old.origin, old.offsets[row], way) } == true
         }
     }
 
-    public func rows(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
-        range(top, bottom)
-    }
+    public func rows(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? { range(top, bottom) }
 
     fileprivate func range(_ top: CGFloat, _ bottom: CGFloat, previous: Int? = nil, rows: ClosedRange<Int>? = nil) -> ClosedRange<Int>? {
         guard offsets.count == heights.count else { return nil }
@@ -158,9 +157,8 @@ public struct LoomRowPinScrollState {
     public mutating func reset() { seen = nil }
 
     public mutating func moved(to now: LoomRowPinScrollView, handler: Bool) -> LoomRowPinScrollChange? {
-        let old = seen
-        seen = now
-        guard let old, old.offset != now.offset, abs(old.limit - old.offset - now.limit + now.offset) > 0.01, handler,
+        defer { seen = now }
+        guard let old = seen, loom_span_moved(old.offset, old.limit, now.offset, now.limit, handler),
               old.rows == now.rows || !now.rows.keepsRow(of: old.rows, from: old.offset, to: old.offset + old.height, movedBy: now.offset - old.offset) else { return nil }
         defer { moving = true }
         return LoomRowPinScrollChange(starts: !moving)
@@ -222,12 +220,12 @@ public struct LoomRowPinPlan {
     public let viewport: CGFloat
 
     public init(_ specs: [(spec: LoomRowPinSpec, height: CGFloat)], rows: LoomPinRows, viewport: CGFloat) {
-        let pins = specs.map { $0.spec.pin(in: rows, height: $0.height, viewport: viewport) }
+        let layers = specs.map { $0.spec.layer(rows, $0.height, viewport) }
+        var buffer = [Int](repeating: 0, count: layers.count)
         items = specs.indices.map { index in
-            guard let pin = pins[index] else { return nil }
-            let spec = specs[index].spec
-            let leaders = spec.level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < spec.level && specs[$0].spec.edge == spec.edge && pins[$0] != nil }
-            return Item(spec: spec, pin: pin, leading: leaders.compactMap { pins[$0] }, leaders: leaders)
+            guard let pin = layers[index].pin else { return nil }
+            let count = loom_span_leaders(layers, layers.count, index, &buffer), leaders = Array(buffer.prefix(count))
+            return Item(spec: specs[index].spec, pin: pin, leading: leaders.compactMap { layers[$0].pin }, leaders: leaders)
         }
         self.viewport = viewport
     }

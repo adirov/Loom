@@ -12,15 +12,12 @@ extension LoomTypesetter {
 
     public static func truncate(_ original: LoomClusterLine, maxWidth: CGFloat, reserve: CGFloat = 0, truncation: LoomTextTruncation,
                                 token: () -> LoomClusterLine, unfitted: ((LoomClusterLine) -> LoomClusterLine)? = nil) -> (line: LoomClusterLine, truncated: Bool) {
-        guard original.metrics.inkWidth >= maxWidth else { return (original, false) }
-        let ellipsis = token()
-        guard ellipsis.metrics.width <= maxWidth - reserve else { return (unfitted?(ellipsis) ?? ellipsis, true) }
-        return (original.cut(to: maxWidth - reserve, truncation: truncation, mark: ellipsis), true)
+        let line = original.fitted(in: maxWidth, reserve: reserve, truncation: truncation, token: token) { unfitted?($0) ?? $0 } ?? original
+        return (line, line !== original)
     }
 
     package static func truncated(_ line: LoomClusterLine, width: CGFloat, truncation: LoomTextTruncation, token: LoomClusterLine) -> LoomClusterLine? {
-        guard line.metrics.inkWidth > width else { return line }
-        return token.metrics.width > width ? nil : line.cut(to: width, truncation: truncation, mark: token)
+        line.fitted(in: width, truncation: truncation, token: { token }) { _ in nil }
     }
 }
 

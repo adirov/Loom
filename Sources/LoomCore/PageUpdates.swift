@@ -1,7 +1,7 @@
 import Foundation
 import LoomGeometry
 
-#if LOOM_PORTABLE
+#if LOOM_PORTABLE || DEBUG
 public final class LoomLayoutSession {
     public let runtime: LoomRustSession
     public let engine: LoomHostLayout
@@ -228,29 +228,6 @@ public final class LoomLayoutSession {
     public func awaitsRows(in scroll: Element, _ viewport: CGSize) -> Bool {
         guard awaitsRows, let id = scroll.scrollInstance else { return false }
         return runtime.pageSession?.handle?.observe([.string("awaitsRows"), .int(Int(truncatingIfNeeded: id))])?.firstFlag == true
-    }
-}
-
-private extension Element {
-    func orderRealizedRows() {
-        let children = storedChildren
-        guard children.count > 1 else { return }
-        let table = lazyRows
-        var previous = children[0].locals.last?.asInt ?? 0
-        for i in 1..<children.count {
-            if let table, previous >= 0, previous < table.count - 1, children[i] === table[previous + 1] {
-                previous += 1
-                continue
-            }
-            let current = children[i].locals.last?.asInt ?? 0
-            if previous > current {
-                revise()
-                storedChildren = children.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
-                forgetLayoutChildren()
-                return
-            }
-            previous = current
-        }
     }
 }
 #endif

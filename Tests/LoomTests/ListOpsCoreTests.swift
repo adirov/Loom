@@ -620,10 +620,10 @@ final class ListOpsCoreTests: XCTestCase {
     func testBatchesOfScatteredEditsMatchOneEditAtATime() throws {
         for seed in 0..<60 {
             var random = ListDiffFuzzTests.Generator(state: UInt64(seed) &* 0x9e37_79b9_7f4a_7c15 &+ 1)
-            var rows: [(id: Int, element: Element?)] = (0..<(140 + random.next(300))).map { ($0, nil) }
-            var nextID = rows.count
-            let (runtime, list) = try heightList(rows.map(\.id))
-            for index in rows.indices where random.next(3) == 0 { rows[index].element = runtime.realize(list, row: index) }
+            var nextID = 140 + random.next(300)
+            let (runtime, list) = try heightList(Array(0..<nextID))
+            for index in 0..<nextID where random.next(3) == 0 { runtime.realize(list, row: index) }
+            var rows = try XCTUnwrap(list.lazyRows).enumerated().map { (id: $0.offset, element: $0.element) }
 
             var ops: [LoomListOp] = []
             var removed: [(id: Int, element: Element?)] = []
@@ -660,17 +660,17 @@ final class ListOpsCoreTests: XCTestCase {
             XCTAssertTrue(runtime.applyListOps("rows", ops))
             _ = runtime.flush()
             XCTAssertTrue(list.offsetsValid, "seed \(seed)")
+            let elements = try XCTUnwrap(list.lazyRows)
             LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 320, height: 480))
             XCTAssertEqual(runtime.value(of: "rows"), .list(rows.map { heightRow($0.id) }), "seed \(seed)")
             let heights = rows.map { CGFloat(20 + $0.id % 7) }
             XCTAssertEqual(list.rowHeights, heights, "seed \(seed)")
-            let elements = try XCTUnwrap(list.lazyRows), offsets = list.rowOffsets
-            guard elements.count == rows.count, offsets.count == rows.count else { return XCTFail("seed \(seed)") }
+            guard elements.count == rows.count, list.rowOffsets.count == rows.count else { return XCTFail("seed \(seed)") }
             var offset: CGFloat = 0
             for (index, row) in rows.enumerated() {
                 XCTAssertTrue(elements[index] === row.element, "seed \(seed) row \(index)")
                 if let element = row.element { XCTAssertEqual(element.locals.last, .int(index), "seed \(seed)") }
-                XCTAssertEqual(offsets[index], offset, "seed \(seed) row \(index)")
+                XCTAssertEqual(list.rowOffsets[index], offset, "seed \(seed) row \(index)")
                 offset += heights[index]
             }
         }

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum TextQuoteMetrics {
@@ -85,113 +86,41 @@ public struct TextQuoteLayout<Line: LoomFlowLine> {
     public init<Breaker: LoomFlowBreaking>(_ breaker: Breaker, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], headerWidths: [CGFloat?],
          lineHeight: CGFloat, spacing: CGFloat, lift: CGFloat, clips: Bool,
          fit: (_ start: Int, _ rest: Line, _ room: CGFloat) -> (line: Line, truncated: Bool)) where Breaker.Line == Line {
-        func header(_ qi: Int) -> CGFloat { quotes[qi].quote.header == nil ? 0 : TextQuoteMetrics.headerSpace }
-        func minimumWidth(_ qi: Int) -> CGFloat {
-            guard quotes[qi].quote.header != nil, qi < headerWidths.count else { return 0 }
-            return (headerWidths[qi] ?? 0) + CGFloat(quotes[qi].quote.space) * 2 + TextQuoteMetrics.gap
+        let blocks = quotes.enumerated().map { index, entry in
+            let hasHeader = entry.quote.header != nil
+            let measured = hasHeader && index < headerWidths.count
+            return LoomLayoutBlock(start: entry.range.location, length: entry.range.length, id: index,
+                                   padding: Double(entry.quote.space), trailing: TextQuoteMetrics.gap,
+                                   header: hasHeader ? TextQuoteMetrics.headerSpace : 0,
+                                   headerWidth: measured ? Double(headerWidths[index] ?? 0) : 0, measured: measured)
         }
-        func quote(at index: Int) -> Int? {
-            guard length > 0 else { return nil }
-            let p = min(index, length - 1)
-            return quotes.firstIndex { NSLocationInRange(p, $0.range) }
-        }
-        func quote(in range: NSRange) -> Int? {
-            quotes.lastIndex { NSIntersectionRange($0.range, range).length > 0 }
-        }
-        var rects: [(frame: CGRect, quote: Int)] = []
-        var maxW: CGFloat = 0
-        var first = true
-        var previousQuote: Int?
-        var start = 0
-        while true {
-            var breakInset: CGFloat = 0
-            var offset: CGFloat = 0
-            var additional: CGFloat = 0
-            var quotedSpace: CGFloat?
-            let currentQuote = quote(at: start)
-            let opens = currentQuote != previousQuote
-            let isLastAllowed = limit != Int.max && lines.count == limit - 1
-            if let qi = currentQuote {
-                let space = CGFloat(quotes[qi].quote.space)
-                breakInset = space * 2 + TextQuoteMetrics.gap
-                offset = space * 2
-                additional = breakInset
-                if opens {
-                    height += space + spacing + (isLastAllowed && !clips ? 0 : header(qi))
-                }
-                quotedSpace = space
-            }
-            previousQuote = currentQuote
-            var originY = floor(height + lineHeight - spacing * 2) + lift
-            if !first { originY += spacing }
-            let breakWidth = width - breakInset
-            let count: Int
-            if isLastAllowed && !clips && start < length && breakWidth > 0 && breakWidth.isFinite {
-                count = 1
-            } else {
-                count = breaker.suggestedCount(at: start, width: breakWidth)
-            }
-            if isLastAllowed && !clips && count > 0 {
-                if first { first = false } else { height += spacing }
-                let original = breaker.rest(at: start)
-                let fitted = fit(start, original, breakWidth > 0 ? breakWidth : width)
-                let line = fitted.line
-                if fitted.truncated {
-                    source = original
-                    truncated = true
-                }
-                let lineWidth = ceil(line.flowWidth)
-                height += lineHeight + spacing
-                maxW = max(maxW, lineWidth + additional)
-                lines.append(line)
-                origins.append(CGPoint(x: offset, y: originY))
-                break
-            }
+        let options = LoomBlockOptions(length: length, limit: limit, width: width, lineHeight: lineHeight,
+                                       spacing: spacing, lift: lift, offset: 0, flush: 0, cutWidth: 0, cutHeight: 0,
+                                       leadingCut: false, hasCut: false, quote: true, clips: clips, textView: false)
+        var layout = BlockLayout(blocks, options: options)
+        while !layout.flow.done {
+            let slot = layout.flow.slot
+            let count = slot.skipBreak ? 1 : breaker.suggestedCount(at: slot.start, width: slot.room)
             guard count > 0 else {
-                if !lines.isEmpty { height += spacing }
+                layout.advance(count)
                 break
             }
-            if first { first = false } else { height += spacing }
-            let line = breaker.line(at: start, count: count)
-            let lineWidth = ceil(line.flowWidth)
-            height += lineHeight
-            maxW = max(maxW, lineWidth + additional)
-            if let qi = quote(in: NSRange(location: start, length: count)) {
-                let space = CGFloat(quotes[qi].quote.space) * 2
-                let top = opens ? header(qi) : 0
-                let boxWidth = max(lineWidth + max(space + TextQuoteMetrics.gap, additional), minimumWidth(qi))
-                maxW = max(maxW, boxWidth)
-                rects.append((CGRect(x: 0, y: originY - lineHeight - top, width: boxWidth, height: lineHeight + space + top), qi))
+            let line: Line
+            if slot.fit {
+                let original = breaker.rest(at: slot.start)
+                let fitted = fit(slot.start, original, slot.room > 0 ? CGFloat(slot.room) : width)
+                line = fitted.line
+                if fitted.truncated { source = original }
+            } else {
+                line = breaker.line(at: slot.start, count: count)
             }
             lines.append(line)
-            origins.append(CGPoint(x: offset, y: originY))
-            start += count
-            if let space = quotedSpace, start >= length || quote(at: start) != currentQuote {
-                height += space + space / 2
-            }
-            if isLastAllowed {
-                truncated = start < length
-                break
-            }
+            origins.append(CGPoint(x: slot.leading, y: slot.baseline))
+            layout.advance(count, width: line.flowWidth)
         }
-        if lines.isEmpty { height = lineHeight + spacing }
-        self.width = maxW
-        boxes = Self.combine(rects)
-    }
-
-    static func combine(_ rects: [(frame: CGRect, quote: Int)]) -> [(frame: CGRect, quote: Int)] {
-        guard rects.count > 1 else { return rects }
-        var result: [(frame: CGRect, quote: Int)] = []
-        var maxW: CGFloat = 0
-        for current in rects {
-            if result.last?.quote == current.quote {
-                let index = result.count - 1
-                result[index].frame = result[index].frame.union(current.frame)
-            } else {
-                result.append(current)
-            }
-            maxW = max(maxW, current.frame.width)
-        }
-        return result.map { (CGRect(origin: $0.frame.origin, size: CGSize(width: maxW, height: $0.frame.height)), $0.quote) }
+        truncated = source != nil || layout.flow.truncated
+        self.width = layout.flow.width
+        height = layout.flow.height
+        boxes = layout.backgrounds.map { ($0.frame, $0.index) }
     }
 }

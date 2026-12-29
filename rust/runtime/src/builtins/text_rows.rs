@@ -35,15 +35,70 @@ pub(crate) fn query<'a>(v: Values<'a>, name: &'a str, args: &[Value]) -> TextQue
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct TextLimits {
+    clusters: usize,
+    lines: usize,
+    ink: usize,
+    spans: usize,
+    padding: f64,
+}
+
+pub const LIMITS: TextLimits = TextLimits {
+    clusters: MOST_CLUSTERS,
+    lines: MOST_UNITS,
+    ink: MOST_INK_UNITS,
+    spans: MOST_SPANS,
+    padding: CONTAINER_PADDING,
+};
+
+#[inline]
+pub fn positive_width(raw: f64) -> Option<f64> {
+    (raw.is_finite() && raw > 0.).then_some(raw)
+}
+
+#[inline]
+pub fn line_limit(raw: i64) -> i64 {
+    raw.max(0)
+}
+
+#[inline]
+pub fn ink_scale(scale: f64) -> Option<f64> {
+    (scale > 0. && scale <= MOST_INK_SCALE).then_some(scale)
+}
+
+#[inline]
+pub fn container_room(width: f64) -> f64 {
+    (width - CONTAINER_PADDING * 2.).max(1.)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct InkBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[inline]
+pub fn outline(x: f64, y: f64, width: f64, height: f64, scale: f64) -> InkBounds {
+    let margin = 2. / scale;
+    InkBounds {
+        x: ((x - margin) * scale).floor() / scale,
+        y: ((y - margin) * scale).floor() / scale,
+        width: ((width + margin * 2.) * scale + 1.).ceil() / scale,
+        height: ((height + margin * 2.) * scale + 1.).ceil() / scale,
+    }
+}
+
 fn width(v: Values<'_>, value: Option<&Value>) -> f64 {
-    value
-        .and_then(|&value| v.double(value))
-        .filter(|w| w.is_finite() && *w > 0.)
-        .unwrap_or(f64::INFINITY)
+    value.and_then(|&value| v.double(value)).and_then(positive_width).unwrap_or(f64::INFINITY)
 }
 
 fn limit(v: Values<'_>, value: Option<&Value>) -> i64 {
-    value.and_then(|&n| v.integer(n)).unwrap_or(0).max(0)
+    line_limit(value.and_then(|&n| v.integer(n)).unwrap_or(0))
 }
 
 fn size(v: Values<'_>, font: Value) -> Result<Option<f64>> {
@@ -109,7 +164,7 @@ fn answer_of_font(
             let text = text.replace("\r\n", "\n");
             let has_empty_row = text.split(['\n', '\r', '\u{2028}', '\u{2029}']).any(str::is_empty);
             container = query.max_width.max(if has_empty_row { CONTAINER_PADDING * 2. } else { 0. });
-            query.max_width = (query.max_width - CONTAINER_PADDING * 2.).max(1.);
+            query.max_width = container_room(query.max_width);
         } else if text.is_empty() {
             return Ok(host.text_facts(&query).map(|_| a.empty_list()));
         }
@@ -144,9 +199,7 @@ fn answer_of_ink(
         return Ok(Some(Value::Null));
     }
     let is_mask = scale != Value::Null;
-    let scale = v
-        .double(scale)
-        .filter(|&scale| scale > 0. && scale <= MOST_INK_SCALE);
+    let scale = v.double(scale).and_then(ink_scale);
     if is_mask && let Value::Record(id) = font {
         let (keys, fields) = v.record(id)?;
         if let Some(place) = keys.iter().position(|&key| v.string(key) == Ok("kern")) {
@@ -171,13 +224,8 @@ fn answer_of_ink(
             return Ok(Some(Value::Null));
         };
         let [x, y, ink_width, ink_height] = ink;
-        let margin = 2. / scale;
-        ink = [
-            ((x - width / 2. - margin) * scale).floor() / scale,
-            ((y - margin) * scale).floor() / scale,
-            ((ink_width + margin * 2.) * scale + 1.).ceil() / scale,
-            ((ink_height + margin * 2.) * scale + 1.).ceil() / scale,
-        ];
+        let bounds = outline(x - width / 2., y, ink_width, ink_height, scale);
+        ink = [bounds.x, bounds.y, bounds.width, bounds.height];
     }
     if !ink.iter().all(|side| side.is_finite()) || ink[2] <= 0. || ink[3] <= 0. {
         return Ok(Some(Value::Null));

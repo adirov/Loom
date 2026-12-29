@@ -1,10 +1,7 @@
 import Foundation
 import LoomCore
 
-final class LoomGradientLayer: LoomActionlessGradient {
-    var applied: Value = .null
-    var appliedTheme = -1
-}
+final class LoomGradientLayer: LoomActionlessGradient {}
 
 class LoomShapeLayer: LoomActionlessShape {}
 
@@ -103,8 +100,6 @@ public enum LoomEffects {
         for rect in rects { path.addEllipse(in: rect) }
         return path
     }
-
-    static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
 
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
         LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)

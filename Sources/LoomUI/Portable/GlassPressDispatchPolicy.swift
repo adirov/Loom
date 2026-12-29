@@ -32,19 +32,4 @@ enum GlassPressDispatchPolicy {
     static func endpoints<T>(pressed: Bool, identity: T, target: T) -> (from: T, to: T) {
         pressed ? (identity, target) : (target, identity)
     }
-
-    static func dispatch<T, Tier>(_ transform: T, identity: Bool, tier: Tier?,
-                                  members: (Tier, T) -> Void, apply: (T?) -> Void, follow: (T?) -> Void) {
-        let press = identity ? nil : transform
-        if let tier {
-            members(tier, transform)
-        } else {
-            apply(press)
-        }
-        follow(press)
-    }
-
-    static func dispatchMotion<T>(_ transform: T?, hasPress: @autoclosure () -> Bool, apply: (T?) -> Void) {
-        if transform != nil || hasPress() { apply(transform) }
-    }
 }

@@ -154,14 +154,11 @@ impl Page<'_> {
             }
             Typed::Paste(text) if is_open => {
                 let digits = digits(text)?;
-                if digits.len() == entry.cells().len() {
-                    for (cell, digit) in digits.bytes().enumerate() {
-                        entry.set(Some(digit - b'0'), cell);
-                    }
-                    entry.focused = Some(digits.len() - 1);
-                    if self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)? {
-                        self.submit_code(instance, entry, surface, host, &mut outcome)?;
-                    }
+                if apply_paste(&mut entry, &digits)
+                    && self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)?
+                {
+                    let entry = self.layout.typed_code(&self.session, instance)?;
+                    self.submit_code(instance, entry, surface, host, &mut outcome)?;
                 }
             }
             Typed::Focus(..) => {}
@@ -309,5 +306,41 @@ impl Page<'_> {
         self.present_with_field(surface, host, false, None, Some(captured))?;
         self.leave_unseen_focus(host)?;
         Ok(self.session.instances().get(instance as usize).is_some_and(|node| node.identity == identity))
+    }
+}
+
+fn apply_paste(entry: &mut CodeEntry, digits: &str) -> bool {
+    if digits.is_empty() || digits.len() != entry.cells().len() {
+        return false;
+    }
+    for (cell, digit) in digits.bytes().enumerate() {
+        entry.set(Some(digit - b'0'), cell);
+    }
+    entry.focused = Some(digits.len() - 1);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_ignores_empty_code_entry_without_underflow() {
+        let mut entry = CodeEntry::default();
+        assert!(!apply_paste(&mut entry, ""));
+        assert!(entry.cells().is_empty());
+        assert_eq!(entry.focused, None);
+    }
+
+    #[test]
+    fn paste_fills_matching_cells_and_ignores_mismatch() {
+        let mut entry = CodeEntry::default();
+        entry.resize(3).unwrap();
+        assert!(!apply_paste(&mut entry, ""));
+        assert!(!apply_paste(&mut entry, "70"));
+        assert_eq!(entry.code(), "");
+        assert!(apply_paste(&mut entry, "708"));
+        assert_eq!(entry.cells(), [Some(7), Some(0), Some(8)]);
+        assert_eq!(entry.focused, Some(2));
     }
 }

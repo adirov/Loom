@@ -83,7 +83,7 @@ extension LoomPhysicsSimulation {
             var impulses = world.jointImpulses(breakable.flatMap { records[$0].joints })[...]
             for i in breakable {
                 let record = records[i]
-                let impulse = impulses.prefix(record.joints.count).max() ?? record.coupling?.impulse ?? 0
+                let impulse = impulses.prefix(record.joints.count).max() ?? record.impulse
                 impulses.removeFirst(record.joints.count)
                 if impulse >= record.breakImpulse {
                     append("physicsBreak", [.string(eventID(record.owner)), .string("joint"), .double(Double(impulse))])

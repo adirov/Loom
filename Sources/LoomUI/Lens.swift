@@ -119,31 +119,6 @@ public enum LoomControlLens {
     public static var enabled: () -> Bool = { !LoomView.input.reducesTransparency }
 }
 
-struct LoomLensSource {
-    let layer: CALayer
-    let frame: CGRect
-    let bounds: CGRect
-    let magnificationCenter: CGPoint
-}
-
-final class LoomLensPortal {
-    let layer: CALayer
-
-    init(source: CALayer, runtime: LoomLensRuntime) {
-        layer = runtime.layer("CAPortalLayer")
-        layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        layer.setValue(source, forKey: "sourceLayer")
-        layer.setValue(true, forKey: "hidesSourceLayer")
-        layer.setValue(false, forKey: "matchesPosition")
-        layer.setValue(false, forKey: "matchesTransform")
-    }
-
-    func remove() {
-        layer.setValue(nil, forKey: "sourceLayer")
-        layer.removeFromSuperlayer()
-    }
-}
-
 final class LoomLensRestingBackdrop {
     let layer = CALayer()
     private let backdrop: CALayer
@@ -197,18 +172,10 @@ final class LoomLensRestingBackdrop {
 }
 
 final class LoomLensSurface {
-    static let renderOutset = LoomGlassLensLayerStack.renderOutset
-
-    private let layers: LoomGlassLensLayerStack
+    fileprivate let layers: LoomGlassLensLayerStack
     var backdrop: CALayer { layers.backdrop }
     var surface: CALayer { layers.surface }
     var unlensedContent: CALayer { layers.unlensedContent }
-
-    private let runtime: LoomLensRuntime
-    private var portals: [ObjectIdentifier: LoomLensPortal] = [:]
-    private var unlensedPortals: [ObjectIdentifier: LoomLensPortal] = [:]
-
-    var portalCount: Int { portals.count }
 
     private static func highlightMatrixValue() -> NSValue {
         let matrix = LoomLensLayoutPlan.highlightMatrix
@@ -227,54 +194,9 @@ final class LoomLensSurface {
             black: CGColor(red: 0, green: 0, blue: 0, alpha: 1)
         ) else { return nil }
         self.layers = layers
-        self.runtime = runtime
-    }
-
-    func update(frame: CGRect, progress: CGFloat, canvasSize: CGSize, sources: [LoomLensSource], scale: CGFloat, animation: LoomLensAnimation) {
-        layers.update(frame: frame, progress: progress, canvasSize: canvasSize, scale: scale, animation: animation)
-        updatePortals(sources: sources, frame: frame, progress: progress, scale: scale, animation: animation)
-    }
-
-    private func updatePortals(sources: [LoomLensSource], frame: CGRect, progress: CGFloat, scale: CGFloat, animation: LoomLensAnimation) {
-        let identifiers = Set(sources.map { ObjectIdentifier($0.layer) })
-        for identifier in LoomLensLayoutPlan.stalePortalIDs(existing: Array(portals.keys), active: identifiers) {
-            portals.removeValue(forKey: identifier)?.remove()
-            unlensedPortals.removeValue(forKey: identifier)?.remove()
-        }
-        for (index, source) in sources.enumerated() {
-            let identifier = ObjectIdentifier(source.layer)
-            let portal: LoomLensPortal
-            if let existing = portals[identifier] {
-                portal = existing
-            } else {
-                portal = LoomLensPortal(source: source.layer, runtime: runtime)
-                portals[identifier] = portal
-                unlensedPortals[identifier] = LoomLensPortal(source: source.layer, runtime: runtime)
-            }
-            let portalIndex = LoomLensLayoutPlan.contentPortalIndex(sourceIndex: index)
-            if layers.content.sublayers?.indices.contains(portalIndex) != true || layers.content.sublayers?[portalIndex] !== portal.layer {
-                layers.content.insertSublayer(portal.layer, at: UInt32(portalIndex))
-            }
-            portal.layer.contentsScale = scale
-            if let original = unlensedPortals[identifier] {
-                if unlensedContent.sublayers?.indices.contains(index) != true || unlensedContent.sublayers?[index] !== original.layer {
-                    unlensedContent.insertSublayer(original.layer, at: UInt32(index))
-                }
-                original.layer.frame = source.frame
-                original.layer.bounds = source.bounds
-                original.layer.contentsScale = scale
-            }
-            let placement = LoomLensPortalPlacement(source: source.frame, center: source.magnificationCenter, lens: frame, progress: progress)
-            animation.update(portal.layer, key: "bounds", value: NSValue(rect: source.bounds))
-            animation.update(portal.layer, key: "position", value: NSValue(point: placement.position))
-            animation.update(portal.layer, key: "transform", value: NSValue(caTransform3D: CATransform3DMakeScale(placement.magnification, placement.magnification, 1)))
-        }
     }
 
     func remove() {
-        for portal in Array(portals.values) + Array(unlensedPortals.values) { portal.remove() }
-        portals.removeAll()
-        unlensedPortals.removeAll()
         backdrop.removeFromSuperlayer()
         unlensedContent.removeFromSuperlayer()
         surface.removeFromSuperlayer()
@@ -295,8 +217,6 @@ final class LoomLensLayers {
     private(set) var surface: LoomLensSurface?
     private var restingBackdrop: LoomLensRestingBackdrop?
     private var cleanup: DispatchWorkItem?
-    private weak var items: CALayer?
-    private var picked = false
 
     static func plain() -> CALayer {
         let l = CALayer()
@@ -338,16 +258,9 @@ final class LoomLensLayers {
         metal?.remove()
     }
 
-    var isMetal: Bool { runtime == nil }
     var hasSurface: Bool { LoomLensLayoutPlan.hasSurface(hasSurfaceObject: surface != nil, hasMetal: metal != nil, progress: stage.state?.progress ?? 0) }
     var currentFrame: CGRect? { stage.state?.frame }
     var currentProgress: CGFloat? { stage.state?.progress }
-
-    func raise(over items: CALayer, picked: Bool = false) {
-        self.items = items
-        self.picked = picked
-        metal?.raise(over: items, picked: picked)
-    }
 
     func layoutHost(_ bounds: CGRect) {
         LoomLayerTransaction.begin(animated: false)
@@ -357,13 +270,12 @@ final class LoomLensLayers {
         LoomLayerTransaction.commit()
     }
 
-    func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: CGColor?, sources: [LoomLensSource]) {
+    func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: CGColor?) {
         let bounds = root.bounds
-        guard let next = LoomLensState(frame: lensFrame, progress: rawProgress, size: bounds.size, scale: backingScale, restingTint: restingTint, sources: sources.map { $0.frame }) else {
+        guard let next = LoomLensState(frame: lensFrame, progress: rawProgress, size: bounds.size, scale: backingScale, restingTint: restingTint, sources: []) else {
             reset()
             return
         }
-        metal?.sources = sources
         guard let change = stage.advance(to: next) else { return }
         cleanup?.cancel()
         cleanup = nil
@@ -373,8 +285,6 @@ final class LoomLensLayers {
             let lens = metal ?? LoomMetalLens(in: surfaceHost)
             if metal == nil {
                 metal = lens
-                lens.sources = sources
-                if let items { lens.raise(over: items, picked: picked) }
                 surfaceHost.frame = bounds
                 lens.update(frame: change.openingFrame, progress: change.openingProgress, scale: next.scale, restingTint: restingTint, animation: .immediate)
             }
@@ -384,7 +294,7 @@ final class LoomLensLayers {
         }
         LoomLayerTransaction.begin(animated: false)
         for l in [contentClip, unlensed] { l.frame = bounds }
-        let renderBounds = next.renderBounds(in: bounds, outset: LoomLensSurface.renderOutset)
+        let renderBounds = next.renderBounds(in: bounds, outset: LoomGlassLensLayerStack.renderOutset)
         for l in [backdropHost, surfaceHost] {
             l.frame = renderBounds
             l.bounds = renderBounds
@@ -408,12 +318,12 @@ final class LoomLensLayers {
             backdropHost.addSublayer(surface.backdrop)
             unlensed.addSublayer(surface.unlensedContent)
             surfaceHost.addSublayer(surface.surface)
-            surface.update(frame: change.openingFrame, progress: 0, canvasSize: next.size, sources: sources, scale: next.scale, animation: .immediate)
+            surface.layers.update(frame: change.openingFrame, progress: 0, canvasSize: next.size, scale: next.scale, animation: .immediate)
             contentMask.path = maskPath(frame: change.openingFrame)
             surface.unlensedContent.mask = contentMask
         }
         if let surface {
-            surface.update(frame: next.frame, progress: next.progress, canvasSize: next.size, sources: sources, scale: next.scale, animation: animation)
+            surface.layers.update(frame: next.frame, progress: next.progress, canvasSize: next.size, scale: next.scale, animation: animation)
             animation.update(contentMask, key: "path", value: maskPath(frame: next.frame))
         }
         LoomLayerTransaction.commit()
@@ -460,54 +370,4 @@ final class LoomLensLayers {
         cleanup = nil
         LoomLayerTransaction.commit()
     }
-}
-
-extension LoomLensLayers {
-    static func shown(_ layer: CALayer) -> LoomSegmentsPillMotion.Place {
-        let shown = layer.presentation() ?? layer
-        let resizes = layer.animation(forKey: "bounds") != nil || layer.animation(forKey: "bounds.size.height") != nil
-        return LoomSegmentsPillMotion.Place(origin: layer.animation(forKey: "position") != nil ? shown.position : layer.position,
-                                            size: resizes ? shown.bounds.size : layer.bounds.size)
-    }
-
-    static func run(_ motion: LoomSegmentsPillMotion, on layer: CALayer) {
-        layer.position = motion.target.origin
-        layer.bounds = CGRect(origin: .zero, size: motion.target.size)
-        if motion.stops { for key in ["position", "bounds", "bounds.size.height"] { layer.removeAnimation(forKey: key) } }
-        if let from = motion.movesFrom {
-            layer.add(animation("position", from: NSValue(point: from), to: NSValue(point: motion.target.origin), motion.transition), forKey: "position")
-        }
-        switch motion.resize {
-        case let .height(from)?:
-            layer.removeAnimation(forKey: "bounds")
-            layer.add(animation("bounds.size.height", from: NSNumber(value: Double(from)), to: NSNumber(value: Double(motion.target.size.height)), motion.transition),
-                      forKey: "bounds.size.height")
-        case let .bounds(from)?:
-            layer.removeAnimation(forKey: "bounds.size.height")
-            layer.add(animation("bounds", from: NSValue(rect: CGRect(origin: .zero, size: from)), to: NSValue(rect: layer.bounds), motion.transition),
-                      forKey: "bounds")
-        case nil:
-            break
-        }
-    }
-
-    private static func animation(_ key: String, from: Any, to: Any, _ transition: LoomSegmentsTransition) -> CAAnimation {
-        if case let .spring(duration) = transition { return SegmentsLayer.spring(key, from: from, to: to, duration: duration) }
-        let move = CABasicAnimation(keyPath: key)
-        if case let .easeOut(duration) = transition { move.duration = duration }
-        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        move.fromValue = from
-        move.toValue = to
-        return move
-    }
-}
-
-extension SegmentsLayer {
-    static func spring(_ keyPath: String, from: Any, to: Any, duration: TimeInterval) -> CASpringAnimation {
-        let a = CASpringAnimation.slide(keyPath, from: from, to: to, playedIn: duration)
-        a.fillMode = .forwards
-        return a
-    }
-
-    var selectionLayer: CALayer { stage.selection }
 }

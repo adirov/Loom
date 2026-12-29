@@ -17,7 +17,7 @@ typealias LoomLayerCopy = LoomCaptureTree<CALayer, LoomCapturedProperties>
 
 extension LoomLayerCopy {
     static func filtersAlpha(_ layer: CALayer) -> Bool {
-        LoomElementCapturePlan.filtersAlpha(layer) { ($0 as? LoomLayer)?.surface?.morphology != nil }
+        LoomElementCapturePlan.filtersAlpha(layer) { $0.filters?.isEmpty == false }
     }
 
     convenience init?(_ layer: CALayer, presentation: Bool, limit: LoomLayerCopyLimit? = nil, drawsMissingContents: Bool = true) {
@@ -356,17 +356,12 @@ public enum LoomLayerSnapshot {
         context.translateBy(x: layer.position.x, y: layer.position.y)
         if CATransform3DIsAffine(layer.transform) { context.concatenate(CATransform3DGetAffineTransform(layer.transform)) }
         context.translateBy(x: -layer.bounds.width * layer.anchorPoint.x - layer.bounds.minX, y: -layer.bounds.height * layer.anchorPoint.y - layer.bounds.minY)
-        let cutout = document && (layer as? LoomLayer)?.surface?.blend == "sourceOut"
-        if cutout {
-            context.clip(to: layer.bounds)
-            context.setBlendMode(.sourceOut)
-        }
         let shadow = document && layer.shadowPath == nil && layer.shadowOpacity > 0
         if shadow, let color = layer.shadowColor {
             let offset = CGSize(width: layer.shadowOffset.width * scale, height: -layer.shadowOffset.height * scale)
             context.setShadow(offset: offset, blur: 2 * layer.shadowRadius * scale, color: color.copy(alpha: color.alpha * CGFloat(layer.shadowOpacity)))
         }
-        let grouped = layer.opacity < 1 || cutout || (shadow && (layer as? TextLayer)?.snapshotParagraph == nil)
+        let grouped = layer.opacity < 1 || (shadow && (layer as? TextLayer)?.snapshotParagraph == nil)
         if grouped {
             context.setAlpha(CGFloat(layer.opacity))
             context.beginTransparencyLayer(auxiliaryInfo: nil)

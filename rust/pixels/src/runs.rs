@@ -335,6 +335,40 @@ impl Spans {
 mod tests {
     use super::*;
 
+    #[test]
+    fn polygon_coverage_combines_adjacent_columns() {
+        let rect = vec![[2.0, 1.0], [30.5, 1.0], [30.5, 17.0], [2.0, 17.0]];
+        let area = Area { columns: 0..40, rows: 0..40 };
+        assert_eq!(fill(&[rect], false, &area).runs.len(), 32);
+    }
+
+    #[test]
+    fn coverage_joins_runs_and_multiplies_by_another() {
+        let mut first = Runs::new(3);
+        first.add(0, 4, 0.5);
+        first.add(4, 6, 0.5);
+        first.add(6, 9, 0.0);
+        first.add(9, 12, 1.0);
+        first.end_row();
+        first.repeat_row();
+        first.add(12, 14, 1.0);
+        first.end_row();
+        let columns = |runs: &Runs| runs.runs.iter().map(|run| run.start..run.end).collect::<Vec<_>>();
+        assert_eq!(first.rows(), 3..6);
+        assert_eq!(columns(&first), [0..6, 9..12, 0..6, 9..12, 12..14]);
+        let mut second = Runs::new(4);
+        for part in [2..5, 5..10, 11..20] {
+            second.add(part.start, part.end, 0.5);
+        }
+        second.end_row();
+        let both = first.masked(&second);
+        assert_eq!(both.rows(), 3..6);
+        assert_eq!([3, 4, 5, 6].map(|row| both.row(row).len()), [0, 3, 0, 0]);
+        assert_eq!(columns(&both), [2..6, 9..10, 11..12]);
+        assert_eq!(both.runs.iter().map(|run| run.value).collect::<Vec<_>>(), [0.25, 0.5, 0.5]);
+        assert_eq!(first.runs.len(), 5);
+    }
+
     const HEIGHT: i64 = 400;
 
     fn zigzag(count: usize, height: f64) -> Vec<Vec<[f64; 2]>> {

@@ -82,10 +82,10 @@ final class SegmentSelectionTests: XCTestCase {
         }
     }
 
-    func testOverlappingTitlesStartAgainOnceAndAfterAReset() throws {
+    func testOverlappingTitlesStartOncePerState() throws {
         var state = LoomSegmentsState()
         XCTAssertEqual([1, 2].map { _ in state.follow(steps(), overlapping: true, index: 0, count: 3).restarts }, [true, false])
-        state.reset()
+        state = LoomSegmentsState()
         XCTAssertTrue(state.follow(steps(), overlapping: true, index: 0, count: 3).restarts)
         XCTAssertTrue(state.follow(steps(), overlapping: false, index: 0, count: 3).restarts)
     }
@@ -97,15 +97,6 @@ final class SegmentSelectionTests: XCTestCase {
             XCTAssertEqual(end, .selection(0, animated: true))
             XCTAssertEqual(state.apply(index: 0, position: 0.5, count: 2, resets: restarts), change)
         }
-    }
-
-    func testARestartForgetsTheRequestedTitle() throws {
-        var state = try pressed(overlapping: true)
-        state.request("b")
-        _ = state.follow(steps(), overlapping: true, index: 0, count: 3)
-        XCTAssertFalse(state.isSelected(id: "a", index: 0))
-        _ = state.follow(steps(["One", "Two", "New"]), overlapping: true, index: 0, count: 3)
-        XCTAssertTrue(state.isSelected(id: "a", index: 0))
     }
 
     func testAReleaseIsJudgedByTheValueThatTheDocumentHasThen() throws {
@@ -189,18 +180,12 @@ final class SegmentSelectionTests: XCTestCase {
         XCTAssertEqual(update(&selection, to: 1, position: 1, shown: 2), .move(to: 1, animated: true))
     }
 
-    func testARequestedSegmentReadsAsSelectedUntilTheSelectionChanges() {
+    func testOnlyASelectionChangeAnimatesTheFollowedPosition() {
         var selection = LoomSegmentSelection()
         selection.index = 0
-        XCTAssertTrue(selection.isSelected(id: "a", at: 0))
-        selection.requestedID = "b"
-        XCTAssertFalse(selection.isSelected(id: "a", at: 0))
-        XCTAssertTrue(selection.isSelected(id: "b", at: 1))
         XCTAssertEqual(update(&selection, to: 0, position: 0.5, shown: 0), .move(to: 0.5, animated: false))
-        XCTAssertEqual(selection.requestedID, "b")
+        XCTAssertEqual(selection.index, 0)
         XCTAssertEqual(update(&selection, to: 1, position: 0.5, shown: 0.5), .move(to: 1, animated: true))
-        XCTAssertNil(selection.requestedID)
-        XCTAssertFalse(selection.isSelected(id: "b", at: 0))
-        XCTAssertTrue(selection.isSelected(id: "b", at: 1))
+        XCTAssertEqual(selection.index, 1)
     }
 }

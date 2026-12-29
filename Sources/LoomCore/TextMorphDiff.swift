@@ -2,12 +2,6 @@ import CLoomBridge
 import Foundation
 
 package enum TextMorphDiff {
-    struct Grapheme {
-        let location: Int
-        let text: String
-        let kind: Kind
-    }
-
     package enum Kind {
         case word, space, mark
     }
@@ -15,26 +9,6 @@ package enum TextMorphDiff {
     package struct Window {
         package let a: NSRange
         package let b: NSRange
-        package var delta: Int { b.length - a.length }
-
-        package init(a: NSRange, b: NSRange) {
-            self.a = a
-            self.b = b
-        }
-    }
-
-    static func graphemes(_ s: NSString) -> [Grapheme] {
-        graphemes(s, in: NSRange(location: 0, length: s.length))
-    }
-
-    static func graphemes(_ s: NSString, in range: NSRange) -> [Grapheme] {
-        guard range.length > 0 else { return [] }
-        var out: [Grapheme] = []
-        out.reserveCapacity(range.length)
-        clusters(s, in: range) { text, r in
-            out.append(Grapheme(location: r.location, text: text, kind: kind(text)))
-        }
-        return out
     }
 
     package static func isPlain(_ u: unichar) -> Bool {
@@ -115,58 +89,29 @@ package enum TextMorphDiff {
         return .mark
     }
 
-    package static func isSpaceUnit(_ s: NSString, at index: Int) -> Bool {
-        let c = s.character(at: index)
-        if c < 0x80 {
-            return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0B || c == 0x0C
-        }
-        let r = s.rangeOfComposedCharacterSequence(at: index)
-        return kind(s.substring(with: r)) == .space
-    }
-
-    private static func units(_ text: NSString, in range: NSRange) -> [UInt16] {
-        var units = [UInt16](repeating: 0, count: range.length)
-        text.getCharacters(&units, range: range)
+    private static func units(_ text: NSString) -> [UInt16] {
+        var units = [UInt16](repeating: 0, count: text.length)
+        text.getCharacters(&units, range: NSRange(0..<text.length))
         return units
     }
 
-    private static func input(_ text: NSString, for range: NSRange) -> (units: [UInt16], start: Int) {
-        if range.length < text.length / 2 {
-            let start = max(0, range.location - 4)
-            let end = min(text.length, NSMaxRange(range) + 1)
-            let part = units(text, in: NSRange(start..<end))
-            if part.allSatisfy(isPlain) { return (part, range.location - start) }
-        }
-        return (units(text, in: NSRange(0..<text.length)), range.location)
-    }
-
     package static func window(_ a: NSString, _ b: NSString, expandToSpace: Bool = false) -> Window {
-        let old = units(a, in: NSRange(0..<a.length)), new = units(b, in: NSRange(0..<b.length))
+        let old = units(a), new = units(b)
         let w = loom_text_window(old, old.count, new, new.count, expandToSpace)
         return Window(a: NSRange(w.old_start..<w.old_end), b: NSRange(w.new_start..<w.new_end))
     }
 
-    package static func pairs(in a: NSString, _ b: NSString, rangeA: NSRange, rangeB: NSRange, into result: inout [Int: Int]) {
-        addPairs(a, b, rangeA, rangeB, whole: false, into: &result)
-    }
-
     package static func pairs(_ a: NSString, _ b: NSString) -> [Int: Int] {
+        guard a.length > 0, b.length > 0 else { return [:] }
+        let old = units(a), new = units(b)
+        let whole = LoomTextWindow(old_start: 0, old_end: old.count, new_start: 0, new_end: new.count)
+        var matches = [UInt32](repeating: 0, count: old.count)
+        guard loom_text_pairs(old, old.count, new, new.count, whole, true, &matches, matches.count) == LOOM_BRIDGE_DONE else { return [:] }
         var result: [Int: Int] = [:]
-        result.reserveCapacity(min(a.length, b.length))
-        addPairs(a, b, NSRange(0..<a.length), NSRange(0..<b.length), whole: true, into: &result)
-        return result
-    }
-
-    private static func addPairs(_ a: NSString, _ b: NSString, _ ra: NSRange, _ rb: NSRange, whole: Bool, into result: inout [Int: Int]) {
-        guard ra.length > 0, rb.length > 0 else { return }
-        let old = input(a, for: ra), new = input(b, for: rb)
-        let part = LoomTextWindow(old_start: old.start, old_end: old.start + ra.length,
-                                  new_start: new.start, new_end: new.start + rb.length)
-        var matches = [UInt32](repeating: 0, count: ra.length)
-        guard loom_text_pairs(old.units, old.units.count, new.units, new.units.count, part, whole, &matches, matches.count) == LOOM_BRIDGE_DONE else { return }
-        let offset = rb.location - new.start
+        result.reserveCapacity(min(old.count, new.count))
         for i in matches.indices where matches[i] != 0 {
-            result[ra.location + i] = offset + Int(matches[i]) - 1
+            result[i] = Int(matches[i]) - 1
         }
+        return result
     }
 }

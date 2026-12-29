@@ -106,7 +106,24 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
 pub(in crate::desktop::stage) fn finish_texture(resolution: f32) -> Option<(usize, usize, Vec<u8>)> {
     let result = loom_panel_end(0, resolution);
     let panel = stage(|s| s.layers.panels.0.remove(&0))?;
-    (result.state == DRAWN).then_some((panel.size[0] as usize, panel.size[1] as usize, panel.pixels))
+    (result.state == DRAWN).then(|| {
+        #[cfg(feature = "capture")]
+        PANEL_DRAWS.set(PANEL_DRAWS.get().wrapping_add(1));
+        (panel.size[0] as usize, panel.size[1] as usize, panel.pixels)
+    })
+}
+
+#[cfg(feature = "capture")]
+thread_local! {
+    static PANEL_DRAWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[ffi_export]
+pub fn loom_panel_draws() -> u64 {
+    #[cfg(feature = "capture")]
+    { PANEL_DRAWS.get() }
+    #[cfg(not(feature = "capture"))]
+    { 0 }
 }
 
 #[derive(Default)]

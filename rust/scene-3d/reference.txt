@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCompiler
 @testable import LoomCore
@@ -80,7 +82,18 @@ func bench(_ moving: Int) {
     print(sum)
 }
 func dumpWords(_ w:[UInt32]) { print(w.map(String.init).joined(separator: " ")) }
-func model(_ count:Int, bench:Bool) {
+func submesh(_ input: ModelPreviewPayload.Mesh) throws -> (lo: F3, hi: F3, vertices: [ModelVertex3D]) {
+    #if SWIFT_MODELS
+    if CommandLine.arguments.count == 1 || CommandLine.arguments.last == "swift" {
+        let mesh = SwiftModels.ModelSubmesh3D(input)
+        return (mesh.lo, mesh.hi, mesh.vertices)
+    }
+    #endif
+    let builder = try LoomBridgeObject(loom_mesh_begin([], 0))
+    let mesh = try builder.use { try ModelSubmesh3D(input, builder: $0, tracks: []) }
+    return (mesh.lo, mesh.hi, mesh.vertices)
+}
+func model(_ count:Int, bench:Bool) throws {
     var positions:[Float] = []
     for i in 0..<count {
         let x = Float(i%317), y = Float(i/317), z = Float(i%19)
@@ -90,7 +103,7 @@ func model(_ count:Int, bench:Bool) {
     var total:UInt64 = 0
     for k in 0..<(bench ? 20 : 1) {
         let start = DispatchTime.now().uptimeNanoseconds
-        let m = ModelSubmesh3D(input)
+        let m = try submesh(input)
         if bench {
             print(DispatchTime.now().uptimeNanoseconds - start)
             total &+= UInt64(m.vertices[k].nx.bitPattern) + UInt64(m.hi.x.bitPattern)
@@ -101,7 +114,7 @@ func model(_ count:Int, bench:Bool) {
     }
     if bench { print(total) }
 }
-func more(_ a:[Int]) {
+func more(_ a:[Int]) throws {
     func f(_ i:Int)->Float { Float(bitPattern:UInt32(truncatingIfNeeded:a[i])) }
     func v(_ i:Int)->F3 { F3(f(i),f(i+1),f(i+2)) }
     switch a.first {
@@ -125,13 +138,11 @@ func more(_ a:[Int]) {
         for v in m.vertices { dumpWords(words(v.position) + [v.normal,v.color]) }
         dumpWords(m.indices)
     case 3:
-        let spec = EmitterSpec3D(.record(LoomRecord(["rate":.double(Double(f(1))),"life":.double(Double(f(2))),"seed":.int(a[3]),"spread":.double(Double(f(4)))])))
-        let e = Emitter3D(spec)
+        let e = Emitter3D(.record(LoomRecord(["rate":.double(Double(f(1))),"life":.double(Double(f(2))),"seed":.int(a[3]),"spread":.double(Double(f(4)))])))
         e.advance(0.25,world:M3D.identity,budget:100)
-        print(e.particles.count)
-        for p in e.particles {
-            let i = spec.instance(p)
-            dumpWords(words(i.place)+words(i.motion)+words(i.color)+words(i.extra))
+        print(e.count)
+        for i in e.instances() {
+            dumpWords(words(i.place.vector) + words(i.motion.vector) + words(i.color.vector) + words(i.extra.vector))
         }
     case 5:
         let m = M4(columns:(F4(v(1),f(4)),F4(v(5),f(8)),F4(v(9),f(12)),F4(v(13),f(16))))
@@ -174,7 +185,7 @@ func more(_ a:[Int]) {
     case 10:
         let count=a[1], end=3+3*count, faces=end+(a[2]==1 ? 3*count : 0)
         let mesh=ModelPreviewPayload.Mesh(positions:(3..<end).map(f),normals:(end..<faces).map(f),texcoords:[],indices:a[faces...].map(UInt32.init),material:0)
-        let sub=ModelSubmesh3D(mesh)
+        let sub = try submesh(mesh)
         dumpWords(words(sub.lo)+words(sub.hi))
         for v in sub.vertices {dumpWords(words(F3(v.nx,v.ny,v.nz)))}
     case 11:
@@ -201,7 +212,7 @@ func more(_ a:[Int]) {
         let pos=[lights.pointPos.0,lights.pointPos.1,lights.pointPos.2,lights.pointPos.3]
         let colors=[lights.pointColor.0,lights.pointColor.1,lights.pointColor.2,lights.pointColor.3]
         for i in 0..<lights.points {dumpWords(words(pos[i])+words(colors[i]))}
-    case 4: model(a[1],bench:false)
+    case 4: try model(a[1],bench:false)
     default: break
     }
 }
@@ -229,12 +240,12 @@ func page(_ source: String, _ binary: String) throws {
 if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="page" {
     try page(CommandLine.arguments[2],CommandLine.arguments[3])
 }
-else if CommandLine.arguments.dropFirst().first == "model" { model(100000,bench:true) }
+else if CommandLine.arguments.dropFirst().first == "model" { try model(100000,bench:true) }
 else if let arg = CommandLine.arguments.dropFirst().first, let n = Int(arg) { bench(n) }
 else {
     while let line = readLine() {
         let parts = line.split(separator:" ")
         if parts.first == "tree", let n = Int(parts.last ?? "") { tree(n) }
-        else { more(parts.compactMap { Int($0) }) }
+        else { try more(parts.compactMap { Int($0) }) }
     }
 }

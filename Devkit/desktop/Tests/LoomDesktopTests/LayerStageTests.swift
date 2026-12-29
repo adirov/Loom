@@ -905,6 +905,8 @@ final class LayerStageTests: LayerWindowTestCase {
             ("tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(40, 20), .resizeAspect) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
             ("still tab icon", one, film { film, _ in (film.layer.contents, film.layer.contentsGravity) = (icon(20, 20), .center) }, [], [[255, 255, 255], [255, 0, 0], [255, 255, 255]]),
             ("half out", list, film { _, _ in }, [-20], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
+            ("badge half out", list, film { $0.layer.addSublayer($1) }, [-410], [[255, 0, 0], [0, 0, 255], [255, 0, 0]]),
+            ("badge over the edge", list, film { film, badge in (badge.frame.origin.x, badge.frame.origin.y) = (32, 14); film.layer.addSublayer(badge) }, [-410], [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
             ("away and back", list, film { _, _ in }, Array(repeating: -400, count: 12) + Array(repeating: 400, count: 12), [[255, 0, 0], [255, 0, 0], [255, 0, 0]]),
         ]
         for (name, source, layers, wheel, expected) in cases {
@@ -920,32 +922,8 @@ final class LayerStageTests: LayerWindowTestCase {
             let shown = pixels.map { [UInt8($0.r), UInt8($0.g), UInt8($0.b)] }
             XCTAssertEqual(shown, expected + [[0, 255, 0]], name)
             XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, true, name)
-        }
-    }
-
-    func testAScrollStepGivesTheRustPageNoLayerAgain() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
-        let red = LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 255, 255])
-        for overflows in [false, true] {
-            let page = try page("ScrollView { LazyVStack(alignment: .leading, spacing: 0) { for i in range(200) key i { Media(\"film\").frame(width: 40, height: 40) } } }.scrollIndicators(false).fillWidth().fillHeight()") { _ in
-                let film = LoomHostedArtwork(), badge = SimpleLayer(frame: overflows ? CGRect(x: 30, y: 10, width: 20, height: 20) : CGRect(x: 24, y: 24, width: 12, height: 12))
-                (film.layer.contents, badge.backgroundColor) = (red, .loomSRGB(red: 0, green: 0, blue: 1, alpha: 1))
-                film.layer.addSublayer(badge)
-                return film
-            }
-            defer { page.removeFromSuperview() }
-            try show(page)
-            for _ in 0 ..< 4 { draw() }
-            scroll(60, 60, 0, -410, true)
-            for _ in 0 ..< 3 { draw() }
-            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), layers = try XCTUnwrap(held.given["hostLayers"])
-            XCTAssertGreaterThan(layers.count, 2)
-            for _ in 0 ..< 6 {
-                scroll(60, 60, 0, -1, true)
-                draw()
-                XCTAssertEqual(held.given["hostLayers"], layers)
-            }
-            XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, true)
+            let held = try XCTUnwrap((page.surface as? Screen)?.hostedPage), layers = held.given["hostLayers"]
+            for _ in 0 ..< (wheel.count == 1 ? 6 : 0) { scroll(60, 60, 0, -1, true); draw(); XCTAssertEqual(held.given["hostLayers"], layers, name) }
         }
     }
 

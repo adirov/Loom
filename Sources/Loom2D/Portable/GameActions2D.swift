@@ -9,7 +9,7 @@ extension LoomPhysicsSimulation {
             guard let id = args.first?.asString, let clip = args.count > 1 ? args[1].asString : nil else { return true }
             playSprite(id, clip, restart: args.count > 2 && args[2].isTruthy)
         case "p2d.cameraShake":
-            game.rig.shake(max(0, min(1, args.finiteFloat(at: 0) ?? 0.5)))
+            game.camera?.shake(args.finiteFloat(at: 0) ?? 0.5)
         case "p2d.setTile":
             guard let x = args.finiteFloat(at: 0), let y = args.finiteFloat(at: 1), let gid = args.finiteFloat(at: 2), gid >= 0, gid < Float(1 << 28) else { return true }
             setTile(CGPoint(x: CGFloat(x), y: CGFloat(y)), gid: UInt32(gid), layer: args.count > 3 ? args[3].asString : nil)

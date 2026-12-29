@@ -13,7 +13,6 @@ struct LoomShaderLanes {
 public final class LoomShaderMachine {
     public typealias Sampler = (LoomShaderImage, SIMD2<Float>, Float?) -> SIMD4<Float>
     public static let maxRegisters = 262_144
-    static let maxLevels = 256
     public let kind: LoomShaderKind
     public let cost: Double
     public let bytes: Int

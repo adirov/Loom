@@ -14,9 +14,6 @@ private enum DeformOp {
     static let raycast: UInt8 = 0x09
     static let getSnapshot: UInt8 = 0x0A
     static let clone: UInt8 = 0x0B
-    static let stepBegin: UInt8 = 0x0C
-    static let stepIter: UInt8 = 0x0D
-    static let stepFinish: UInt8 = 0x0E
     static let getVelocities: UInt8 = 0x0F
 }
 
@@ -644,91 +641,6 @@ public struct ParticleBody {
             accels[i] = acceleration(positions[i], vels[i])
         }
         _ = stepBatch(substeps: 1, gravity: gravity, accelerations: accels, obstacles: [], surfaces: [])
-    }
-
-    public mutating func step(gravity: SIMD3<Float>, project: (SIMD3<Float>, SIMD3<Float>, Float) -> SIMD3<Float>) {
-        stepCustomProject(gravity: gravity, accelerations: nil, project: project)
-    }
-
-    public mutating func step(gravity: SIMD3<Float>, acceleration: (SIMD3<Float>, SIMD3<Float>) -> SIMD3<Float>,
-                              project: (SIMD3<Float>, SIMD3<Float>, Float) -> SIMD3<Float>) {
-        guard !sleeping else { return }
-        let vels = particleVelocities()
-        var accels = [SIMD3<Float>](repeating: .zero, count: positions.count)
-        for i in positions.indices {
-            accels[i] = acceleration(positions[i], vels[i])
-        }
-        stepCustomProject(gravity: gravity, accelerations: accels, project: project)
-    }
-
-    private mutating func stepCustomProject(gravity: SIMD3<Float>, accelerations: [SIMD3<Float>]?,
-                                            project: (SIMD3<Float>, SIMD3<Float>, Float) -> SIMD3<Float>) {
-        guard !sleeping else { return }
-        ensureUnique()
-        let fetchVelocities = accelerations != nil
-        var enc0 = DeformEncoder(capacity: 64 + (accelerations?.count ?? 0) * 12)
-        enc0.u32(paramsDirty ? 3 : 2)
-        _ = appendSetParamsIfNeeded(&enc0)
-        enc0.u8(DeformOp.stepBegin)
-        enc0.v3(gravity)
-        if let accelerations {
-            enc0.bool(true)
-            enc0.u32(UInt32(accelerations.count))
-            for a in accelerations { enc0.v3(a) }
-        } else {
-            enc0.bool(false)
-        }
-        enc0.u8(DeformOp.stepIter)
-        enc0.u32(0)
-        enc0.f32(0)
-        enc0.bool(false)
-        let res0 = DeformFFI.exec(handle: storage.handle, input: enc0.bytes, initialCap: positions.count * 36 + 64)
-        var dec0 = DeformDecoder(bytes: res0.bytes, count: res0.count)
-        _ = dec0.u32()
-        guard dec0.bool() else { return }
-        _ = dec0.points()
-        let prev = dec0.points()
-        var lambda = dec0.f32()
-        var pts = dec0.points()
-        let n = pts.count
-        var projected = [SIMD3<Float>](repeating: .zero, count: n)
-        for i in 0..<n { projected[i] = project(pts[i], prev[i], radius) }
-
-        for iteration in 1..<3 {
-            var encIter = DeformEncoder(capacity: n * 12 + 32)
-            encIter.u32(1)
-            encIter.u8(DeformOp.stepIter)
-            encIter.u32(UInt32(iteration))
-            encIter.f32(lambda)
-            encIter.bool(true)
-            encIter.u32(UInt32(n))
-            for p in projected { encIter.v3(p) }
-            let resIter = DeformFFI.exec(handle: storage.handle, input: encIter.bytes, initialCap: n * 12 + 32)
-            var decIter = DeformDecoder(bytes: resIter.bytes, count: resIter.count)
-            _ = decIter.u32()
-            lambda = decIter.f32()
-            pts = decIter.points()
-            for i in 0..<n { projected[i] = project(pts[i], prev[i], radius) }
-        }
-
-        var encFin = DeformEncoder(capacity: n * 12 + 32)
-        encFin.u32(fetchVelocities ? 2 : 1)
-        encFin.u8(DeformOp.stepFinish)
-        encFin.bool(true)
-        encFin.u32(UInt32(n))
-        for p in projected { encFin.v3(p) }
-        if fetchVelocities {
-            encFin.u8(DeformOp.getVelocities)
-        }
-        let resFin = DeformFFI.exec(handle: storage.handle, input: encFin.bytes, initialCap: 8192)
-        var decFin = DeformDecoder(bytes: resFin.bytes, count: resFin.count)
-        _ = decFin.u32()
-        _ = applyStepSnapshot(&decFin)
-        if fetchVelocities {
-            cachedVelocities = decFin.points()
-        } else {
-            cachedVelocities = nil
-        }
     }
 }
 

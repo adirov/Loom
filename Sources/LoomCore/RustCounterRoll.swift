@@ -1,14 +1,11 @@
 import CLoomBridge
 import LoomBridge
 import Foundation
-import LoomCoreAnimation
 
 public struct LoomCounterRoll {
     public struct Line: Equatable {
         public let segments: [LoomCounterText.Segment]
         fileprivate let edges: [Double]
-        public var offsets: [Double] { Array(edges.dropLast()) }
-        public var advances: [Double] { zip(edges.dropFirst(), edges).map { $0 - $1 } }
         fileprivate var input: LoomRollLine { .init(width: width, origin: origin, last: edges[segments.count]) }
         public let width: Double
         public let origin: Double
@@ -92,8 +89,6 @@ public struct LoomCounterRoll {
             for i in line.segments.indices { add(line.segments[i], line.edges[i]) }
         }
     }
-
-    public static let timing = LoomAnimationTiming(kind: .bezier(0.3, 0, 0.2, 1), duration: 0.42, delay: 0)
 
     private var initial: Line?
     private var state: LoomBridgeObject?

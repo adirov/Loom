@@ -572,7 +572,7 @@ mod tests {
     }
 }
 
-fn excerpt(text: &str, matched: &HashSet<&str>) -> String {
+pub fn excerpt(text: &str, matched: &HashSet<&str>, width: usize) -> String {
     let mut best = "";
     let mut best_score = -1;
     let mut fence = false;
@@ -581,7 +581,7 @@ fn excerpt(text: &str, matched: &HashSet<&str>) -> String {
             fence = !fence;
             continue;
         }
-        let line = line.trim_matches([' ', '\t', '\r']);
+        let line = line.trim_matches(|c| matches!(c, '\t' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200b}' | '\u{202f}' | '\u{205f}' | '\u{3000}'));
         if line.is_empty() || line.starts_with('#') || line.starts_with("|---") {
             continue;
         }
@@ -598,8 +598,8 @@ fn excerpt(text: &str, matched: &HashSet<&str>) -> String {
             best_score = score
         }
     }
-    let count = best.chars().count();
-    if count <= 180 {
+    let count = loom_strings::characters(best).count();
+    if count <= width {
         return best.into();
     }
     let lower = best.to_lowercase();
@@ -608,59 +608,131 @@ fn excerpt(text: &str, matched: &HashSet<&str>) -> String {
     let anchor = terms
         .into_iter()
         .find_map(|s| lower.find(*s))
-        .map_or(0, |at| lower[..at].chars().count());
-    let start = anchor.saturating_sub(60).min(count - 180);
+        .map_or(0, |at| loom_strings::characters(&lower[..at]).count());
+    let start = anchor.saturating_sub(width / 3).min(count - width);
     format!(
         "{}{}…",
         if start > 0 { "…" } else { "" },
-        best.chars().skip(start).take(180).collect::<String>()
+        loom_strings::characters(best).skip(start).take(width).collect::<String>()
     )
+}
+
+pub fn size(bytes: i64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        format!("{:.1} KB", bytes as f64 / 1024.)
+    }
+}
+
+pub struct Summary {
+    pub prefix: String,
+    pub suffix: String,
+    pub previews: Vec<usize>,
+}
+
+pub fn summary(query: &str, hits: &[Hit<'_>]) -> Option<Summary> {
+    let best = hits.first()?.score;
+    let strong: Vec<_> = hits.iter().filter(|h| h.score >= best * 0.2).collect();
+    let n = strong.len();
+    let prefix = format!(
+        "{n} section{} for \"{query}\", best first. Read one with ",
+        if n == 1 { "" } else { "s" }
+    );
+    let mut suffix = String::from("; a long one continues with part 2, 3, …\n");
+    for (i, hit) in strong.iter().enumerate() {
+        let section = hit.section;
+        suffix.push_str(&format!(
+            "\n{}. {} · {} · {}", i + 1, section.id, section.title, size(section.text.len() as i64)
+        ));
+        let excerpt = excerpt(&section.text, &hit.matched, 180);
+        if !excerpt.is_empty() {
+            suffix.push_str("\n   ");
+            suffix.push_str(&excerpt)
+        }
+    }
+    let previews = strong.iter().take(2).map(|hit| hit.position).collect();
+    Some(Summary { prefix, suffix, previews })
+}
+
+pub fn preview(section: &Section, used: usize, budget: usize, shown: bool) -> Option<(String, bool)> {
+    let remaining = budget.checked_sub(used + 80)?;
+    if section.text.len() <= remaining {
+        Some((format!("\n\n--- {}\n{}", section.id, section.text), false))
+    } else if !shown && remaining > 1200 {
+        Some((format!(
+            "\n\n--- {} (first part)\n{}\n… continues: ",
+            section.id, super::index_sources::clipped(&section.text, remaining)
+        ), true))
+    } else {
+        None
+    }
+}
+
+pub fn page(text: &str, id: &str, title: &str, part: usize, limit: usize) -> (String, usize) {
+    let pages = super::pages(text, limit.saturating_sub(300).max(1000));
+    let part = part.clamp(1, pages.len());
+    let mut header = format!("{id} · {title}");
+    if pages.len() > 1 {
+        header.push_str(&format!(" · part {part} of {}", pages.len()))
+    }
+    header.push_str("\n\n");
+    header.push_str(&pages[part - 1]);
+    if part < pages.len() {
+        header.push_str("\n\n… next: ");
+        (header, part + 1)
+    } else {
+        (header, 0)
+    }
+}
+
+pub fn contents(text: &str, title: &str, part: usize, limit: usize) -> (String, usize) {
+    if text.len() <= limit {
+        return (text.into(), 0);
+    }
+    let mut headings = Vec::new();
+    let mut fence = false;
+    for line in super::lines(text) {
+        if line.starts_with("```") {
+            fence = !fence;
+        } else if !fence && let Some((level @ 2..=3, heading)) = super::heading(line) {
+            headings.push(format!("{}- {heading}", if level == 3 { "  " } else { "" }));
+        }
+    }
+    let mut toc = headings.join("\n");
+    if toc.len() > limit / 4 {
+        toc = super::index_sources::clipped(&toc, limit / 4);
+        toc.push_str("\n  …");
+    }
+    let pages = super::pages(text, limit.saturating_sub(toc.len() + 400).max(1000));
+    let part = part.clamp(1, pages.len());
+    let mut out = format!("{title}: part {part} of {} ({} in all)", pages.len(), size(text.len() as i64));
+    if !toc.is_empty() {
+        out.push_str("\n\nContents:\n");
+        out.push_str(&toc);
+    }
+    out.push_str("\n\n");
+    out.push_str(&pages[part - 1]);
+    if part < pages.len() {
+        out.push_str("\n\n… next part: ");
+        (out, part + 1)
+    } else {
+        (out, 0)
+    }
 }
 
 impl Index {
     pub fn search(&self, query: &str, budget: usize) -> Option<String> {
-        let hits = self.rank(query, None, 8);
-        let best = hits.first()?.score;
-        let strong: Vec<_> = hits.iter().filter(|h| h.score >= best * 0.2).collect();
-        let n = strong.len();
-        let mut out = format!(
-            "{n} section{} for \"{query}\", best first. Read one with `loom docs <id>`; a long one continues with part 2, 3, …\n",
-            if n == 1 { "" } else { "s" }
-        );
-        for (i, hit) in strong.iter().enumerate() {
-            let section = &hit.section;
-            let bytes = section.text.len();
-            let size = if bytes < 1024 {
-                format!("{bytes} B")
-            } else {
-                format!("{:.1} KB", bytes as f64 / 1024.)
-            };
-            out.push_str(&format!(
-                "\n{}. {} · {} · {size}",
-                i + 1,
-                section.id,
-                section.title
-            ));
-            let excerpt = excerpt(&section.text, &hit.matched);
-            if !excerpt.is_empty() {
-                out.push_str("\n   ");
-                out.push_str(&excerpt)
-            }
-        }
+        let result = summary(query, &self.rank(query, None, 8))?;
+        let mut out = format!("{}`loom docs <id>`{}", result.prefix, result.suffix);
         let mut shown = false;
-        for hit in strong.into_iter().take(2) {
-            let remaining = budget.saturating_sub(out.len() + 80);
-            let section = &hit.section;
-            if section.text.len() <= remaining {
-                out.push_str(&format!("\n\n--- {}\n{}", section.id, section.text));
-                shown = true;
-            } else if !shown && remaining > 1200 {
-                out.push_str(&format!(
-                    "\n\n--- {} (first part)\n{}\n… continues: `loom docs {}`",
-                    section.id,
-                    super::index_sources::clipped(&section.text, remaining),
-                    section.id
-                ));
+        for position in result.previews {
+            let section = &self.sections[position];
+            if let Some((text, continued)) = preview(section, out.len(), budget, shown) {
+                out.push_str(&text);
+                if continued {
+                    out.push_str(&format!("`loom docs {}`", section.id));
+                }
                 shown = true;
             }
         }
@@ -668,22 +740,12 @@ impl Index {
     }
 
     pub fn read(&self, id: &str, part: usize) -> Option<String> {
-        let s = self
-            .sections
-            .iter()
-            .find(|s| s.id == id)
+        let section = self.sections.iter().find(|s| s.id == id)
             .or_else(|| self.sections.iter().find(|s| s.id.eq_ignore_ascii_case(id)))?;
-        let pages = super::pages(&s.text, 7700);
-        let part = part.clamp(1, pages.len());
-        let mut header = format!("{} · {}", s.id, s.title);
-        if pages.len() > 1 {
-            header.push_str(&format!(" · part {part} of {}", pages.len()))
+        let (mut out, next) = page(&section.text, &section.id, &section.title, part, 8000);
+        if next != 0 {
+            out.push_str(&format!("`loom docs {id} {next}`"));
         }
-        header.push_str("\n\n");
-        header.push_str(&pages[part - 1]);
-        if part < pages.len() {
-            header.push_str(&format!("\n\n… next: `loom docs {id} {}`", part + 1))
-        }
-        Some(header)
+        Some(out)
     }
 }

@@ -11,8 +11,6 @@ extension LoomView {
 }
 
 extension LoomView: LoomFrameDriver, LoomFramePlayback {
-    static let untrustedFrameRate: Double = LoomFrameClockPolicy.untrustedFrameRate
-
     public func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
         let clock = frameClock ?? LoomFrameClock(view: self)
         frameClock = clock

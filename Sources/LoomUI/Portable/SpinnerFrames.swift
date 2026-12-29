@@ -26,18 +26,6 @@ struct LoomSpinnerFrames<Image> {
     mutating func removeAll() { kept.removeAll() }
 }
 
-struct LoomSpinnerPhases<ID: Hashable> {
-    private var starts: [ID: Double] = [:]
-
-    mutating func start(of id: ID, now: @autoclosure () -> Double) -> Double {
-        if let start = starts[id] { return start }
-        if starts.count > 64 { starts.removeAll() }
-        let start = now()
-        starts[id] = start
-        return start
-    }
-}
-
 struct LoomSpinnerRun {
     private var key: LoomSpinnerKey?
 

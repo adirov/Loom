@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE && !canImport(CoreGraphics)
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -200,14 +201,19 @@ final class PortableLayerRasterTests: XCTestCase {
         return result.map { min(1, $0) }
     }
 
-    private func spread(_ coverage: LoomLayerCoverage, left: Int, width: Int, height: Int) -> [Float] {
-        var result = [Float](repeating: 0, count: width * height)
-        for row in coverage.rows {
-            for index in coverage.runs(in: row) {
-                for column in coverage.runs[index].columns { result[(row - coverage.top) * width + column - left] = coverage.runs[index].value }
+    private func coverage(_ polygons: [[CGPoint]], evenOdd: Bool, origin: CGPoint = .zero) -> [Float] {
+        var points: [Double] = []
+        for polygon in polygons {
+            points.append(Double(polygon.count))
+            for point in polygon {
+                points.append(Double(point.x))
+                points.append(Double(point.y))
             }
         }
-        return result
+        let rect = LoomPictureRect(x: Double(origin.x), y: Double(origin.y), width: 40, height: 40)
+        var values = [Float](repeating: 0, count: 40 * 40)
+        XCTAssertEqual(loom_picture_layer_coverage(rect, evenOdd, points, points.count, &values, values.count), LOOM_BRIDGE_DONE)
+        return values
     }
 
     func testALayerWithHardEdgesCoversWholePixels() throws {
@@ -230,36 +236,12 @@ final class PortableLayerRasterTests: XCTestCase {
         for (number, polygons) in cases.enumerated() {
             for evenOdd in [false, true] {
                 let expected = plain(polygons, evenOdd: evenOdd, width: 40, height: 40)
-                let coverage = LoomLayerRaster.coverage(of: polygons, evenOdd: evenOdd, in: (0 ..< 40, 0 ..< 40))
-                XCTAssertEqual(spread(coverage, left: 0, width: 40, height: 40), expected, "case \(number) \(evenOdd)")
+                XCTAssertEqual(coverage(polygons, evenOdd: evenOdd), expected, "case \(number) \(evenOdd)")
                 let moved = polygons.map { $0.map { CGPoint(x: $0.x - 64, y: $0.y + 128) } }
-                let shifted = LoomLayerRaster.coverage(of: moved, evenOdd: evenOdd, in: (-64 ..< -24, 128 ..< 168))
-                for (a, b) in zip(spread(shifted, left: -64, width: 40, height: 40), expected) { XCTAssertEqual(a, b, accuracy: 0.0001) }
+                let shifted = coverage(moved, evenOdd: evenOdd, origin: CGPoint(x: -64, y: 128))
+                for (a, b) in zip(shifted, expected) { XCTAssertEqual(a, b, accuracy: 0.0001) }
             }
         }
-        XCTAssertEqual(LoomLayerRaster.coverage(of: [box], evenOdd: false, in: (0 ..< 40, 0 ..< 40)).runs.count, 32)
-    }
-
-    func testCoverageJoinsRunsAndMultipliesByAnother() {
-        var first = LoomLayerCoverage(top: 3), second = LoomLayerCoverage(top: 4)
-        first.add(0 ..< 4, 0.5)
-        first.add(4 ..< 6, 0.5)
-        first.add(6 ..< 9, 0)
-        first.add(9 ..< 12, 1)
-        first.endRow()
-        first.repeatRow()
-        first.add(12 ..< 14, 1)
-        first.endRow()
-        XCTAssertEqual(first.rows, 3 ..< 6)
-        XCTAssertEqual(first.runs.map(\.columns), [0 ..< 6, 9 ..< 12, 0 ..< 6, 9 ..< 12, 12 ..< 14])
-        for part in [2 ..< 5, 5 ..< 10, 11 ..< 20] { second.add(part, 0.5) }
-        second.endRow()
-        let both = first.masked(by: second)
-        XCTAssertEqual(both.rows, 3 ..< 6)
-        XCTAssertEqual([3, 4, 5, 6].map { both.runs(in: $0).count }, [0, 3, 0, 0])
-        XCTAssertEqual(both.runs.map(\.columns), [2 ..< 6, 9 ..< 10, 11 ..< 12].map { $0 })
-        XCTAssertEqual(both.runs.map(\.value), [0.25, 0.5, 0.5])
-        XCTAssertEqual(first.masked(by: nil).runs.count, 5)
     }
 }
 #endif

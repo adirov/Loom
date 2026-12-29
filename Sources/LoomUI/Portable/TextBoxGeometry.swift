@@ -54,7 +54,6 @@ extension TextBox {
         TextQuoteMetrics.icon(CGSize(width: CGFloat(icon.width) / imageScale, height: CGFloat(icon.height) / imageScale), in: quote.frame, hasHeader: quote.header != nil)
     }
 
-    func lineFrame(_ i: Int) -> CGRect { geometry.frame(ofLine: i) }
     func lineRange(_ i: Int) -> NSRange { lines[i].characterRange }
     func findIndex(_ location: CGPoint) -> Int { geometry.line(near: location) }
 

@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 import LoomGame
@@ -9,60 +11,56 @@ enum P2Spec {
         return min(max(Float(d), range.lowerBound), range.upperBound)
     }
 
-    static func vec(_ v: Value?) -> V2? {
-        guard let l = v?.asList, l.count == 2, let x = l[0].asDouble, let y = l[1].asDouble, x.isFinite, y.isFinite else { return nil }
-        return V2(Float(max(-20_000, min(20_000, x))), Float(max(-20_000, min(20_000, y))))
-    }
-
     static func worldSize(_ v: Value?) -> CGSize? {
-        guard let w = v?.asList, w.count == 2, let x = w[0].asDouble, let y = w[1].asDouble, x.isFinite, y.isFinite, x > 0, y > 0 else { return nil }
-        return CGSize(width: min(x, 1_000_000), height: min(y, 1_000_000))
+        guard let w = v?.asList, w.count == 2, let x = w[0].asDouble, let y = w[1].asDouble else { return nil }
+        let size = loom_camera2d_size(x, y)
+        return size.valid ? CGSize(width: size.x, height: size.y) : nil
     }
 }
 
-struct P2Camera: Equatable {
-    var target = ""
-    var fixed: V2?
-    var zoom: Float = 1
-    var boundsRect: SIMD4<Float>?
+final class P2Camera {
+    let target: String
+    let fixed: V2?
+    let zoom: Float
+    let boundsRect: SIMD4<Float>?
+    let state: LoomBridgeObject?
+    var motion: LoomCameraMotion2D
 
-    init(_ v: Value, worldSize: CGSize?, rig: inout LoomCameraRig) {
-        rig.smoothing = 0.15
-        rig.deadZone = .zero
-        rig.lookAhead = .zero
-        rig.lookAheadSmoothing = 0.3
-        rig.shakeAmplitude = SIMD3(10, 10, 0)
-        rig.shakeDecay = 1.6
-        var kind = v.asString ?? "follow"
-        if case let .record(cr) = v {
-            kind = cr["case"]?.asString ?? kind
-            target = cr["_0"]?.asString ?? ""
-            rig.smoothing = P2Spec.float(cr["smoothing"], 0.15, 0...5)
-            if let d = P2Spec.vec(cr["deadZone"]) { rig.deadZone = SIMD3(abs(d.x), abs(d.y), 0) }
-            if let d = P2Spec.vec(cr["lookAhead"]) { rig.lookAhead = SIMD3(d.x, d.y, 0) } else if let n = cr["lookAhead"]?.asDouble, n.isFinite { rig.lookAhead = SIMD3(Float(n), 0, 0) }
-            rig.lookAheadSmoothing = P2Spec.float(cr["lookAheadSmoothing"], 0.3, 0...5)
-            zoom = P2Spec.float(cr["zoom"], 1, 0.1...8)
-            if let s = cr["shake"]?.asDouble, s.isFinite { rig.shakeAmplitude = SIMD3(repeating: Float(max(0, min(s, 400)))) * SIMD3(1, 1, 0) }
-            rig.shakeDecay = P2Spec.float(cr["shakeDecay"], 1.6, 0.01...20)
-            if let b = cr["bounds"]?.asList, b.count == 4 {
-                let n = b.map { Float($0.asDouble ?? 0) }
-                if n.allSatisfy({ $0.isFinite }), n[2] > 0, n[3] > 0 { boundsRect = SIMD4(n[0], n[1], n[2], n[3]) }
-            }
-            if kind == "fixed" { fixed = P2Spec.vec(cr["at"]) ?? P2Spec.vec(cr["_0"]) }
+    init(_ v: Value, worldSize: CGSize?, rig: inout LoomCameraRig, previous: P2Camera? = nil,
+         seed: UInt64 = 0, paused: Bool = false, frame: (String) -> LoomCameraFrame2D = { _ in .init() }) {
+        if case let .record(r) = v { target = r["_0"]?.asString ?? "" } else { target = "" }
+        let bytes = LoomRustPacket(.record(["camera": v])).bytes
+        let input = frame(target)
+        let c = withExtendedLifetime(previous) {
+            loom_camera2d_open(previous?.state?.id ?? 0, bytes, bytes.count, Double(worldSize?.width ?? 0), Double(worldSize?.height ?? 0), input, seed, paused)
         }
-        if kind == "fixed" && fixed == nil { fixed = .zero }
-        if boundsRect == nil, let w = worldSize { boundsRect = SIMD4(0, 0, Float(w.width), Float(w.height)) }
+        state = try? LoomBridgeObject(c.state)
+        motion = c.motion
+        fixed = c.hasFixed ? V2(c.fixed.0, c.fixed.1) : nil
+        zoom = c.zoom
+        boundsRect = c.bounded ? SIMD4(c.bounds.0, c.bounds.1, c.bounds.2, c.bounds.3) : nil
+        rig.smoothing = c.smoothing
+        rig.deadZone = SIMD3(c.deadZone.0, c.deadZone.1, 0)
+        rig.lookAhead = SIMD3(c.lookAhead.0, c.lookAhead.1, 0)
+        rig.lookAheadSmoothing = c.leadSmoothing
+        rig.shakeAmplitude = SIMD3(c.shake, c.shake, 0)
+        rig.shakeDecay = c.decay
         rig.boundsMin = boundsRect.map { SIMD3($0.x, $0.y, 0) }
         rig.boundsMax = boundsRect.map { SIMD3($0.x + $0.z, $0.y + $0.w, 0) }
     }
 
     func viewHalf(_ size: CGSize) -> SIMD3<Float> {
-        SIMD3(Float(size.width) / (2 * zoom), Float(size.height) / (2 * zoom), 0)
+        let p = loom_camera2d_measure(state?.id ?? 0, size.width, size.height, 0)
+        return SIMD3(Float(p.x), Float(p.y), 0)
     }
 
     func snapped(_ center: CGPoint, scale: CGFloat) -> CGPoint {
-        let step = CGFloat(zoom) * scale
-        return CGPoint(x: (center.x * CGFloat(zoom) * scale).rounded() / step, y: (center.y * CGFloat(zoom) * scale).rounded() / step)
+        let p = loom_camera2d_measure(state?.id ?? 0, center.x, center.y, scale)
+        return CGPoint(x: p.x, y: p.y)
+    }
+
+    func shake(_ amount: Float) {
+        motion = loom_camera2d_shake(state?.id ?? 0, amount)
     }
 }
 
@@ -105,29 +103,16 @@ extension LoomPhysicsSimulation {
             g.camera = nil
             return
         }
-        var rig = g.rig
-        let cam = P2Camera(v, worldSize: g.worldSize, rig: &rig)
-        rig.seed(config.seed)
+        let cam = P2Camera(v, worldSize: g.worldSize, rig: &g.rig, previous: g.camera, seed: config.seed, paused: config.paused) {
+            cameraFrame($0)
+        }
         if g.camera?.target != cam.target || g.camera?.fixed != cam.fixed { g.cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan) }
-        let restart = g.camera == nil || g.camera?.target != cam.target
-        let moved = g.camera?.fixed != cam.fixed
         g.camera = cam
-        g.rig = rig
-        placeCamera(snap: restart || moved && config.paused, aim: moved)
-    }
-
-    func placeCamera(snap: Bool, aim: Bool) {
-        guard let cam = game.camera else { return }
-        game.rig.fit(viewHalf: cam.viewHalf(containerSize))
-        guard snap || aim, let p = cameraTargetPoint() else { return }
-        let target = SIMD3(Float(p.x), Float(p.y), 0)
-        if snap { game.rig.reset(to: target) } else { game.rig.aim(at: target) }
     }
 
     func resizeCamera() {
-        guard let cam = game.camera else { return }
-        let centred = cam.target.isEmpty
-        placeCamera(snap: game.rig.viewHalf == .zero || centred && config.paused, aim: centred)
+        guard let cam = game.camera, let state = cam.state else { return }
+        cam.motion = loom_camera2d_resize(state.id, cameraFrame(cam.target), config.paused)
     }
 
     var cameraView: P2CameraView? {
@@ -135,50 +120,47 @@ extension LoomPhysicsSimulation {
         return P2CameraView(center: game.cameraShown, size: containerSize, zoom: cam.zoom)
     }
 
-    func cameraTargetPoint() -> CGPoint? {
-        guard let cam = game.camera else { return nil }
-        if let f = cam.fixed { return CGPoint(x: CGFloat(f.x), y: CGFloat(f.y)) }
-        guard !cam.target.isEmpty else { return CGPoint(x: containerSize.width / 2, y: containerSize.height / 2) }
-        if let i = body(named: cam.target) {
-            let p = world.position(bodies[i].id) * config.scale
-            return CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
-        }
-        if let e = host?.element(withId: cam.target), let c = container {
+    private func cameraFrame(_ target: String, moving: Bool = false) -> LoomCameraFrame2D {
+        var frame = LoomCameraFrame2D()
+        frame.size = (containerSize.width, containerSize.height)
+        guard !target.isEmpty else { return frame }
+        if let i = body(named: target) {
+            let id = bodies[i].id
+            let p = world.position(id) * config.scale
+            frame.target = (Double(p.x), Double(p.y))
+            if moving {
+                let v = world.linearVelocity(id) * config.scale
+                frame.velocity = (v.x, v.y)
+            }
+        } else if let e = host?.element(withId: target), let c = container {
             var o = CGPoint(x: e.frame.midX + e.style.offsetX, y: e.frame.midY + e.style.offsetY)
             var p = e.parent
-            while let x = p, x !== c { o.x += x.frame.minX; o.y += x.frame.minY; p = x.parent }
-            return o
+            while let x = p, x !== c {
+                o.x += x.frame.minX
+                o.y += x.frame.minY
+                p = x.parent
+            }
+            frame.target = (o.x, o.y)
+        } else {
+            return frame
         }
-        return nil
+        frame.hasTarget = true
+        return frame
     }
 
     func stepCamera(_ h: Float) {
-        guard let cam = game.camera else { return }
-        game.rig.viewHalf = cam.viewHalf(containerSize)
-        guard let p = cameraTargetPoint() else { return }
-        var v = SIMD3<Float>(0, 0, 0)
-        if !cam.target.isEmpty, let i = body(named: cam.target) {
-            let bv = world.linearVelocity(bodies[i].id) * config.scale
-            v = SIMD3(bv.x, bv.y, 0)
-        }
-        game.rig.step(target: SIMD3(Float(p.x), Float(p.y), 0), velocity: v, dt: h)
-    }
-
-    func cameraCenter(_ alpha: Float) -> CGPoint? {
-        guard game.camera != nil, game.rig.started else { return nil }
-        let c = game.rig.interpolated(alpha)
-        return CGPoint(x: CGFloat(c.x), y: CGFloat(c.y))
+        guard let cam = game.camera, let state = cam.state else { return }
+        cam.motion = loom_camera2d_step(state.id, cameraFrame(cam.target, moving: true), h)
     }
 
     func applyCamera(_ alpha: Float) {
-        guard let cam = game.camera, container != nil else { return }
-        if !game.rig.started, let p = cameraTargetPoint() {
-            game.rig.viewHalf = cam.viewHalf(containerSize)
-            game.rig.reset(to: SIMD3(Float(p.x), Float(p.y), 0))
-        }
-        guard let center = cameraCenter(alpha) else { return }
+        guard let cam = game.camera, let state = cam.state, container != nil else { return }
+        let input = cameraFrame(cam.motion.started ? "" : cam.target)
+        let p = loom_camera2d_show(state.id, input, alpha, Double(host?.pixelsPerPoint ?? 2))
+        guard p.valid else { return }
+        cam.motion.started = true
         let z = CGFloat(cam.zoom)
-        let snapped = cam.snapped(center, scale: host?.pixelsPerPoint ?? 2)
+        let snapped = CGPoint(x: p.x, y: p.y)
         guard snapped != game.cameraShown || z != game.cameraZoomShown || containerSize != game.cameraSizeShown,
               showCamera(P2CameraView(center: snapped, size: containerSize, zoom: cam.zoom)) else { return }
         game.cameraShown = snapped

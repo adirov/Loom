@@ -113,7 +113,7 @@ final class DocumentModalLifecycleTests: XCTestCase {
             events.append("unregister")
         }, before: {
             events.append("before")
-            XCTAssertNil(Modal.Closing(.noneDelayed(0), isClosing: &isClosing))
+            XCTAssertNil(Modal.Closing(.noneDelayed(duration: 0), isClosing: &isClosing))
         })
         XCTAssertEqual(events, ["cancel", "unbind", "closingPress", "willDisappear", "unregister", "before"])
         XCTAssertNil(Modal.Closing(.common, isClosing: &isClosing))
@@ -125,7 +125,7 @@ final class DocumentModalLifecycleTests: XCTestCase {
         for duration in [CGFloat.zero, 0.25] {
             var isClosing = false
             var events: [String] = []
-            let closing = try XCTUnwrap(Modal.Closing(.noneDelayed(duration), isClosing: &isClosing))
+            let closing = try XCTUnwrap(Modal.Closing(.noneDelayed(duration: duration), isClosing: &isClosing))
             closing.begin(readiness: DocumentModalReadiness(), unbind: { events.append("unbind") }, passive: true,
                           bindClosingPress: { XCTFail("A preview must not intercept presses") },
                           willDisappear: { events.append("willDisappear") }, unregister: { animated in
@@ -135,8 +135,10 @@ final class DocumentModalLifecycleTests: XCTestCase {
             XCTAssertEqual(events, ["unbind", "willDisappear", "unregister", "before"])
             let landing = closing.landing(traits: .init(), animated: true, reduced: false, layerMotion: nil, hasSource: true, hasRegion: false)
             XCTAssertEqual(landing["stored"], .bool(false))
-            XCTAssertEqual(LoomDocumentModalDismissAction.decide(isLiveLandingSource: false, heldRegionLands: false,
-                                                                dismissal: closing.kind, layerMotion: 0.1), .animate(.delayed(duration), .none))
+            var delays: [CGFloat] = []
+            closing.finish(layerMotion: 0.1, delayed: { delays.append($0) }, animate: { _ in XCTFail() },
+                           flyView: { _, _ in XCTFail() }, flyLayer: { _, _, _, _ in XCTFail() })
+            XCTAssertEqual(delays, [duration])
         }
     }
 

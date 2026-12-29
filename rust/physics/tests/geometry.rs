@@ -374,6 +374,19 @@ fn wraps(points: &[V3]) -> bool {
     HullWrap::new(points, &lanes, 5e-3 * scale, 1e-4 * scale).is_some()
 }
 
+fn tetra_solid(points: &[V3], faces: &[Vec<i32>]) -> (f32, V3) {
+    let (mut volume, mut moment) = (0.0f32, V3::ZERO);
+    for face in faces {
+        for i in 1..(face.len() - 1) {
+            let [a, b, c] = [face[0], face[i], face[i + 1]].map(|index| points[index as usize]);
+            let part = a.dot(b.cross(c)) / 6.0;
+            volume += part;
+            moment += (a + b + c) * (part / 4.0);
+        }
+    }
+    (volume, moment * (1.0 / volume))
+}
+
 fn tetra_inertia(points: &[V3], faces: &[Vec<i32>], center: V3) -> [f64; 6] {
     let mut sums = [0.0f64; 6];
     let pairs = [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0)];
@@ -679,6 +692,12 @@ fn mass_and_inertia_match_sum_over_tetrahedra() {
         let hull = HullBuilder::hull(&points).unwrap();
         let expected = ReferenceHull::build(&points).unwrap();
         let mass = HullBuilder::mass_build(&hull, 2.0);
+        let (volume, middle) = tetra_solid(&expected.verts, &expected.faces);
+        assert_approx(mass.mass, volume * 2.0, 1e-4 * volume * 2.0, "mass");
+        assert_approx((mass.center - middle).len(), 0.0, 1e-4, "center distance");
+        for axis in 0..3 {
+            assert_approx(mass.center.axis(axis), middle.axis(axis), 1e-4, "center");
+        }
         let tensor: Vec<f32> = tetra_inertia(&expected.verts, &expected.faces, mass.center)
             .into_iter()
             .map(|v| (v * 2.0) as f32)

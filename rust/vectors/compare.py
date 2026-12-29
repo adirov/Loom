@@ -68,8 +68,13 @@ def read_answers(data: bytes, name: str, expected: int) -> list[bytes]:
 def answers(program, name, cases):
     source, target = out / f"{name}.cases", out / f"{name}.answers"
     source.write_bytes(b"".join(kind + struct.pack("<I", len(data)) + data for kind, data in cases))
+    target.unlink(missing_ok=True)
     subprocess.run([program, source, target], check=True)
-    return read_answers(target.read_bytes(), name, len(cases))
+    try:
+        data = target.read_bytes()
+    except FileNotFoundError:
+        raise SystemExit(f"{name}: driver did not write answers")
+    return read_answers(data, name, len(cases))
 
 
 def compare(name, cases, seen=lambda data, answer: answer):

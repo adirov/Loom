@@ -258,10 +258,13 @@ impl WindowInner {
         self.needs_redraw.set(true);
     }
 
-    fn draw(&self, scene: &Scene) -> DrawOutcome {
+    fn draw(&self, scene: &Scene, required: bool) -> DrawOutcome {
         let mut state = self.state.borrow_mut();
         if state.surface.is_none() {
             return DrawOutcome::Deferred;
+        }
+        if !required && !self.needs_redraw.get() && state.renderer.shows(scene) {
+            return DrawOutcome::Unchanged;
         }
         let is_presented = {
             let _draw = traced("Loom draw");
@@ -438,7 +441,11 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn draw(&self, scene: &Scene) -> DrawOutcome {
-        self.inner.draw(scene)
+        self.inner.draw(scene, true)
+    }
+
+    fn draw_if_changed(&self, scene: &Scene) -> DrawOutcome {
+        self.inner.draw(scene, false)
     }
 
     fn schedule_frame(&self) {

@@ -1541,7 +1541,8 @@ impl PageLayout {
         let previous = self.tilts.point();
         let tilted = self.tilts.point_at(point);
         let point = self.tilts.point();
-        let changed = tilted
+        let changed = (tilted
+            && scene.is_none_or(|scene| scene.tilt_pointer_changed(self, previous, point)))
             || (previous != point
                 && self.effects.has_pies()
                 && scene.is_none_or(|scene| scene.pie_pointer_changed(self, previous, point)));

@@ -201,15 +201,11 @@ open class LoomController: NSObject {
     }
 
     open func defaultInitializer() -> LoomPlatformView {
-        let viewType = viewClass() as! LoomPlatformView.Type
-        return viewType.init(frame: _frameRect)
+        LoomPlatformView(frame: _frameRect)
     }
 
-    open func viewClass() -> AnyClass { LoomPlatformView.self }
-
-    public final func installView(_ view: LoomPlatformView, wantsLayer: Bool? = nil, autoresizingMask: LoomPlatformView.AutoresizingMask? = nil) {
+    public final func installView(_ view: LoomPlatformView, autoresizingMask: LoomPlatformView.AutoresizingMask? = nil) {
         _view = view
-        if let wantsLayer { view.adoptLayer(wantsLayer) }
         if let autoresizingMask { view.autoresizingMask = autoresizingMask }
         observations.watch(LoomPlatformView.frameDidChangeNotification, of: view) { [weak self] in self?.viewFrameChanged() }
         currentSize = view.frame.size
@@ -219,15 +215,6 @@ open class LoomController: NSObject {
     open func dismiss() {}
     open func backKeyAction() -> KeyHandlerResult { .rejected }
     open func nextKeyAction() -> KeyHandlerResult { .invokeNext }
-}
-
-public protocol NavigationBackdropSurface: LoomHostView {
-    var backgroundMode: TableBackgroundMode { get set }
-    func updateLayout(size: CGSize, curve: LoomCurve?)
-}
-
-public enum NavigationBackdropHost {
-    public static var make: ((CGRect) -> any NavigationBackdropSurface)?
 }
 
 public extension ContainerLayout {
@@ -399,7 +386,6 @@ open class LoomScreenHost: LoomController {
     public var modal: LoomDocumentModal?
     public var insets = NSEdgeInsets()
     public private(set) var containerContentInsets = NSEdgeInsets()
-    public private(set) var bgMode: TableBackgroundMode?
     public var barHeight = ContainerLayout.metric("bar")
     public var onNavigationBarContentChange: (() -> Void)?
 
@@ -413,7 +399,7 @@ open class LoomScreenHost: LoomController {
         }
     }
 
-    open override func viewClass() -> AnyClass { LoomHostView.self }
+    open override func defaultInitializer() -> LoomPlatformView { LoomHostView(frame: _frameRect) }
 
     open override func loadView() {
         guard !isLoaded() else { return }
@@ -439,13 +425,11 @@ open class LoomScreenHost: LoomController {
     }
 
     open func updateBackgroundColor(_ mode: TableBackgroundMode) {
-        bgMode = mode
         switch mode {
         case .background, .gradient: backgroundColor = .clear
         case let .color(color): backgroundColor = color
         default: backgroundColor = LoomView.defaultBackgroundColor()
         }
-        (navigationController?.existingContainerOf(self)?.backdrop as? any NavigationBackdropSurface)?.backgroundMode = mode
     }
 
     open var agentScreen: LoomScreenReport {

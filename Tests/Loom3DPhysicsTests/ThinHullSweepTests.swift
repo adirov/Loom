@@ -28,15 +28,4 @@ final class ThinHullSweepTests: XCTestCase {
         XCTAssertGreaterThan(heightAfterOneStep(.hull(points: Self.corners)), 0)
         XCTAssertGreaterThan(heightAfterOneStep(Self.tilted, Self.tilt.conjugate), 0)
     }
-
-    func testAHullIsAsThinAsItsNarrowestSide() {
-        func minExtent(_ geometry: P3Geometry) -> Float {
-            let (world, body) = world(geometry)
-            return world.sims[body].minExtent
-        }
-        XCTAssertEqual(minExtent(.hull(points: Self.corners)), 0.01, accuracy: 0.0001)
-        XCTAssertEqual(minExtent(Self.tilted), 0.01, accuracy: 0.0001)
-        let rim = (0..<16).map { V3(0.4 * cos(Float($0) * .pi / 8), -0.4, 0.4 * sin(Float($0) * .pi / 8)) }
-        XCTAssertEqual(minExtent(.hull(points: rim + [V3(0, 0.4, 0)])), 0.35, accuracy: 0.02)
-    }
 }

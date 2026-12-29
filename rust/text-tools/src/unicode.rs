@@ -7,6 +7,13 @@ pub(crate) fn stands_alone(value: u32) -> bool {
     holds(&ALONE, value)
 }
 
+pub fn is_word_scalar(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric() || !c.is_ascii() && (
+        c.is_alphabetic() || is_mark(c as u32) || is_digit(c as u32) ||
+        matches!(c as u32, 0x200c..=0x200d | 0x203f..=0x2040 | 0x2054 | 0xfe33..=0xfe34 | 0xfe4d..=0xfe4f | 0xff3f)
+    )
+}
+
 pub(crate) fn is_digit(value: u32) -> bool {
     let next = DIGITS.partition_point(|&zero| zero <= value);
     next > 0 && value - DIGITS[next - 1] < 10

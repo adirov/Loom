@@ -45,17 +45,23 @@ final class TextMorphDiffTests: XCTestCase {
         }
     }
 
+    private func graphemes(_ s: NSString, in range: NSRange) -> [(text: String, location: Int)] {
+        var out: [(String, Int)] = []
+        TextMorphDiff.clusters(s, in: range) { text, r in out.append((text, r.location)) }
+        return out
+    }
+
     func testGraphemesOfARangeStayInsideTheRange() {
         let s = "ab 👍🏽 cd 🇷🇺 ef" as NSString
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 3, length: 4)).map(\.location), [3])
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 8, length: 7)).map(\.location), [8, 9, 10, 11])
-        XCTAssertEqual(TextMorphDiff.graphemes(s, in: NSRange(location: 0, length: 2)).map(\.text), ["a", "b"])
+        XCTAssertEqual(graphemes(s, in: NSRange(location: 3, length: 4)).map(\.location), [3])
+        XCTAssertEqual(graphemes(s, in: NSRange(location: 8, length: 7)).map(\.location), [8, 9, 10, 11])
+        XCTAssertEqual(graphemes(s, in: NSRange(location: 0, length: 2)).map(\.text), ["a", "b"])
     }
 
     func testATranscodingHintKeepsTheUnitsThatFoundationJoinsToIt() {
         for text in ["ab\u{F860}ABcd", "\u{F862}ABCDE", "a\u{F861}ABC"] {
             let s = text as NSString
-            XCTAssertEqual(TextMorphDiff.graphemes(s).map(\.location), whole(s).map(\.location), text)
+            XCTAssertEqual(graphemes(s, in: NSRange(location: 0, length: s.length)).map(\.location), whole(s).map(\.location), text)
         }
     }
 

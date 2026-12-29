@@ -48,6 +48,38 @@ fn skins_and_themes_expand_in_a_stable_order() {
 }
 
 #[test]
+fn matching_a_skin_keeps_the_requested_spelling() {
+    let skins = ["Café".to_string()];
+    let expand = |text| {
+        loom_tools::preview::expanded(&rows(text), "base", None, &skins, |_, _| unreachable!())
+    };
+    let tiles = expand(r#"[{}, {"skin":"Cafe\u0301","theme":"both"}]"#).unwrap();
+    assert_eq!(
+        tiles
+            .iter()
+            .map(|(i, c)| (*i, c.skin.as_str(), c.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (0, "builtin", "builtin · light"),
+            (1, "Cafe\u{301}", "Cafe\u{301} · light"),
+            (1, "Cafe\u{301}", "Cafe\u{301} · dark"),
+        ]
+    );
+    assert!(expand(r#"[{"skin":"Cafe"}]"#).is_err());
+    assert!(expand(r#"[{"skin":"CAFÉ"}]"#).is_err());
+}
+
+#[test]
+fn preview_labels_count_whole_characters() {
+    let title = "پیام‌ها و درخواست‌های اخیر گروه‌های بایگانی‌شده ۱";
+    let boundary = "กำ".repeat(48);
+    let input = format!(r#"[{{"label":"{title}"}},{{"label":"{boundary}!"}}]"#);
+    let tiles = sheet(&input, None).unwrap();
+    assert_eq!(tiles[0].label, format!("{title} · builtin · light"));
+    assert_eq!(tiles[1].label, format!("{boundary} · builtin · light"));
+}
+
+#[test]
 fn a_variant_overrides_its_scenario() {
     let scenarios = Scenarios::json(br#"{"theme": "dark", "width": 320, "height": 200}"#).unwrap();
     let sheet = sheet(r#"[{}, {"theme": "light", "width": 500, "scale": 2}]"#, Some(&scenarios)).unwrap();

@@ -7,19 +7,19 @@ import XCTest
 final class SharedTextBoxTests: XCTestCase {
     private let source = """
     VStack(spacing: 0) {
-        Text("A shared title that wraps across the width of the card").frame(width: 120)
-        Text("Second line of text")
+        Text("A shared title that wraps across the width of the card").frame(width: 120).id("title")
+        Text("Second line of text").id("subtitle")
     }
     """
 
     private func view(_ theme: LoomTheme = .light) throws -> LoomView {
-        LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        view.updateNow()
+        return view
     }
 
     private func boxes(_ view: LoomView) -> [TextBox] {
-        var found: [TextBox] = []
-        view.runtime.root.forEachDescendant { if let b = $0.textLayout as? TextBox { found.append(b) } }
-        return found
+        ["title", "subtitle"].compactMap { view.element(id: $0).flatMap(view.textBox) }
     }
 
     override func setUp() {
@@ -288,6 +288,7 @@ final class SharedTextBoxTests: XCTestCase {
         let first = try view()
         let second = try view()
         XCTAssertEqual(boxes(first).count, 2)
+        XCTAssertEqual(boxes(second).count, 2)
         XCTAssertEqual(second.textSystem.layouts, 0, "the second view shapes nothing")
         for (a, b) in zip(boxes(first), boxes(second)) { XCTAssertTrue(a === b) }
         XCTAssertEqual(boxes(first).map(\.size), boxes(second).map(\.size))
@@ -548,6 +549,22 @@ final class TextHighlightTests: XCTestCase {
         system.theme = hidden
         XCTAssertFalse(system.adopt(dark))
         XCTAssertTrue(try XCTUnwrap(system.box(for: key, width: 170)).inkRanges.isEmpty)
+    }
+
+    func testAKeptBoxIsReusedOnlyInItsOwnThemeAndWidth() throws {
+        let text = "Bring photos to the station tomorrow", key = key(spans(text, try XCTUnwrap(text.range(of: "station"))))
+        let shown = TextSystem(theme: .light), opened = TextSystem(theme: .light)
+        let box = try XCTUnwrap(shown.box(for: key, width: 300))
+        opened.sharedBoxes = nil
+        XCTAssertNil(opened.reuse([box], maxWidth: 40))
+        XCTAssertTrue(opened.reuse([box], maxWidth: 300) === box)
+        XCTAssertTrue(opened.box(for: key, width: 300) === box)
+        XCTAssertEqual(opened.layouts, 0)
+        shown.theme = .dark
+        XCTAssertTrue(shown.box(for: key, width: 300) === box)
+        let dark = try pixels(box, .dark)
+        XCTAssertNil(TextSystem(theme: .light).reuse([box], maxWidth: 300))
+        XCTAssertEqual(try pixels(box, .dark), dark)
     }
 
     func testAnEllipsisHasTheColourItHadBefore() throws {

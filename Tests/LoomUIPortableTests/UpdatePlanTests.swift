@@ -27,34 +27,6 @@ final class UpdatePlanTests: XCTestCase {
         LoomUpdateChange(result, isForced: isForced, rowsChanged: rowsChanged, fieldsChanged: fieldsChanged, holdsStill: holdsStill, requested: requested, structuralDuration: 0.25)
     }
 
-    func testALaterUpdateJoinsTheHeldOne() throws {
-        var held = try update("state label = \"a\"\nVStack { Text(label) Rect() }", "label", .string("bb"))
-        let text = held.changed
-        held.animation = 0.4
-        held.animationCurve = curve
-        var later = UpdateResult()
-        later.removed = [session.runtime.root]
-        later.formerChildren = [(session.runtime.root, [])]
-        later.realizedRows = [session.runtime.root]
-        later.animation = 0.2
-        XCTAssertFalse(text.isEmpty)
-        held.needsLayout = false
-        held.merge(later)
-        XCTAssertEqual(held.changed.map(ObjectIdentifier.init), text.map(ObjectIdentifier.init))
-        XCTAssertEqual(held.removed.count, 1)
-        XCTAssertEqual(held.formerChildren.count, 1)
-        XCTAssertEqual(held.realizedRows.count, 1)
-        XCTAssertEqual(held.animation, 0.4)
-        XCTAssertEqual(held.animationCurve, curve)
-        XCTAssertFalse(held.needsLayout)
-        later.needsLayout = true
-        later.animationCurve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
-        held.merge(later)
-        XCTAssertTrue(held.needsLayout)
-        XCTAssertEqual(held.animationCurve, later.animationCurve)
-        XCTAssertEqual(held.removed.count, 2)
-    }
-
     func testAnUpdateIsEmptyOnlyWithoutAnyWork() {
         XCTAssertTrue(UpdateResult().isEmpty)
         var result = UpdateResult()

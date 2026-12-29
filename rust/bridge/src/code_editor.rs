@@ -653,3 +653,30 @@ use loom_tools::editor_window as literals;
 pub fn literal(limit: u64, input: &[u8]) -> LoomBridgeAnswer {
     bytes(|| literals::packet_literal(input, limit.try_into().ok()?))
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LineInfo {
+    count: usize,
+    length: usize,
+    non_ascii: bool,
+}
+
+pub fn line_starts(text: &str, starts: &mut [usize]) -> LineInfo {
+    let mut count = 0;
+    let (length, non_ascii) = loom_code_editor::LineOffsetIndex::scan(text.encode_utf16(), |start| {
+        if let Some(out) = starts.get_mut(count) {
+            *out = start;
+        }
+        count += 1;
+    });
+    LineInfo { count, length, non_ascii }
+}
+
+pub fn line_edit(starts: &mut [usize], length: usize, range: Span, replacement: &str, new_length: usize) -> LineInfo {
+    let range = NsRange::new(range.location, range.length);
+    let Some(non_ascii) = loom_code_editor::LineOffsetIndex::adjust(starts, length, range, replacement.encode_utf16(), new_length) else {
+        return LineInfo::default();
+    };
+    LineInfo { count: starts.len(), length: new_length, non_ascii }
+}

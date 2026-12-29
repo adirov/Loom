@@ -137,6 +137,8 @@ fn an_element_follows_the_list_of_another_page() {
     }
 }
 
+const KEEPS_PIN_GROUP_AT_REST: bool = cfg!(target_vendor = "apple");
+
 fn pinned(draws_pins: bool) -> Page<'static> {
     let data = code(include_str!("fixtures/row-pin.txt").trim());
     let plain = (loom_runtime::display::HostWallpaper::Plain, 0);
@@ -148,10 +150,11 @@ fn a_pinned_view_is_drawn_at_its_new_place_in_the_same_moment() {
     let (mut page, surface) = (pinned(true), surface(false));
     let pin = page.snapshot().unwrap().session.instances()[1].identity;
     let still = shown(&page).0;
+    assert_eq!(still, vec![[1., 0., 0., 1., 0., 0.]; usize::from(KEEPS_PIN_GROUP_AT_REST)]);
     for down in [40., 12.5, 0., -30.] {
         page.position_pins([(pin, down)].into()).unwrap();
         page.step(&[], &[], surface, &mut Host).unwrap();
-        assert_eq!(shown(&page).0, [vec![[1., 0., 0., 1., 0., down]], still.clone()].concat());
+        assert_eq!(shown(&page).0, [[1., 0., 0., 1., 0., down]]);
     }
     page.position_pins([].into()).unwrap();
     page.step(&[], &[], surface, &mut Host).unwrap();
@@ -167,7 +170,12 @@ fn a_host_that_moves_its_pinned_views_itself_gets_no_other_picture() {
         (view.display.drawing().unwrap().commands.clone(), view.revision)
     };
     let still = state(&page);
-    assert_eq!(still.0, state(&pinned(true)).0);
+    let mut drawn = state(&pinned(true)).0;
+    if KEEPS_PIN_GROUP_AT_REST {
+        let own = drawn.remove(0).step;
+        assert!(matches!(own, Step::Group { effect: Effect::Transform(t), .. } if [t.a, t.b, t.c, t.d, t.tx, t.ty] == [1., 0., 0., 1., 0., 0.]), "{own:?}");
+    }
+    assert_eq!(still.0, drawn);
     for down in [40., -30.] {
         page.position_pins([(pin, down)].into()).unwrap();
         page.step(&[], &[], surface, &mut Host).unwrap();

@@ -136,6 +136,25 @@ pub(crate) fn query(id: u64, input: &[u8]) -> LoomBridgeAnswer {
             let mut out = Output::default();
             if id == 0 {
                 match input {
+                    List([Text("headers"), Text(source)]) => {
+                        let headers = loom_compiler::language::component_headers(source, loom_text_tools::is_word_scalar);
+                        out.list(headers, |out, (name, parameters)| {
+                            out.text(name);
+                            out.list(parameters, Output::text);
+                        });
+                    }
+                    List([Text("excerpt"), Text(source), Int(line), Int(column), Int(width)]) => {
+                        out.text(&loom_compiler::excerpt(source, (*line).try_into().ok()?,
+                            (*column).clamp(0, u32::MAX as i64) as u32, (*width).try_into().ok()?)?);
+                    }
+                    List([Text("ranges"), Text(source), List(locations)]) => {
+                        let number = |n: i64| n.clamp(0, u32::MAX as i64) as u32;
+                        let positions = locations.iter().map(|pair| match pair {
+                            List([Int(line), Int(column)]) => (number(*line), number(*column)),
+                            _ => (0, 0),
+                        });
+                        out.list(loom_compiler::diagnostic_ranges(source, positions), |out, range| out.range(&range));
+                    }
                     List([Text("summary"), Text(text), Int(limit)]) => {
                         out.text(&entries::summary(text, (*limit).max(1) as usize));
                     }
@@ -273,8 +292,14 @@ pub(crate) fn query(id: u64, input: &[u8]) -> LoomBridgeAnswer {
                     ("await", [Bool(dotted)]) => out
                         .0
                         .push(symbols.is_after_await(at, *dotted, units).into()),
-                    ("locals", []) => out.list(symbols.locals_at(at), Output::local),
-                    ("documented", [Text(name)]) => out.local(symbols.documented_local(name, at)?),
+                    ("locals", []) => out.list(symbols.locals_at(at), |out, local| {
+                        out.entry(&Symbols::local_entry(local));
+                        out.optional(None);
+                    }),
+                    ("entries", []) => out.list(symbols.document_entries(), |out, (entry, shape)| {
+                        out.entry(&entry);
+                        out.optional(shape.as_deref());
+                    }),
                     ("value", [Text(name)]) => out.0.push(symbols.has_value(name, at).into()),
                     ("type", [Text(name)]) => out.text(symbols.variable_type(name, at)?),
                     ("fields", [Text(name)]) => out.fields(symbols.record_fields(name)?),

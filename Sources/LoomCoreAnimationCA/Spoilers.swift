@@ -136,32 +136,6 @@ public enum SpoilerDust {
     }
 }
 
-package final class LoomShimmerMask: LoomActionlessGradient {
-    package static let animationKey = "textShimmer"
-
-    package override init() {
-        super.init()
-        colors = [CGColor.loomRGB(0, LoomTextShimmer.rest), CGColor.loomRGB(0), CGColor.loomRGB(0, LoomTextShimmer.rest)]
-        startPoint = CGPoint(x: 0, y: 0.5)
-        endPoint = CGPoint(x: 1, y: 0.5)
-        locations = SpoilerDustPlan.shimmerInitialLocations.map(NSNumber.init(value:))
-    }
-
-    package override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    package required init?(coder: NSCoder) { fatalError() }
-
-    package func startIfNeeded() {
-        guard animation(forKey: LoomShimmerMask.animationKey) == nil else { return }
-        let a = CABasicAnimation("locations", from: SpoilerDustPlan.shimmerFromLocations, to: SpoilerDustPlan.shimmerToLocations, seconds: LoomTextShimmer.duration, curve: .init(name: .easeInEaseOut))
-        a.repeatCount = .infinity
-        a.isRemovedOnCompletion = false
-        add(a, forKey: LoomShimmerMask.animationKey)
-    }
-}
-
 final class LoomMediaDustMask: LoomActionlessShape {}
 
 public final class LoomMediaDustLayer: LoomEmitterLayer {
@@ -283,48 +257,5 @@ public final class LoomMediaDustLayer: LoomEmitterLayer {
             position.repeatCount = .infinity
             add(position, forKey: "\(key).position")
         }
-    }
-}
-
-package final class LoomPendingMask: LoomActionlessGradient {
-    package static let animationKey = "pendingShimmer"
-
-    package override init() {
-        super.init()
-        colors = [CGColor.loomRGB(0), CGColor.loomRGB(0, 0.3), CGColor.loomRGB(0)]
-        startPoint = CGPoint(x: 0, y: 0.5)
-        endPoint = CGPoint(x: 1, y: 0.5)
-    }
-
-    package override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    package required init?(coder: NSCoder) { fatalError() }
-
-    private static func timing(_ curve: LoomPendingSweep.Curve) -> CAMediaTimingFunctionName {
-        switch curve {
-        case .linear: return .linear
-        case .easeOut: return .easeOut
-        case .easeInOut: return .easeInEaseOut
-        }
-    }
-
-    private var sweep: LoomPendingSweep?
-
-    package func update(_ host: CGRect, sweep: LoomPendingSweep = LoomPendingSweep()) {
-        let track = sweep.track(over: host)
-        guard bounds != track.bounds || position != track.position || self.sweep != sweep || animation(forKey: LoomPendingMask.animationKey) == nil else { return }
-        self.sweep = sweep
-        colors = [CGColor.loomRGB(0), CGColor.loomRGB(0, sweep.middle), CGColor.loomRGB(0)]
-        locations = track.stops.map(NSNumber.init(value:))
-        bounds = track.bounds
-        position = track.position
-        removeAnimation(forKey: LoomPendingMask.animationKey)
-        let a = CABasicAnimation("position.x", from: 0.0, to: track.travel, seconds: sweep.duration, curve: .init(name: Self.timing(sweep.curve)))
-        a.isAdditive = true
-        a.repeatCount = .infinity
-        a.isRemovedOnCompletion = false
-        add(a, forKey: LoomPendingMask.animationKey)
     }
 }

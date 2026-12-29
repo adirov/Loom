@@ -1,3 +1,4 @@
+pub mod catalog;
 mod editing;
 pub mod task;
 
@@ -28,51 +29,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const CATALOG: &str = include_str!("../../resources/agent.json");
 type Result<T> = std::result::Result<T, String>;
 type Screens = BTreeMap<String, PathBuf>;
 
 fn specs() -> Vec<Value> {
-    let all = json::parse(CATALOG).unwrap();
-    all.as_list()
-        .unwrap()
-        .iter()
-        .filter(|v| {
-            cfg!(target_os = "macos")
-                || matches!(
-                    v.string("name"),
-                    Some(
-                        "loom_docs"
-                            | "loom_strings"
-                            | "loom_list_screens"
-                            | "loom_read_screen"
-                            | "loom_check"
-                            | "loom_graph"
-                            | "loom_write_screen"
-                            | "loom_edit_screen"
-                            | "loom_revert_screen"
-                            | "loom_history"
-                            | "loom_undo"
-                            | "loom_redo"
-                            | "loom_goto"
-                            | "loom_read_components"
-                            | "loom_ast"
-                            | "loom_budget"
-                            | "loom_contract_test"
-                            | "loom_diff"
-                            | "loom_task"
-                            | "loom_previews"
-                            | "loom_render"
-                            | "loom_query"
-                            | "loom_tree"
-                            | "loom_why"
-                            | "loom_write_components"
-                            | "loom_revert_components"
-                    )
-                )
-        })
-        .cloned()
-        .collect()
+    catalog::specs(catalog::Scope::Command)
 }
 
 fn schemas(extra: &str) -> Value {
@@ -80,7 +41,7 @@ fn schemas(extra: &str) -> Value {
         specs()
             .into_iter()
             .map(|spec| {
-                let properties = spec
+                let mut properties = spec
                     .field("parameters")
                     .as_list()
                     .unwrap()
@@ -94,7 +55,9 @@ fn schemas(extra: &str) -> Value {
                                 ("description", values[2].clone()),
                             ]),
                         )
-                    });
+                    })
+                    .collect::<Vec<(Rc<str>, Value)>>();
+                properties.sort_by(|a, b| a.0.cmp(&b.0));
                 let schema = object([
                     ("type", Value::string("object")),
                     ("properties", Value::Record(Record::from_pairs(properties))),

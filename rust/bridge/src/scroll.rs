@@ -1024,22 +1024,6 @@ pub fn wheel_queue(queued: f64, dy: f64, offset: f64, limit: f64) -> f64 {
 pub fn reversed(queued: f64, dy: f64) -> bool {
     (queued < 0. && dy > 0.) || (queued > 0. && dy < 0.)
 }
-pub fn caught(value: f64, limit: f64, residual: f64) -> ControlRect {
-    let viewport = Viewport {
-        value,
-        limit,
-        length: 0.,
-        leading: 0.,
-        trailing: 0.,
-        horizontal: false,
-    };
-    let caught = viewport.position().caught(residual);
-    ControlRect {
-        x: caught.offset,
-        y: caught.overshoot.unwrap_or(f64::NAN),
-        ..Default::default()
-    }
-}
 
 pub fn glide_value(sample: f64, translation: f64, position: f64, lead: f64) -> f64 {
     let offset = if sample.is_nan() {
@@ -1307,7 +1291,7 @@ pub fn decision(target: f64, old: f64, animated: bool, duration: f64) -> ScrollD
     }
 }
 
-pub use loom_runtime::display::{PinBounds, PinPlacement};
+pub use loom_runtime::display::{PinBounds, PinLayer, PinPlacement};
 
 #[repr(C)]
 #[derive(Default)]

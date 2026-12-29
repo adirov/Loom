@@ -15,6 +15,9 @@ size_t loom_mock_pick(uint64_t id, const char *_Nonnull key, size_t length, size
 uint8_t loom_mock_empty(const char *_Nonnull type, size_t length);
 uint8_t loom_mock_report(uint64_t id, const char *_Nonnull key, size_t length);
 void loom_mock_reset(uint64_t id, uint8_t scripts);
+typedef struct { bool whole, immediate, delayed; } LoomMockEnvelope;
+LoomMockEnvelope loom_mock_envelope(bool value, bool reply, bool replies, bool publish, bool error);
+double loom_mock_sleep(double millis);
 double loom_mock_end(double time, double millis);
 LoomMockDue loom_mock_live(uint64_t id);
 LoomMockDue loom_mock_next(uint64_t id, double end, size_t delivered);

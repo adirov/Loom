@@ -87,8 +87,11 @@ impl Fall {
             times.extend(grid(from, to, step, room));
         }
         let end = *times.last()?;
-        let (mut texts, mut ys, mut alphas) = (vec![Arc::from("")], Vec::new(), Vec::new());
-        let (mut lengths, mut counts) = (Vec::new(), Vec::new());
+        let mut texts: Vec<Arc<str>> = Vec::with_capacity(times.len() + 3);
+        let empty = Arc::<str>::from("");
+        texts.push(empty.clone());
+        let track = || Vec::with_capacity(times.len());
+        let (mut ys, mut alphas, mut lengths, mut counts) = (track(), track(), track(), track());
         for &time in &times {
             let u = (time - start) / fall;
             let back = u - 1.0;
@@ -101,9 +104,11 @@ impl Fall {
             alphas.push(if line > 0.0 { entered * entered } else { entered });
             let index = (time / tick + SMALLEST).floor() - first_tick;
             let glyph = (index >= 0.0 && index < glyphs.len() as f64).then(|| glyphs[index as usize]);
-            texts.push(Arc::from(glyph.and_then(|glyph| text(values, glyph)).unwrap_or_default()));
+            let glyph = glyph.and_then(|glyph| text(values, glyph)).unwrap_or_default();
+            let next = texts.last().filter(|previous| previous.as_ref() == glyph);
+            texts.push(next.cloned().unwrap_or_else(|| Arc::from(glyph)));
         }
-        texts.extend([Arc::from(""), Arc::from("")]);
+        texts.extend([empty.clone(), empty]);
         let moment = |time: f64| (time / length).clamp(0.0, 1.0);
         let most_counted = counts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         Some(Self {

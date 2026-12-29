@@ -2,6 +2,8 @@ use super::{Body, Fields, Result, Simulation, V2, body_type, flag, number};
 use crate::display::theme::{Ink, Theme};
 use crate::layout::page::label;
 use crate::model::Value;
+use crate::values::Values;
+use loom_physics_2d::world::World;
 use loom_physics_2d::{
     geometry::Geometry,
     joints::{JointDef, JointType},
@@ -65,6 +67,14 @@ impl Link {
     }
 
     fn read(f: &Fields<'_>, theme: &mut Theme) -> Result<Self> {
+        let ink = match f.find("color")? {
+            Some(color) => f.ink(color, theme)?,
+            None => Ink::NONE,
+        };
+        Self::fields(f, ink)
+    }
+
+    fn fields(f: &Fields<'_>, ink: Ink) -> Result<Self> {
         let most = |name: &str, limit: f32| -> Result<Option<f32>> {
             Ok(f.input(name)?.double().filter(|v| v.is_finite()).map(|v| (v as f32).clamp(-limit, limit)))
         };
@@ -108,10 +118,7 @@ impl Link {
             collides: flag(f, "collide", false)?,
             links,
             width: number(f, "width", 3., 1., 40.)?,
-            ink: match f.find("color")? {
-                Some(color) => f.ink(color, theme)?,
-                None => Ink::NONE,
-            },
+            ink,
         })
     }
 
@@ -159,24 +166,24 @@ enum Ratio {
     Pulley { guides: [V2; 2], total: f32 },
 }
 
-pub(super) struct Tie {
+pub struct Tie {
     owner: i32,
     target: Option<i32>,
     anchored: Option<u32>,
-    follows: bool,
+    pub follows: bool,
     slot: usize,
-    origin: V2,
-    base: V2,
+    pub origin: V2,
+    pub base: V2,
     local: V2,
-    joints: Vec<i32>,
-    links: Vec<i32>,
-    half: f32,
-    width: f32,
+    pub joints: Vec<i32>,
+    pub links: Vec<i32>,
+    pub half: f32,
+    pub width: f32,
     ink: Ink,
-    strength: f32,
+    pub strength: f32,
     ratio: f32,
     coupling: Option<Ratio>,
-    impulse: f32,
+    pub impulse: f32,
 }
 
 impl Tie {
@@ -335,9 +342,114 @@ impl Simulation {
         target: Option<(i32, bool)>,
         anchor: Option<(u32, V2)>,
     ) {
-        let s = self.config.scale;
         let ground = self.world.ground_body();
         self.ground = Some(ground);
+        let occupied = if link.is_chain() {
+            self.members.len() + self.ties.iter().map(|t| t.links.len()).sum::<usize>()
+        } else {
+            0
+        };
+        let mut factory = Factory {
+            world: &mut self.world,
+            scale: self.config.scale,
+            gravity: length(self.config.gravity / self.config.scale),
+            dynamic: body.kind == BodyType::Dynamic || (matches!(link.kind, Kind::Gear | Kind::Pulley)
+                && target.is_some_and(|(id, _)| body_type(&self.members, id) == Some(BodyType::Dynamic))),
+            free_joints: self.joint_limit.saturating_sub(self.joints),
+            free_bodies: self.config.limit.min(self.limit).saturating_sub(occupied),
+        };
+        if let Some(tie) = factory.build(ground, owner, round, start, link, slot, target, anchor) {
+            self.joints += tie.count();
+            self.ties.push(tie);
+        }
+    }
+
+    pub(super) fn set_motor(&mut self, owner: i32, speed: f32) {
+        let s = self.config.scale;
+        for tie in &self.ties {
+            if tie.owner != owner || !tie.links.is_empty() {
+                continue;
+            }
+            for &joint in &tie.joints {
+                let prismatic = self.world.joint_type(joint) == Some(JointType::Prismatic);
+                self.world.set_motor_speed(
+                    joint,
+                    if prismatic { speed / s } else { speed * PI / 180. },
+                );
+            }
+        }
+    }
+
+    pub(super) fn couple(&mut self, step: f32) {
+        for tie in &mut self.ties {
+            tie.solve(&mut self.world, step);
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Attachment {
+    pub owner: i32,
+    pub target: i32,
+    pub scale: f32,
+    pub point: [f32; 2],
+    pub free_joints: usize,
+    pub limit: usize,
+    pub anchored: bool,
+    pub round: bool,
+    pub target_round: bool,
+}
+
+struct Factory<'a> {
+    world: &'a mut World,
+    scale: f32,
+    gravity: f32,
+    dynamic: bool,
+    free_joints: usize,
+    free_bodies: usize,
+}
+
+pub fn connect(world: &mut World, values: Values<'_>, record: Value, p: Attachment) -> Option<Tie> {
+    if !(1.0..=1000.0).contains(&p.scale) || !world.is_valid(p.owner) || p.free_joints == 0 {
+        return None;
+    }
+    let link = Link::fields(&Fields { values, record }, Ink::NONE).ok()?;
+    let ground = if p.target < 0 {
+        world.ground_body()
+    } else if p.target != p.owner && world.is_valid(p.target) {
+        p.target
+    } else {
+        return None;
+    };
+    let point = V2::new(p.point[0], p.point[1]);
+    let anchor = p.anchored.then_some((0, point));
+    let target = (p.target >= 0).then_some((p.target, p.target_round));
+    let mut factory = Factory {
+        scale: p.scale,
+        gravity: length(world.def().gravity),
+        dynamic: world.body_type(p.owner) == BodyType::Dynamic || world.body_type(ground) == BodyType::Dynamic,
+        free_joints: p.free_joints,
+        free_bodies: p.limit.saturating_sub(world.body_count()),
+        world,
+    };
+    factory.build(ground, p.owner, p.round, point, &link, 0, target, anchor)
+}
+
+impl Factory<'_> {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        &mut self,
+        ground: i32,
+        owner: i32,
+        round: bool,
+        start: V2,
+        link: &Link,
+        slot: usize,
+        target: Option<(i32, bool)>,
+        anchor: Option<(u32, V2)>,
+    ) -> Option<Tie> {
+        let s = self.scale;
         let other = target.map_or(ground, |(id, _)| id);
         let (ours, theirs) = (self.world.transform(owner), self.world.transform(other));
         let at = link.at / s;
@@ -358,7 +470,7 @@ impl Simulation {
             origin / s + at
         };
         let apart = length(pin - held);
-        let gravity = length(self.config.gravity / s).max(10.);
+        let gravity = self.gravity.max(10.);
         let mass = self.world.mass(owner).max(0.01);
         let positive = |value: Option<f32>, fallback: f32| value.unwrap_or(fallback).max(0.);
         let mut tie = Tie {
@@ -383,9 +495,9 @@ impl Simulation {
         let mut joint;
         match link.kind {
             Kind::Gear | Kind::Pulley => {
-                let moves = body_type(&self.members, other) == Some(BodyType::Dynamic) || body.kind == BodyType::Dynamic;
+                let moves = self.dynamic;
                 if target.is_none() || !moves {
-                    return;
+                    return None;
                 }
                 tie.coupling = Some(if link.kind == Kind::Gear {
                     Ratio::Gear { slip: 0., turned: [theirs.angle(), ours.angle()] }
@@ -399,9 +511,7 @@ impl Simulation {
                     Ratio::Pulley { guides, total }
                 });
                 (tie.follows, tie.anchored) = (false, None);
-                self.joints += 1;
-                self.ties.push(tie);
-                return;
+                return Some(tie);
             }
             Kind::Revolute | Kind::Weld | Kind::Prismatic | Kind::Wheel => {
                 let kind = match link.kind {
@@ -498,24 +608,22 @@ impl Simulation {
         joint.collide_connected = link.collides;
         (tie.base, tie.local) = (joint.local_anchor_a, joint.local_anchor_a);
         if link.is_chain() {
-            let crowded = self.members.len() + self.ties.iter().map(|t| t.links.len()).sum::<usize>() + link.links;
-            if self.joints + link.links + 2 > self.joint_limit || crowded > self.config.limit.min(self.limit) {
-                return;
+            if link.links + 2 > self.free_joints || link.links > self.free_bodies {
+                return None;
             }
             self.chain(&mut tie, link, [other, owner], [held, pin], joint.max_length);
         } else {
             let made = self.world.create_joint(&joint);
             if made < 0 {
-                return;
+                return None;
             }
             tie.joints.push(made);
         }
-        self.joints += tie.count();
-        self.ties.push(tie);
+        Some(tie)
     }
 
     fn chain(&mut self, tie: &mut Tie, link: &Link, [first, last]: [i32; 2], [from, to]: [V2; 2], most: f32) {
-        let width = link.width / self.config.scale;
+        let width = link.width / self.scale;
         let count = link.links as f32;
         let span = length(to - from);
         let total = span.max(count * width);
@@ -562,7 +670,7 @@ impl Simulation {
         if made >= 0 {
             tie.joints.insert(0, made);
         }
-        (tie.half, tie.width) = (half, width * self.config.scale);
+        (tie.half, tie.width) = (half, width * self.scale);
     }
 
     fn pin(&mut self, tie: &mut Tie, a: i32, b: i32, from: V2, to: V2) {
@@ -575,69 +683,59 @@ impl Simulation {
             tie.joints.push(made);
         }
     }
+}
 
-    pub(super) fn set_motor(&mut self, owner: i32, speed: f32) {
-        let s = self.config.scale;
-        for tie in &self.ties {
-            if tie.owner != owner || !tie.links.is_empty() {
-                continue;
-            }
-            for &joint in &tie.joints {
-                let prismatic = self.world.joint_type(joint) == Some(JointType::Prismatic);
-                self.world.set_motor_speed(
-                    joint,
-                    if prismatic { speed / s } else { speed * PI / 180. },
-                );
-            }
-        }
+impl Tie {
+    pub fn coupled(&self) -> bool {
+        self.coupling.is_some()
     }
 
-    pub(super) fn couple(&mut self, step: f32) {
+    pub fn solve(&mut self, world: &mut World, step: f32) {
+        let tie = self;
         let push = |error: f32| (error * 0.16 / step).clamp(-20., 20.);
-        let inverse = |value: f32| if value > 0. { 1. / value } else { 0. };
-        let world = &mut self.world;
-        for tie in &mut self.ties {
-            let (Some(coupling), Some(a)) = (&mut tie.coupling, tie.target) else { continue };
-            let b = tie.owner;
-            if !world.is_awake(a) && !world.is_awake(b) {
-                continue;
+        let scaled = |value: f32, factor: f32| if value > 0. { factor / value } else { 0. };
+        let (Some(coupling), Some(a)) = (&mut tie.coupling, tie.target) else {
+            return;
+        };
+        let b = tie.owner;
+        if !world.is_awake(a) && !world.is_awake(b) {
+            return;
+        }
+        match coupling {
+            Ratio::Gear { slip, turned } => {
+                let now = [world.angle(a), world.angle(b)];
+                let turn = |now: f32, before: f32| {
+                    let (circle, moved) = (2. * PI, now - before);
+                    moved - circle * (moved / circle).round_ties_even()
+                };
+                *slip += turn(now[0], turned[0]) + tie.ratio * turn(now[1], turned[1]);
+                *turned = now;
+                let weight = scaled(world.inertia(a), 1.) + scaled(world.inertia(b), tie.ratio * tie.ratio);
+                if weight <= 0. {
+                    return;
+                }
+                let speed = world.angular_velocity(a) + tie.ratio * world.angular_velocity(b);
+                let impulse = -(speed + push(*slip)) / weight;
+                world.apply_angular_impulse(a, impulse);
+                world.apply_angular_impulse(b, impulse * tie.ratio);
+                tie.impulse = impulse.abs();
             }
-            match coupling {
-                Ratio::Gear { slip, turned } => {
-                    let now = [world.angle(a), world.angle(b)];
-                    let turn = |now: f32, before: f32| {
-                        let (circle, moved) = (2. * PI, now - before);
-                        moved - circle * (moved / circle).round_ties_even()
-                    };
-                    *slip += turn(now[0], turned[0]) + tie.ratio * turn(now[1], turned[1]);
-                    *turned = now;
-                    let weight = inverse(world.inertia(a)) + tie.ratio * tie.ratio * inverse(world.inertia(b));
-                    if weight <= 0. {
-                        continue;
-                    }
-                    let speed = world.angular_velocity(a) + tie.ratio * world.angular_velocity(b);
-                    let impulse = -(speed + push(*slip)) / weight;
-                    world.apply_angular_impulse(a, impulse);
-                    world.apply_angular_impulse(b, impulse * tie.ratio);
-                    tie.impulse = impulse.abs();
+            Ratio::Pulley { guides, total } => {
+                let (da, db) = (world.position(a) - guides[0], world.position(b) - guides[1]);
+                let (la, lb) = (length(da), length(db));
+                if la <= 0.001 || lb <= 0.001 {
+                    return;
                 }
-                Ratio::Pulley { guides, total } => {
-                    let (da, db) = (world.position(a) - guides[0], world.position(b) - guides[1]);
-                    let (la, lb) = (length(da), length(db));
-                    if la <= 0.001 || lb <= 0.001 {
-                        continue;
-                    }
-                    let (ua, ub) = (da / la, db / lb);
-                    let weight = inverse(world.mass(a)) + tie.ratio * tie.ratio * inverse(world.mass(b));
-                    if weight <= 0. {
-                        continue;
-                    }
-                    let speed = dot(world.linear_velocity(a), ua) + tie.ratio * dot(world.linear_velocity(b), ub);
-                    let impulse = -(speed + push(la + tie.ratio * lb - *total)) / weight;
-                    world.apply_linear_impulse(a, ua * impulse, None);
-                    world.apply_linear_impulse(b, ub * (impulse * tie.ratio), None);
-                    tie.impulse = impulse.abs();
+                let (ua, ub) = (da / la, db / lb);
+                let weight = scaled(world.mass(a), 1.) + scaled(world.mass(b), tie.ratio * tie.ratio);
+                if weight <= 0. {
+                    return;
                 }
+                let speed = dot(world.linear_velocity(a), ua) + tie.ratio * dot(world.linear_velocity(b), ub);
+                let impulse = -(speed + push(la + tie.ratio * lb - *total)) / weight;
+                world.apply_linear_impulse(a, ua * impulse, None);
+                world.apply_linear_impulse(b, ub * (impulse * tie.ratio), None);
+                tie.impulse = impulse.abs();
             }
         }
     }

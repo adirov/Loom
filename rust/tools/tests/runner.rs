@@ -385,6 +385,7 @@ test "idle" {
                 .arg("test")
                 .arg(&fixture)
                 .args(["--scenario", scenario, "--filter", filter, "--json"])
+                .env("LOOM_LOCALE", "en_US")
                 .output()
                 .unwrap();
             let stdout = String::from_utf8(output.stdout).unwrap();

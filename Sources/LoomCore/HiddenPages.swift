@@ -25,17 +25,6 @@ extension Element {
         return nil
     }
 
-    private var scrollsRows: Bool { kind.isScroll || kind == .list || kind == .hlist }
-
-    func isScrolled(inside container: Element) -> Bool {
-        var node: Element? = self
-        while let e = node, e !== container {
-            if e.scrollsRows { return true }
-            node = e.parent
-        }
-        return false
-    }
-
     var isConcealed: Bool {
         var node: Element? = self
         while let current = node {

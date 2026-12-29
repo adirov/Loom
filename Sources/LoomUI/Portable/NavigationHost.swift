@@ -100,11 +100,11 @@ open class LoomNavigationHost: LoomScreenHost {
         root.showOverflow()
         content.autoresizesSubviews = false
         content.smoothCorners()
-        let page = LoomPage<LoomPlatformView>(view: root, backdrop: NavigationBackdropHost.make?(.zero) ?? NavigationBarStyle.surface(), opaque: screen.isOpaque)
+        let backdrop = NavigationBarStyle.surface()
+        backdrop.passesThroughUnpainted = true
+        let page = LoomPage<LoomPlatformView>(view: root, backdrop: backdrop, opaque: screen.isOpaque)
         screen.page = page
-        (page.backdrop as? LoomView)?.passesThroughUnpainted = true
         page.backdrop.background = screen.backdorColor
-        if let mode = screen.bgMode { (page.backdrop as? any NavigationBackdropSurface)?.backgroundMode = mode }
         if let custom = screen.hostedNavigationBackdrop { page.backdrop.addSubview(custom.view) }
         root.addSubview(page.backdrop)
         root.addSubview(content)
@@ -151,7 +151,6 @@ open class LoomNavigationHost: LoomScreenHost {
         #endif
         let layout = NavigationPageLayout(page: page.view.frame, offset: screen.pageOffset, traits: screen.pageTraits, columns: columns(for: screen, body: true))
         LoomViewSlot(page.backdrop).move(to: layout.backdrop, curve: curve)
-        (page.backdrop as? any NavigationBackdropSurface)?.updateLayout(size: layout.backdrop.size, curve: curve)
         if let custom = screen.hostedNavigationBackdrop { LoomViewSlot(custom.view).move(to: CGRect(origin: .zero, size: layout.backdrop.size), curve: curve) }
         if let trailing = screen.trailingPane { LoomViewSlot(trailing).move(to: layout.trailing, curve: curve) }
         if let content = screen.pageContent {
@@ -457,7 +456,6 @@ open class LoomNavigationHost: LoomScreenHost {
         (headerOwners[.call] as? LoomAppearanceView)?.applyAppearance(theme)
         for owner in stack {
             guard let page = existingContainerOf(owner) else { continue }
-            (page.backdrop as? LoomAppearanceView)?.applyAppearance(theme)
             page.backdrop.background = owner.backdorColor
             owner.applyPageCorners()
             owner.navigationBarSurface?.update(context: NavigationBarStyle.context())

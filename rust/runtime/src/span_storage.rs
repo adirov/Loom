@@ -1,6 +1,7 @@
 use crate::binary::Constants;
 use crate::builtins::spans::rich;
-pub use crate::builtins::spans::emphasis::{RichMarkdown, rich_markdown};
+pub use crate::builtins::spans::emphasis::{RichMarkdown, marker, rich_markdown};
+pub use crate::builtins::spans::ranges::SpanPart;
 pub(crate) mod attributes;
 pub use attributes::{SpanFields, span_plan};
 mod markdown;
@@ -18,6 +19,17 @@ pub fn inline_color(s: &str) -> Option<&str> {
 pub fn inline_marked(text: &str) -> bool { crate::builtins::spans::emphasis::has_marker(text) }
 pub fn span_limits() -> (usize, usize) { (crate::builtins::spans::MAX_RUNS, STRING_BYTES) }
 pub use crate::builtins::spans::emphasis::inline_style;
+
+pub fn normalized_quote<T>(
+    value: crate::session::Input<'_>,
+    consume: impl FnOnce(Values<'_>, Value) -> Option<T>,
+) -> Option<T> {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let input = value.value(&c, &mut a).ok()?;
+    let quote = rich::quote(&c, &mut a, input, None).ok()?;
+    consume(Values { constants: &c, arena: &a }, quote)
+}
 
 pub fn composed<T>(
     value: crate::session::Input<'_>,

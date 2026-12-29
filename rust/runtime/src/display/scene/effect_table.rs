@@ -9,6 +9,7 @@ pub(crate) struct EffectTable {
     cubes: usize,
     scroll_paths: usize,
     pies: usize,
+    tilts: usize,
     theme_wallpapers: usize,
 }
 
@@ -66,6 +67,10 @@ impl EffectTable {
         self.pies != 0
     }
 
+    pub(crate) fn has_tilts(&self) -> bool {
+        self.tilts != 0
+    }
+
     pub(crate) fn insert(&mut self, element: u32, effects: Arc<Effects>) {
         let index = element as usize;
         if index >= self.elements.len() {
@@ -76,6 +81,7 @@ impl EffectTable {
         self.cubes += usize::from(effects.cube().is_some());
         self.scroll_paths += usize::from(effects.scroll_path().is_some());
         self.pies += usize::from(effects.pie().is_some());
+        self.tilts += usize::from(effects.tilt().is_some());
         self.theme_wallpapers += usize::from(effects.wallpaper().is_some_and(|w| w.reads_theme()));
         if let Some(old) = self.elements[index].replace(effects) {
             self.subtract(&old);
@@ -90,6 +96,7 @@ impl EffectTable {
         self.cubes -= usize::from(old.cube().is_some());
         self.scroll_paths -= usize::from(old.scroll_path().is_some());
         self.pies -= usize::from(old.pie().is_some());
+        self.tilts -= usize::from(old.tilt().is_some());
         self.theme_wallpapers -= usize::from(old.wallpaper().is_some_and(|w| w.reads_theme()));
     }
 

@@ -38,22 +38,22 @@ extension Screen {
         #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage {
             guard let takes = hostedPage?.focusTakes(name) else { return true }
+            if name != "escape", let host = hosting, host.parent.isBusy(host.element) {
+                return takes || LoomFocusedControlKey.consumesWhenBusy(name)
+            }
             if takes { rustKey(name, modifiers: modifiers, window: nil, reserved: true) }
             return takes
         }
         #endif
-        if e.kind == .segments, name == "left" || name == "right" {
-            chooseSegment(e, right: name == "right")
-            return true
-        }
-        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: { press(e, modifiers, flipping: e.kind == .toggle ? e : nil) }, adjust: { step(e, by: $0) })
+        let segment = e.kind == .segments && (name == "left" || name == "right")
+        let taken = segment || LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus,
+            activate: { press(e, modifiers, flipping: e.kind == .toggle ? e : nil) }, adjust: { step(e, by: $0) })
         if taken { hideTooltips(); loom_host_redraw() }
+        if segment { chooseSegment(e, right: name == "right") }
         return taken
     }
 
     private func chooseSegment(_ e: Element, right: Bool) {
-        hideTooltips()
-        loom_host_redraw()
         let count = LoomSegmentOption.read(e.style.steps).count
         guard !e.style.disabled, !isBusy(e), count > 0 else { return }
         let forward = right != e.rightToLeft

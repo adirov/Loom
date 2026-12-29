@@ -4,7 +4,7 @@ use super::super::{
     panes::Showing,
     stage::{self, corners, rect},
 };
-use super::{Decoded, Draw, Job, Media, Pixmap, STORE, frame, playback_tick, prepare, submit};
+use super::{Decoded, Draw, Job, Media, Pixmap, STORE, frame, playback_tick, prepare, submit, unit_opacity};
 use gpui::RenderImage;
 use safer_ffi::prelude::*;
 use std::sync::Arc;
@@ -138,7 +138,7 @@ pub fn loom_image_blur(
     let Some(data) = soft else { return false };
     let reach = blur::REACH * sigma;
     let image = rect(x - reach, y - reach, w + 2. * reach, h + 2. * reach);
-    stage::image(Draw { bounds: rect(vx, vy, vw, vh), image, radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
+    stage::image(Draw { bounds: rect(vx, vy, vw, vh), image, radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data });
     true
 }
 
@@ -288,6 +288,23 @@ mod tests {
             assert_eq!(s.retired.len(), 1);
             assert!(Arc::ptr_eq(&s.retired[0], &blurred));
         });
+        reset();
+        stage::reset();
+    }
+
+    #[test]
+    fn image_blur_sanitizes_non_finite_and_out_of_range_opacity() {
+        use super::super::{still::{loom_image_close_derived, loom_image_derive}, tests::assert_unit_opacity_scene};
+
+        let _guard = exclusive();
+        reset();
+        stage::reset();
+        let pixels = [50, 100, 200, 255];
+        let image = loom_image_derive(pixels.as_slice().into(), 1);
+        assert_unit_opacity_scene(|opacity| {
+            loom_image_blur(image.id, 0., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 64., 32., 0., 0., 0., 0., 5., 0, opacity)
+        });
+        loom_image_close_derived(image);
         reset();
         stage::reset();
     }

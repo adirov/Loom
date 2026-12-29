@@ -47,6 +47,19 @@ final class SwipeMotionTests: XCTestCase {
         XCTAssertEqual(dragged(-100).body.value, -pow(100, 0.7), accuracy: 0.001)
     }
 
+    func testRefusedLayoutDoesNotPlaceButtonsOrPlayIcons() {
+        let base = layout(2)
+        let motion = dragged(104)
+        for scale: CGFloat in [0, -1, .nan, .infinity] {
+            let invalid = LoomSwipeLayout(metrics: base.metrics, buttons: base.buttons, direction: base.direction, size: base.size, scale: scale)
+            let frame = invalid.frame(motion)
+            XCTAssertEqual(frame.strip, .zero)
+            XCTAssertEqual(frame.offset, 0)
+            XCTAssertTrue(frame.buttons.allSatisfy { $0.slot == .zero && $0.opacity == 0 })
+            XCTAssertFalse(motion.playsIcon(0, in: invalid, playing: true))
+        }
+    }
+
     func testButtonsMirrorBesideTheRow() {
         for direction in [-1.0, 1.0] {
             let layout = layout(2, direction: direction)

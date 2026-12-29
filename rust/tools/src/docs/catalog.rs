@@ -43,7 +43,7 @@ pub const SYMBOL_PAGES: &[&str] = &[
     "hosting-editor",
     "hosting-windows",
 ];
-use loom_compiler::documentation::lookup::{self, SECONDARY};
+use loom_compiler::documentation::lookup;
 pub struct Catalog {
     pub entries: Vec<Value>,
     pub libraries: Vec<Value>,
@@ -62,21 +62,20 @@ fn items(source: &str) -> Vec<Value> {
         })
         .collect()
 }
-fn get<'a>(v: &'a Value, key: &str) -> &'a str {
-    v.string(key).unwrap_or("")
-}
-fn functions(v: &Value) -> &[Value] {
-    v.field("functions").as_list().unwrap_or_default()
-}
+use index_sources::get;
 pub fn with<T>(f: impl FnOnce(&Catalog) -> T) -> T {
     SHARED.with(f)
+}
+
+fn view_or_modifier(entry: &Value) -> bool {
+    matches!(get(entry, "kind"), "view" | "modifier")
 }
 
 impl Catalog {
     fn new() -> Self {
         let mut entries = items(include_str!("../../resources/entries.jsonl"));
         for entry in &mut entries {
-            if !matches!(get(entry, "kind"), "view" | "modifier") {
+            if !view_or_modifier(entry) {
                 continue;
             }
             let detail = DESCRIPTIONS
@@ -120,144 +119,28 @@ impl Catalog {
         }
     }
     pub fn reference(&self) -> &str {
-        self.reference.get_or_init(||{
-        let mut out=String::from(include_str!("../../resources/library-intro.md"));
-        for lib in &self.libraries{
-            out.push_str(&format!("## {}\n\n{}\n\n| Function | Kind | Access | What it does |\n|---|---|---|---|\n",get(lib,"name"),get(lib,"summary")));
-            for f in functions(lib){
-                out.push_str(&format!("| `{}` | {} | {}{} | {} |\n",get(f,"signature"),get(f,"kind"),get(f,"access"),if *f.field("sensitive")==Value::Bool(true){", sensitive"}else{""},get(f,"summary")));
-            }
-            out.push('\n');
-        }
-        out
-    })
+        self.reference.get_or_init(|| index_sources::libraries_reference(&self.libraries))
     }
     pub fn index(&self) -> &Index {
         self.index.get_or_init(|| Index::new(self.sections()))
     }
     fn sections(&self) -> Vec<Section> {
-        let mut out = Vec::new();
-        for e in &self.entries {
-            let kind = get(e, "kind");
-            let name = get(e, "name");
-            out.push(Section {
-                id: format!("{kind}/{name}"),
-                title: format!("{}{name} {kind}", if kind == "modifier" { "." } else { "" }),
-                kind: kind.into(),
-                names: name.into(),
-                keywords: get(e, "category").into(),
-                text: entry_text(e),
-                prior: 1.,
-            });
-        }
-        for topic in super::topics() {
-            let Some(text) = super::page(topic) else {
-                continue;
-            };
-            let prior = if SECONDARY.contains(&topic) { 0.85 } else { 1. };
-            out.extend(
-                index_sources::markdown(text, topic, topic, "language", 4000, prior)
-                    .into_iter()
-                    .filter(|s| {
-                        s.names.is_empty()
-                            || s.id.contains('#')
-                            || !s
-                                .names
-                                .split_whitespace()
-                                .all(|w| DESCRIPTIONS.contains_key(w))
-                    }),
-            );
-        }
+        let mut out: Vec<_> = self.entries.iter().map(index_sources::catalog_entry).collect();
+        let pages = super::topics()
+            .into_iter()
+            .filter_map(|topic| super::page(topic).map(|text| (topic, text)));
+        let names = self
+            .entries
+            .iter()
+            .filter(|entry| view_or_modifier(entry))
+            .map(|entry| get(entry, "name"));
+        out.extend(index_sources::language_pages(pages, names));
         for lib in &self.libraries {
-            let name = get(lib, "name");
-            let summary = get(lib, "summary");
-            let mut overview =
-                format!("# {name} library\n\n{summary}\n\nUse with `import {name}`.\n");
-            for f in functions(lib) {
-                overview.push_str(&format!(
-                    "\n- `{}` — {}",
-                    get(f, "signature"),
-                    get(f, "summary")
-                ))
-            }
-            out.push(Section {
-                id: format!("library/{name}"),
-                title: format!("{name} library"),
-                kind: "library".into(),
-                names: name.into(),
-                keywords: summary.into(),
-                text: index_sources::clipped(&overview, 4000),
-                prior: 0.9,
-            });
-            let qualify = |s: &str| {
-                if s.starts_with(&format!("{name}.")) {
-                    s.to_owned()
-                } else {
-                    format!("{name}.{s}")
-                }
-            };
-            for f in functions(lib) {
-                let fname = get(f, "name");
-                let qualified = qualify(fname);
-                let summary = get(f, "summary");
-                let mut text = format!(
-                    "`{}`\n\n{summary}\n\nKind: {}. Access: {}. Library: {name} (`import {name}`).",
-                    qualify(get(f, "signature")),
-                    get(f, "kind"),
-                    get(f, "access")
-                );
-                if let Some(v) = f.string("permission") {
-                    text.push_str(&format!("\nPermission: {v}."))
-                }
-                out.push(Section {
-                    id: format!("library/{qualified}"),
-                    title: qualified.clone(),
-                    kind: "library".into(),
-                    names: if fname == qualified {
-                        qualified
-                    } else {
-                        format!("{qualified} {fname}")
-                    },
-                    keywords: format!("{name} {}", summary.split(". ").next().unwrap_or("")),
-                    text,
-                    prior: 1.,
-                });
-            }
+            out.extend(index_sources::library(lib, "library"));
         }
         out.extend_from_slice(&self.host);
         out
     }
-}
-
-fn entry_text(e: &Value) -> String {
-    let summary = get(e, "summary");
-    let mut out = format!("`{}`\n\n{summary}", get(e, "signature"));
-    let params = e.field("parameters").as_list().unwrap_or_default();
-    if !params.is_empty() {
-        out.push('\n')
-    }
-    for p in params {
-        out.push_str("\n- ");
-        out.push_str(get(p, "name"));
-        for (key, join) in [("type", ": "), ("default", " = "), ("summary", " — ")] {
-            if let Some(s) = p.string(key) {
-                out.push_str(join);
-                out.push_str(s)
-            }
-        }
-    }
-    if let Some(s) = e.string("example") {
-        out.push_str(&format!("\n\nExample: `{s}`"))
-    }
-    if let Some(s) = e.string("permission") {
-        out.push_str(&format!("\n\nPermission: {s}"))
-    }
-    let detail = get(e, "detail");
-    if !detail.is_empty() && detail != summary {
-        out.push_str("\n\n");
-        out.push_str(detail)
-    }
-    index_sources::clipped(&out, 4000)
 }
 
 pub fn symbol(raw: &str) -> Option<String> {

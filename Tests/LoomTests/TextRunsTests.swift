@@ -4,6 +4,16 @@ import XCTest
 @testable import LoomCore
 
 final class TextRunsTests: XCTestCase {
+    func testDirectAndInlineQuoteNormalizationAgree() throws {
+        let title = String(repeating: "a👨‍👦", count: 140)
+        let fields: Value = ["id": "x", "space": 81, "icon": "", "header": .string(title), "link": "copy:0", "collapsible": true]
+        let quote = try XCTUnwrap(LoomQuote.parse(fields))
+        XCTAssertEqual(quote, LoomSpans.parse([["text": "x", "quote": fields]]).runs.first?.quote)
+        XCTAssertEqual(quote.header, String(title.prefix(256)))
+        XCTAssertEqual(quote.space, 40)
+        XCTAssertNil(quote.icon)
+    }
+
     private func runs(_ text: String, _ marks: Value, base: Value = .null) throws -> [Value] {
         let runtime = try loomRuntime("state text = \"\"\nstate marks = []\nstate base = nil\nstate out = []\non run { out = base == nil ? textRuns(text, marks) : textRuns(text, marks, base) }\nText(\"\")", state: ["text": .string(text), "marks": marks, "base": base])
         _ = runtime.handle("run")

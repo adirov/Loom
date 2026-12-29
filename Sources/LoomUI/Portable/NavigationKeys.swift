@@ -19,15 +19,8 @@ struct NavigationKeyRoute: Equatable {
     private let consumes: Bool, forwards: Bool, pops: Bool
 
     init(locked: Bool, covered: Bool, depth: Int) {
-        if loomRustControls {
-            let key = loom_nav_key(locked, covered, depth)
-            (consumes, forwards, pops) = (key.consumes, key.forwards, key.pops)
-            return
-        }
-        let plan = ContainerLayout.evaluate("navigationKey", [.bool(locked), .bool(covered), .int(depth)])
-        consumes = plan["consume"] == .bool(true)
-        forwards = plan["forward"] == .bool(true)
-        pops = plan["pop"] == .bool(true)
+        let key = loom_nav_key(locked, covered, depth)
+        (consumes, forwards, pops) = (key.consumes, key.forwards, key.pops)
     }
 
     private var early: KeyHandlerResult? { consumes ? .invoked : forwards ? .invokeNext : nil }

@@ -22,6 +22,7 @@ typedef NSArray * _Nonnull (^LoomMacRevealPaths)(NSArray<NSNumber *> *counts);
 id LoomMacRevealText(id ink, CAShapeLayer *mask, LoomMacRevealPaths paths);
 id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding mount);
 id _Nullable LoomMacKeptPaint(CALayer *layer);
+id _Nullable LoomMacKeptMedia(CALayer *layer);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
 
 @interface LoomMacDisplay : NSObject

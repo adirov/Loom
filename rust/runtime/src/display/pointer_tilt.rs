@@ -182,22 +182,22 @@ impl Tilt {
         if self.raw { [x, y] } else { [x * z, y * z] }
     }
 
-    fn argument(&self, pose: [f64; 3]) -> [f32; 4] {
+    fn argument(&self, pose: [f64; 3], roll: f64) -> [f32; 4] {
         let [x, y] = self.at(pose);
-        [x as f32, y as f32, pose[2] as f32, self.roll as f32]
+        [x as f32, y as f32, pose[2] as f32, roll as f32]
     }
 
     fn color(&self, pose: [f64; 3]) -> Option<Ink> {
         let last = self.colors.len().checked_sub(1)?;
-        let place = self.argument(pose)[usize::from(self.vertical_color)];
+        let place = self.argument(pose, self.roll)[usize::from(self.vertical_color)];
         let index = ((place + 1.) * (last as f32 / 2.)).round();
         let index = if index.is_finite() { index.clamp(0., last as f32) as usize } else { self.colors.len() / 2 };
         self.colors.get(index).copied()
     }
 
-    fn matrix(&self, pose: [f64; 3], size: [f64; 2], scale: f64) -> (Matrix, bool) {
+    fn matrix(&self, pose: [f64; 3], size: [f64; 2], scale: f64, roll: f64) -> (Matrix, bool) {
         let [x, y, z] = pose;
-        let rolled = if self.yaw != 0. { self.roll } else { 0. };
+        let rolled = if self.yaw != 0. { roll } else { 0. };
         let turns = |matrix: Matrix| {
             let matrix = if self.pitch != 0. { matrix.rotated(-self.pitch * y * z, [1., 0., 0.]) } else { matrix };
             if self.yaw != 0. { matrix.rotated(self.yaw * x * z + rolled, [0., 1., 0.]) } else { matrix }
@@ -244,6 +244,10 @@ impl Tilt {
             matrix = matrix.concat(Matrix::IDENTITY.translated(edge[0] * fitted, edge[1] * fitted, 0.));
         }
         (matrix, self.shift_opacity.is_none_or(|least| edge[0].hypot(edge[1]) * scale > least))
+    }
+
+    pub(super) fn tracks_pointer(&self) -> bool {
+        !self.suspended && !self.frozen
     }
 }
 
@@ -317,6 +321,7 @@ impl Tilts {
         changed && !self.frozen && !self.states.is_empty()
     }
 
+    #[cfg(test)]
     pub fn apply_roll(&self, tilt: &mut Arc<Tilt>) {
         let roll = self.roll(tilt);
         if tilt.roll != roll { Arc::make_mut(tilt).roll = roll; }
@@ -406,6 +411,7 @@ impl Tilts {
             let pose = peers.filter(|peer| peer.reference.is_some() && peer.reference == tilt.reference).map(|peer| peer.pose).next();
             self.states.insert(e, State { reference: tilt.reference, pose: pose.unwrap_or_default(), ..State::default() });
         }
+        let roll = self.roll(tilt);
         let Some(state) = self.states.get_mut(&e) else { return false };
         state.target = target;
         let Some(stage) = stage.filter(|stage| !stage.reduces_motion) else {
@@ -426,7 +432,7 @@ impl Tilts {
         self.changed |= previous != state.pose.at;
         self.running |= moves;
         if tilt.argument.is_some() && (state.is_due(tilt.interval, moves) || state.argument.is_none()) {
-            state.argument = Some(tilt.argument(state.pose.at));
+            state.argument = Some(tilt.argument(state.pose.at, roll));
         }
         moves
     }
@@ -438,9 +444,10 @@ impl Tilts {
     pub fn look(&self, e: u32, tilt: &Tilt, size: [f64; 2], scale: f64, anchor: [f64; 2]) -> Look {
         let state = self.states.get(&e);
         let pose = state.map_or([0.; 3], |state| state.pose.at);
-        let (matrix, is_visible) = tilt.matrix(pose, size, scale);
+        let roll = self.roll(tilt);
+        let (matrix, is_visible) = tilt.matrix(pose, size, scale, roll);
         let matrix = if tilt.rotate == 0. { straight(matrix, size, [anchor[0] * size[0], anchor[1] * size[1]]) } else { matrix };
-        let argument = state.and_then(|state| state.argument).unwrap_or_else(|| tilt.argument(pose));
+        let argument = state.and_then(|state| state.argument).unwrap_or_else(|| tilt.argument(pose, roll));
         Look {
             matrix: (matrix != Matrix::IDENTITY).then_some(matrix),
             argument: tilt.argument.map(|slot| (slot, argument)),
@@ -537,7 +544,7 @@ mod tests {
         let tilt = Tilt { pitch: 0.4, yaw: 0.5, parallax: [3., 2.], ..still() };
         let tilts = settled(&tilt, [75., 75.]);
         let pose = tilts.states.get(&1).unwrap().pose.at;
-        let raw = tilt.matrix(pose, [100.; 2], 2.).0.0;
+        let raw = tilt.matrix(pose, [100.; 2], 2., tilt.roll).0.0;
         assert!(raw[1] != 0. || raw[4] != 0.);
         for anchor in [[0.5; 2], [0., 0.], [1., 0.25]] {
             let m = tilts.look(1, &tilt, [100.; 2], 2., anchor).matrix.unwrap().0;
@@ -558,7 +565,7 @@ mod tests {
         ] {
             let tilts = settled(&tilt, [75., 75.]);
             let pose = tilts.states.get(&1).unwrap().pose.at;
-            let raw = tilt.matrix(pose, [100.; 2], 2.).0;
+            let raw = tilt.matrix(pose, [100.; 2], 2., tilt.roll).0;
             assert_eq!(tilts.look(1, &tilt, [100.; 2], 2., [0.; 2]).matrix, Some(raw));
         }
     }

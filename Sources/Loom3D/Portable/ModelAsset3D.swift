@@ -8,36 +8,6 @@ import protocol LoomUI.LoomModelAssetSource
 
 public typealias ModelVertex3D = LoomModelVertex3D
 
-extension ModelVertex3D {
-    public init(
-        position: F3,
-        normal: F3,
-        uv: SIMD2<Float>,
-        weights: F4,
-        joints: SIMD4<UInt16>
-    ) {
-        self.init()
-        px = position.x
-        py = position.y
-        pz = position.z
-        u = uv.x
-        nx = normal.x
-        ny = normal.y
-        nz = normal.z
-        v = uv.y
-        w0 = weights.x
-        w1 = weights.y
-        w2 = weights.z
-        w3 = weights.w
-        j0 = joints.x
-        j1 = joints.y
-        j2 = joints.z
-        j3 = joints.w
-        pad0 = 0
-        pad1 = 0
-    }
-}
-
 protocol ModelUpload3D: AnyObject {}
 
 public final class ModelTexture3D {
@@ -143,7 +113,7 @@ public final class ModelSubmesh3D {
     public let isSkinned: Bool
     public let morph: ModelMorph3D?
     public let lo: F3, hi: F3
-    let rankOffsets: [Int32]
+    let rankOffsets: [UInt32]
     let rankBounds: [F3]
     var upload: ModelUpload3D? {
         didSet {
@@ -153,134 +123,39 @@ public final class ModelSubmesh3D {
         }
     }
 
-    init(_ mesh: ModelPreviewPayload.Mesh, ranks: [Int32] = [], reach: MorphReach3D? = nil) {
+    init(_ mesh: ModelPreviewPayload.Mesh, builder: UInt64, tracks: [Float]) throws {
+        let morph = ModelMorph3D(mesh)
+        let result = withExtendedLifetime(morph) {
+            loom_mesh_prepare(builder, morph?.morph.id ?? 0, mesh.positions, mesh.positions.count,
+                              mesh.normals, mesh.normals.count, mesh.indices, mesh.indices.count,
+                              mesh.texcoords, mesh.texcoords.count, mesh.colors, mesh.colors.count,
+                              mesh.cards, mesh.cards.count, mesh.jointWeights, mesh.jointWeights.count,
+                              mesh.jointIndices, mesh.jointIndices.count, tracks, tracks.count)
+        }
+        if result.mesh.state == LOOM_BRIDGE_REFUSED { throw ModelPreviewPayloadError.limitExceeded }
+        let prepared = try LoomBridgeObject(result.mesh)
+        var vertices = [ModelVertex3D](repeating: .init(), count: result.mesh.length)
+        var indices = [UInt32](repeating: 0, count: mesh.indices.count)
+        var offsets = [UInt32](repeating: 0, count: result.ranks == 0 ? 0 : result.ranks + 1)
+        var bounds = [LoomRigVector](repeating: .init(), count: result.ranks * 2)
+        try prepared.use { id in
+            guard loom_mesh_vertices(id, &vertices, vertices.count) == LOOM_BRIDGE_DONE,
+                  loom_mesh_indices(id, &indices, indices.count) == LOOM_BRIDGE_DONE,
+                  loom_mesh_offsets(id, &offsets, offsets.count) == LOOM_BRIDGE_DONE,
+                  loom_mesh_bounds(id, &bounds, bounds.count) == LOOM_BRIDGE_DONE else { throw LoomBridgeError.failed }
+        }
+        self.vertices = vertices
+        self.indices = indices
+        rankOffsets = offsets
+        rankBounds = bounds.map(\.vector)
         name = mesh.name
-        hasCards = mesh.cards.count == mesh.vertexCount * 2 && mesh.cards.contains { $0 != 0 }
-        let count = mesh.vertexCount
-        let hasNormals = mesh.normals.count == count * 3
-        let hasUV = mesh.texcoords.count == count * 2
-        let hasColors = mesh.colors.count == count * 4
-        let skinned = mesh.isSkinned
-        var verts: [ModelVertex3D] = []
-        verts.reserveCapacity(count)
-        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
-        var generated: [LoomRigVector] = []
-        if !hasNormals && count > 0 {
-            generated = Array(repeating: LoomRigVector(), count: count)
-            if loom_pose_normals(mesh.positions, mesh.positions.count, mesh.indices, mesh.indices.count, &generated, count) != LOOM_BRIDGE_DONE {
-                generated = Array(repeating: LoomRigVector(x: 0, y: 1, z: 0), count: count)
-            }
-        }
-        for i in 0 ..< count {
-            let p = F3(mesh.positions[i * 3], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2])
-            let box = reach?.box(i, p)
-            if let box {
-                lo = simd_min(lo, box.0)
-                hi = simd_max(hi, box.1)
-            } else if !(p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y && p.z > lo.z && p.z < hi.z) {
-                lo = simd_min(lo, p)
-                hi = simd_max(hi, p)
-            }
-            let n: F3
-            if hasNormals {
-                let raw = F3(mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2])
-                let l = simd_length(raw)
-                n = l > 1e-6 ? raw / l : F3(0, 1, 0)
-            } else {
-                n = generated[i].vector
-            }
-            let uv = hasUV ? SIMD2<Float>(mesh.texcoords[i * 2], mesh.texcoords[i * 2 + 1]) : .zero
-            let weights: F4
-            let joints: SIMD4<UInt16>
-            if skinned {
-                let b = i * 4
-                weights = F4(mesh.jointWeights[b], mesh.jointWeights[b + 1], mesh.jointWeights[b + 2], mesh.jointWeights[b + 3])
-                joints = SIMD4<UInt16>(mesh.jointIndices[b], mesh.jointIndices[b + 1], mesh.jointIndices[b + 2], mesh.jointIndices[b + 3])
-            } else {
-                weights = F4(1, 0, 0, 0)
-                joints = SIMD4<UInt16>(0, 0, 0, 0)
-            }
-            var vertex = ModelVertex3D(position: p, normal: n, uv: uv, weights: weights, joints: joints)
-            if hasColors {
-                let at = i * 4
-                vertex.pad1 = ~(UInt32(mesh.colors[at]) | UInt32(mesh.colors[at + 1]) << 8 | UInt32(mesh.colors[at + 2]) << 16 | UInt32(mesh.colors[at + 3]) << 24)
-            }
-            if hasCards {
-                let ox = mesh.cards[i * 2], oy = mesh.cards[i * 2 + 1]
-                let qx = Int16(max(-32767, min(32767, (ox * 1024).rounded()))), qy = Int16(max(-32767, min(32767, (oy * 1024).rounded())))
-                vertex.pad0 = UInt32(UInt16(bitPattern: qx)) | UInt32(UInt16(bitPattern: qy)) << 16
-                let side = max(abs(ox), abs(oy))
-                let (near, far) = box ?? (p, p)
-                lo = simd_min(lo, near - F3(repeating: side))
-                hi = simd_max(hi, far + F3(repeating: side))
-            }
-            verts.append(vertex)
-        }
-        self.vertices = verts
-        let triangleCount = mesh.indices.count / 3
-        if skinned, !ranks.isEmpty, triangleCount > 0, verts.count == count {
-            var triangleRank = [Int32](repeating: 0, count: triangleCount)
-            var counts = [Int32](repeating: 0, count: ranks.count + 1)
-            for t in 0 ..< triangleCount {
-                let v = verts[min(Int(mesh.indices[t * 3]), count - 1)]
-                var joint = Int(v.j0), best = v.w0
-                if v.w1 > best { best = v.w1; joint = Int(v.j1) }
-                if v.w2 > best { best = v.w2; joint = Int(v.j2) }
-                if v.w3 > best { joint = Int(v.j3) }
-                let r = joint < ranks.count ? ranks[joint] : Int32(ranks.count - 1)
-                triangleRank[t] = r
-                counts[Int(r) + 1] += 1
-            }
-            var offsets = [Int32](repeating: 0, count: ranks.count + 1)
-            for r in 0 ..< ranks.count {
-                offsets[r + 1] = offsets[r] + counts[r + 1]
-                counts[r] = offsets[r]
-            }
-            var sorted = [UInt32](repeating: 0, count: triangleCount * 3)
-            for t in 0 ..< triangleCount {
-                let r = Int(triangleRank[t])
-                let at = Int(counts[r]) * 3
-                counts[r] += 1
-                sorted[at] = mesh.indices[t * 3]
-                sorted[at + 1] = mesh.indices[t * 3 + 1]
-                sorted[at + 2] = mesh.indices[t * 3 + 2]
-            }
-            self.indices = sorted
-            self.rankOffsets = offsets
-            var bounds = [F3](repeating: F3(repeating: .greatestFiniteMagnitude), count: ranks.count * 2)
-            for r in 0 ..< ranks.count {
-                guard offsets[r + 1] > offsets[r] else {
-                    bounds[r * 2 + 1] = F3(repeating: -.greatestFiniteMagnitude)
-                    continue
-                }
-                var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
-                for k in Int(offsets[r]) * 3 ..< Int(offsets[r + 1]) * 3 {
-                    let i = min(Int(sorted[k]), count - 1), v = verts[i]
-                    if let box = reach?.box(i, F3(v.px, v.py, v.pz)) {
-                        lo = simd_min(lo, box.0)
-                        hi = simd_max(hi, box.1)
-                        continue
-                    }
-                    if v.px > lo.x, v.px < hi.x, v.py > lo.y, v.py < hi.y, v.pz > lo.z, v.pz < hi.z { continue }
-                    let p = F3(v.px, v.py, v.pz)
-                    lo = simd_min(lo, p)
-                    hi = simd_max(hi, p)
-                }
-                bounds[r * 2] = lo
-                bounds[r * 2 + 1] = hi
-            }
-            self.rankBounds = bounds
-        } else {
-            self.indices = mesh.indices
-            self.rankOffsets = []
-            self.rankBounds = []
-        }
-        self.triangles = mesh.triangleCount
-        self.materialIndex = Int(mesh.material)
-        self.isSkinned = skinned
-        self.morph = ModelMorph3D(mesh)
-        self.lo = count > 0 ? lo : .zero
-        self.hi = count > 0 ? hi : .zero
+        hasCards = result.cards
+        triangles = mesh.triangleCount
+        materialIndex = Int(mesh.material)
+        isSkinned = mesh.isSkinned
+        self.morph = morph
+        lo = result.bounds.lo.vector
+        hi = result.bounds.hi.vector
     }
 }
 
@@ -305,7 +180,7 @@ public final class Skeleton3D {
     public let joints: [Joint3D], order: [Int], indexByName: [String: Int]
     public let bindGlobal: [M4]
 
-    init(_ skeleton: ModelPreviewPayload.Skeleton) {
+    init(_ skeleton: ModelPreviewPayload.Skeleton, builder: UInt64, ranks: [LoomMeshOrder]) throws {
         let count = skeleton.joints.count
         var list: [Joint3D] = []
         list.reserveCapacity(count)
@@ -321,34 +196,16 @@ public final class Skeleton3D {
                 inverseBindMatrix: j.inverseBindMatrix
             ))
             if map[j.name] == nil { map[j.name] = i }
-            if let leaf = j.name.split(separator: "/").last.map(String.init), map[leaf] == nil {
+            if j.name.utf8.contains(UInt8(ascii: "/")), let leaf = j.name.split(separator: "/").last.map(String.init), map[leaf] == nil {
                 map[leaf] = i
             }
         }
         joints = list
         indexByName = map
 
-        var visited = [Bool](repeating: false, count: count)
-        var topo: [Int] = []
-        topo.reserveCapacity(count)
-        func visit(_ i: Int) {
-            if visited[i] { return }
-            let p = list[i].parentIndex
-            if p >= 0 && p < count && !visited[p] {
-                visit(p)
-            }
-            visited[i] = true
-            topo.append(i)
-        }
-        for i in 0 ..< count { visit(i) }
-        order = topo
-
+        order = ranks.map { Int($0.parentFirst) }
         var global = [M4](repeating: M3D.identity, count: count)
-        for i in topo {
-            let j = list[i]
-            let local = M3D.tqs(j.bindTranslation, simd_quatf(vector: j.bindRotation), j.bindScale)
-            global[i] = j.parentIndex >= 0 ? global[j.parentIndex] * local : local
-        }
+        guard loom_mesh_global(builder, &global, count) == LOOM_BRIDGE_DONE else { throw LoomBridgeError.failed }
         bindGlobal = global
     }
 
@@ -484,47 +341,26 @@ public final class Model3DAsset {
     }
 
     private init(id: String, validatedPayload payload: ModelPreviewPayload) throws {
-        for mesh in payload.meshes {
-            var furthest: Int32 = 0
-            for position in mesh.positions { furthest = max(furthest, Int32(bitPattern: position.bitPattern & 0x7FFF_FFFF)) }
-            guard furthest <= Int32(bitPattern: ModelPreviewPayload.maxPositionMagnitude.bitPattern) else { throw ModelPreviewPayloadError.limitExceeded }
-        }
         self.id = id
         let mats = payload.materials.map { ModelMaterial3D($0) }
         let texs = payload.textures.map { ModelTexture3D($0) }
-        let skel = payload.skeleton.map { Skeleton3D($0) }
-        let jointCount = skel?.joints.count ?? 0
-        var ranks = [Int32](repeating: 0, count: jointCount)
-        var sizes = [Int32](repeating: 1, count: jointCount)
-        var byRank: [Int] = []
-        if let skel {
-            var children = [[Int]](repeating: [], count: jointCount)
-            var roots: [Int] = []
-            for (i, j) in skel.joints.enumerated() {
-                if j.parentIndex >= 0 && j.parentIndex < jointCount && j.parentIndex != i { children[j.parentIndex].append(i) } else { roots.append(i) }
-            }
-            var visited = [Bool](repeating: false, count: jointCount)
-            var order: [Int] = []
-            var stack = roots.reversed().map { $0 }
-            while let j = stack.popLast() {
-                guard !visited[j] else { continue }
-                visited[j] = true
-                order.append(j)
-                stack.append(contentsOf: children[j].reversed())
-            }
-            for j in 0 ..< jointCount where !visited[j] { order.append(j) }
-            for (r, j) in order.enumerated() { ranks[j] = Int32(r) }
-            byRank = order
-            for j in order.reversed() {
-                let p = skel.joints[j].parentIndex
-                if p >= 0, p < jointCount, p != j, visited[p] { sizes[p] += sizes[j] }
-            }
+        let joints = (payload.skeleton?.joints ?? []).map { j in
+            let pose = LoomRigPose(translation: .init(j.bindTranslation), rotation: .init(j.bindRotation), scale: .init(j.bindScale))
+            return LoomPoseJoint(pose: pose, inverse_bind: LoomRigMatrix(j.inverseBindMatrix), parent: Int32(j.parentIndex))
         }
-        jointRank = ranks
-        jointsByRank = byRank
-        subtreeSize = sizes
-        let reaches = MorphReach3D.all(payload)
-        let subs = payload.meshes.indices.map { ModelSubmesh3D(payload.meshes[$0], ranks: ranks, reach: reaches[$0]) }
+        let jointCount = joints.count
+        let builder = try LoomBridgeObject(loom_mesh_begin(joints, jointCount))
+        var ranks = [LoomMeshOrder](repeating: .init(), count: jointCount)
+        guard loom_mesh_order(builder.id, &ranks, jointCount) == LOOM_BRIDGE_DONE else { throw LoomBridgeError.failed }
+        let skel = try payload.skeleton.map { try Skeleton3D($0, builder: builder.id, ranks: ranks) }
+        jointRank = ranks.map(\.rank)
+        jointsByRank = ranks.map { Int($0.joint) }
+        subtreeSize = ranks.map(\.count)
+        var tracks = [[Float]](repeating: [], count: payload.meshes.count)
+        for clip in payload.morphClips {
+            for track in clip.tracks { tracks[Int(track.meshIndex)].append(contentsOf: track.weights) }
+        }
+        let subs = try zip(payload.meshes, tracks).map { try ModelSubmesh3D($0, builder: builder.id, tracks: $1) }
         var clipList: [AnimationClip3D] = []
         var clipMap: [String: Int] = [:]
         var morphClips: [String: ModelPreviewPayload.MorphClip] = [:]
@@ -539,35 +375,11 @@ public final class Model3DAsset {
             if clipMap[built.name] == nil { clipMap[built.name] = clipList.count }
             clipList.append(built)
         }
-        let poses: LoomBridgeObject?
-        if let skel, !skel.joints.isEmpty {
-            let joints = skel.joints.enumerated().map { i, j in
-                let pose = LoomRigPose(translation: .init(j.bindTranslation), rotation: .init(j.bindRotation), scale: .init(j.bindScale))
-                let (x, y, z, w) = j.inverseBindMatrix.columns
-                let inverseBind = LoomRigMatrix(columns: (.init(x), .init(y), .init(z), .init(w)))
-                return LoomPoseJoint(pose: pose, inverse_bind: inverseBind, parent: Int32(j.parentIndex))
-            }
-            var boxes: [LoomPoseBox] = []
-            boxes.reserveCapacity(subs.count * jointCount)
-            for (s, sub) in subs.enumerated() {
-                let bounds = sub.rankBounds, offsets = sub.rankOffsets
-                if sub.isSkinned, bounds.count == jointCount * 2, offsets.count == jointCount + 1 {
-                    for (j, rank) in ranks.enumerated() {
-                        let r = Int(rank)
-                        guard offsets[r + 1] > offsets[r] else { continue }
-                        boxes.append(LoomPoseBox(bounds: .init(lo: .init(bounds[r * 2]), hi: .init(bounds[r * 2 + 1])), submesh: UInt32(s), joint: Int32(j)))
-                    }
-                } else {
-                    boxes.append(LoomPoseBox(bounds: .init(lo: .init(sub.lo), hi: .init(sub.hi)), submesh: UInt32(s), joint: -1))
-                }
-            }
-            poses = try withExtendedLifetime(clipList) {
-                try LoomBridgeObject(loom_pose_set(joints, joints.count, clipList.map(\.data.id), clipList.count, boxes, boxes.count))
-            }
-        } else {
-            poses = nil
+        let result = builder.use { id in
+            loom_mesh_finish(id, clipList.map(\.data.id), clipList.map(\.duration), clipList.count)
         }
-        self.poses = poses
+        let prepared = try LoomBridgeObject(result.poses)
+        poses = prepared.id == 0 ? nil : prepared
         materials = mats
         textures = texs
         submeshes = subs
@@ -576,13 +388,9 @@ public final class Model3DAsset {
         clipIndexByName = clipMap
         morphLayout = MorphLayout3D(payload.meshes, jointCount: jointCount)
 
-        var bLo = F3(repeating: .greatestFiniteMagnitude)
-        var bHi = F3(repeating: -.greatestFiniteMagnitude)
         var tris = 0
         var bytes = 0
         for s in subs {
-            bLo = simd_min(bLo, s.lo)
-            bHi = simd_max(bHi, s.hi)
             tris += s.triangles
             bytes += s.vertices.count * MemoryLayout<ModelVertex3D>.stride + s.indices.count * 4 + (s.morph?.byteCost ?? 0)
         }
@@ -596,63 +404,12 @@ public final class Model3DAsset {
             bytes += c.byteCost
             for tr in c.morphTracks { bytes += (tr.times.count + tr.weights.count) * 4 }
         }
-        if subs.isEmpty {
-            bLo = .zero
-            bHi = .zero
-        }
-        bindLo = bLo
-        bindHi = bHi
         totalTriangles = tris
         byteCost = bytes
-
-        var animLo = bLo
-        var animHi = bHi
-        if let skel, let poses, !clipList.isEmpty {
-            let jointCount = skel.joints.count
-            var squares = [Float](repeating: -1, count: jointCount)
-            var minWeightSum: Float = 1, maxWeightSum: Float = 1
-            var cardReach: Float = 0
-            var bindPos = [F3](repeating: .zero, count: jointCount)
-            for j in 0 ..< jointCount {
-                let c = skel.bindGlobal[j].columns.3
-                bindPos[j] = F3(c.x, c.y, c.z)
-            }
-            @inline(__always) func widen(_ joint: Int, _ weight: Float, _ p: F3, _ box: (F3, F3)?) {
-                guard weight > 0, joint < jointCount else { return }
-                let bind = bindPos[joint]
-                var far = p - bind
-                if let box { far = simd_max(simd_abs(box.0 - bind), simd_abs(box.1 - bind)) }
-                let squared = simd_length_squared(far)
-                if squared > squares[joint] { squares[joint] = squared }
-            }
-            for (s, reach) in zip(subs, reaches) where s.isSkinned {
-                for (i, v) in s.vertices.enumerated() {
-                    let p = F3(v.px, v.py, v.pz), box = reach?.box(i, p)
-                    let sum = v.w0 + v.w1 + v.w2 + v.w3
-                    minWeightSum = min(minWeightSum, sum)
-                    maxWeightSum = max(maxWeightSum, sum)
-                    if v.pad0 != 0 {
-                        let x = Float(Int16(truncatingIfNeeded: v.pad0)) / 1024
-                        let y = Float(Int16(truncatingIfNeeded: v.pad0 >> 16)) / 1024
-                        cardReach = max(cardReach, (x * x + y * y).squareRoot())
-                    }
-                    widen(Int(v.j0), v.w0, p, box)
-                    widen(Int(v.j1), v.w1, p, box)
-                    widen(Int(v.j2), v.w2, p, box)
-                    widen(Int(v.j3), v.w3, p, box)
-                }
-            }
-            for j in squares.indices where squares[j] > 0 { squares[j] = squares[j].squareRoot() }
-            let durations = clipList.map(\.duration)
-            var out = LoomPoseBounds()
-            let reach = LoomPoseReach(bind: .init(lo: .init(bLo), hi: .init(bHi)), least_weight: minWeightSum, most_weight: maxWeightSum, card: cardReach)
-            let state = poses.use { loom_pose_animated_bounds($0, durations, durations.count, squares, jointCount, reach, &out) }
-            precondition(state == LOOM_BRIDGE_DONE)
-            animLo = out.lo.vector
-            animHi = out.hi.vector
-        }
-        lo = animLo
-        hi = animHi
+        bindLo = result.bind.lo.vector
+        bindHi = result.bind.hi.vector
+        lo = result.animated.lo.vector
+        hi = result.animated.hi.vector
     }
 
     public convenience init(id: String, data: Data, limits: ModelPreviewLimits = .standard) throws {

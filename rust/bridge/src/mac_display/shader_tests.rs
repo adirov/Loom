@@ -108,3 +108,45 @@ fn check_shader_resources(page: u64, kind: u32) {
     }
     assert!(crate::free(page));
 }
+
+#[test]
+fn a_view_that_a_shader_shows_has_one_layer_with_all_that_is_inside() {
+    let layers = |shown: &str, pin: &str| {
+        let page = motion_tests::test_page(&format!(r##"
+            ZStack {{
+                VStack {{
+                    Rect().frame(width: 18, height: 12).fill("#ff3040")
+                    Rect().frame(width: 14, height: 14).fill("#2060ff")
+                }}{pin}.id("source")
+                MetalView("aurora", textures: [["element": "{shown}"]]).frame(width: 48, height: 40)
+            }}
+        "##));
+        extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+            true
+        }
+        let display = open().id;
+        assert_eq!(present(display, page, 2., 0, accept), Some(1));
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let holders = state.lock().unwrap().previous.nodes.iter().filter(|(_, n)| n.style.kind == HELD).map(|(_, n)| n.children.len()).collect::<Vec<_>>();
+        assert!(crate::free(display) && crate::free(page));
+        holders
+    };
+    assert_eq!(layers("source", ""), [2]);
+    assert!(layers("source", r#".rowPin(id: "a", from: 0, until: 1, line: 0)"#).is_empty());
+    assert!(layers("missing", "").is_empty());
+}
+
+#[test]
+fn a_tint_of_an_outline_is_told_in_linear_light() {
+    let page = motion_tests::test_page(r##"ZStack { Rect().fill("black").frame(width: 12, height: 12) }.alphaMorphology(radius: 2, color: "#FF8040")"##);
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let display = open().id;
+    assert_eq!(present(display, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(display).unwrap();
+    let state = state.lock().unwrap();
+    let tint = state.previous.nodes.iter().find(|(_, n)| n.style.kind == 26).map(|(_, n)| n.operands[n.operands.len() - 3..].to_vec()).unwrap();
+    assert!(tint.iter().zip([1., 0.21586, 0.05127]).all(|(a, b)| (a - b).abs() < 1e-4), "{tint:?}");
+    assert!(crate::free(display) && crate::free(page));
+}

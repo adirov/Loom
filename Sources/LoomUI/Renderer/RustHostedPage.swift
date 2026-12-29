@@ -329,7 +329,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
             var copy = LoomRustReader(data, start: 5)
             if let text = copy.text() { _ = Screen.copyVisible(text) }
         }
-        if let activation, let kind = events.first?.first?.asInt, kind == 0 || kind == 1, let e = target([.string("activation")]) { activation(e) }
+        if let activation, let kind = events.first?.first?.asInt, [0, 1, 4].contains(kind), let e = target([.string("activation")]) { activation(e) }
         guard !report || session?.acceptInput(&data, events: events) == true else { return nil }
         if let kind = events.first?.first?.asInt, kind == 5 || kind == 26 || keyTarget != nil && [0, 4].contains(kind) { followKeys() }
         _ = readMotion(hover: events.first?.first == .int(2) && session?.dirty == false && runtime?.hasPendingChanges == false)
@@ -610,13 +610,21 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     func giveRaised(of screen: Screen) -> Bool {
         var ways: [ObjectIdentifier: [Value]] = [:], scrolls: [ObjectIdentifier: Set<Value>] = [:]
         let painter = screen.painter
-        func raise(_ e: Element) {
-            guard case let .scroll(scroll)? = painter.plane(of: e), let way = runtime?.pagePath(to: e, &ways) else { return }
-            scrolls[scroll, default: []].insert(.list(way))
+        func raise(_ e: Element, over part: ObjectIdentifier? = nil) {
+            guard let plane = painter.plane(of: e), let host = plane.host ?? part, let way = runtime?.pagePath(to: e, &ways) else { return }
+            scrolls[host, default: []].insert(.list(way))
+        }
+        var part: ObjectIdentifier?
+        func walk(_ parent: Element, isRaised: Bool) {
+            for e in Element.stackedByDepth(parent.children) {
+                if e.style.aboveNatives { raise(e, over: isRaised ? nil : part) }
+                walk(e, isRaised: isRaised || e.style.aboveNatives)
+                if !isRaised, painter.scrollPlanes.contains(.over(ObjectIdentifier(e))) { part = ObjectIdentifier(e) }
+            }
         }
         if painter.scrollPlanes.contains(where: { $0 != .view }) {
-            painter.overMedia.values.forEach(raise)
-            if screen.document.uses(.aboveNatives) { screen.runtime.root.forEachDescendant { if $0.style.aboveNatives { raise($0) } } }
+            painter.overMedia.values.forEach { raise($0) }
+            if screen.document.uses(.aboveNatives) { walk(screen.runtime.root, isRaised: false) }
         }
         let presented = painter.presentedElements?().compactMap { runtime?.pagePath(to: $0, &ways) } ?? []
         if !presented.isEmpty { scrolls[ObjectIdentifier(painter)] = Set(presented.map { .list($0) }) }

@@ -1,3 +1,4 @@
+pub mod plans;
 mod commands;
 mod confetti;
 mod grab;
@@ -31,12 +32,13 @@ fn number(f: &Fields<'_>, name: &str, fallback: f32, low: f32, high: f32) -> Res
 }
 
 fn pair(f: &Fields<'_>, name: &str, fallback: V2, limit: f32) -> Result<V2> {
-    Ok(f.point(name)?.map_or(fallback, |[x, y]| {
-        V2::new(
-            (x as f32).clamp(-limit, limit),
-            (y as f32).clamp(-limit, limit),
-        )
-    }))
+    let Some(&[x, y]) = f.list(name)? else {
+        return Ok(fallback);
+    };
+    let component = |v, default| {
+        f.values.double(v).filter(|n| n.is_finite()).map_or(default, |n| (n as f32).clamp(-limit, limit))
+    };
+    Ok(V2::new(component(x, fallback.x), component(y, fallback.y)))
 }
 
 fn flag(f: &Fields<'_>, name: &str, fallback: bool) -> Result<bool> {
@@ -186,6 +188,11 @@ impl Body {
 
 impl Body {
     fn geometry(&self, size: [f64; 2], scale: f32, circle: bool, corner: f64) -> Geometry {
+        let shape = if self.platformer.is_some() { Some(Shape::Box) } else { self.shape };
+        Self::solid(shape, self.radius, size, scale, circle, corner)
+    }
+
+    fn solid(shape: Option<Shape>, radius: Option<f32>, size: [f64; 2], scale: f32, circle: bool, corner: f64) -> Geometry {
         let half = size.map(|side| side as f32 / scale / 2.);
         let least = half[0].min(half[1]);
         let boxed = |radius: f32| Geometry::Box {
@@ -195,24 +202,21 @@ impl Body {
             angle: 0.,
             radius,
         };
-        if self.platformer.is_some() {
-            return boxed(0.);
-        }
-        let shape = self.shape.unwrap_or(match () {
+        let shape = shape.unwrap_or(match () {
             _ if circle => Shape::Circle,
             _ if corner > 0. => Shape::Rounded,
             _ => Shape::Box,
         });
         match shape {
             Shape::Circle => {
-                let radius = self.radius.map_or(least, |r| r / scale).max(0.001);
+                let radius = radius.map_or(least, |r| r / scale).max(0.001);
                 Geometry::Circle { center: V2::ZERO, radius }
             }
             Shape::Capsule => {
                 let reach = V2::new(half[0] - least, half[1] - least);
                 Geometry::Capsule { a: V2::ZERO - reach, b: reach, radius: least }
             }
-            Shape::Rounded => boxed((self.radius.unwrap_or(corner as f32) / scale).min(least - 0.001).max(0.)),
+            Shape::Rounded => boxed((radius.unwrap_or(corner as f32) / scale).min(least - 0.001).max(0.)),
             Shape::Box => boxed(0.),
         }
     }
@@ -755,33 +759,12 @@ impl Simulation {
         }
         let s = self.config.scale;
         let geometry = body.geometry(size, s, circle, corner);
-        let id = self.world.create_body(&BodyDef {
-            angle,
-            linear_velocity: body.velocity / s,
-            angular_velocity: body.spin,
-            linear_damping: body.linear,
-            angular_damping: body.angular,
-            gravity_scale: body.gravity,
-            fixed_rotation: body.fixed || body.platformer.is_some(),
-            bullet: body.bullet,
-            ..BodyDef::new(body.kind, position)
-        });
+        let id = self.world.create_body(&body.definition(position, angle, s));
         if !self.world.is_valid(id) {
             return None;
         }
         let sides = if body.collide { body.sides.bits(&mut self.names) } else { (0x40000000, 0) };
-        let shape = ShapeDef {
-            density: body.density,
-            friction: body.friction,
-            restitution: body.restitution,
-            rolling_resistance: body.rolling,
-            sensor: body.sensor,
-            one_way: body.one_way,
-            events: body.events && self.heard.contacts(),
-            category: sides.0,
-            mask: sides.1,
-            ..ShapeDef::default()
-        };
+        let shape = body.shape(sides, self.heard.contacts());
         if self.world.add_shape(id, &geometry, &shape) < 0 {
             self.world.destroy_body(id);
             return None;

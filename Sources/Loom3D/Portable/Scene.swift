@@ -478,7 +478,8 @@ public final class Scene3DModel {
     public internal(set) var panels: [Node3D] = []
     var panelNodes: [ObjectIdentifier: Node3D] = [:]
     var modelResolver: ((_ name: String, _ trust: LoomTrust) -> Model3DAsset?)?
-    var trust: LoomTrust = .app
+    var trust: LoomTrust = .app { didSet { particleBudget = ParticlesSpec3D.budget(trust) } }
+    private(set) var particleBudget = ParticlesSpec3D.budget(.app)
     public var portableMaterials: [String: LoomShaderProgram] = [:]
     var allowsPhysics = true
     public internal(set) var animatingModels = false

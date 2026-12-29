@@ -110,20 +110,4 @@ final class RadialProgressModelTests: XCTestCase {
             XCTAssertEqual(frame.oldScale == 1, reduced)
         }
     }
-
-    func testAFadingRingKeepsItsPictureAndAMaskIsRemovedAtRest() {
-        func picture(_ alpha: CGFloat, cutout: Bool, masked: Bool = false, resting: Bool = false) -> RadialRingPicture {
-            RadialRingPicture(RadialRingKey(alpha: alpha, progress: 0.3), cutout: cutout, masked: masked, resting: resting)
-        }
-        let full = RadialRingKey(alpha: 1, progress: 0.3), half = RadialRingKey(alpha: 0.5, progress: 0.3), none = RadialRingKey(alpha: 0, progress: 0.3)
-        XCTAssertEqual(picture(0.5, cutout: false), .arc(full, opacity: 0.5))
-        XCTAssertEqual(picture(1, cutout: false), .arc(full, opacity: 1))
-        XCTAssertEqual(picture(0, cutout: false, resting: true), .arc(none, opacity: 1))
-        XCTAssertEqual(picture(0.5, cutout: true), .cut(half))
-        XCTAssertEqual(picture(1, cutout: true, masked: true, resting: true), .cut(full))
-        XCTAssertEqual(picture(0, cutout: true, masked: true), .cut(none))
-        XCTAssertEqual(picture(0, cutout: true), .unchanged)
-        XCTAssertEqual(picture(0, cutout: true, masked: true, resting: true), .uncut)
-        XCTAssertEqual(picture(0, cutout: true, resting: true), .uncut)
-    }
 }

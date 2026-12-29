@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -52,31 +53,14 @@ public struct SearchLayout {
 }
 
 final class SearchSlide {
-    private static let duration = 0.2
-    private static let curve = LoomTimingCurve(.named("easeOut"))
-    private var target: Double?
-    private var focused = false
-    private var from = 0.0
-    private var start = 0.0
+    private var slide = LoomSearchSlide()
     var pause = LoomPausedLoop()
 
     static func of(_ e: Element) -> SearchSlide { e.drawn(by: SearchSlide()) }
 
     func offset(to x: Double, focused: Bool, still: Bool, at time: Double) -> Double {
-        if let target, focused != self.focused, !still {
-            from = target + remaining(at: time) - x
-            start = time
-        } else if x != target || still {
-            from = 0
-        }
-        target = x
-        self.focused = focused
-        return remaining(at: time)
-    }
-
-    private func remaining(at time: Double) -> Double {
-        let progress = (time - start) / Self.duration
-        return from == 0 || progress >= 1 ? 0 : from * (1 - Self.curve.value(at: max(0, progress)))
+        slide = loom_search_slide(slide, x, focused, still, time)
+        return slide.offset
     }
 }
 
@@ -130,30 +114,20 @@ extension Painter {
         var c = c
         let fit = Double(frame.width / icon.side)
         c.t = Affine.scale(fit, fit).then(.translation(Double(frame.minX), Double(frame.minY))).then(c.t)
-        let center = CGPoint(x: icon.circle.midX, y: icon.circle.midY), radius = Double(icon.circle.width) / 2, width = Double(LoomSearchFieldIcon.lineWidth)
-        guard icon.isSolid else {
-            c.arc(center, radius, 0, 2 * .pi, width: width, ink)
-            loom_path_begin()
-            for line in icon.lines {
-                c.move(Double(line.start.x), Double(line.start.y))
-                c.line(Double(line.end.x), Double(line.end.y))
-            }
-            return loom_path_stroke(ink.faded(c.alpha).packed, Float(width * c.t.magnitude), 1, 1)
-        }
+        let color = ink.faded(c.alpha).packed
         loom_path_begin()
-        c.ellipse(Double(center.x), Double(center.y), radius, radius)
-        let half = width / 2, bend = half * 0.5522847498
-        for (index, arm) in icon.lines.flatMap({ [$0.start, $0.end] }).sorted(by: { atan2($0.y - center.y, $0.x - center.x) < atan2($1.y - center.y, $1.x - center.x) }).enumerated() {
-            let dx = Double(arm.x - center.x), dy = Double(arm.y - center.y), length = hypot(dx, dy), ux = dx / length, uy = dy / length
-            func at(_ along: Double, _ across: Double) -> (Double, Double) { (Double(center.x) + ux * along - uy * across, Double(center.y) + uy * along + ux * across) }
-            let inner = at(half, -half), near = at(length, -half), a = at(length + bend, -half), b = at(length + half, -bend), tip = at(length + half, 0)
-            let d = at(length + half, bend), f = at(length + bend, half), far = at(length, half)
-            if index == 0 { c.move(inner.0, inner.1) } else { c.line(inner.0, inner.1) }
-            c.line(near.0, near.1)
-            c.cubic(a.0, a.1, b.0, b.1, tip.0, tip.1)
-            c.cubic(d.0, d.1, f.0, f.1, far.0, far.1)
+        for index in 0... {
+            let step = loom_search_outline(icon.isSolid, index)
+            switch step.verb {
+            case 0: c.move(step.x, step.y)
+            case 1: c.line(step.x, step.y)
+            case 3: c.cubic(step.ax, step.ay, step.bx, step.by, step.x, step.y)
+            case 4: loom_path_close()
+            case 5:
+                if icon.isSolid { loom_path_fill(color, true) } else { loom_path_stroke(color, Float(Double(LoomSearchFieldIcon.lineWidth) * c.t.magnitude), 1, 1) }
+                loom_path_begin()
+            default: return
+            }
         }
-        loom_path_close()
-        loom_path_fill(ink.faded(c.alpha).packed, true)
     }
 }

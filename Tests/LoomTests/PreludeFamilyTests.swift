@@ -35,19 +35,6 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertEqual(LoomPreludeNames.words(in: String(repeating: "one ", count: 500)), ["one"])
     }
 
-    func testAFilterKeepsEveryWordItKnows() {
-        let known = (0..<700).map { "Known\($0)" } + ["a", "_", "k\u{f6}ln"]
-        let text = (0..<9000).map { "Known\($0 * 31 % 900)(\($0), other\($0 % 4001): _ a)" }.joined(separator: " ")
-        for source in [text, "", "a", "k\u{f6}ln", "Known1Known2 Known1"] {
-            let words = LoomWordScan(source).words().map(\.text)
-            let kept = LoomWordScan(source).words(in: LoomWordFilter(known)).map(\.text)
-            XCTAssertEqual(kept.filter(known.contains), words.filter(known.contains))
-            XCTAssertEqual(words.filter(Set(kept).contains), kept)
-        }
-        XCTAssertLessThan(Set(LoomWordScan(text).words(in: LoomWordFilter(known)).map(\.text)).count, 1400)
-        XCTAssertTrue(LoomWordScan(text).words(in: LoomWordFilter([])).isEmpty)
-    }
-
     func testOnlyTheFamiliesADocumentNamesAreParsed() throws {
         let broken = bundle(stars: "component StarBadge(count) { Text(")
         XCTAssertNoThrow(try LoomCompiler.compile("Card(title: \"x\")", prelude: broken.text))

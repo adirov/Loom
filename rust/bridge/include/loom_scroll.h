@@ -128,12 +128,9 @@ typedef struct {
 } LoomWheelPolicy;
 LoomWheelPolicy loom_wheel_policy(uint64_t phase, uint64_t momentum, bool precise, bool canDefer, bool hold);
 bool loom_wheel_direct(double period, double divisor, double elapsed);
-bool loom_wheel_reversed(double queued, double dy);
-double loom_wheel_queue(double queued, double dy, double offset, double limit);
 uint8_t loom_wheel_frame_end(bool active, bool queued, bool dirty, bool tracking, bool gliding, bool rendered, double elapsed, double gesture, double idle);
 double loom_wheel_autoscroll(bool rendered, double limit, double y, double top, double height);
 uint8_t loom_wheel_sync(bool dirty, bool rendered);
-LoomControlRect loom_scroll_catch(double value, double limit, double residual);
 intptr_t loom_glide_index(const double *_Nonnull times, size_t count, size_t offsets, double time);
 double loom_glide_value(double sample, double translation, double position, double lead);
 double loom_scroll_start(LoomJumpPlan plan, bool far);
@@ -173,6 +170,12 @@ typedef struct { double top, shift; intptr_t leader; bool held, away; LoomPinSpa
 typedef struct { double start, end, height, line; } LoomPinBounds;
 typedef struct { size_t first, end; } LoomPinRange;
 LoomPinPlacement loom_span_place(LoomPinBounds bounds, double offset, double scale, double viewport, const LoomPinBounds *_Nullable leaders, size_t count, const void *_Nullable path, size_t length, bool relative, double spot);
+typedef struct { LoomPinBounds bounds; intptr_t level; uint8_t edge; } LoomPinLayer;
+LoomPinLayer loom_span_layer(double start, double end, double height, double origin, double viewport,
+                             intptr_t first, intptr_t target, bool before, bool lower, intptr_t level, LoomPinBounds rule);
+size_t loom_span_leaders(const LoomPinLayer *_Nonnull layers, size_t count, size_t index, size_t *_Nonnull out);
+bool loom_span_moved(double from, double oldEnd, double offset, double end, bool handler);
+bool loom_span_keeps(double origin, double at, double old, double previous, double distance);
 LoomPinRange loom_span_range(const void *_Nullable offsets, const void *_Nullable heights, size_t count, double origin, double top, double bottom, bool window, size_t previous, LoomPinRange old);
 size_t loom_span_turns(LoomPinBounds bounds, const LoomPinBounds *_Nonnull leaders, size_t count, void *_Nonnull out, size_t length);
 size_t loom_span_motion(LoomPinBounds bounds, LoomPinBounds old, double from, bool known, double end, bool release, void *_Nonnull out, size_t length);
@@ -210,7 +213,6 @@ intptr_t loom_wheel_hit(uint64_t page, double x, double y, bool horizontal, bool
 LoomControlRect loom_scroll_frame(uint64_t page, uint32_t scroll, LoomPageSlide slide);
 bool loom_wheel_defer(bool holds, bool frames);
 bool loom_wheel_catch(bool gesture, bool owned);
-bool loom_wheel_target(bool vertical, double height, double content, bool bounce, bool elastic);
 double loom_wheel_release(double value, double limit, double velocity);
 bool loom_scroll_stretches(LoomScrollEdges edges, bool scroll, double offset, double delta);
 bool loom_scroll_placed(double over, double old, double offset, double placed);

@@ -80,6 +80,17 @@ extension LoomDocumentModal {
         public var enter: (() -> KeyResult)?
         public var pointer: (() -> KeyResult)?
         public var closingPress: (() -> Void)?
+
+        static func fallback(for event: String) -> KeyResult {
+            event == "any" || event == "pointer" ? .rejected : .invokeNext
+        }
+
+        static func enabled(_ event: String, in flags: LoomRecord) -> Bool {
+            switch event {
+            case "any", "escape", "enter", "pointer", "responder": return flags[event] == .bool(true)
+            default: return false
+            }
+        }
     }
 
     public struct Region {
@@ -266,13 +277,12 @@ public final class LoomDocumentModal: NSObject {
         } else {
             content.modalLoad()
         }
-        let bindingConfig = LoomDocumentModalBindingConfig(bindings)
         func handler(_ event: String) -> (() -> KeyResult)? {
-            guard bindingConfig.enabled(event) else { return nil }
-            return { [weak self] in self?.route(event) ?? bindingConfig.fallback(for: event) }
+            guard Bindings.enabled(event, in: bindings) else { return nil }
+            return { [weak self] in self?.route(event) ?? Bindings.fallback(for: event) }
         }
         var keys = Bindings(any: handler("any"), escape: handler("escape"), enter: handler("enter"), pointer: handler("pointer"))
-        if bindingConfig.responder {
+        if Bindings.enabled("responder", in: bindings) {
             keys.responder = { [weak content] in content?.modalFirstResponder() as? LoomPlatformResponder }
         }
         Self.host.bind(stage.window, self, keys, content)
@@ -414,16 +424,7 @@ public final class LoomDocumentModal: NSObject {
     }
 
     public func dismiss(_ dismissal: Dismissal = .common, before: (() -> Void)? = nil) {
-        let dismissKind: LoomDocumentModalDismissKind
-        switch dismissal {
-        case .common: dismissKind = .common
-        case .noMorph: dismissKind = .noMorph
-        case let .noneDelayed(duration): dismissKind = .noneDelayed(duration)
-        case .animateBackground: dismissKind = .animateBackground
-        case .scaleToRect: dismissKind = .scaleToRect
-        case .scaleLayerToRect: dismissKind = .scaleLayerToRect
-        }
-        guard let closing = Closing(dismissKind, isClosing: &isClosing) else { return }
+        guard let closing = Closing(dismissal, isClosing: &isClosing) else { return }
         if activeModal !== self || !canReturnFocus { previousFocus = nil }
         closing.begin(readiness: readiness, unbind: { Self.host.unbind(stage.window, self) },
                       passive: rootView.isPassivePreview, bindClosingPress: { bindClosing() },
@@ -466,11 +467,7 @@ public final class LoomDocumentModal: NSObject {
             }
             return
         }
-        let action = LoomDocumentModalDismissAction.decide(isLiveLandingSource: stage.held is LoomMorphLiveLandingSource, heldRegionLands: heldRegionLands, dismissal: closing.kind, layerMotion: layerMotion)
-        let (backgroundAction, flight) = switch action {
-        case let .cancelLiveMorph(background, flight), let .animate(background, flight): (background, flight)
-        }
-        if case .cancelLiveMorph = action {
+        if closing.cancelsMorph(live: stage.held is LoomMorphLiveLandingSource, heldRegionLands: heldRegionLands) {
             morph?.cancel()
             morph = nil
         }
@@ -479,21 +476,11 @@ public final class LoomDocumentModal: NSObject {
             background?.view.removeFromSuperview()
             self?.detach()
         }
-        switch backgroundAction {
-        case let .delayed(duration):
+        closing.finish(layerMotion: layerMotion, delayed: { duration in
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(duration), execute: leave)
-        case let .common(motion):
+        }, animate: { motion in
             background.play("dismiss", [.string("common"), motion.map(Value.double) ?? .null], moving: [.chrome, .box], holdsLastFrame: true, completion: leave)
-        }
-        switch flight {
-        case .none: break
-        case .scaleView:
-            guard case let .scaleToRect(rect, contentView) = dismissal else { break }
-            background.fly(contentView, to: rect)
-        case .scaleLayer:
-            guard case let .scaleLayerToRect(destination, layer, source, sourceRect) = dismissal else { break }
-            background.fly(layer, from: sourceRect, of: source, to: destination)
-        }
+        }, flyView: background.fly(_:to:), flyLayer: background.fly(_:from:of:to:))
     }
 
     private var morphBorder: (width: CGFloat, color: LoomColor?) {
@@ -558,13 +545,18 @@ public final class LoomDocumentModal: NSObject {
         }
     }
 
-    private func applySize(_ mode: String, _ size: CGSize) {
-        switch LoomDocumentModalSizeMode(mode) {
-        case .measure: content?.modalMeasure(size)
-        case .window: resize(to: size, animated: false)
-        case .clip: resize(to: rootView.clipFrame.size, animated: false)
-        case .none: break
+    static func applySize(_ mode: String?, measure: () -> Void, window: () -> Void, clip: () -> Void) {
+        switch mode {
+        case "measure": measure()
+        case "window": window()
+        case "clip": clip()
+        default: break
         }
+    }
+
+    private func applySize(_ mode: String, _ size: CGSize) {
+        Self.applySize(mode, measure: { content?.modalMeasure(size) }, window: { resize(to: size, animated: false) },
+                       clip: { resize(to: rootView.clipFrame.size, animated: false) })
     }
 
     public static var layerDuration: Double?

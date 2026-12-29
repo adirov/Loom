@@ -53,7 +53,7 @@ final class SortKeysTests: XCTestCase {
             let count = 64 + dice.roll(137), isText = round % 2 == 0, kind = isText ? names : numbers
             var keys = (0 ..< count).map { _ in kind[dice.roll(kind.count)] }
             if round % 3 == 0 {
-                keys = keys.sorted { VM.sortOrder($0, $1) < 0 }
+                keys.sort { isText ? $0.text < $1.text : $0.asDouble! < $1.asDouble! }
                 for _ in 0 ..< dice.roll(4) { keys.swapAt(count - 1 - dice.roll(6), dice.roll(4) == 0 ? dice.roll(count) : count - 1 - dice.roll(6)) }
             }
             keys[0] = isText ? .string("Adam") : .int(7)

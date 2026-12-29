@@ -1,6 +1,9 @@
-use super::rig::{LoomRigQuaternion, LoomRigVector};
+use super::rig::{LoomRigMatrix, LoomRigQuaternion, LoomRigVector};
 use loom_render::scene_pictures::Terrain;
 use loom_terrain_particles::Mesh;
+use loom_terrain_particles::particles::{
+    Bounds as ParticleBounds, Grid as ParticleGrid, valid_height,
+};
 use loom_terrain_particles::terrain::{
     Brush, ColorStop, Grid, GridParams, MAX_CELLS, MAX_COLOR_STOPS, Noise, sculpt_changes,
 };
@@ -625,4 +628,83 @@ mod tests {
         assert!(!edits.is_empty());
         assert_eq!(actual, edits);
     }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Square {
+    pub x: f32,
+    pub z: f32,
+    pub cell: f32,
+}
+
+impl Square {
+    pub fn grid(self) -> ParticleGrid {
+        ParticleGrid {
+            origin: [self.x, self.z],
+            cell: self.cell,
+        }
+    }
+
+    pub fn centered(x: f32, z: f32, cell: f32) -> Option<Self> {
+        let grid = ParticleGrid::centered([x, z], cell).ok()?;
+        Some(Self {
+            x: grid.origin[0],
+            z: grid.origin[1],
+            cell,
+        })
+    }
+
+    pub fn next(
+        self,
+        center: [f32; 2],
+        extent: f32,
+        time: f64,
+        last: LoomRigVector,
+        previous: f64,
+    ) -> Option<f32> {
+        let prior = previous.is_finite().then_some(([last.x, last.z], previous));
+        self.grid().update_cell(center, extent, time, prior).ok()?
+    }
+}
+
+pub fn elevation(square: Square, surfaces: &[f32], x: f32, z: f32) -> Option<f32> {
+    square
+        .grid()
+        .height_at(surfaces.try_into().ok()?, x, z)
+        .ok()
+}
+
+pub fn project(
+    square: Square,
+    grid: LoomTerrainGrid,
+    heights: &[f32],
+    world: LoomRigMatrix,
+    obstacles: &[f32],
+    out: &mut [f32],
+) -> Option<()> {
+    let (items, rem) = obstacles.as_chunks::<6>();
+    if !rem.is_empty() {
+        return None;
+    }
+    let bounds = items
+        .iter()
+        .map(|&[lx, ly, lz, hx, hy, hz]| ParticleBounds {
+            lo: [lx, ly, lz],
+            hi: [hx, hy, hz],
+        });
+    let terrain = if heights.is_empty() {
+        None
+    } else {
+        Some(Terrain::borrow_samples(grid.params(&[]), heights).ok()?)
+    };
+    let ground = terrain.as_ref().and_then(|t| t.placed(world.into()));
+    square
+        .grid()
+        .sample_into(
+            |x, z| ground.as_ref()?.height(x, z).filter(|&h| valid_height(h)),
+            bounds,
+            out.try_into().ok()?,
+        )
+        .ok()
 }

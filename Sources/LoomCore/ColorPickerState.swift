@@ -57,8 +57,6 @@ private extension LoomControlRect {
 public struct LoomColorPickerGeometry {
     public enum Part { case color, brightness }
 
-    public static let knobSide = LoomColorPickerGeometry(size: .zero).knob(LoomHSV(packed: 0)).width
-    public static let pointerSize = LoomColorPickerGeometry(size: .zero).pointer(0).size
     private let layout: LoomPickerLayout
     public var plane: CGRect { layout.plane.pickerRect }
     public var bar: CGRect { layout.bar.pickerRect }

@@ -1,6 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
+import LoomGeometry
 import LoomUI
 import XCTest
 
@@ -9,35 +10,38 @@ final class GlyphMaskTests: DesktopStageTextTestCase {
         LoomTextMeasure.font(.record(["size": .int(size), "weight": .string("bold"), "design": .string("rounded"), "features": .list(features.map(Value.string))]))
     }
 
+    private func digitMask(_ text: String, scale: CGFloat) throws -> (LoomTextMask, LoomRect) {
+        let face = font(34)
+        let advance = LoomCoreTextBackend.Label(text, font: face).line.flowWidth
+        let mask = try XCTUnwrap(LoomTextShapers.current.mask(of: text, font: face, scale: scale, x: -advance / 2), text)
+        let ink = LoomRect(x: CGFloat(mask.x) / scale, y: CGFloat(mask.y) / scale, width: CGFloat(mask.width) / scale, height: CGFloat(mask.height) / scale)
+        return (mask, LoomTextMeasure.outlineRect(ink, scale: scale))
+    }
+
     func testEachDigitHasItsOwnMaskOnTheBaselineAroundTheMiddle() throws {
         var seen: [[UInt8]] = []
         for digit in (0...9).map(String.init) {
-            let mask = try XCTUnwrap(LoomGlyphMask.make(digit, font: font(34), scale: 2), digit)
+            let (mask, rect) = try digitMask(digit, scale: 2)
             XCTAssertEqual(mask.bytes.count, mask.width * mask.height)
             XCTAssertGreaterThan(mask.bytes.max() ?? 0, 250, digit)
-            XCTAssertEqual(mask.rect.midX, 0, accuracy: 5, digit)
-            XCTAssertEqual(mask.rect.maxY, 1.5, accuracy: 1.5, digit)
-            XCTAssertEqual(mask.rect.height, 27, accuracy: 4, digit)
-            XCTAssertEqual(CGFloat(mask.width), mask.rect.width * 2, accuracy: 0.001)
-            let last = (mask.height - 1) * mask.width
-            for x in 0..<mask.width {
-                XCTAssertEqual(mask.bytes[x], 0, digit)
-                XCTAssertEqual(mask.bytes[last + x], 0, digit)
-            }
-            for y in 0..<mask.height {
-                XCTAssertEqual(mask.bytes[y * mask.width], 0, digit)
-                XCTAssertEqual(mask.bytes[(y + 1) * mask.width - 1], 0, digit)
-            }
+            XCTAssertEqual(rect.midX, 0, accuracy: 5, digit)
+            XCTAssertEqual(rect.maxY, 1.5, accuracy: 1.5, digit)
+            XCTAssertEqual(rect.height, 27, accuracy: 4, digit)
+            XCTAssertEqual(rect.minX * 2, CGFloat(mask.x - 2), digit)
+            XCTAssertEqual(rect.minY * 2, CGFloat(mask.y - 2), digit)
+            XCTAssertEqual(rect.maxX * 2, CGFloat(mask.x + mask.width + 3), digit)
+            XCTAssertEqual(rect.maxY * 2, CGFloat(mask.y + mask.height + 3), digit)
             XCTAssertFalse(seen.contains(mask.bytes), digit)
             seen.append(mask.bytes)
         }
     }
 
     func testAMaskGrowsWithTheScaleAndKeepsItsPlace() throws {
-        let one = try XCTUnwrap(LoomGlyphMask.make("8", font: font(34), scale: 1)), three = try XCTUnwrap(LoomGlyphMask.make("8", font: font(34), scale: 3))
-        XCTAssertEqual(CGFloat(three.height - 5), CGFloat(one.height - 5) * 3, accuracy: 6)
-        XCTAssertEqual(three.rect.midX, one.rect.midX, accuracy: 1.5)
-        XCTAssertEqual(three.rect.midY, one.rect.midY, accuracy: 1.5)
+        let (one, first) = try digitMask("8", scale: 1)
+        let (three, last) = try digitMask("8", scale: 3)
+        XCTAssertEqual(CGFloat(three.height), CGFloat(one.height) * 3, accuracy: 6)
+        XCTAssertEqual(last.midX, first.midX, accuracy: 1.5)
+        XCTAssertEqual(last.midY, first.midY, accuracy: 1.5)
     }
 
     #if os(Linux)
@@ -77,8 +81,17 @@ final class GlyphMaskTests: DesktopStageTextTestCase {
         }
     }
 
+    func testTextWithoutInkOrWithTooMuchHasNoMask() {
+        let face = font(34)
+        let shaper = LoomTextShapers.current
+        XCTAssertNil(shaper.mask(of: "", font: face, scale: 2, x: 0))
+        XCTAssertNil(shaper.mask(of: "8", font: face, scale: 0, x: 0))
+        XCTAssertNil(shaper.mask(of: "8", font: face, scale: .infinity, x: 0))
+        XCTAssertNil(shaper.mask(of: String(repeating: "W", count: 256), font: face, scale: 2, x: 0))
+    }
+
     func testABlankTextAndAScaleOutOfReachHaveNoMask() {
-        XCTAssertNil(LoomGlyphMask.make(" ", font: font(34), scale: 2))
-        XCTAssertNil(LoomGlyphMask.make("8", font: font(34), scale: 9))
+        XCTAssertNil(LoomTextShapers.current.mask(of: " ", font: font(34), scale: 2, x: 0))
+        XCTAssertNil(LoomTextShapers.current.mask(of: "8", font: font(34), scale: 9, x: 0))
     }
 }

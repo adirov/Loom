@@ -2,11 +2,11 @@ import CLoomBridge
 import Foundation
 
 public struct LoomSpanPin: Equatable {
-    public var start: CGFloat
-    public var end: CGFloat
-    public var height: CGFloat
-    public var line: CGFloat
+    public var start, end, height, line: CGFloat
 
+    @inlinable init(start: CGFloat, end: CGFloat, height: CGFloat, line: CGFloat) {
+        (self.start, self.end, self.height, self.line) = (start, end, height, line)
+    }
     var bounds: LoomPinBounds { LoomPinBounds(start: start, end: end, height: height, line: line) }
     public var kinks: [CGFloat] { kinks(below: []) }
 

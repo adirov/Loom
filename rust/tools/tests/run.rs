@@ -39,6 +39,11 @@ const MOCK: &str = r#"{"libraries":{
 "scenarios":{
 "buy":{"actions":[{"tap":"buy"},{"advance":10}]},
 "load":{"actions":[{"type":["field","hidden"]},{"tap":"load"},{"advance":20}]},
+"buy-checked":{"actions":[{"expectCall":"shop.price"},{"expectCall":"shop.stock"},{"tap":"buy"},
+{"advance":10},{"expectCall":"shop.buy"},{"expectEvent":"outer"},{"expectCall":"shop.buy"}]},
+"load-checked":{"actions":[{"type":["field","hidden"]},{"tap":"load"},{"advance":20},{"expectCall":"shop.load"}]},
+"absent":{"actions":[{"expectCall":"shop.buy"}]},
+"twice":{"actions":[{"tap":"buy"},{"expectCall":"shop.stock"}]},
 "wait":{"actions":[{"tap":"wait"},{"advance":60}]},
 "later":{"actions":[{"advance":1000}]},
 "wrong":{"actions":[{"tap":"load"},{"tap":"load"},{"advance":100}]}}}"#;
@@ -142,6 +147,17 @@ fn run_records_what_a_scenario_does() {
             text,
             format!("Recorded {count} entries in {}", reported.display())
         );
+        if matches!(scenario, "buy" | "load") {
+            run(&format!("{scenario}-checked")).unwrap();
+            assert_eq!(lines(&output), expected, "{scenario}-checked");
+        }
+    }
+    for (scenario, message) in [
+        ("absent", "expectCall shop.buy: expected 1, got 0"),
+        ("twice", "expectCall shop.stock: expected 1, got 2"),
+    ] {
+        assert_eq!(run(scenario).unwrap_err(), message);
+        assert_eq!(lines(&output).last().unwrap(), &format!("error {message}"));
     }
     let message = "shop.load: mock responses exhausted at call 2";
     assert_eq!(run("wrong").unwrap_err(), message);

@@ -93,32 +93,16 @@ final class WebViewTests: XCTestCase {
         }
     }
 
-    private final class Pane: HostWebPane {
-        weak var page: HostWebPage?
+    private final class Pane: HostWebPageTests.Pane {
         var log: [String] = []
         var takesKey: (String) -> Bool = { _ in false }
-        var frame = CGRect.zero, isHidden = false, alphaValue: CGFloat = 1
-        var bounds: CGRect { frame }
-        var exposedBounds: CGRect { frame }
-        let isConcealed = false, isFlipped = true, hostWindow: PlatformWindow? = nil, parentHost: PlatformHost? = nil, subhosts: [PlatformHost] = []
-        func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool { log.append("\(name) \(modifiers)"); return takesKey(name) }
-        let pasteTitle = "Insert"
-        var isDark = false
+        override func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool { log.append("\(name) \(modifiers)"); return takesKey(name) }
         var choice: Int?
-        func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
+        override func offer(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
             log.append("\(options.map { $0.command ?? $0.title }) \(area == nil)")
             chosen(choice)
         }
-        func withdrawOptions() {}
-        func isWithin(_ ancestor: PlatformHost) -> Bool { false }
-        func point(_ point: CGPoint, toHost target: PlatformHost?) -> CGPoint { point }
-        func point(_ point: CGPoint, fromHost source: PlatformHost?) -> CGPoint { point }
-        func rect(_ rect: CGRect, toHost target: PlatformHost?) -> CGRect { rect }
-        func rect(_ rect: CGRect, fromHost source: PlatformHost?) -> CGRect { rect }
-        func attachSlot(_ slot: PlatformHost, below sibling: PlatformHost?) {}
-        func removeFromSuperview() {}
-        func deliver(_ event: PlatformInputEvent) {}
-        func observeLayout(_ changed: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
+        override func withdrawOptions() {}
     }
 
     private struct Typing {

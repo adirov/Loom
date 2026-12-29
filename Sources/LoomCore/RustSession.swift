@@ -1223,7 +1223,7 @@ public final class LoomRustSession {
         }
     }
     package var dirty = true, changesFromRender = false
-    private var chunks: [UInt8] = [], chunkShapes: [LoomShape] = []
+    private var chunks: [UInt8] = [], chunkShapes: [LoomShape] = [], rowsAhead: LoomRowsAhead?
     package static let initialSurface: Value = .list([.int(0), .int(0), .int(0), .int(1), .int(1), .int(0), .null, .int(0)])
 
     func prepareLayout(_ layout: LoomHostLayout) -> Bool {
@@ -1294,6 +1294,18 @@ public final class LoomRustSession {
         openHost()
     }
 
+    private static func streamedRows(_ value: Value) -> Int? {
+        guard case let .list(items) = value, items.count >= 256 else { return nil }
+        return items.count
+    }
+
+    private func releaseOpeningSlots() {
+        let slots = openingSlots
+        openingSlots = []
+        guard slots.contains(where: { Self.streamedRows($0) != nil }) else { return }
+        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(slots) {} }
+    }
+
     private func openHost() {
         let platform = opening == .platform
         pageRefused = false
@@ -1304,7 +1316,7 @@ public final class LoomRustSession {
             return
         }
         projectsChanges = !platform && hasWatches && request([.string("projectChanges"), .list([])]) != nil
-        openingSlots = []
+        releaseOpeningSlots()
         treeRevision = nil
         if platform, lazyAllowed, !hasGeometryBindings, readPlatformNodes() {
             usesPlatformNodes = true
@@ -1320,7 +1332,7 @@ public final class LoomRustSession {
         let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) } : [UInt8](document.encoded())
         let settings = settings ?? Self.initialSurface
         let initial = runtime?.openingSlots.enumerated().map { slot, value -> Value in
-            if case let .list(items) = value, items.count >= 256 { return .list([.int(slot), .null, .int(items.count)]) }
+            if let count = Self.streamedRows(value) { return .list([.int(slot), .null, .int(count)]) }
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
         var mode: [Value] = [.bool(true), .string(drawsPins ? "drawsPins" : "rawInputs")]
@@ -1329,7 +1341,7 @@ public final class LoomRustSession {
         if profiler != nil { mode.append(.string("profile")) }
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), .record([:]), .null] + mode), compact: true)
         let opened = loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask)
-        chunks = []; chunkShapes = []
+        chunks = []; chunkShapes = []; rowsAhead = nil
         do { handle = try LoomBridgeObject(opened) }
         catch LoomPageFailure.frameLimit { runtime?.exceeded = "frame instruction limit"; return false }
         catch LoomPageFailure.elementLimit { runtime?.exceeded = "more than \(runtime?.maximumElements ?? LoomRuntimeLimits.elements) elements"; return false }
@@ -1415,6 +1427,8 @@ public final class LoomRustSession {
             guard let runtime, let slot = reader.count(), let start = reader.count(), let count = reader.count(), reader.isAtEnd,
                   runtime.document.state.indices.contains(slot), case let .list(items) = runtime.slotValue(slot),
                   start <= items.count, count <= items.count - start else { return }
+            if start == 0 { session.rowsAhead = LoomRowsAhead(items, after: count) }
+            else if session.rowsAhead?.take(start ..< start + count, { _ = loom_page_answer(request, $0, $1) }) == true { return }
             let n = LoomRustPacket.encodeChunk(items, range: start ..< start + count, into: &session.chunks, shapes: &session.chunkShapes)
             _ = loom_page_answer(request, session.chunks, n)
             return

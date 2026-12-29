@@ -18,3 +18,4 @@ pub use markdown::{
     Link, Mark, Markdown, MarkdownSearch, Template, Unit, each_mark_with_edges, each_run, marks, needs_parsing, parse,
     parse_marked, parse_marked_text, single_bold,
 };
+pub use unicode::is_word_scalar;

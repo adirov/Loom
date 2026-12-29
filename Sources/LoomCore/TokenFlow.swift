@@ -6,7 +6,6 @@ public enum LoomTokenFlow {
     public static let tokenHeight: CGFloat = 22
     public static let tokenChrome: CGFloat = 34
     public static let titleInset: CGFloat = 9
-    public static let clearInset: CGFloat = 8
     public static let minimumInputWidth: CGFloat = 80
     public static let minimumHeight: CGFloat = 30
     public static let maximumHeight: CGFloat = 108

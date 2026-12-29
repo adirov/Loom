@@ -127,21 +127,6 @@ final class GlassSegmentsStateTests: XCTestCase {
         XCTAssertEqual(state.selectedIndex, 0)
     }
 
-    func testWheelNeedsRoomAndAHorizontalDirection() {
-        var fitting = state()
-        XCTAssertNil(fitting.wheel(deltaX: -10, deltaY: 0, shift: false))
-        var state = state(width: 150, labels: [60, 60, 60])
-        XCTAssertNil(state.wheel(deltaX: -4, deltaY: 9, shift: false))
-        XCTAssertEqual(state.wheel(deltaX: -10, deltaY: 0, shift: false), .layout(.immediate))
-        XCTAssertEqual(state.wheel(deltaX: 0, deltaY: -10, shift: true), .layout(.immediate))
-        XCTAssertEqual(state.scrollOffset, 20)
-        XCTAssertEqual(state.wheel(deltaX: 50, deltaY: 0, shift: false), .layout(.immediate))
-        XCTAssertEqual(state.wheel(deltaX: 50, deltaY: 0, shift: false), LoomSegmentsState.Change.none)
-        state.layout.elementRightToLeft = true
-        _ = state.wheel(deltaX: 10, deltaY: 0, shift: false)
-        XCTAssertEqual(state.scrollOffset, 10)
-    }
-
     func testSelectionIsRevealedAndKeptAfterAResize() {
         var state = state(width: 150, labels: [60, 60, 60])
         _ = state.apply(index: 2, position: nil, count: 3, resets: false)
@@ -171,33 +156,14 @@ final class GlassSegmentsStateTests: XCTestCase {
         var state = state(width: 150) { $0.compact = true; $0.compactStyle = self.compactStyle }
         XCTAssertEqual(state.select(1, animated: true, now: 5, reduceMotion: true),
                        LoomSegmentsState.Movement(transition: .immediate, fadesLabels: false))
-        XCTAssertFalse(state.keepsSettling(now: 5))
         XCTAssertEqual(state.select(1, animated: true, now: 5, reduceMotion: false),
                        LoomSegmentsState.Movement(transition: .spring(0.2), fadesLabels: true))
-        XCTAssertTrue(state.keepsSettling(now: 5.1))
-        XCTAssertFalse(state.keepsSettling(now: 5.3))
         _ = state.press(at: CGPoint(x: 25, y: 10))
         _ = state.drag(to: CGPoint(x: 60, y: 10))
         XCTAssertEqual(state.select(0.7, animated: false, now: 5.1, reduceMotion: false).transition, .easeOut(0.1))
         XCTAssertEqual(state.select(0.7, animated: false, now: 5.3, reduceMotion: false).transition, .immediate)
         var regular = self.state()
         XCTAssertEqual(regular.select(1, animated: true, now: 5, reduceMotion: true).transition, .spring(0.4))
-    }
-
-    func testOnlyCompactLabelsAreHighlighted() throws {
-        var regular = state()
-        _ = regular.select(1, animated: false, now: 0, reduceMotion: false)
-        XCTAssertNil(regular.highlight())
-        var state = state(width: 150) { $0.compactStyle = self.compactStyle }
-        _ = state.select(0.6, animated: false, now: 0, reduceMotion: false)
-        let first = try XCTUnwrap(state.highlight())
-        XCTAssertNil(first.previous)
-        XCTAssertEqual(first.current, 1)
-        XCTAssertNil(state.highlight())
-        _ = state.select(0.4, animated: false, now: 0, reduceMotion: false)
-        let second = try XCTUnwrap(state.highlight())
-        XCTAssertEqual(second.previous, 1)
-        XCTAssertEqual(second.current, 0)
     }
 
     func testOverlappingItemsLeaveTheSelectionToTheDocument() {
@@ -216,19 +182,14 @@ final class GlassSegmentsStateTests: XCTestCase {
         XCTAssertNil(state.position)
     }
 
-    func testCancelAndAccessibilityRequest() {
+    func testCancelRestoresSelectionUntilTheNextUpdate() {
         var state = state()
         _ = state.apply(index: 1, position: nil, count: 3, resets: false)
         XCTAssertEqual(state.cancel(), .none)
         _ = state.press(at: CGPoint(x: 20, y: 20))
         XCTAssertEqual(state.cancel(), .selection(1, animated: true))
-        state.request("x")
-        XCTAssertTrue(state.isSelected(id: "x", index: 0))
-        XCTAssertFalse(state.isSelected(id: "y", index: 1))
         _ = state.apply(index: 2, position: nil, count: 3, resets: false)
-        XCTAssertTrue(state.isSelected(id: "y", index: 2))
-        state.reset()
-        XCTAssertNil(state.selectedIndex)
+        XCTAssertEqual(state.selectedIndex, 2)
         XCTAssertEqual(state.layout.labelSizes.count, 3)
     }
 }

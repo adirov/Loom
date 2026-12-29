@@ -2782,7 +2782,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if event.clickCount == 1 || !usesTableRowPointerActivation, let hit = pagePointer(0, event: event, extra: [.int(event.clickCount)]) {
             pagePress = .tracking
-            if hit.editor, editorMouseDown(event, point) { cancelPressForReorder(); return }
+            if hit.editor, editorMouseDown(event, point) || lazyFieldMouseDown(event, point) { cancelPressForReorder(); return }
             let onText = hit.selectable && selectionMouseDown(event, point)
             pressHostedSubview(at: point)
             if glassPull != nil || holdsTab || self.hit(runtime.root, point, { $0.kind == .toggle && !$0.style.disabled }) != nil { watchPress() }

@@ -897,6 +897,20 @@ impl Pins<'_> {
     }
 }
 
+fn linear(value: f64) -> f64 {
+    let size = value.abs();
+    (if size <= 0.04045 { size / 12.92 } else { ((size + 0.055) / 1.055).powf(2.4) }).copysign(value)
+}
+
+fn shader_sources<'a>(s: &'a Snapshot<'_, '_>, scene: &'a loom_runtime::display::Scene) -> impl Iterator<Item = u64> + 'a {
+    scene.shaders.iter().flat_map(|shader| shader.textures.iter().flatten()).filter_map(|texture| {
+        let loom_runtime::display::TextureSource::Element(name) = &texture.source else { return None };
+        let source = s.layout.instance(loom_runtime::controls::field_capture::texture_source(s, u32::MAX, name)?)?;
+        let is_pinned = Pins::default().of(s.session, source, &mut Vec::new()).is_some();
+        Some(s.session.instances().get(source as usize)?.identity.0).filter(|_| !is_pinned)
+    })
+}
+
 fn within_instance(
     instances: &[loom_runtime::session::Instance],
     mut child: u32,
@@ -1136,7 +1150,9 @@ impl Presenter {
                 }
             }
         }
-        let has_pins = self.keys.pins || !self.held.is_empty();
+        let mut held = self.held.clone();
+        held.extend(shader_sources(&s, scene));
+        let has_pins = self.keys.pins || !held.is_empty();
         let mut path = if self.keys.planes || has_pins || !self.routes.is_empty() {
             Vec::with_capacity(s.session.instances().len() + 1)
         } else {
@@ -1144,7 +1160,7 @@ impl Presenter {
         };
         let mut planes = Planes { rule: loom_render::planes::Planes::new(self.routes.clone(), if self.raises_in_scrolls { loom_render::planes::Raised::InScrolls } else { loom_render::planes::Raised::OutsideScrolls }), ..Planes::default() };
         let mut pin_scroll: Option<(usize, usize, usize)> = None;
-        let mut pins = Pins { held: &self.held, ..Pins::default() };
+        let mut pins = Pins { held: &held, ..Pins::default() };
         let mut groups = std::mem::take(&mut self.groups);
         self.media_fades.clear();
         groups.clear();
@@ -1288,7 +1304,7 @@ impl Presenter {
                 }
                 pins.open = Some((pin, end));
                 let owner = s.session.instances().get(pin as usize)?;
-                let kind = if self.held.contains(&owner.identity.0) { HELD } else { PINNED };
+                let kind = if held.contains(&owner.identity.0) { HELD } else { PINNED };
                 if kind == PINNED {
                     let carrier = if let Some((previous, container, stop)) = pin_scroll
                         && previous == parent && stop == i && stencil_starts.get(&parent) != Some(&i)
@@ -2660,7 +2676,8 @@ impl Presenter {
                                 let stage = match filter {
                                     AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
                                     AlphaFilter::Blur(radius) => [2., radius, 0., 0., 0., 0.],
-                                    AlphaFilter::Matrix { gain, bias, rgb: [r, g, b] } => {
+                                    AlphaFilter::Matrix { gain, bias, rgb } => {
+                                        let [r, g, b] = rgb.map(linear);
                                         [3., gain, bias, r, g, b]
                                     }
                                     AlphaFilter::Clamp => [4., 0., 0., 0., 0., 0.],

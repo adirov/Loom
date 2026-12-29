@@ -255,21 +255,19 @@ extension ScrollLayer {
 }
 
 extension ScrollLayer {
-    func cancelReveal(keepMotion: Bool = false) {
+    func cancelReveal() {
         guard revealFrom != nil else { return }
         revealFrom = nil
         minimalRevealActive = false
         pendingRevealFlash?.removeFromSuperlayer()
         pendingRevealFlash = nil
-        if !keepMotion {
-            for key in content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
-                content.removeAnimation(forKey: key)
-                mirror?.removeAnimation(forKey: key)
-                followHub?.note(self)
-            }
-            for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-                for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix + LoomRevealMotion.key) { sub.removeAnimation(forKey: key) }
-            }
+        for key in content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
+            content.removeAnimation(forKey: key)
+            mirror?.removeAnimation(forKey: key)
+            followHub?.note(self)
+        }
+        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
+            for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix + LoomRevealMotion.key) { sub.removeAnimation(forKey: key) }
         }
         lastOffset = CGPoint(x: -1, y: -1)
     }

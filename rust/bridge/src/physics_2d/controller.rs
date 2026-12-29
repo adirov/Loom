@@ -242,3 +242,6 @@ pub fn record(id: u64, x: f32, y: f32, scale: f32) -> Option<Record> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

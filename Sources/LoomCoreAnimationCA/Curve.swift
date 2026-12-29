@@ -67,11 +67,6 @@ public extension LoomTiming {
 }
 
 package enum LoomCellAnimations {
-    package static func opacity(_ values: [CGFloat], seconds: Double) -> CAAnimation {
-        let animation = CAKeyframeAnimation("opacity", values: values, seconds: seconds)
-        return animation
-    }
-
     package static func move(_ key: String, from: Any?, curve: LoomCurve) -> CAAnimation {
         curve.animation(keyPath: key, from: from)
     }

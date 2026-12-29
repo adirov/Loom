@@ -14,12 +14,8 @@ extension ModalMorphCorners where T == Bool {
     static var all: Self { Self(bottomLeft: true, bottomRight: true, topRight: true, topLeft: true) }
 
     func radii(rounded: CGFloat, square: CGFloat) -> ModalMorphCorners<CGFloat> {
-        if loomRustControls {
-            let r = loom_nav_corners(bottomLeft, bottomRight, topRight, topLeft, rounded, square)
-            return .init(bottomLeft: r.x, bottomRight: r.y, topRight: r.width, topLeft: r.height)
-        }
-        return .init(bottomLeft: bottomLeft ? rounded : square, bottomRight: bottomRight ? rounded : square,
-              topRight: topRight ? rounded : square, topLeft: topLeft ? rounded : square)
+        let r = loom_nav_corners(bottomLeft, bottomRight, topRight, topLeft, rounded, square)
+        return .init(bottomLeft: r.x, bottomRight: r.y, topRight: r.width, topLeft: r.height)
     }
 }
 
@@ -33,18 +29,13 @@ struct ModalMorphLanding {
 
     init(frame: CGRect, viewport: CGRect) {
         (self.frame, self.viewport) = (frame, viewport)
-        if loomRustControls { area = loom_nav_landing(.init(frame), .init(viewport), .nan, 0, 0); return }
-        let visible = viewport.intersection(frame)
-        area = visible.width * visible.height
+        area = loom_nav_landing(.init(frame), .init(viewport), .nan, 0, 0)
     }
 
     func offset(center: CGPoint) -> CGPoint { CGPoint(x: center.x - frame.midX, y: center.y - frame.midY) }
 
     func coverage(at offset: CGPoint) -> CGFloat {
-        if loomRustControls { return loom_nav_landing(.init(frame), .init(viewport), area, offset.x, offset.y) }
-        guard area > 0 else { return 1 }
-        let visible = viewport.intersection(frame.offsetBy(dx: offset.x, dy: offset.y))
-        return visible.width * visible.height / area
+        loom_nav_landing(.init(frame), .init(viewport), area, offset.x, offset.y)
     }
 }
 

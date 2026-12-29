@@ -44,12 +44,19 @@ enum LoomPortableJSON {
 
     typealias Fields = LoomRecordFields
 
-    static func decode<T: Decodable>(_ type: T.Type, file: URL, _ make: ((Value) throws -> T)? = nil) throws -> T {
+    static func decode<T: Decodable>(_ type: T.Type, file: URL, _ make: ((Data) throws -> T)? = nil) throws -> T {
         let bytes = try readBytes(file, limit: maxMetadataBytes)
-        if let make, let value = LoomJSON.decodeUTF8(bytes, maxBytes: maxMetadataBytes, maxNodes: maxMetadataNodes, maxDepth: maxMetadataDepth, uniqueKeys: true, strict: true),
-           let made = try? make(value) {
-            return made
+        if let make {
+            do { return try make(bytes) }
+            catch {
+                _ = try checked(type, bytes)
+                throw error
+            }
         }
+        return try checked(type, bytes)
+    }
+
+    private static func checked<T: Decodable>(_ type: T.Type, _ bytes: Data) throws -> T {
         guard LoomJSON.decodeUTF8(bytes, maxBytes: maxMetadataBytes, maxNodes: maxMetadataNodes, maxDepth: maxMetadataDepth, uniqueKeys: true) != nil else {
             throw LoomToolError("Invalid JSON")
         }

@@ -1,4 +1,4 @@
-use super::driver::{Profile, module_root, read_text, resolve_import, resource, source_identifier};
+use super::driver::{Profile, module_root, read_text, resolve_file, resolve_import, resource, source_identifier};
 use crate::{
     ModuleSource, Options, Trust,
     screen_build::{CompiledScreen, Input, ScreenHeader},
@@ -57,6 +57,11 @@ impl Profile {
             inputs.borrow_mut().push(Input::new(source_identifier(&base.join(name)), text.as_deref()));
             text
         };
+        let assets = |name: &str, importer: Option<&str>| {
+            let (id, bytes) = resolve_file(root, name, importer, false)?;
+            inputs.borrow_mut().push(Input::binary(id, &bytes));
+            Ok(bytes)
+        };
         let options = Options {
             trust: Trust::App,
             prelude: self.prelude.as_ref(),
@@ -73,7 +78,7 @@ impl Profile {
             false,
             None,
             Some(&resources),
-            None,
+            Some(&assets),
             crate::codegen::Capture::Families(&mut families),
         );
         let mut output = CompiledScreen { binary: None, header: None, inputs: inputs.into_inner(), families };

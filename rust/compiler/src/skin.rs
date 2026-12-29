@@ -111,6 +111,41 @@ fn uses(source: &str, tokens: &[Token]) -> Result<Vec<Range<usize>>> {
     Ok(ranges)
 }
 
+pub fn layer_contract(
+    name: &str,
+    current: Option<i64>,
+    requested: Option<i64>,
+    protected: bool,
+    official: bool,
+) -> Result<()> {
+    let Some(version) = current else {
+        return Err(failure(format!("Unknown component {name}. Read the contracts with loom docs skins.")));
+    };
+    let Some(requested) = requested else {
+        return Err(failure(format!(
+            "Name the contract version of {name} in manifest.contracts (the app has {version})"
+        )));
+    };
+    if requested != version {
+        return Err(failure(format!(
+            "{name} implements contract version {requested}, the app has {version}"
+        )));
+    }
+    if protected && !official {
+        return Err(failure(format!("{name} frames protected screens, so only official skins implement it")));
+    }
+    Ok(())
+}
+
+pub fn probe_declarations(sample: &str) -> Result<(String, Vec<String>)> {
+    let names = bindings(sample)?;
+    let mut source = String::new();
+    for name in &names {
+        source.push_str(&format!("state {name} = \"\"\n"));
+    }
+    Ok((source, names))
+}
+
 pub fn implementation(source: &str, definition: &str, base: &str) -> Result<String> {
     let original = Lexer::new(definition, 0, 1).tokens()?;
     let tokens = Lexer::new(source, 0, 1).tokens()?;

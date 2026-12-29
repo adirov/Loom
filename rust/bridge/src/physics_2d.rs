@@ -18,6 +18,11 @@ const STATUS: usize = 11;
 type Kept = Mutex<World>;
 
 pub(crate) mod controller;
+pub(crate) mod camera;
+pub(crate) mod links;
+pub(crate) mod movement;
+pub(crate) mod pixels;
+pub(crate) mod plans;
 
 mod command {
     pub const CONFIGURE: u32 = 0;

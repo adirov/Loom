@@ -25,15 +25,15 @@ final class MotionModelTests: XCTestCase {
     }
 
     func testASpringComesToRestAtItsTargetAndIgnoresTimeThatDoesNotPass() {
-        var spring = LoomSwipeSpring()
-        spring.target = 80
+        var motion = swipe(0)
+        motion.settle(to: 80, velocity: 0, animated: true)
         for seconds in [0, -1, Double.nan, .infinity] {
-            spring.advance(by: seconds)
-            XCTAssertEqual([spring.value, spring.velocity], [0, 0])
+            motion.advance(by: seconds)
+            XCTAssertEqual([motion.body.value, motion.body.velocity], [0, 0])
         }
-        for _ in 0 ..< 240 { spring.advance(by: 1.0 / 120) }
-        XCTAssertTrue(spring.isAtRest)
-        XCTAssertEqual([spring.value, spring.velocity], [80, 0])
+        for _ in 0 ..< 240 { motion.advance(by: 1.0 / 120) }
+        XCTAssertTrue(motion.isAtRest)
+        XCTAssertEqual([motion.body.value, motion.body.velocity], [80, 0])
     }
 
     func testACaughtRowGoesOnFromThePlaceWhereItIs() {
@@ -71,10 +71,12 @@ final class MotionModelTests: XCTestCase {
     }
 
     func testOnlySpeedTowardTheTargetGoesOverToTheSpring() {
-        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 0, target: 100), 500)
-        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(-500, position: 0, target: 100), 0)
-        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 99, target: 100), 100)
-        XCTAssertEqual(LoomSwipeMotion.transferredVelocity(500, position: 100, target: 100), 0)
+        for (speed, position, expected) in [(500.0, 0.0, 500.0), (-500, 0, 0), (500, 99, 100), (500, 100, 0)] {
+            var motion = swipe(position)
+            XCTAssertEqual(motion.body.value, position)
+            motion.settle(to: 100, velocity: speed, animated: true)
+            XCTAssertEqual(motion.body.velocity, expected)
+        }
     }
 
     func testAResetRowKeepsItsMeasures() {

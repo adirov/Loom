@@ -171,7 +171,6 @@ public struct LoomSegmentsState {
     public var lifted = false
     public private(set) var scrollOffset: CGFloat = 0
     public private(set) var position: CGFloat?
-    public private(set) var highlighted: Int?
     private var settlesAt: TimeInterval = 0
     private var viewportWidth: CGFloat = -1
     private var tracking: Tracking?
@@ -183,30 +182,12 @@ public struct LoomSegmentsState {
     public var isTracking: Bool { tracking != nil }
     public var slots: [CGRect] { layout.slots(scrollOffset: scrollOffset) }
 
-    public mutating func reset() {
-        self = LoomSegmentsState(layout: layout, highlighted: highlighted)
-    }
-
     public init() {}
-
-    private init(layout: LoomSegmentsLayout, highlighted: Int?) {
-        self.layout = layout
-        self.highlighted = highlighted
-    }
-
-    public mutating func request(_ id: String?) {
-        choice.requestedID = id
-    }
-
-    public func isSelected(id: String, index: Int) -> Bool {
-        choice.isSelected(id: id, at: index)
-    }
 
     public mutating func follow(_ steps: Value, overlapping: Bool, index: Int?, count: Int) -> (restarts: Bool, change: Change) {
         let next = overlapping ? steps : .null
         defer { options = next }
         if options != next || overlapping && isTracking && selectedIndex != index {
-            choice.requestedID = nil
             return (true, cancel())
         }
         guard isTracking, count < layout.labelSizes.count else { return (false, .none) }
@@ -252,12 +233,6 @@ public struct LoomSegmentsState {
         return .layout(.immediate)
     }
 
-    public mutating func wheel(deltaX: CGFloat, deltaY: CGFloat, shift: Bool) -> Change? {
-        let delta = shift && deltaX == 0 ? deltaY : deltaX
-        guard layout.maximumScrollOffset > 0, delta != 0, abs(delta) >= abs(deltaY) else { return nil }
-        return scroll(to: scrollOffset - delta * (layout.rightToLeft ? -1 : 1))
-    }
-
     public mutating func fitViewport() -> CGFloat {
         if viewportWidth != layout.bounds.width, let selectedIndex, layout.labelSizes.indices.contains(selectedIndex) {
             reveal(at: CGFloat(selectedIndex))
@@ -282,18 +257,6 @@ public struct LoomSegmentsState {
         }
         self.position = position
         return Movement(transition: transition, fadesLabels: springs || tracking?.moved == true)
-    }
-
-    public func keepsSettling(now: TimeInterval) -> Bool {
-        layout.compactStyle != nil && settlesAt > now
-    }
-
-    public mutating func highlight() -> (previous: Int?, current: Int?)? {
-        guard layout.compactStyle != nil else { return nil }
-        let index = position.flatMap { Int(exactly: $0.rounded()) }
-        guard highlighted != index else { return nil }
-        defer { highlighted = index }
-        return (highlighted, index)
     }
 
     public mutating func press(at p: CGPoint) -> Bool {

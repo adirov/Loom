@@ -174,7 +174,10 @@ public struct LoomTheme {
         LoomThemeIdentity.hash(colors: colors, fontSizes: fonts, nativeFonts: nativeFonts, isDark: dark, filter: filter, family: family) { ($0.numberOfComponents, $0.components ?? []) }
     }
 
-    public func samePalette(_ other: LoomTheme) -> Bool { looksLike(other) }
+    public func samePalette(_ other: LoomTheme) -> Bool {
+        identity == other.identity && colorFilter == other.colorFilter && symbolsOnly == other.symbolsOnly && isDark == other.isDark && imageScale == other.imageScale && icons === other.icons
+            && compactSegmentStyle == other.compactSegmentStyle && colors == other.colors && sameFonts(other)
+    }
 
     @_spi(LoomDesktop) public func resolvedImageScale(fallback: CGFloat) -> CGFloat {
         guard let imageScale, imageScale.isFinite, imageScale > 0 else { return max(1, fallback) }
@@ -211,8 +214,7 @@ public struct LoomTheme {
     }
 
     public func color(_ ref: ColorRef?, default d: String) -> LoomColor {
-        guard let ref = ref else { return colors[d] ?? LoomTheme.rgb(0) }
-        return resolve(ref) ?? colors[d] ?? LoomTheme.rgb(0)
+        colorOrNil(ref) ?? colors[d] ?? LoomTheme.rgb(0)
     }
 
     public func colorOrNil(_ ref: ColorRef?) -> LoomColor? {
@@ -296,30 +298,6 @@ private struct LoomThemeColors: LoomColorLookup {
         return LoomTheme.mixedHSB(SIMD4(a), SIMD4(b), fraction)
     }
 }
-
-protocol LoomThemePalette {
-    associatedtype Color: Equatable
-    associatedtype Icons: AnyObject
-    associatedtype Segments: Equatable
-    var identity: Int { get }
-    var colors: [String: Color] { get }
-    var isDark: Bool { get }
-    var colorFilter: LoomColorFilter? { get }
-    var symbolsOnly: Bool { get }
-    var imageScale: CGFloat? { get }
-    var icons: Icons? { get }
-    var compactSegmentStyle: Segments? { get }
-    func sameFonts(_ other: Self) -> Bool
-}
-
-extension LoomThemePalette {
-    func looksLike(_ other: Self) -> Bool {
-        identity == other.identity && colorFilter == other.colorFilter && symbolsOnly == other.symbolsOnly && isDark == other.isDark && imageScale == other.imageScale && icons === other.icons
-            && compactSegmentStyle == other.compactSegmentStyle && colors == other.colors && sameFonts(other)
-    }
-}
-
-extension LoomTheme: LoomThemePalette {}
 
 public final class LoomThemeStyle {
     private typealias Plan = LoomThemeStylePlan<LoomColor, LoomFont, LoomFontFamily>

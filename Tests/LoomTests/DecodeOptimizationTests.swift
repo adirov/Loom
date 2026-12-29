@@ -146,17 +146,18 @@ final class DecodeOptimizationTests: XCTestCase {
 
     private func recalled(_ lists: [[UInt8]], nodes: Int) -> [Bool] {
         var reader = Reader(lists.flatMap { $0 }, limits: DecodeLimits()), pool = PropListPool(nodes: nodes), start = 0
+        var decoded: [[Prop]] = []
         return lists.map { list in
-            let beginning = pool.beginning(reader.bytes, from: start, count: 3), budget = reader.remainingValues, own = [Prop(.width, .constant(.int(Int(list[4]))))]
-            defer { start += list.count }
-            if let known = pool.recall(&reader, from: start, beginning: beginning) {
-                XCTAssertEqual(known, own)
+            let budget = reader.remainingValues, own = [Prop(.width, .constant(.int(Int(list[4]))))]
+            defer { start += list.count; decoded.append(own) }
+            if let known = pool.recall(&reader, from: start, count: 3) {
+                XCTAssertEqual(decoded[known], own)
                 XCTAssertEqual(reader.pos, start + list.count)
                 XCTAssertEqual(reader.remainingValues, budget - 3)
                 return true
             }
-            var props = own
-            pool.share(reader.bytes, from: start, to: start + list.count, beginning: beginning, constantValues: 3, &props)
+            let prior = pool.share(reader.bytes, from: start, to: start + list.count, count: 3, constantValues: 3, node: decoded.count)
+            let props = prior.map { decoded[$0] } ?? own
             XCTAssertEqual(props, own)
             return false
         }

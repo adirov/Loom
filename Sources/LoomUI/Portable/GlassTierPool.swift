@@ -23,8 +23,4 @@ final class LoomGlassTierPool<Tier: LoomGlassTierMember> {
         tiers.append(tier)
         return true
     }
-
-    func removeAll() {
-        tiers.removeAll()
-    }
 }

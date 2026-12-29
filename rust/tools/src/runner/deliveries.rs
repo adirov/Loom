@@ -12,6 +12,31 @@ pub fn select(cursor: &mut usize, count: usize, repeat: bool) -> Option<usize> {
     Some(selected)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Envelope {
+    pub whole: bool,
+    pub immediate: bool,
+    pub delayed: bool,
+}
+
+pub fn envelope(value: bool, reply: bool, replies: bool, publish: bool, error: bool) -> Envelope {
+    let whole = !(value || reply || replies || publish);
+    Envelope {
+        whole,
+        immediate: whole || value,
+        delayed: !whole || error,
+    }
+}
+
+pub fn sleep(millis: f64) -> f64 {
+    if millis.is_finite() && millis > 0. {
+        millis.min(3_600_000.)
+    } else {
+        0.
+    }
+}
+
 pub fn delay(millis: f64) -> Option<f64> {
     (0.0..=3_600_000.).contains(&millis).then_some(millis)
 }
@@ -76,6 +101,25 @@ impl<T> Queue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn envelopes_distinguish_missing_values_from_explicit_nulls() {
+        let plain = envelope(false, false, false, false, false);
+        assert!(plain.whole && plain.immediate && !plain.delayed);
+        let failure = envelope(false, false, false, false, true);
+        assert!(failure.whole && failure.immediate && failure.delayed);
+        let published = envelope(false, false, false, true, false);
+        assert!(!published.whole && !published.immediate && published.delayed);
+        assert_eq!(published, envelope(false, true, false, false, false));
+        assert_eq!(published, envelope(false, false, true, false, false));
+        let explicit = envelope(true, false, false, true, false);
+        assert!(!explicit.whole && explicit.immediate && explicit.delayed);
+        for millis in [f64::NAN, f64::INFINITY, -1., 0.] {
+            assert_eq!(sleep(millis), 0.);
+        }
+        assert_eq!(sleep(3.25), 3.25);
+        assert_eq!(sleep(4e6), 3.6e6);
+    }
 
     #[test]
     fn strict_and_live_sequences() {

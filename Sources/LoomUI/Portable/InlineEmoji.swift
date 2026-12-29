@@ -6,7 +6,7 @@ private extension LoomControlRect {
     var inlineFrame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-final class LoomInlineEmoji {
+class LoomInlineEmoji {
     private struct Key: Equatable {
         var id: String
         var size: CGSize

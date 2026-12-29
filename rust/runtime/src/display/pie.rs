@@ -301,6 +301,10 @@ impl Motion {
         (sectors, moving)
     }
 
+    pub(super) fn follows(&self) -> bool {
+        self.follows
+    }
+
     pub(super) fn set_arts(&mut self, arts: Vec<(usize, u32)>) {
         self.arts = arts;
     }
@@ -566,7 +570,7 @@ impl Pie {
         Ok(Self { items, width, text })
     }
 
-    fn layout(&self, frame: Frame) -> PieLayout {
+    pub(super) fn layout(&self, frame: Frame) -> PieLayout {
         PieLayout {
             size: Size {
                 width: frame.width,

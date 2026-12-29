@@ -31,54 +31,6 @@ impl PropertyLists {
     }
 
     #[inline(always)]
-    fn bucket(&self, input: &[u8], start: usize, count: u32) -> usize {
-        let list = &input[start..];
-        let Some(first) = list.first_chunk() else {
-            return 0;
-        };
-        let Some(last) = list.get(3 * (count as usize - 1)..).and_then(|bytes| bytes.first_chunk()) else {
-            return 0;
-        };
-        let bits = u64::from(u32::from_le_bytes(*first)) << 32 | u64::from(u32::from_le_bytes(*last));
-        (bits.wrapping_mul(0x9e3779b97f4a7c15) >> 54) as usize & (self.recent.len() - 1)
-    }
-
-    #[inline(always)]
-    fn recall(&mut self, r: &mut Reader<'_>, at: &mut Cursor<'_>, start: usize, bucket: usize) -> Option<TableRange> {
-        if self.missed >= 2048 {
-            return None;
-        }
-        let recent = &mut self.recent[bucket];
-        for i in 0..2 {
-            let entry = &self.entries[recent[i] as usize];
-            let length = entry.length as usize;
-            if length == 0 {
-                break;
-            }
-            if entry.constants as usize > r.values_left || length > at.input.len() - start {
-                continue;
-            }
-            let same = same_at_end(&at.input[..entry.start as usize + length], &at.input[..start + length], length);
-            if same < length {
-                self.missed += same.min(2048);
-                continue;
-            }
-            self.missed = self.missed.saturating_sub(length);
-            at.position = start + length;
-            r.values_left -= entry.constants as usize;
-            if i == 1 {
-                recent.swap(0, 1);
-            }
-            #[cfg(test)]
-            {
-                self.hits += 1;
-            }
-            return Some(entry.properties);
-        }
-        None
-    }
-
-    #[inline(always)]
     pub(super) fn read(
         &mut self,
         r: &mut Reader<'_>,
@@ -91,9 +43,16 @@ impl PropertyLists {
         if count == 0 {
             return Ok(TableRange::default());
         }
-        let bucket = self.bucket(at.input, start, count);
-        if let Some(range) = self.recall(r, at, start, bucket) {
-            return Ok(range);
+        let bucket = bucket(&at.input[start..], count as usize, self.recent.len());
+        if let Some((id, length, cost)) = recall(at.input, start, r.values_left, &mut self.missed, &mut self.recent[bucket], |id| {
+            let e = self.entries[id as usize];
+            Some([e.start, e.length, e.constants])
+        }) {
+            at.position = start + length;
+            r.values_left -= cost;
+            #[cfg(test)]
+            { self.hits += 1; }
+            return Ok(self.entries[id as usize].properties);
         }
         r.apart(at, |r| self.learn(r, c, out, start, count, bucket))
     }
@@ -114,34 +73,16 @@ impl PropertyLists {
         };
         let before = r.values_left;
         r.properties(c, count, out)?;
-        let bytes = &r.input[start..r.position];
-        let mut hasher = crate::hashing::WordHasher::default();
-        use std::hash::Hasher;
-        hasher.write(bytes);
-        let mask = self.slots.len() - 1;
-        let mut slot = hasher.finish() as usize & mask;
-        let mut known = 0;
-        for _ in 0..16 {
-            let candidate = self.slots[slot];
-            if candidate == 0 {
-                self.slots[slot] = self.entries.len() as u32;
-                break;
-            }
-            let entry = self.entries[candidate as usize];
-            let offset = entry.start as usize;
-            if entry.length as usize == bytes.len()
-                && r.input[offset..offset + bytes.len()] == *bytes
-            {
-                known = candidate;
-                break;
-            }
-            slot = (slot + 1) & mask;
-        }
+        let mut known = locate(&mut self.slots, &r.input[start..r.position], self.entries.len() as u32, |id| {
+            let e = self.entries[id as usize];
+            let position = e.start as usize;
+            &r.input[position..position + e.length as usize]
+        });
         if known == 0 {
             known = self.entries.len() as u32;
             self.entries.push(Entry {
                 start: start as u32,
-                length: bytes.len() as u32,
+                length: (r.position - start) as u32,
                 constants: (before - r.values_left) as u32,
                 properties,
             });
@@ -154,6 +95,76 @@ impl PropertyLists {
         recent[0] = known;
         Ok(properties)
     }
+}
+
+#[inline(always)]
+pub fn bucket(input: &[u8], count: usize, pairs: usize) -> usize {
+    let Some(last) = count.checked_sub(1).and_then(|n| n.checked_mul(3))
+        .and_then(|last| input.get(last..)).and_then(|s| s.first_chunk()) else {
+        return 0;
+    };
+    let Some(first) = input.first_chunk() else { return 0; };
+    let bits = u64::from(u32::from_le_bytes(*first)) << 32 | u64::from(u32::from_le_bytes(*last));
+    (bits.wrapping_mul(0x9e3779b97f4a7c15) >> 54) as usize & pairs.saturating_sub(1)
+}
+
+#[inline(always)]
+pub fn recall(
+    input: &[u8], start: usize, budget: usize, missed: &mut usize, recent: &mut [u32; 2],
+    entry: impl Fn(u32) -> Option<[u32; 3]>,
+) -> Option<(u32, usize, usize)> {
+    if *missed >= 2048 {
+        return None;
+    }
+    for i in 0..2 {
+        let id = recent[i];
+        if id == 0 { return None; }
+        let [position, length, cost] = entry(id)?;
+        let n = length as usize;
+        if cost as usize > budget || n > input.len().checked_sub(start)? {
+            continue;
+        }
+        let previous = input.get(..(position as usize).checked_add(n)?)?;
+        let same = same_at_end(previous, &input[..start + n], n);
+        if same < n {
+            *missed += same.min(2048);
+            continue;
+        }
+        *missed = missed.saturating_sub(n);
+        recent.swap(0, i);
+        return Some((id, n, cost as usize));
+    }
+    None
+}
+
+#[inline(always)]
+pub fn locate<'a>(slots: &mut [u32], data: &[u8], next: u32, previous: impl Fn(u32) -> &'a [u8]) -> u32 {
+    use std::hash::Hasher;
+    let Some(mask) = slots.len().checked_sub(1) else { return 0; };
+    let mut hasher = crate::hashing::WordHasher::default();
+    if let Some(last) = data.last_chunk::<8>() {
+        hasher.write_u64(data.len() as u64);
+        for word in data[..data.len() - 1].as_chunks::<8>().0 {
+            hasher.write_u64(u64::from_le_bytes(*word));
+        }
+        hasher.write_u64(u64::from_le_bytes(*last));
+    } else {
+        hasher.write(data);
+    }
+    let spread = hasher.finish().wrapping_mul(0x9e3779b97f4a7c15);
+    let mut slot = (spread >> 32) as usize & mask;
+    for _ in 0..16 {
+        let id = slots[slot];
+        if id == 0 {
+            slots[slot] = next;
+            break;
+        }
+        if previous(id) == data {
+            return id;
+        }
+        slot = (slot + 1) & mask;
+    }
+    0
 }
 
 #[inline(always)]
@@ -200,6 +211,29 @@ mod tests {
         let range = pool.read(r, &mut at, &COUNTS, out)?;
         r.position = at.position;
         Ok(range)
+    }
+
+    #[test]
+    fn lists_that_differ_at_the_tail_stay_reusable() {
+        let mut slots = [0; 2048];
+        let mut entries = vec![[0; 23]];
+        for n in 64_u16..1000 {
+            let mut data = [0; 23];
+            data[21] = (n << 1) as u8 | 128;
+            data[22] = (n >> 6) as u8;
+            let next = entries.len() as u32;
+            assert_eq!(locate(&mut slots, &data, next, |id| &entries[id as usize]), 0);
+            entries.push(data);
+        }
+        let mut reused = 0;
+        for (index, data) in entries.iter().enumerate().skip(1) {
+            let found = locate(&mut slots, data, index as u32, |id| &entries[id as usize]);
+            if found != 0 {
+                assert_eq!(found as usize, index);
+                reused += 1;
+            }
+        }
+        assert!(reused >= 900);
     }
 
     #[test]

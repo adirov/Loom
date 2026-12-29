@@ -62,7 +62,9 @@ final class GlassTierPoolTests: XCTestCase {
         }
         XCTAssertNil(overflow)
         XCTAssertEqual(pool.count, LoomGlassTierLayoutPlan.poolLimit)
-        pool.removeAll()
+        for _ in 0 ..< LoomGlassTierLayoutPlan.poolLimit {
+            XCTAssertNotNil(pool.acquire(existingCount: 0, spacing: 4) { nil })
+        }
         XCTAssertEqual(pool.count, 0)
     }
 }

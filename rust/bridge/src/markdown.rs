@@ -418,3 +418,12 @@ mod tests {
         assert_eq!(insert(handle.id, b"x").state, REFUSED);
     }
 }
+
+pub(crate) fn may_hold(bytes: &[u8], rich: bool, bold: bool) -> bool {
+    if rich {
+        bytes.iter().copied().any(loom_runtime::span_storage::marker)
+            || bytes.windows(3).any(|w| w == "\u{1fef}".as_bytes())
+    } else {
+        bytes.contains(&b'[') || bold && bytes.contains(&b'*')
+    }
+}

@@ -12,6 +12,8 @@ typedef struct {
     double width, height, promptWidth, promptHeight, iconWidth, iconHeight, clearWidth, clearHeight, tokens, leading, trailing;
     bool left, bare;
 } LoomSearchMetrics;
+typedef struct { double target, from, start, offset; bool known, focused; } LoomSearchSlide;
+typedef struct { double ax, ay, bx, by, x, y; uint8_t verb; } LoomSearchStep;
 typedef struct { LoomControlRect holder, icon, prompt, input, spinner; double inset; } LoomSearchFrames;
 
 LoomSearchSpan loom_search_trim(const uint8_t *text, size_t count, bool single, bool focused);
@@ -25,4 +27,6 @@ bool loom_search_press(LoomSearchFlags flags, double x, double y, LoomSearchMetr
 uint8_t loom_search_release(LoomSearchFlags flags, double x, double y, bool pressed, bool responder, LoomSearchMetrics metrics, double scale);
 LoomSearchFrames loom_search_frames(LoomSearchMetrics metrics);
 LoomControlRect loom_search_clear(LoomSearchMetrics metrics, double scale, bool zone);
+LoomSearchSlide loom_search_slide(LoomSearchSlide slide, double x, bool focused, bool still, double time);
+LoomSearchStep loom_search_outline(bool solid, size_t index);
 #endif

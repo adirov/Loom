@@ -145,9 +145,10 @@ fn is_builtin(name: &str) -> bool {
     Builtin::named(name).is_some() || EachOp::named(name).is_some()
 }
 
-fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
-    let mut seen = std::collections::HashSet::with_capacity(pool.len());
-    pool.retain_mut(|candidate| {
+fn unique_items(pool: &mut Pool, partial: &str, locals: usize) -> Vec<Item> {
+    let mut positions = std::collections::HashMap::with_capacity(pool.len());
+    for i in 0..pool.len() {
+        let candidate = &mut pool[i];
         let name = canonical(&candidate.item.label).into_owned();
         if name != candidate.item.label {
             *candidate = Arc::new(Indexed {
@@ -155,8 +156,13 @@ fn unique_items(pool: &mut Pool, partial: &str) -> Vec<Item> {
                 search: Search::new(&name),
             });
         }
-        seen.insert(name)
-    });
+        let next = positions.len();
+        let position = *positions.entry(name).or_insert(next);
+        if i != position && (position == next || i < locals) {
+            pool.swap(i, position);
+        }
+    }
+    pool.truncate(positions.len());
     rank(pool, &canonical(partial))
 }
 
@@ -839,13 +845,14 @@ impl Data<'_> {
         }
         let mut found = pool(items);
         found.extend(self.index.methods.iter().cloned());
-        unique_items(&mut found, partial)
+        unique_items(&mut found, partial, 0)
     }
 
     fn bare_completions(&self, from: usize, partial: &str, scope: Scope) -> Vec<Item> {
         let (symbols, index) = (self.symbols, self.index);
         let is_action = scope == Scope::Action;
-        let locals = symbols.locals_at(from).into_iter();
+        let locals = symbols.completion_locals(from).into_iter();
+        let local_count = locals.len();
         let mut items: Vec<_> = locals
             .map(Symbols::local_entry)
             .chain(symbols.states.iter().map(Symbols::state_entry))
@@ -901,7 +908,7 @@ impl Data<'_> {
             found.extend(pool(values))
         }
         found.extend(index.functions.iter().cloned());
-        unique_items(&mut found, partial)
+        unique_items(&mut found, partial, local_count)
     }
 
     fn slots(&self) -> Vec<Item> {
@@ -1284,20 +1291,18 @@ impl Data<'_> {
         if let Some(component) = symbols.components.iter().find(|c| equal(&c.name, &word)) {
             return found(Symbols::component_entry(component));
         }
-        if let Some(function) = symbols.functions.iter().find(|f| equal(&f.name, &word)) {
-            return found(Symbols::function_entry(function));
-        }
         let ty = symbols
             .type_entry(&word)
             .or_else(|| symbols.enum_entry(&word));
-        let in_type = || symbols.scope(range.start, units) == Scope::TypeAnnotation;
-        if ty.is_none() || !in_type() {
-            if let Some(local) = symbols.documented_local(&word, range.start) {
-                return found(Symbols::local_entry(local));
-            }
-            if let Some(state) = symbols.states.iter().find(|s| equal(&s.name, &word)) {
-                return found(Symbols::state_entry(state));
-            }
+        let value = ty.is_none() || symbols.scope(range.start, units) != Scope::TypeAnnotation;
+        if value && let Some(local) = symbols.documented_local(&word, range.start) {
+            return found(Symbols::local_entry(local));
+        }
+        if let Some(function) = symbols.functions.iter().find(|f| equal(&f.name, &word)) {
+            return found(Symbols::function_entry(function));
+        }
+        if value && let Some(state) = symbols.states.iter().find(|s| equal(&s.name, &word)) {
+            return found(Symbols::state_entry(state));
         }
         if let Some(entry) = ty {
             return found(entry);
@@ -1525,20 +1530,7 @@ impl EditSource<'_> {
             return None;
         }
         let mut tokens = self.edit_tokens();
-        let mut at = tokens.partition_point(|t| end(t) <= prefix.start);
-        if let Some(text) = tokens.string(at)
-            && let Some(i) = tokens[at]
-                .interpolations
-                .iter()
-                .rposition(|l| l.offset as usize <= prefix.start)
-        {
-            let part = text.split('\u{1}').nth(i + 1)?;
-            let expression = part.split('\u{2}').next().unwrap_or_default();
-            let base = tokens[at].interpolations[i].offset;
-            let inner = crate::Lexer::new(expression, base, 1).tokens_before_error();
-            at = inner.partition_point(|t| end(t) <= prefix.start);
-            tokens = inner.into()
-        }
+        let at = Symbols::token_at(&mut tokens, prefix.start)?;
         let identifier = tokens.ident(at)?;
         let name = start(&tokens[at])..end(&tokens[at]);
         if name.start != prefix.start || name.end < cursor {

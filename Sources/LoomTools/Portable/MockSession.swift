@@ -96,9 +96,9 @@ public final class LoomMockSession {
                         guard let self else { return }
                         self.record(name, kind, arguments)
                         call.onCancel { [weak self] in self?.record("await.cancel", kind, [.string(name)] + arguments) }
-                        let milliseconds = arguments.first?.asDouble ?? 0
-                        guard milliseconds.isFinite && milliseconds > 0 else { return call.reply(.bool(true)) }
-                        self.schedule(min(3_600_000, milliseconds)) { call.reply(.bool(true)) }
+                        let milliseconds = loom_mock_sleep(arguments.first?.asDouble ?? 0)
+                        guard milliseconds > 0 else { return call.reply(.bool(true)) }
+                        self.schedule(milliseconds) { call.reply(.bool(true)) }
                     }
                 case .async where scripted != nil || missing:
                     libraries.implementAsync(name) { [weak self] arguments, call in
@@ -156,12 +156,10 @@ public final class LoomMockSession {
         let reply = fields["reply"]
         let replyList = fields["replies"]
         let publish = fields["publish"]
-        guard result != nil || reply != nil || replyList != nil || publish != nil else {
-            return Response(value: value, failure: failure, delay: failure == nil ? nil : fields["delayMs"])
-        }
+        let form = loom_mock_envelope(result != nil, reply != nil, replyList != nil, publish != nil, failure != nil)
         var replies = replyList?.asList?.compactMap(\.fixtureFields) ?? []
         if let reply = reply?.fixtureFields { replies.insert(reply, at: 0) }
-        return Response(value: result, failure: failure, delay: fields["delayMs"], replies: replies, publications: publish?.asList?.compactMap(\.fixtureFields) ?? [])
+        return Response(value: form.whole ? value : result, failure: failure, delay: form.delayed ? fields["delayMs"] : nil, replies: replies, publications: publish?.asList?.compactMap(\.fixtureFields) ?? [])
     }
 
     private func delay(_ value: Value?, _ name: String) -> Double? {

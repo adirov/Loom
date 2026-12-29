@@ -65,7 +65,6 @@ final class FieldTexts {
     }
 
     var holdsSecret: Bool { kept.contains { key, text in if case .secret = key { !text.isEmpty } else { false } } }
-    var holdsSearch: Bool { !searches.isEmpty }
 
     func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }
 

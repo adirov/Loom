@@ -2,7 +2,6 @@ import AppKit
 import CoreText
 import XCTest
 @testable import LoomCore
-@testable import LoomUI
 
 final class GlyphMaskTests: XCTestCase {
     static func referenceFont() -> LoomFont {
@@ -11,7 +10,13 @@ final class GlyphMaskTests: XCTestCase {
         return NSFont(descriptor: rounded, size: 34) ?? base
     }
 
-    static func reference(_ text: String, font: LoomFont, scale: CGFloat) -> (bytes: [UInt8], width: Int, height: Int, rect: CGRect)? {
+    private typealias Mask = (bytes: [UInt8], width: Int, height: Int, rect: CGRect)
+
+    private static func mask(_ text: String, font: LoomFont, scale: CGFloat) -> Mask? {
+        LoomTextMeasure.outline(text, font: font, scale: scale).flatMap { filled($0.path, rect: $0.rect, scale: scale) }
+    }
+
+    private static func reference(_ text: String, font: LoomFont, scale: CGFloat) -> Mask? {
         let width = (text as NSString).size(withAttributes: [.font: font]).width
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let path = CGMutablePath()
@@ -31,6 +36,10 @@ final class GlyphMaskTests: XCTestCase {
         guard !path.isEmpty else { return nil }
         let ink = path.boundingBoxOfPath.insetBy(dx: -2 / scale, dy: -2 / scale)
         let rect = CGRect(x: floor(ink.minX * scale) / scale, y: floor(ink.minY * scale) / scale, width: ceil(ink.width * scale + 1) / scale, height: ceil(ink.height * scale + 1) / scale)
+        return filled(path, rect: rect, scale: scale)
+    }
+
+    private static func filled(_ path: CGPath, rect: CGRect, scale: CGFloat) -> Mask? {
         let pixelWidth = max(1, Int(round(rect.width * scale)))
         let pixelHeight = max(1, Int(round(rect.height * scale)))
         guard let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: pixelWidth, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
@@ -50,7 +59,7 @@ final class GlyphMaskTests: XCTestCase {
         XCTAssertEqual(LoomTextMeasure.font(record), Self.referenceFont())
         for scale in [CGFloat(1), 2] {
             for digit in (0...9).map(String.init) {
-                let mask = try XCTUnwrap(LoomGlyphMask.make(digit, font: record, scale: scale))
+                let mask = try XCTUnwrap(Self.mask(digit, font: LoomTextMeasure.font(record), scale: scale))
                 let expected = try XCTUnwrap(Self.reference(digit, font: Self.referenceFont(), scale: scale))
                 XCTAssertEqual(mask.width, expected.width, digit)
                 XCTAssertEqual(mask.height, expected.height, digit)
@@ -61,16 +70,20 @@ final class GlyphMaskTests: XCTestCase {
         }
     }
 
-    func testMaskIsCachedAndEmptyTextHasNone() {
-        XCTAssertNil(LoomGlyphMask.make("", font: .int(20), scale: 2))
-        XCTAssertNil(LoomGlyphMask.make(" ", font: .int(20), scale: 2))
-        XCTAssertEqual(LoomGlyphMask.make("7", font: .int(20), scale: 2), LoomGlyphMask.make("7", font: .int(20), scale: 2))
+    func testMaskIsRepeatableAndEmptyTextHasNone() throws {
+        let font = LoomTextMeasure.font(.int(20))
+        XCTAssertNil(Self.mask("", font: font, scale: 2))
+        XCTAssertNil(Self.mask(" ", font: font, scale: 2))
+        let first = try XCTUnwrap(Self.mask("7", font: font, scale: 2))
+        let second = try XCTUnwrap(Self.mask("7", font: font, scale: 2))
+        XCTAssertEqual(first.rect, second.rect)
+        XCTAssertEqual(first.bytes, second.bytes)
     }
 
-    func testFontRecordFeaturesSelectTheAlternateDollarSign() {
+    func testFontRecordFeaturesSelectTheAlternateDollarSign() throws {
         let plain = LoomTextMeasure.font(.record(["size": .int(24), "weight": .string("bold"), "design": .string("rounded")]))
         let alternate = LoomTextMeasure.font(.record(["size": .int(24), "weight": .string("bold"), "design": .string("rounded"), "features": .list([.string("cv09")])]))
         XCTAssertNotEqual(plain, alternate)
-        XCTAssertNotEqual(LoomGlyphMask.make("$", font: plain, scale: 2)?.bytes, LoomGlyphMask.make("$", font: alternate, scale: 2)?.bytes)
+        XCTAssertNotEqual(try XCTUnwrap(Self.mask("$", font: plain, scale: 2)).bytes, try XCTUnwrap(Self.mask("$", font: alternate, scale: 2)).bytes)
     }
 }

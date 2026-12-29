@@ -245,6 +245,7 @@ impl Drop for Page<'_> {
 pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
     pager_turns: Vec<Turn>,
+    host_focus: Option<InstanceId>,
     follows_pointer: bool,
     reveals_focus: bool,
     framed_at: Option<f64>,
@@ -619,6 +620,7 @@ impl<'doc> Page<'doc> {
             media: reads_media.then(MediaTime::default),
             interaction: None,
             pager_turns: Vec::new(),
+            host_focus: None,
             follows_pointer: false,
             reveals_focus: false,
             framed_at: None,
@@ -1444,6 +1446,10 @@ impl<'doc> Page<'doc> {
         }))
     }
 
+    pub fn follow_host_focus(&mut self, focus: Option<InstanceId>) {
+        self.host_focus = focus;
+    }
+
     pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
         let mut rows = self.access_rows(host, false)?;
         access::label_controls(&mut rows);
@@ -1525,7 +1531,7 @@ impl<'doc> Page<'doc> {
 
     fn access_rows(&mut self, host: &impl AccessHost, drawn_controls: bool) -> Result<Vec<AccessNode>> {
         let controls = self.interaction.as_ref().map(|state| &state.controls);
-        let focus = controls.and_then(|controls| controls.focus);
+        let focus = controls.and_then(|controls| controls.focus).or_else(|| self.layout.mounted_instance(self.host_focus?));
         let mut nodes = self.layout.access_rows(&self.session, host, focus, controls, drawn_controls)?;
         self.layout.mark_focus(&mut nodes, focus, host.spoken());
         Ok(nodes)

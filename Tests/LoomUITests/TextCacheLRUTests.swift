@@ -136,17 +136,17 @@ final class TextCacheLRUTests: XCTestCase {
             for i in range(20) key i { Text("Buy milk, bread and a few other things number \\(i)").strikethrough(done).frame(width: 90).id("t\\(i)") }
         }
         """
-        let view = try rendered(source, width: 320, height: 900, encoded: true)
+        let view = try rendered(source, width: 320, height: 1800, encoded: true)
         view.runtime.set("done", .bool(true))
         view.runtime.set("n", .int(3))
         view.updateNow()
-        var checked = 0
-        view.runtime.root.forEachDescendant { e in
-            guard e.style.id.hasPrefix("t"), let b = e.textLayout as? TextBox else { return }
-            checked += 1
-            XCTAssertLessThanOrEqual(b.size.width, e.frame.width + 0.5, e.style.id)
+        for index in 0..<20 {
+            let id = "t\(index)"
+            let frame = try XCTUnwrap(view.rustPage?.frame(of: id), id)
+            let box = try XCTUnwrap(view.rustPage?.drawnText(id), id)
+            XCTAssertTrue(box.key.strike, id)
+            XCTAssertLessThanOrEqual(box.size.width, frame.width + 0.5, id)
         }
-        XCTAssertEqual(checked, 20)
     }
 
     func testContainerTransitionFindsItsOwnerAfterAChildSwap() throws {
@@ -161,7 +161,7 @@ final class TextCacheLRUTests: XCTestCase {
         let view = try rendered(source, width: 200, height: 200, encoded: true)
         view.runtime.set("page", .int(1))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "box")?.renderObject as? CALayer)
+        let layer = try XCTUnwrap(view.rustPage?.layers(id: "box").first)
         XCTAssertNotNil(layer.animation(forKey: kCATransition))
     }
 

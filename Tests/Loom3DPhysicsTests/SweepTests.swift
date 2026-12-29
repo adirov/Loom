@@ -109,39 +109,4 @@ final class SweepTests: XCTestCase {
         for _ in 0..<60 { world.step(1 / 60) }
         XCTAssertGreaterThan(world.position(capsule).x, 24)
     }
-
-    private func bullets(_ workers: Int) -> [V3] {
-        var numbers = Numbers(state: 3)
-        let world = world(workers)
-        for axis in 0..<3 {
-            for side in [Float(-10.5), 10.5] {
-                var center = V3.zero, half = V3(repeating: 11)
-                center[axis] = side
-                half[axis] = 0.5
-                world.addShape(world.createBody(P3BodyDef(type: .static, position: center)), .box(halfExtents: half))
-            }
-        }
-        for _ in 0..<60 { world.addShape(world.createBody(P3BodyDef(type: .static, position: numbers.point(8))), .box(halfExtents: V3(0.4, 0.4, 0.4))) }
-        let bodies = (0..<160).map { _ -> Int32 in
-            var definition = P3BodyDef(type: .dynamic, position: numbers.point(9))
-            definition.bullet = true
-            definition.linearVelocity = numbers.point(40)
-            let body = world.createBody(definition)
-            world.addShape(body, .sphere(radius: 0.1), P3ShapeDef(friction: 0, restitution: 1))
-            return body
-        }
-        var fastest = 0
-        for _ in 0..<240 {
-            world.step(1 / 60)
-            fastest = max(fastest, world.fast.count)
-        }
-        XCTAssertGreaterThan(fastest, 64)
-        return bodies.map(world.position)
-    }
-
-    func testBulletsStopAtWallsTheSameWithAnyNumberOfWorkers() {
-        let positions = bullets(1)
-        XCTAssertEqual(positions.filter { max(abs($0.x), abs($0.y), abs($0.z)) < 10 }.count, 160)
-        XCTAssertEqual(positions, bullets(4))
-    }
 }

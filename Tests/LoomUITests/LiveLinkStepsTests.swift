@@ -67,7 +67,9 @@ import XCTest
     }
 
     private func steps(_ spring: MetalGlassSpring, remaining: Double) -> Int? {
-        let misses = (0..<400).map { n in (n, abs(abs(spring.evaluate(d0: 1, v0: 0, tau: (Double(n) + 0.5) / 300).d) - remaining)) }.sorted { $0.1 < $1.1 }
+        var sample = MetalGlassSpringValue(1)
+        sample.retarget(0, spring: spring, at: 0)
+        let misses = (0..<400).map { n in (n, abs(abs(sample.displacement(tau: (Double(n) + 0.5) / 300)) - remaining)) }.sorted { $0.1 < $1.1 }
         return misses[0].1 < 0.05 * misses[1].1 ? misses[0].0 : nil
     }
 
@@ -315,7 +317,7 @@ import XCTest
             }.frame(width: 420, height: 160)
             """)
             defer { window.close() }
-            let l = try XCTUnwrap(view.element(id: "press")?.renderObject as? LoomLayer)
+            let l = try XCTUnwrap(view.mountedLayer("press"))
             let m = try XCTUnwrap(l.surface?.metalGlass)
             if idle {
                 synthetic(from: recording[8].timestamp - 9.0017, rate: 160, count: 4).forEach(deliver)
@@ -326,6 +328,8 @@ import XCTest
             }
             view.renderer.metalPress(l, local: CGPoint(x: 100, y: 30), tracking: true)
             let spring = MetalGlassSpring.flex(width: 200), depth = 2.25 / 200
+            var sample = MetalGlassSpringValue(-depth)
+            sample.retarget(0, spring: spring, at: 0)
             var checked = 0
             for i in 9...70 {
                 deliver(recording[i])
@@ -333,7 +337,7 @@ import XCTest
                 let shown = recording[i + 1]
                 guard shown.target > recording[11].target, let st = m.pressState else { continue }
                 let n = Int(((shown.target - recording[10].target) * 300 + 0.001).rounded(.down)) + 10
-                let expected = 1 + depth + spring.evaluate(d0: -depth, v0: 0, tau: (Double(n) + 0.5) / 300).d
+                let expected = 1 + depth + sample.displacement(tau: (Double(n) + 0.5) / 300)
                 guard abs(st.scale - 1 - depth) > depth * 0.02 else { continue }
                 XCTAssertEqual(st.scale, expected, accuracy: 1e-9, "idle \(idle) frame \(i)")
                 checked += 1

@@ -41,24 +41,6 @@ final class LoomLinearBar {
         host.addSublayer(scrubber)
     }
 
-    func detach() {
-        container.removeFromSuperlayer()
-        scrubber.removeFromSuperlayer()
-        reset()
-    }
-
-    func reset() {
-        for l in [progressLayer, fetchingLayer, scrubber] + rangeLayers { l.removeAllAnimations() }
-        run = LoomLinearPlayback()
-        scrubbing = nil
-        laid = nil
-        optionsSource = .null
-        state = LoomLinearLayout()
-        paint = nil
-        fetchingColor = nil
-        picture.forget()
-    }
-
     func fraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> CGFloat {
         geometry.fraction(atX: x, bounds: bounds, scale: scale)
     }
@@ -66,8 +48,6 @@ final class LoomLinearBar {
     private var paint: LoomLinearPaint?
     private var fetchingColor: CGColor?
     private var state = LoomLinearLayout()
-
-    func acceptsMotion(linear: Value) -> Bool { paint != nil && linear == optionsSource }
 
     func motion(playback v: Value, fraction: CGFloat, lineWidth: CGFloat, bounds: CGRect, scale: CGFloat, curve: LoomCurve?) {
         state.play(LoomLinearOptions.playback(v))

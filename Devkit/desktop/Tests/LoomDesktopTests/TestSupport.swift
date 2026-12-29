@@ -54,6 +54,8 @@ class ScreenTestCase: XCTestCase {
     var events: [String] = []
     var time = 0.0
 
+    func numbers(_ values: some Sequence<Int>) -> Value { .list(values.map(Value.int)) }
+
     func make(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size ?? self.size, state: state, rightToLeft: rightToLeft, trust: trust)
         if held || holdsClock { screen.clock.uptime = { 0 } }

@@ -1,5 +1,4 @@
 use crate::{
-    Value,
     arguments::{Arguments, OPTIONS},
     docs::quote,
     files, json,
@@ -83,6 +82,7 @@ pub fn command(args: &[String]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Value;
 
     #[test]
     fn edit_compiles_before_writing_and_protects_other_files() {

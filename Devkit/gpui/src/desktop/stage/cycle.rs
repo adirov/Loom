@@ -703,7 +703,15 @@ pub(super) fn cycle_path(colors: &[u32], ahead: f64, every: f64) -> Option<u32> 
         return None;
     }
     stage(|s| {
-        if s.parts.is_open() || s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
+        if s.parts.is_open()
+            || s.layers.is_open()
+            || s.blend.is_some()
+            || !s.stops.is_empty()
+            || !(1..=LONGEST).contains(&colors.len())
+            || !ahead.is_finite()
+            || !every.is_finite()
+            || !(every > 0.)
+        {
             return None;
         }
         let start = s.frame.colors.len();
@@ -718,6 +726,24 @@ pub(super) fn cycle_path(colors: &[u32], ahead: f64, every: f64) -> Option<u32> 
 mod covers {
     use super::super::*;
     use crate::desktop::media::tests::exclusive;
+
+    #[test]
+    fn non_finite_period_is_rejected() {
+        let _guard = exclusive();
+        reset();
+        begin(rect(0., 0., 120., 90.), 1.);
+        loom_path_begin();
+        loom_path_move(2., 2.);
+        loom_path_line(12., 12.);
+        let colors = [0xff0000ff, 0x00ff00ff];
+        for every in [f64::NEG_INFINITY, f64::NAN, 0., -1., f64::INFINITY] {
+            assert_eq!(super::cycle_path(&colors, 0., every), None);
+        }
+        loom_path_stroke(colors[0], 2., 1, 1);
+        let scene = end();
+        assert_eq!(scene.next_turn(), None);
+        assert!(scene.is_still());
+    }
 
     fn start() {
         begin(rect(0., 0., 120., 90.), 1.);

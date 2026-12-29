@@ -370,6 +370,29 @@ impl Default for LayoutStyle {
     }
 }
 
+impl Input<'_> {
+    pub fn insets(self, key: u16, mut edges: Insets) -> Insets {
+        let value = self.or_zero();
+        match key {
+            key::PADDING | key::MARGIN => return Insets::all(value),
+            key::PADDING_H | key::MARGIN_H => {
+                edges.leading = value;
+                edges.trailing = value;
+            }
+            key::PADDING_V | key::MARGIN_V => {
+                edges.top = value;
+                edges.bottom = value;
+            }
+            key::PADDING_TOP | key::MARGIN_TOP => edges.top = value,
+            key::PADDING_BOTTOM | key::MARGIN_BOTTOM => edges.bottom = value,
+            key::PADDING_LEADING | key::MARGIN_LEADING => edges.leading = value,
+            key::PADDING_TRAILING | key::MARGIN_TRAILING => edges.trailing = value,
+            _ => {}
+        }
+        edges
+    }
+}
+
 impl PartialEq for LayoutStyle {
     fn eq(&self, other: &Self) -> bool {
         self.words() == other.words()
@@ -505,19 +528,7 @@ impl LayoutStyle {
         match key {
             key::SPACING => self.spacing = v.finite(),
             key::ALIGN => self.align = AlignCode::new(v),
-            key::PADDING => self.padding = Insets::all(v.or_zero()),
-            key::PADDING_H => {
-                self.padding.leading = v.or_zero();
-                self.padding.trailing = self.padding.leading;
-            }
-            key::PADDING_V => {
-                self.padding.top = v.or_zero();
-                self.padding.bottom = self.padding.top;
-            }
-            key::PADDING_TOP => self.padding.top = v.or_zero(),
-            key::PADDING_BOTTOM => self.padding.bottom = v.or_zero(),
-            key::PADDING_LEADING => self.padding.leading = v.or_zero(),
-            key::PADDING_TRAILING => self.padding.trailing = v.or_zero(),
+            key::PADDING..=key::PADDING_TRAILING => self.padding = v.insets(key, self.padding),
             key::WIDTH => {
                 self.width_share = v.percent();
                 self.width = if self.width_share.is_nan() { v.length() } else { NONE };
@@ -562,19 +573,7 @@ impl LayoutStyle {
                 self.set(flag::ROUND_CENTER_X, v.text() == Some("roundX"));
                 self.set(flag::PIXEL_SHARES, v.text() == Some("shares"));
             }
-            key::MARGIN => self.margin = Insets::all(v.or_zero()),
-            key::MARGIN_H => {
-                self.margin.leading = v.or_zero();
-                self.margin.trailing = self.margin.leading;
-            }
-            key::MARGIN_V => {
-                self.margin.top = v.or_zero();
-                self.margin.bottom = self.margin.top;
-            }
-            key::MARGIN_TOP => self.margin.top = v.or_zero(),
-            key::MARGIN_BOTTOM => self.margin.bottom = v.or_zero(),
-            key::MARGIN_LEADING => self.margin.leading = v.or_zero(),
-            key::MARGIN_TRAILING => self.margin.trailing = v.or_zero(),
+            key::MARGIN..=key::MARGIN_TRAILING => self.margin = v.insets(key, self.margin),
             key::ALIGN_SELF => {
                 self.align_self = match v {
                     Input::Text(_) => AlignCode::new(v),

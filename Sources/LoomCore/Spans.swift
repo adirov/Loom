@@ -356,16 +356,20 @@ public struct LoomQuote: Hashable {
     }
 
     public static func parse(_ v: Value?) -> LoomQuote? {
-        guard case let .record(r)? = v else { return nil }
-        var q = LoomQuote(id: r["id"].map { $0.text } ?? "", color: r["color"].flatMap { ColorRef($0) } ?? .token("accent"))
-        q.secondary = r["secondary"].flatMap { $0 == .null ? nil : ColorRef($0) }
-        q.tertiary = r["tertiary"].flatMap { $0 == .null ? nil : ColorRef($0) }
-        if let i = r["icon"], i != .null, !i.text.isEmpty { q.icon = i.text }
-        if let sp = r["space"]?.asDouble, sp.isFinite { q.space = Swift.max(0, Swift.min(40, sp)) }
-        q.code = r["code"]?.isTruthy == true
-        if let h = r["header"], h != .null { q.header = String(h.text.prefix(256)) }
-        if let l = r["link"], l != .null, !l.text.isEmpty { q.link = l.text }
-        q.collapsible = r["collapsible"]?.isTruthy == true
+        guard let v else { return nil }
+        let data = LoomRustPacket(v, compact: true).bytes
+        var reply = LoomRustReader((try? loom_spans_parse(1, data, data.count).bytes()) ?? [])
+        return decoded(reply.value())
+    }
+
+    fileprivate static func decoded(_ value: Value?) -> LoomQuote? {
+        guard case let .record(r)? = value, let id = r["id"]?.asString, let color = r["color"].flatMap({ ColorRef($0) }),
+              let space = r["space"]?.asDouble else { return nil }
+        var q = LoomQuote(id: id, color: color)
+        q.secondary = r["secondary"].flatMap { ColorRef($0) }
+        q.tertiary = r["tertiary"].flatMap { ColorRef($0) }
+        (q.icon, q.header, q.link) = (r["icon"]?.asString, r["header"]?.asString, r["link"]?.asString)
+        (q.space, q.code, q.collapsible) = (space, r["code"] == .bool(true), r["collapsible"] == .bool(true))
         return q
     }
 }
@@ -383,14 +387,14 @@ public struct LoomRichText: Hashable {
         let source = string as NSString
         guard range.location >= 0, range.location <= source.length, range.length > 0,
               range.length <= source.length - range.location, source.rangeOfComposedCharacterSequences(for: range) == range else { return nil }
-        let selected = runs.compactMap { run -> LoomRun? in
-            guard run.location >= 0, run.length > 0 else { return nil }
-            let intersection = NSIntersectionRange(range, run.range)
-            guard intersection.length > 0 else { return nil }
+        var selected: [LoomRun] = []
+        selected.reserveCapacity(min(64, runs.count, range.length))
+        for run in runs {
+            let slice = loom_span_clip(range.location, range.length, run.location, run.length)
+            guard slice.length != 0 else { continue }
             var part = run
-            part.location = intersection.location - range.location
-            part.length = intersection.length
-            return part
+            (part.location, part.length) = (slice.start, slice.length)
+            selected.append(part)
         }
         return LoomRichText(string: source.substring(with: range), runs: selected)
     }
@@ -399,8 +403,9 @@ public struct LoomRichText: Hashable {
         let length = string.utf16.count
         var links: [(range: NSRange, target: String)] = []
         for run in runs {
-            guard let target = run.link, run.location >= 0, run.length > 0, run.length <= length - run.location else { continue }
-            LoomMarkdown.appendLink(target, range: run.range, to: &links)
+            guard let target = run.link else { continue }
+            if links.isEmpty { links.reserveCapacity(min(32, runs.count)) }
+            LoomMarkdown.appendLink(target, range: run.range, to: &links, limit: length)
         }
         return links
     }
@@ -417,7 +422,8 @@ public struct LoomRichText: Hashable {
         var out: [(range: NSRange, quote: LoomQuote)] = []
         for r in runs {
             guard let q = r.quote else { continue }
-            if let last = out.last, last.quote == q, NSMaxRange(last.range) == r.location { out[out.count - 1].range.length += r.length } else { out.append((r.range, q)) }
+            if out.isEmpty { out.reserveCapacity(min(32, runs.count)) }
+            if let last = out.last, loom_span_region(r.location, r.length, last.range.upperBound, -1) == 2, last.quote == q { out[out.count - 1].range.length += r.length } else { out.append((r.range, q)) }
         }
         return out
     }
@@ -425,7 +431,8 @@ public struct LoomRichText: Hashable {
     public var spoilers: [NSRange] {
         var out: [NSRange] = []
         for r in runs where r.spoiler {
-            if let last = out.last, NSMaxRange(last) == r.location { out[out.count - 1].length += r.length } else { out.append(r.range) }
+            if out.isEmpty { out.reserveCapacity(min(32, runs.count)) }
+            if let last = out.last, loom_span_region(r.location, r.length, last.upperBound, -1) == 2 { out[out.count - 1].length += r.length } else { out.append(r.range) }
         }
         return out
     }
@@ -568,7 +575,7 @@ private extension LoomRustReader {
         if fields & (1 << 20) != 0 { run.size = double() }
         if fields & (1 << 21) != 0 { run.kern = double() }
         if fields & (1 << 22) != 0 { run.backgroundPadding = double() }
-        if fields & (1 << 23) != 0 { run.quote = LoomQuote.parse(value()) }
+        if fields & (1 << 23) != 0 { run.quote = LoomQuote.decoded(value()) }
         return run
     }
 }
@@ -657,6 +664,18 @@ public enum LoomRichMarkdown {
         return LoomRichText(string: text, runs: runs)
     }
 
+    private static let markers = (UInt8.min...UInt8.max).map { loom_markdown_marker($0) }
+
+    private static func hasMarker(_ text: String) -> Bool {
+        let table = markers
+        if #available(macOS 26, *) {
+            let bytes = text.utf8.span
+            for i in bytes.indices where table[Int(bytes[i])] { return true }
+            return false
+        }
+        return text.utf8.contains { table[Int($0)] }
+    }
+
     private static func formatted(_ text: String) -> LoomRichText? {
         if let reply = try? loom_markdown_rich(0, text, text.utf8.count).bytes() {
             var reader = LoomRustReader(reply)
@@ -675,20 +694,5 @@ public enum LoomRichMarkdown {
                }), reader.isAtEnd { return LoomRichText(string: string, runs: runs) }
         }
         return nil
-    }
-
-    static func hasMarker(_ text: String) -> Bool {
-        func isMarker(_ byte: UInt8) -> Bool {
-            switch byte {
-            case 42, 126, 96, 91, 92, 124: return true
-            default: return false
-            }
-        }
-        if #available(macOS 26, *) {
-            let bytes = text.utf8.span
-            for index in bytes.indices where isMarker(bytes[index]) { return true }
-            return false
-        }
-        return text.utf8.contains(where: isMarker)
     }
 }

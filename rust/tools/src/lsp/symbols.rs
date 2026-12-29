@@ -5,6 +5,7 @@ use super::{
 use crate::{Parser, Token, TokenKind};
 use loom_strings::equal;
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
@@ -869,40 +870,85 @@ impl Symbols {
         }
     }
 
-    pub fn documented_local(&self, name: &str, offset: usize) -> Option<&Local> {
-        for local in self.locals_at(offset).into_iter().rev() {
-            if !equal(&local.name, name) {
-                continue;
-            }
-            let Some((at, is_action)) = local.declaration.filter(|_| offset >= local.range.end)
-            else {
-                return Some(local);
-            };
-            let mut probe = self.probe.borrow_mut();
-            let Probe { parser, places } = probe.get_or_insert_with(|| self.new_probe());
-            parser.seek(at);
-            if is_action {
-                let is_timer = matches!(
-                    parser.statement(),
-                    Ok(crate::syntax::Stmt::Timer { .. })
-                );
-                if is_timer
-                    && self.frames.iter().any(|f| {
+    pub(super) fn token_at(tokens: &mut Cow<'_, [Token]>, offset: usize) -> Option<usize> {
+        let mut at = tokens.partition_point(|t| end(t) <= offset);
+        if let Some(text) = tokens.string(at)
+            && let Some(i) = tokens[at]
+                .interpolations
+                .iter()
+                .rposition(|l| l.offset as usize <= offset)
+        {
+            let part = text.split('\u{1}').nth(i + 1)?;
+            let expression = part.split('\u{2}').next().unwrap_or_default();
+            let base = tokens[at].interpolations[i].offset;
+            let inner = crate::Lexer::new(expression, base, 1).tokens_before_error();
+            at = inner.partition_point(|t| end(t) <= offset);
+            *tokens = inner.into()
+        }
+        Some(at)
+    }
+
+    fn called_function(&self, offset: usize) -> Option<&str> {
+        let mut tokens = Cow::Borrowed(self.tokens.as_slice());
+        let at = Self::token_at(&mut tokens, offset)?;
+        if !tokens.is_symbol(at + 1, "(") {
+            return None;
+        }
+        let name = tokens.ident(at)?;
+        self.functions
+            .iter()
+            .find(|f| equal(&f.name, name))
+            .map(|f| f.name.as_str())
+    }
+
+    fn visible(&self, local: &Local, offset: usize, call: bool) -> bool {
+        use crate::syntax::{Expr, Stmt, View};
+        let Some((at, is_action)) = local.declaration.filter(|_| offset >= local.range.end) else {
+            return !call || local.ty.as_deref() == Some("fn");
+        };
+        let mut probe = self.probe.borrow_mut();
+        let Probe { parser, places } = probe.get_or_insert_with(|| self.new_probe());
+        parser.seek(at);
+        let closure = if is_action {
+            match parser.statement() {
+                Ok(Stmt::Timer { .. })
+                    if self.frames.iter().any(|f| {
                         local.range.start < f.range.start
                             && f.range.start < offset
                             && offset < f.range.end
-                    })
+                    }) =>
                 {
-                    return Some(local);
+                    return !call;
                 }
-            } else {
-                _ = parser.view()
+                Ok(Stmt::Local { value, .. }) => matches!(value, Expr::Lambda(..)),
+                _ => false,
             }
-            if offset >= places[parser.place()].0 {
-                return Some(local);
-            }
+        } else {
+            matches!(parser.view(), Ok(View::Local(_, Expr::Lambda(..), ..)))
+        };
+        offset >= places[parser.place()].0 && (!call || closure)
+    }
+
+    pub fn documented_local(&self, name: &str, offset: usize) -> Option<&Local> {
+        let call = self.called_function(offset).is_some_and(|f| equal(f, name));
+        self.locals_at(offset)
+            .into_iter()
+            .rfind(|local| equal(&local.name, name) && self.visible(local, offset, call))
+    }
+
+    pub(super) fn completion_locals(&self, offset: usize) -> Vec<&Local> {
+        let mut locals = self.locals_at(offset);
+        if locals.is_empty() {
+            return locals;
         }
-        None
+        let latest = locals.iter().rev().find_map(|local| local.declaration);
+        let call = self.called_function(offset);
+        locals.retain(|local| {
+            let initializer = latest.is_some() && local.declaration == latest;
+            let called = call.is_some_and(|name| equal(name, &local.name));
+            !initializer && !called || self.visible(local, offset, called)
+        });
+        locals
     }
 
     pub fn has_value(&self, name: &str, offset: usize) -> bool {
@@ -1048,6 +1094,10 @@ impl Symbols {
     }
 
     pub fn type_entry(&self, name: &str) -> Option<Entry> {
+        self.type_doc(name).map(|(entry, _)| entry)
+    }
+
+    fn type_doc(&self, name: &str) -> Option<(Entry, String)> {
         let fields = named(&self.types, name)?;
         let list = fields
             .iter()
@@ -1059,20 +1109,45 @@ impl Symbols {
             "Document record type with {count} field{}.",
             if count == 1 { "" } else { "s" }
         );
-        Some(Entry {
+        let shape = format!("{{ {list} }}");
+        Some((Entry {
             insert: Some(name.into()),
-            ..Entry::own(name, "type", format!("type {name} {{ {list} }}"), summary)
-        })
+            ..Entry::own(name, "type", format!("type {name} {shape}"), summary)
+        }, shape))
     }
 
     pub fn enum_entry(&self, name: &str) -> Option<Entry> {
+        self.enum_doc(name).map(|(entry, _)| entry)
+    }
+
+    fn enum_doc(&self, name: &str) -> Option<(Entry, String)> {
         let cases = named(&self.enums, name)?.join(", ");
         let signature = format!("enum {name} {{ {cases} }}");
         let summary = format!("Document enum with cases: {cases}.");
-        Some(Entry {
+        Some((Entry {
             insert: Some(name.into()),
             ..Entry::own(name, "type", signature, summary)
-        })
+        }, cases))
+    }
+
+    pub fn document_entries(&self) -> impl Iterator<Item = (Entry, Option<String>)> {
+        let components = self.components.iter().map(|c| (Self::component_entry(c), None));
+        let functions = self.functions.iter().map(|f| (Self::function_entry(f), None));
+        let states = self.states.iter().map(|s| {
+            (Entry { declaration: Some(s.range.clone()), ..Self::state_entry(s) }, None)
+        });
+        let types = self.type_ranges.iter().filter_map(|(name, range)| {
+            let (entry, shape) = self.type_doc(name)?;
+            Some((Entry { declaration: Some(range.clone()), ..entry }, Some(shape)))
+        });
+        let enums = self.enum_ranges.iter().filter_map(|(name, range)| {
+            let (entry, shape) = self.enum_doc(name)?;
+            Some((Entry { declaration: Some(range.clone()), ..entry }, Some(shape)))
+        });
+        let handlers = self.handlers.iter().map(|h| {
+            (Entry { declaration: Some(h.range.clone()), ..Self::handler_entry(h) }, None)
+        });
+        components.chain(functions).chain(states).chain(types).chain(enums).chain(handlers)
     }
 }
 

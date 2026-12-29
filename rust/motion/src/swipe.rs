@@ -255,6 +255,7 @@ pub struct SwipeMotion {
     parameters: SwipeParameters,
     state: SwipeState,
     is_armed: bool,
+    refresh_buttons: bool,
     body: SwipeSpring,
     surface: SwipeSpring,
     surface_opacity: SwipeSpring,
@@ -279,6 +280,7 @@ impl SwipeMotion {
             parameters,
             state: SwipeState::Closed,
             is_armed: false,
+            refresh_buttons: false,
             body: SwipeSpring::new(0.5, 1.0),
             surface: SwipeSpring::new(0.66, 0.95),
             surface_opacity: SwipeSpring::new(0.66, 0.95),
@@ -371,6 +373,7 @@ impl SwipeMotion {
         self.last_finger_target = None;
         self.is_armed = false;
         self.state = SwipeState::Dragging;
+        self.refresh_buttons = true;
         self.surface.target = 1.0;
         if highlight > self.surface_opacity.value {
             self.surface_opacity.snap(highlight);
@@ -452,6 +455,7 @@ impl SwipeMotion {
     }
 
     fn retarget_buttons(&mut self) {
+        self.refresh_buttons = !self.body.target.is_finite();
         self.expansion.target = if self.is_expanded() { 1.0 } else { 0.0 };
         if self.buttons.is_empty() {
             return;
@@ -460,6 +464,7 @@ impl SwipeMotion {
         let reveal = Reveal::new(self.body.target, self.expansion.target, &self.parameters);
         for (index, button) in self.buttons.iter_mut().enumerate() {
             let geometry = reveal.button(index);
+            self.refresh_buttons |= !geometry.scale.is_finite() || !geometry.opacity.is_finite();
             button.scale.target = geometry.scale;
             button.opacity.target = geometry.opacity;
             button.opacity.response = response;
@@ -487,7 +492,9 @@ impl SwipeMotion {
         }
         self.surface.advance_in(steps);
         self.surface_opacity.advance_in(steps);
-        self.retarget_buttons();
+        if self.refresh_buttons {
+            self.retarget_buttons();
+        }
         self.expansion.advance_in(steps);
         for button in &mut self.buttons {
             button.scale.advance_in(steps);

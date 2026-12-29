@@ -2,8 +2,9 @@ use super::bus::{self, BUS};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
+    io,
     num::NonZeroU32,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
 };
 use zbus::{
@@ -115,6 +116,23 @@ fn parse(message: &Message, owner: &mut String) -> Option<Event> {
     }
 }
 
+fn start<T>(
+    slot: &Mutex<Option<T>>,
+    entry: T,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>,
+    listen: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    let (ready, gate) = mpsc::sync_channel(1);
+    spawn(Box::new(move || {
+        if gate.recv().is_ok() {
+            listen();
+        }
+    }))?;
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+    let _ = ready.send(());
+    Ok(())
+}
+
 fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
@@ -130,8 +148,11 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
         Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
         Err(error) => return Err(error.into()),
     };
-    *lock() = Some(Thumbnails { connection, jobs: Jobs::default() });
-    let spawned = thread::Builder::new().name("loom-thumbnails".into()).spawn(move || {
+    let entry = Thumbnails { connection, jobs: Jobs::default() };
+    let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
+        thread::Builder::new().name("loom-thumbnails".into()).spawn(task).map(|_| ())
+    };
+    start(&THUMBNAILS, entry, spawn, move || {
         for message in messages {
             let Ok(message) = message else { break };
             if let Some(event) = parse(&message, &mut owner) {
@@ -141,11 +162,7 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
         }
         let ids = lock().take().map(|mut thumbnails| thumbnails.jobs.receive(&Event::Lost)).unwrap_or_default();
         ids.into_iter().for_each(|id| finished(id));
-    });
-    if let Err(error) = spawned {
-        lock().take();
-        return Err(error.into());
-    }
+    })?;
     Ok(())
 }
 
@@ -509,5 +526,64 @@ mod tests {
         drop(daemon3);
         wait_disconnected();
         assert_eq!(CALLBACKS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn start_leaves_slot_empty_and_emits_nothing_when_spawn_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let slot = Mutex::new(None);
+        let mut published_during_spawn = false;
+        let emitted = Arc::new(AtomicBool::new(false));
+        let emitted_in = emitted.clone();
+        let result = start(
+            &slot,
+            (),
+            |_| {
+                published_during_spawn = slot.lock().unwrap().is_some();
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "spawn failed"))
+            },
+            move || {
+                emitted_in.store(true, Ordering::SeqCst);
+            },
+        );
+        assert!(result.is_err());
+        assert!(!published_during_spawn);
+        assert!(slot.lock().unwrap().is_none());
+        assert!(!emitted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn start_installs_slot_before_listener_runs_and_clears_on_exit() {
+        use std::time::Duration;
+
+        static SLOT: Mutex<Option<()>> = Mutex::new(None);
+        *SLOT.lock().unwrap() = None;
+        let (started_tx, started_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let result = start(
+            &SLOT,
+            (),
+            |task| {
+                thread::spawn(move || {
+                    started_tx.send(()).unwrap();
+                    task();
+                });
+                started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                thread::sleep(Duration::from_millis(20));
+                Ok(())
+            },
+            move || {
+                let installed = SLOT.lock().unwrap().is_some();
+                SLOT.lock().unwrap().take();
+                done_tx.send(installed).unwrap();
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        assert!(SLOT.lock().unwrap().is_none());
     }
 }

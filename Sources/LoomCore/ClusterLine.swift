@@ -231,21 +231,23 @@ public final class LoomClusterLine: LoomLineGeometry {
         glyphs.filter { !$0.isToken }.map { LoomLineCluster(location: $0.range.location, extent: LoomLineExtent(minX: $0.x, maxX: $0.x + $0.advance)) }
     }
 
+    func fitted(in width: CGFloat, reserve: CGFloat = 0, truncation: LoomTextTruncation, measuring: Bool = false, token: () -> LoomClusterLine,
+                unfitted: (LoomClusterLine) -> LoomClusterLine?) -> LoomClusterLine? {
+        let ink = Double(metrics.inkWidth), room = width - reserve
+        guard loom_label_last(ink, Double(width), Double(room), 0) != LOOM_LABEL_FITS else { return self }
+        let mark = token()
+        guard loom_label_last(ink, Double(width), Double(room), Double(mark.metrics.width)) != LOOM_LABEL_MARK_ONLY else { return unfitted(mark) }
+        return cut(to: room, truncation: truncation, mark: mark, measuring: measuring)
+    }
+
     func truncated(maxWidth: CGFloat, reserve: CGFloat, truncation: LoomTextTruncation, token: () -> LoomClusterLine) -> (line: LoomClusterLine, truncated: Bool) {
-        guard metrics.inkWidth >= maxWidth else { return (self, false) }
-        return (cut(to: maxWidth - reserve, truncation: truncation, mark: token()), true)
+        let line = fitted(in: maxWidth, reserve: reserve, truncation: truncation, token: token) { cut(to: maxWidth - reserve, truncation: truncation, mark: $0) } ?? self
+        return (line, line !== self)
     }
 
-    public func truncated(to width: CGFloat, token: LoomClusterLine) -> LoomClusterLine? {
-        guard metrics.width > width else { return self }
-        return token.metrics.width > width ? nil : cut(to: width, truncation: .end, mark: token)
-    }
+    public func truncated(to width: CGFloat, token: LoomClusterLine) -> LoomClusterLine? { fitted(in: width, truncation: .end, token: { token }) { _ in nil } }
 
-    func cut(to width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine) -> LoomClusterLine {
-        cut(to: width, truncation: truncation, mark: mark, measuring: false)
-    }
-
-    fileprivate func cut(to width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine, measuring: Bool) -> LoomClusterLine {
+    func cut(to width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine, measuring: Bool = false) -> LoomClusterLine {
         let token = mark.clusters.map { cluster -> Cluster in
             var cluster = cluster
             cluster.isToken = true
@@ -473,9 +475,7 @@ public struct LoomClusterBreaker {
             let paragraph = line(at: start, count: clusters[end].range.location - start), mark = token()
             return (paragraph.cut(to: min(width, ceil(paragraph.metrics.width + mark.metrics.width)), truncation: .end, mark: mark, measuring: measuring), source)
         }
-        guard source.metrics.inkWidth >= width else { return (source, source) }
-        let mark = token()
-        return (mark.metrics.width > width ? line(at: start, count: count) : source.cut(to: width, truncation: truncation, mark: mark, measuring: measuring), source)
+        return (source.fitted(in: width, truncation: truncation, measuring: measuring, token: token) { _ in line(at: start, count: count) } ?? source, source)
     }
 
     private static func scalar(in units: [UInt16], at index: Int) -> UInt32 {

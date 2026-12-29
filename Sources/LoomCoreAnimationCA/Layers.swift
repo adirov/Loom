@@ -132,15 +132,10 @@ public final class LoomScrollBend {
 
 public final class LoomWallpaperPart: LoomActionlessCALayer {}
 
-public final class LoomWallpaperLinear: LoomActionlessGradient {
-    public var key: [CGFloat] = []
-}
+public final class LoomWallpaperLinear: LoomActionlessGradient {}
 
 public final class LoomWallpaperLayer: LoomActionlessCALayer {
-    public var colors: [[Float]] = []
     public var phase: Int?
-    public var pixelSize: CGSize = .zero
-    public let pattern = LoomWallpaperPattern()
 
     public override init() {
         super.init()
@@ -159,14 +154,6 @@ public final class LoomWallpaperLayer: LoomActionlessCALayer {
 
     public var tiles: [LoomWallpaperPart] {
         (sublayers ?? []).compactMap { $0 as? LoomWallpaperPart }
-    }
-
-    public func animateContents(_ images: [CGImage], duration: Double) {
-        guard let last = images.last else { return }
-        contents = last
-        let a = CAKeyframeAnimation("contents", values: images, seconds: duration)
-        removeAnimation(forKey: "contents")
-        add(a, forKey: "contents")
     }
 }
 

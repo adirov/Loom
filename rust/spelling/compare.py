@@ -659,6 +659,12 @@ def main() -> int:
             return 1
 
         if swift_lines[0] == "!invalid":
+            if len(swift_lines) != 1 or len(rust_lines) != 1:
+                print(
+                    f"invalid dictionary reply count in {name}: expected 1, swift={len(swift_lines)}, rust={len(rust_lines)}",
+                    file=sys.stderr,
+                )
+                return 1
             invalid_dicts += 1
             continue
 

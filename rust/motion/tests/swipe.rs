@@ -187,3 +187,29 @@ fn a_button_after_the_last_one_has_a_place_but_is_not_drawn() {
         assert!(icon_plays_in(&motion, 1, &layout, true));
     }
 }
+
+#[test]
+fn targets_follow_a_catch_a_resize_and_a_new_release() {
+    let mut motion = dragged(350., false);
+    motion.settle(390., 50., true, true);
+    let mut reference = motion.clone();
+    for frame in 0..240 {
+        for row in [&mut motion, &mut reference] {
+            match frame {
+                3 => row.begin(0.25),
+                8 => row.change(-45., -120., FAR, false),
+                10 => row.configure(layout(2, 1., false).parameters(true)),
+                14 => row.configure(layout(3, 1., true).parameters(false)),
+                20 => row.settle(100., 100., true, false),
+                180 => row.settle(f64::INFINITY, 0., false, false),
+                _ => {}
+            }
+        }
+        reference.configure(*reference.parameters());
+        reference.advance(1. / 120.);
+        motion.advance(1. / 120.);
+        assert_eq!(motion.buttons(), reference.buttons());
+        assert_eq!(motion.expansion(), reference.expansion());
+        assert_eq!(motion.state(), reference.state());
+    }
+}

@@ -1,7 +1,34 @@
 use loom_compiler::{PropKey, Value, language::Fields};
+use loom_strings::canonical;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Names = BTreeSet<String>;
+#[derive(Default)]
+pub struct Names(BTreeMap<String, Option<String>>);
+
+impl Names {
+    pub fn insert(&mut self, name: String) {
+        match canonical(&name) {
+            Cow::Borrowed(_) => self.0.entry(name).or_default(),
+            Cow::Owned(key) => self.0.entry(key).or_insert(Some(name)),
+        };
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.0.contains_key(canonical(name).as_ref())
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn spellings(self) -> Vec<String> {
+        let mut names = Vec::with_capacity(self.len());
+        names.extend(self.0.into_iter().map(|(key, name)| name.unwrap_or(key)));
+        names.sort_unstable();
+        names
+    }
+}
 
 #[derive(Default)]
 pub struct Outcome {
@@ -9,7 +36,7 @@ pub struct Outcome {
     pub events: Names,
     pub fired: Names,
     pub roles: Names,
-    pub ids: Names,
+    pub ids: BTreeSet<String>,
     pub frames: BTreeMap<String, [f64; 4]>,
 }
 
@@ -126,15 +153,15 @@ impl Outcome {
         }
     }
     pub fn complete(&mut self, c: &Value) {
-        for id in strings(c, "ids").filter(|id| !self.ids.contains(*id)) {
+        for id in strings(c, "ids").filter(|id| !self.ids.contains(canonical(id).as_ref())) {
             self.failures.push(format!("missing id {id}"))
         }
-        for role in strings(c, "roles").filter(|role| !self.roles.contains(*role)) {
+        for role in strings(c, "roles").filter(|role| !self.roles.contains(role)) {
             self.failures.push(format!("missing role {role}"))
         }
         if let Some(events) = c.field("events").as_record() {
-            for (name, _) in events.iter().filter(|(k, _)| !self.fired.contains(&***k)) {
-                let reason = if self.events.contains(&**name) {
+            for (name, _) in events.iter().filter(|(k, _)| !self.fired.contains(k)) {
+                let reason = if self.events.contains(name) {
                     "did not fire"
                 } else {
                     "missing"
@@ -148,9 +175,10 @@ impl Outcome {
 pub fn suppress(c: &Value, failures: &mut Vec<String>, base: Option<&[String]>) -> Vec<String> {
     let mut conditional = Vec::new();
     let prefix = format!("{} emits ", c.string("name").unwrap_or_default());
+    let known = base.map(|errors| errors.iter().map(|s| canonical(s)).collect::<BTreeSet<_>>());
     failures.retain(|error| {
         if (error.starts_with("event ") || error.starts_with(&prefix))
-            && base.is_none_or(|v| v.contains(error))
+            && known.as_ref().is_none_or(|v| v.contains(&canonical(error)))
         {
             conditional.push(error.clone());
             false

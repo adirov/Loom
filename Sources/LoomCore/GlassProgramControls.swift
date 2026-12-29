@@ -17,9 +17,6 @@ public struct MetalGlassVibrant {
     public var floors = false
     public var stretch: CGSize?
 
-    public static let glowShadowExtent = 1.8972
-    public static let glowShadowExtentBias = 0.635
-    public static let glowDitherScale = 2.0 / 255
     public static let cloneClipInset = (1 - 0.5.squareRoot()) * 1.52866
 
     public init(matrix: [Double], clamp: Double = 1, opacity: Double = 1, shape: (CGRect, Double)? = nil, mask: CGRect? = nil,
@@ -54,11 +51,6 @@ public struct MetalGlassVibrant {
         guard value.isFinite, value != 0 else { return value }
         let step = Double(sign: .plus, exponent: value.exponent - 10, significand: 1)
         return (value / step).rounded(.toNearestOrEven) * step
-    }
-
-    public var shadowTable: Int? {
-        guard boxShadow != nil, let base = shadowBaseSide, base > 0 else { return nil }
-        return MetalGlassGlowTables.shadows.firstIndex(where: { abs($0.baseSide - base) < 1e-6 })
     }
 
     public func parameters(canvas: CGSize, scale: Double, gamma: Double) -> [Float] {

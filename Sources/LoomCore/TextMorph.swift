@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCoreAnimation
 
@@ -146,95 +147,84 @@ public struct LoomTextMorph {
     private let duration: Double
 
     public init?(from old: Text, to new: Text, sameInk: Bool, shift: CGPoint, curve: LoomCurve?, interrupting running: LoomTextMorph? = nil, at time: Double) {
-        guard !old.glyphs.isEmpty, !new.glyphs.isEmpty else { return nil }
-        let pairs = TextMorphDiff.pairs(old.string as NSString, new.string as NSString)
-        self.init(from: old, to: new, keeping: [], pairs: pairs, lines: (0, max(old.lines, new.lines)), sameInk: sameInk, shift: shift, curve: curve, interrupting: running, at: time)
+        guard old.glyphs.count + new.glyphs.count <= Self.maxLetters else { return nil }
+        self.init(old, new, shift, curve, time, mode: 0, recolors: !sameInk, running: running)
+        if tracks.isEmpty { return nil }
     }
 
     public init?(from old: Text, to new: Text, keeping parts: [Part], around window: Window, shift: CGPoint, curve: LoomCurve?, at time: Double) {
-        var pairs: [Int: Int] = [:]
-        TextMorphDiff.pairs(in: old.string as NSString, new.string as NSString, rangeA: NSRange(window.old), rangeB: NSRange(window.new), into: &pairs)
-        self.init(from: old, to: new, keeping: parts, pairs: pairs, lines: TextMorphGlyphPlan.editedLines(old.glyphs, new.glyphs), sameInk: true, shift: shift, curve: curve, interrupting: nil, at: time)
-    }
-
-    private init?(from old: Text, to new: Text, keeping parts: [Part], pairs: [Int: Int], lines: (first: Int, count: Int), sameInk: Bool, shift: CGPoint, curve: LoomCurve?, interrupting running: LoomTextMorph?, at time: Double) {
         guard old.glyphs.count + new.glyphs.count <= Self.maxLetters else { return nil }
-        let timing = TextMorphTiming(curve: curve)
-        let plan = TextMorphGlyphPlan(from: old.glyphs, to: new.glyphs, pairs: pairs, sameInk: sameInk, shift: shift, timing: timing, lines: lines.count, firstLine: lines.first)
-        var shown = [Pose](repeating: .rest, count: old.glyphs.count)
-        if let running, running.isRunning(at: time), running.new.letters == old.letters {
-            for step in running.steps(at: time) where step.isNew { shown[step.letter] = step.pose }
-        }
-        let move = curve ?? Self.ease(timing.duration)
-        var (text, moved) = Self.keep(parts, in: new, move)
-        var ghosts: [Track] = [], leaving: [Track] = [], entering: [Track] = []
-        for step in plan.moves {
-            let known = shown[step.old], target = new.center(of: step.new), left = old.center(of: step.old)
-            let from = Pose(x: Double(step.from.x - target.x) + known.x, y: Double(step.from.y - target.y) + known.y, scale: known.scale, opacity: step.ghost == nil ? known.opacity : 0)
-            moved.append(Track(letter: step.new, isNew: true, from: from, to: .rest, move: move, fade: Self.fade(timing.duration)))
-            guard let ghost = step.ghost else { continue }
-            ghosts.append(Track(letter: step.old, isNew: false,
-                                from: Pose(x: Double(ghost.from.x - left.x) + known.x, y: Double(ghost.from.y - left.y) + known.y, scale: known.scale, opacity: known.opacity),
-                                to: Pose(x: Double(ghost.to.x - left.x), y: Double(ghost.to.y - left.y), opacity: 0), move: move, fade: Self.fade(timing.duration)))
-        }
-        for step in plan.removed {
-            var from = shown[step.glyph]
-            from.x += Double(shift.x)
-            from.y += Double(shift.y)
-            leaving.append(Track(letter: step.glyph, isNew: false, from: from, to: Pose(x: from.x, y: from.y + TextMorphTiming.removedOffsetY, scale: TextMorphTiming.removedScale, opacity: 0),
-                                 move: Self.ease(timing.fadeOut, step.delay), fade: Self.fade(timing.fadeOut, step.delay)))
-        }
-        for step in plan.inserted {
-            entering.append(Track(letter: step.glyph, isNew: true, from: Pose(y: TextMorphTiming.insertedOffsetY, scale: TextMorphTiming.insertedScale, opacity: 0), to: .rest,
-                                  move: Self.ease(timing.fadeIn, step.delay), fade: Self.fade(timing.fadeIn, step.delay)))
-        }
-        self.init(old, text, leaving + ghosts + moved + entering, fills: (Self.fade(timing.fadeOut), Self.fade(timing.fadeIn, timing.lead)), start: time, duration: timing.glyphTotal(for: plan))
+        self.init(old, new, shift, curve, time, mode: 1, parts: parts, window: window)
     }
 
     public init(linesFrom old: Text, to new: Text, keeping parts: [Part], shift: CGPoint, curve: LoomCurve?, at time: Double) {
-        let timing = TextMorphTiming(curve: curve), bands = TextMorphBandTiming(count: max(old.glyphs.count, new.glyphs.count))
-        let (text, moved) = Self.keep(parts, in: new, curve ?? Self.ease(timing.duration))
-        let leaving = old.glyphs.indices.map { band in
-            Track(letter: band, isNew: false, from: Pose(x: Double(shift.x), y: Double(shift.y)), to: Pose(x: Double(shift.x), y: Double(shift.y) + TextMorphBandTiming.removedOffsetY, opacity: 0),
-                  move: Self.ease(TextMorphBandTiming.fadeOut, Double(band) * bands.step), fade: Self.fade(TextMorphBandTiming.fadeOut, Double(band) * bands.step))
-        }
-        let entering = new.glyphs.indices.map { band in
-            let delay = TextMorphBandTiming.lead + Double(band) * bands.step
-            return Track(letter: band, isNew: true, from: Pose(y: TextMorphBandTiming.insertedOffsetY, opacity: 0), to: .rest, move: Self.ease(TextMorphBandTiming.fadeIn, delay), fade: Self.fade(TextMorphBandTiming.fadeIn, delay))
-        }
-        self.init(old, text, leaving + moved + entering, fills: nil, start: time, duration: timing.bandTotal(for: bands, keepsLines: !parts.isEmpty))
+        self.init(old, new, shift, curve, time, mode: 2, parts: parts)
     }
 
-    private init(_ old: Text, _ new: Text, _ tracks: [Track], fills: (leaving: LoomAnimationTiming, entering: LoomAnimationTiming)?, start: Double, duration: Double) {
+    private init(_ old: Text, _ new: Text, _ shift: CGPoint, _ curve: LoomCurve?, _ time: Double, mode: UInt32, parts: [Part] = [],
+                 window: Window? = nil, recolors: Bool = false, running: LoomTextMorph? = nil) {
+        var text = new
+        for part in parts { text.add(part) }
         self.old = old
-        self.new = new
-        self.tracks = tracks
-        self.fills = fills
-        self.start = start
-        self.duration = duration
+        self.new = text
+        start = time
+
+        var saved: [Double]
+        if let running, running.isRunning(at: time), running.new.letters == old.letters {
+            saved = [Double](repeating: 0, count: old.letters.count * 4)
+            for i in old.letters.indices {
+                saved[i * 4 + 2] = 1
+                saved[i * 4 + 3] = 1
+            }
+            for step in running.steps(at: time) where step.isNew {
+                let i = step.letter * 4
+                saved[i] = step.pose.x
+                saved[i + 1] = step.pose.y
+                saved[i + 2] = step.pose.scale
+                saved[i + 3] = step.pose.opacity
+            }
+        } else {
+            saved = parts.flatMap { [Double($0.from.x), Double($0.from.y)] }
+        }
+        let units: [UInt16] = mode == 2 ? [] : Array(old.string.utf16) + new.string.utf16
+        let letters: [LoomTextMorphLetter] = mode == 2 ? [] : (old.glyphs + new.glyphs).map {
+            LoomTextMorphLetter(unit: $0.location, line: $0.line, x: $0.ink.x, y: $0.ink.y, width: $0.frame.width, height: $0.frame.height, style: Int64($0.style))
+        }
+        var springs = false
+        if case .spring = curve?.kind { springs = true }
+        let edit = window.map { LoomTextWindow(old_start: $0.old.lowerBound, old_end: $0.old.upperBound, new_start: $0.new.lowerBound, new_end: $0.new.upperBound) }
+        let change = LoomTextMorphChange(old_units: mode == 2 ? 0 : old.string.utf16.count, new_units: mode == 2 ? 0 : new.string.utf16.count,
+                                         old_letters: old.letters.count, new_letters: new.letters.count, window: edit ?? LoomTextWindow(), mode: mode,
+                                         x: shift.x, y: shift.y, duration: curve?.duration ?? 0, delay: curve?.delay ?? 0, recolors: recolors, curved: curve != nil, springs: springs)
+        var records = [LoomTextMorphTrack](repeating: LoomTextMorphTrack(), count: old.letters.count * 2 + text.letters.count)
+        let timing = loom_text_morph_tracks(units, units.count, letters, letters.count, saved, saved.count, change, &records, records.count)
+        duration = timing.total
+        fills = mode == 2 ? nil : (Self.fade(timing.fade_out), Self.fade(timing.fade_in, timing.lead))
+        func pose(_ v: LoomTextMorphPose) -> Pose { Pose(x: v.x, y: v.y, scale: v.scale, opacity: v.opacity) }
+        tracks = records.prefix(timing.count).map { record in
+            let travel = record.eases ? nil : curve
+            return Track(letter: record.index + (record.kept ? new.letters.count : 0), isNew: record.role >= 2, from: pose(record.from), to: pose(record.to),
+                         move: travel ?? Self.ease(record.travel, record.travel_delay), fade: Self.fade(record.fade, record.fade_delay))
+        }
     }
 
     private static func ease(_ seconds: Double, _ delay: Double = 0) -> LoomAnimationTiming { LoomAnimationTiming(kind: .bezier(0.22, 1, 0.36, 1), duration: seconds, delay: delay) }
     private static func fade(_ seconds: Double, _ delay: Double = 0) -> LoomAnimationTiming { LoomAnimationTiming(kind: .timing("easeOut"), duration: seconds, delay: delay) }
 
-    private static func keep(_ parts: [Part], in new: Text, _ move: LoomAnimationTiming) -> (text: Text, tracks: [Track]) {
-        var text = new
-        let tracks = parts.map { part in
-            text.add(part)
-            return Track(letter: text.letters.count - 1, isNew: true, from: Pose(x: Double(part.from.x), y: Double(part.from.y)), to: .rest, move: move, fade: move)
-        }
-        return (text, tracks)
-    }
-
     public static func letters(of string: String) -> [Letter] { letters(of: string, in: 0..<string.utf16.count, from: 0) }
 
     public static func letters(of string: String, in units: Range<Int>, from byte: Int) -> [Letter] {
         var bytes = byte
-        return TextMorphDiff.graphemes(string as NSString, in: NSRange(units)).compactMap { grapheme in
+        var letters: [Letter] = []
+        letters.reserveCapacity(units.count)
+        TextMorphDiff.clusters(string as NSString, in: NSRange(units)) { text, range in
             let start = bytes
-            bytes += grapheme.text.utf8.count
-            return grapheme.kind == .space ? nil : Letter(bytes: start..<bytes, units: grapheme.location..<grapheme.location + grapheme.text.utf16.count)
+            bytes += text.utf8.count
+            if TextMorphDiff.kind(text) != .space {
+                letters.append(Letter(bytes: start..<bytes, units: range.location..<NSMaxRange(range)))
+            }
         }
+        return letters
     }
 
     public func isRunning(at time: Double) -> Bool { time < start + duration }
@@ -257,8 +247,4 @@ public struct LoomTextMorph {
         }
         return steps
     }
-}
-
-private extension LoomTextMorph.Text {
-    var lines: Int { (glyphs.last?.line ?? 0) + 1 }
 }

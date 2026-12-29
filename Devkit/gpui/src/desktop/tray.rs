@@ -134,13 +134,28 @@ impl Content {
     }
 
     fn layout(&self, parent: i32, depth: i32) -> Option<(i32, Properties, Vec<OwnedValue>)> {
+        self.layout_visited(parent, depth, &mut Vec::new())
+    }
+
+    fn layout_visited(&self, parent: i32, depth: i32, visited: &mut Vec<i32>) -> Option<(i32, Properties, Vec<OwnedValue>)> {
         let own = self.properties(parent)?;
-        let children = self.children(parent).filter(|_| depth != 0).filter_map(|row| {
-            let (id, properties, children) = self.layout(row.number(), depth.saturating_sub(1).max(-1))?;
-            let children: Vec<Value<'_>> = children.into_iter().map(Value::from).collect();
-            Value::from(StructureBuilder::new().add_field(id).add_field(properties).add_field(children).build().ok()?).try_into().ok()
-        });
-        Some((parent, own, children.collect()))
+        if depth == 0 {
+            return Some((parent, own, Vec::new()));
+        }
+        visited.push(published_id(parent));
+        let children: Vec<OwnedValue> = self
+            .children(parent)
+            .filter_map(|row| {
+                if visited.contains(&published_id(row.number())) {
+                    return None;
+                }
+                let (id, properties, children) = self.layout_visited(row.number(), depth.saturating_sub(1).max(-1), visited)?;
+                let children: Vec<Value<'_>> = children.into_iter().map(Value::from).collect();
+                Value::from(StructureBuilder::new().add_field(id).add_field(properties).add_field(children).build().ok()?).try_into().ok()
+            })
+            .collect();
+        visited.pop();
+        Some((parent, own, children))
     }
 }
 
@@ -681,6 +696,48 @@ mod tests {
         assert!(nested(0, 0).unwrap().is_empty());
         assert_eq!(nested(18, -1).unwrap(), [0]);
         assert_eq!(nested(1, -1), None);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Node(i32, Vec<Node>);
+
+    fn tree(value: OwnedValue) -> Node {
+        let (id, _, children) = <(i32, Properties, Vec<OwnedValue>)>::try_from(value).unwrap();
+        Node(id, children.into_iter().map(tree).collect())
+    }
+
+    fn layout_tree(content: &Content, parent: i32, depth: i32) -> Option<Node> {
+        let (id, _, children) = content.layout(parent, depth)?;
+        Some(Node(id, children.into_iter().map(tree).collect()))
+    }
+
+    #[test]
+    fn the_layout_terminates_on_a_self_loop() {
+        let content = Content { rows: vec![row(1, 0, Some("Self"), false), row(1, 1, Some("Self"), false)], ..Content::default() };
+        assert_eq!(layout_tree(&content, 0, -1), Some(Node(0, vec![Node(2, vec![])])));
+        let toggled = Content { rows: vec![row(1, 0, Some("Self"), false), row(1, 1, Some("Self"), true)], ..Content::default() };
+        assert_eq!(layout_tree(&toggled, 0, -1), Some(Node(0, vec![Node(2, vec![])])));
+    }
+
+    #[test]
+    fn the_layout_terminates_on_a_two_node_cycle() {
+        let content = Content {
+            rows: vec![row(1, 0, Some("One"), false), row(2, 1, Some("Two"), false), row(1, 2, Some("One"), false)],
+            ..Content::default()
+        };
+        assert_eq!(layout_tree(&content, 0, -1), Some(Node(0, vec![Node(2, vec![Node(4, vec![])])])));
+    }
+
+    #[test]
+    fn the_layout_terminates_on_a_cycle_back_to_root() {
+        let content = Content { rows: vec![row(0, 0, Some("Root"), false)], ..Content::default() };
+        assert_eq!(layout_tree(&content, 0, -1), Some(Node(0, vec![])));
+    }
+
+    #[test]
+    fn the_layout_keeps_siblings_with_the_same_published_id() {
+        let content = Content { rows: vec![row(1, 0, Some("Off"), false), row(1, 0, Some("On"), true)], ..Content::default() };
+        assert_eq!(layout_tree(&content, 0, -1), Some(Node(0, vec![Node(2, vec![]), Node(3, vec![])])));
     }
 
     #[test]

@@ -52,7 +52,7 @@ extension LoomGlassPlacementFrame {
     }
 }
 
-extension LoomGlassPressGeometry {
+enum LoomGlassPressGeometry {
     static func translation(position: CGPoint, center: CGPoint, offset: CGPoint, scaleX: CGFloat, scaleY: CGFloat) -> CGPoint {
         CGPoint(x: (scaleX - 1) * (position.x - center.x) + offset.x,
                 y: (scaleY - 1) * (position.y - center.y) + offset.y)

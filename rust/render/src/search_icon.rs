@@ -15,6 +15,7 @@ const MOVE: u8 = 0;
 const LINE: u8 = 1;
 const CUBIC: u8 = 3;
 const CLOSE: u8 = 4;
+pub const PAINT: u8 = 5;
 const LINE_WIDTH: f64 = 1.5;
 const ROUND: f64 = 0.5522847498;
 
@@ -182,6 +183,33 @@ impl SearchIcon {
         })
     }
 
+    pub fn step(self, index: usize) -> Option<(u8, [f64; 6])> {
+        let outline = self.outline();
+        let mut left = index;
+        for (verbs, points) in &outline.parts {
+            let mut at = points.start as usize;
+            for &verb in &outline.verbs[verbs.start as usize..][..verbs.count as usize] {
+                let count = match verb {
+                    MOVE | LINE => 2,
+                    CUBIC => 6,
+                    _ => 0,
+                };
+                if left == 0 {
+                    let mut step = [0.; 6];
+                    step[6 - count..].copy_from_slice(&outline.points[at..at + count]);
+                    return Some((verb, step));
+                }
+                left -= 1;
+                at += count;
+            }
+            if left == 0 {
+                return Some((PAINT, [0.; 6]));
+            }
+            left -= 1;
+        }
+        None
+    }
+
     fn outline(self) -> &'static Outline {
         static MAGNIFIER: LazyLock<Outline> = LazyLock::new(Outline::magnifier);
         static CLEAR: LazyLock<Outline> = LazyLock::new(Outline::clear);
@@ -318,6 +346,22 @@ mod tests {
                 PathStyle::Stroke { width: 3., cap: 1, join: 1, .. }
             ));
         }
+    }
+
+    #[test]
+    fn steps_walk_every_part_and_end_each_with_its_paint() {
+        let walk = |icon: SearchIcon| (0..).map_while(|index| icon.step(index)).collect::<Vec<_>>();
+        let (magnifier, clear) = (walk(SearchIcon::Magnifier), walk(SearchIcon::Clear));
+        let verbs = |steps: &[(u8, [f64; 6])]| steps.iter().map(|step| step.0).collect::<Vec<_>>();
+        assert_eq!(verbs(&magnifier), [vec![MOVE], vec![CUBIC; 8], vec![PAINT, MOVE, LINE, PAINT]].concat());
+        assert_eq!(magnifier[0].1, [0., 0., 0., 0., 13., 8.5]);
+        assert_eq!((magnifier[10].1, magnifier[11].1), ([0., 0., 0., 0., 11.5, 11.5], [0., 0., 0., 0., 15.5, 15.5]));
+        let arm = [MOVE, LINE, CUBIC, CUBIC];
+        let arms = [arm, [LINE, LINE, CUBIC, CUBIC], [LINE, LINE, CUBIC, CUBIC], [LINE, LINE, CUBIC, CUBIC]].concat();
+        assert_eq!(verbs(&clear), [vec![MOVE], vec![CUBIC; 4], vec![CLOSE], arms, vec![CLOSE, PAINT]].concat());
+        assert_eq!((clear[0].1, &clear[4].1[4..]), ([0., 0., 0., 0., 15., 8.], &[15., 8.][..]));
+        assert_eq!(clear[1].1, [15., 8. + 7. * ROUND, 8. + 7. * ROUND, 15., 8., 15.]);
+        assert_eq!(SearchIcon::Clear.step(clear.len()), None);
     }
 
     #[test]

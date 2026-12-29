@@ -54,7 +54,15 @@ struct EditorRequest {
         let returns = r.optionalText(), access = r.byte().flatMap(LoomAccess.init(rawValue:)), permission = r.optionalText()
         guard let summary = r.text(), let detail = r.text() else { return nil }
         let example = r.optionalText(), insert = r.optionalText()
-        let source = r.byte() == 1 ? r.symbolRange().map(LoomDocSource.document) : nil
+        guard let origin = r.byte() else { return nil }
+        if origin == 2 {
+            guard let library = r.text(), let function = r.text() else { return nil }
+            return LoomDocEntry(name: name, qualifiedName: function, category: category, kind: kind, signature: signature,
+                                parameters: params, returnType: returns, returnShape: LoomCompletionHints.recordShape(for: returns, in: data.hints.recordShapes),
+                                access: access, permission: permission, summary: summary, detail: detail, example: example, insertTemplate: insert,
+                                sourceLocation: .library(name: library, function: function))
+        }
+        let source = origin == 1 ? r.symbolRange().map(LoomDocSource.document) : nil
         if category.hasPrefix("Module · ") {
             let path = String(category.dropFirst("Module · ".count))
             let head = signature.hasPrefix("let ") ? signature.dropFirst(4) : signature[...]
@@ -68,7 +76,7 @@ struct EditorRequest {
             if let doc = symbols.allDocEntries().first(where: { $0.name == name && $0.kind == kind }) { return doc }
         }
         if kind == .modifier, let doc = index.modifierDocs[name] { return doc }
-        if source == nil, let doc = index.doc(named: name), doc.kind == kind, doc.signature == signature { return doc }
+        if source == nil, let doc = index.docByName[name], doc.kind == kind, doc.signature == signature { return doc }
         return LoomDocEntry(name: name, qualifiedName: kind == .token ? "." + name : name, category: category, kind: kind,
                             signature: signature, parameters: params, returnType: returns, access: access, permission: permission,
                             summary: summary, detail: detail, example: example, insertTemplate: insert, sourceLocation: source)

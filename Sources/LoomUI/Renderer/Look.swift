@@ -45,7 +45,6 @@ public final class Look {
     let cuts: Bool
     let groups: Bool
     let draws: Bool
-    let isGame: Bool
     let clips: Bool
     let guarded: Bool
     let holdsBody: Bool
@@ -110,8 +109,7 @@ public final class Look {
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
         skipped = s.hidden || s.maskContent || cuts || e.layoutParent?.style.displacesBackdrop == true
         groups = s.glassGroup >= 0
-        isGame = !s.game.isNull
-        draws = isGame || Self.draws(e.kind)
+        draws = Self.draws(e.kind)
         let backdrop = s.backdrop, clipsChildren = (s.clip || e.kind == .infiniteProgress) && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls

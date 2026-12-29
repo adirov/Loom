@@ -1272,6 +1272,10 @@ id LoomMacKeptPaint(CALayer *layer) {
     return [layer isKindOfClass:LoomDisplayLayer.class] ? ((LoomDisplayLayer *)layer)->_kept : nil;
 }
 
+id LoomMacKeptMedia(CALayer *layer) {
+    return [layer isKindOfClass:LoomDisplayLayer.class] ? ((LoomDisplayLayer *)layer)->_inlineMedia : nil;
+}
+
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint) {
     LoomMacImagePaint *p = LoomMacPaintDeferred(-1, scale, gravity);
     p->_clips = clips;
@@ -1994,12 +1998,14 @@ static BOOL isHostedField(LoomMacDisplay *display, const LayerStyle *s) {
 
 enum { resizeBottom = 1 << 10, bottomContent = 1 << 12 };
 
-static void resizeLayer(CALayer *layer, CGFloat height, CFTimeInterval duration, CAMediaTimingFunction *timing, BOOL anchored, BOOL glass) {
-    if (!(height > 0) || height == layer.bounds.size.height) return;
+static void resizeLayer(CALayer *layer, CGSize size, CFTimeInterval duration, CAMediaTimingFunction *timing, uint32_t flags, BOOL glass) {
+    if (!(size.width > 0 && size.height > 0) || CGSizeEqualToSize(size, layer.bounds.size)) return;
+    CGFloat height = size.height;
     CGRect start = layer.bounds;
-    start.size.height = height;
-    if (anchored) start.origin.y += layer.bounds.size.height - height;
+    start.size = size;
+    if (flags & bottomContent) start.origin.y += layer.bounds.size.height - height;
     CGPoint origin = layer.position;
+    origin.x += (size.width - layer.bounds.size.width) * layer.anchorPoint.x;
     origin.y += (layer.bounds.size.height - height) * (1 - layer.anchorPoint.y);
     CABasicAnimation *bounds = [CABasicAnimation animationWithKeyPath:@"bounds"];
     bounds.fromValue = [NSValue valueWithRect:start];
@@ -2007,21 +2013,27 @@ static void resizeLayer(CALayer *layer, CGFloat height, CFTimeInterval duration,
     CABasicAnimation *position = [CABasicAnimation animationWithKeyPath:@"position"];
     position.fromValue = [NSValue valueWithPoint:origin];
     position.toValue = [NSValue valueWithPoint:layer.position];
-    for (CABasicAnimation *animation in @[bounds, position]) {
-        animation.duration = duration;
-        animation.timingFunction = timing;
-        [layer addAnimation:animation forKey:glass && animation == bounds ? @"loom.resize.bounds" : animation.keyPath];
+    bounds.duration = position.duration = duration;
+    bounds.timingFunction = position.timingFunction = timing;
+    if (!glass && (flags & resizeBottom)) {
+        CAAnimationGroup *clip = [CAAnimationGroup animation];
+        clip.duration = duration;
+        clip.animations = @[bounds, position];
+        [layer addAnimation:clip forKey:@"loom.resize.clip"];
+    } else {
+        [layer addAnimation:bounds forKey:glass ? @"loom.resize.bounds" : bounds.keyPath];
+        [layer addAnimation:position forKey:position.keyPath];
     }
 }
 
-static void resizeFromBottom(CALayer *layer, CGFloat height, LayerStyle style) {
+static void resizeFromBottom(CALayer *layer, CGSize size, LayerStyle style) {
     BOOL glass = style.kind == LoomMacResourceGlass;
     CAMediaTimingFunction *timing = [CAMediaTimingFunction functionWithControlPoints:style.color[0] :style.color[1] :style.color[2] :style.color[3]];
-    resizeLayer(layer, height, glass ? style.radii[1] : style.args[5], timing, (style.flags & bottomContent) != 0, glass);
+    resizeLayer(layer, size, glass ? style.radii[1] : style.args[5], timing, style.flags, glass);
 }
 
 void LoomMacMatchResize(CALayer *layer, CABasicAnimation *bounds) {
-    resizeLayer(layer, [bounds.fromValue rectValue].size.height, bounds.duration, bounds.timingFunction, NO, NO);
+    resizeLayer(layer, [bounds.fromValue rectValue].size, bounds.duration, bounds.timingFunction, 0, NO);
 }
 
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
@@ -2316,10 +2328,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         frame.origin.x += bounds.size.width * s->color[0];
         frame.origin.y += bounds.size.height * s->color[1];
     }
-    CGFloat oldHeight = 0;
-    if ((s->flags & resizeBottom) && (s->kind == 4 || s->kind == LoomMacResourceGlass)) {
+    CGSize oldSize = CGSizeZero;
+    if ((s->flags & resizeBottom) && (s->kind == 4 || s->kind == LoomMacResourceGlass) && !CGSizeEqualToSize(layer.bounds.size, bounds.size)) {
         CALayer *source = s->kind == 4 ? layer : layer.sublayers.firstObject;
-        oldHeight = (source.presentationLayer ?: layer).bounds.size.height;
+        oldSize = (source.presentationLayer ?: layer).bounds.size;
     }
     if (event == 8) {
         if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -2531,7 +2543,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (dl) playTimedLoops(display, dl, &dl->_loops, bytes, length, s->args[3], NULL);
             break;
         case 4: {
-            if (oldHeight) resizeFromBottom(layer, oldHeight, *s);
+            if (oldSize.height) resizeFromBottom(layer, oldSize, *s);
             if (dl && (dl->_loops || (s->flags & 512))) playTimedLoops(display, dl, &dl->_loops, bytes, length, 0, s->args + 1);
             CAEdgeAntialiasingMask edges = s->flags & 4 ? 0 : kAllEdges;
             float opacity = (!(s->flags & 16) && (s->flags & 64)) ? (float)s->args[5] : 1.0f;
@@ -3126,16 +3138,21 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             } else {
                 layer.opacity = s->flags & 64 ? s->color[3] : 1;
             }
-            CABasicAnimation *resize = s->flags & resizeBottom ? (id)[getLayer(display->_layers, (uint64_t)s->radii[1]) animationForKey:@"bounds"] : nil;
+            CAAnimationGroup *clip = s->flags & resizeBottom ? (id)[getLayer(display->_layers, (uint64_t)s->radii[1]) animationForKey:@"loom.resize.clip"] : nil;
+            CABasicAnimation *resize = (id)clip.animations.firstObject;
             if (resize) {
                 if (dl && dl->_loops) playTimedLoops(display, dl, &dl->_loops, NULL, 0, 0, NULL);
-                if ([resize.fromValue rectValue].origin.y != [resize.toValue rectValue].origin.y) break;
-                CABasicAnimation *follow = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+                if ([resize.fromValue rectValue].origin.y != [resize.toValue rectValue].origin.y) {
+                    [layer removeAnimationForKey:@"loom.resize.follow"];
+                    break;
+                }
+                CABasicAnimation *follow = [CABasicAnimation animationWithKeyPath:@"position.y"];
+                follow.additive = YES;
                 follow.fromValue = @([resize.fromValue rectValue].size.height - [resize.toValue rectValue].size.height);
                 follow.toValue = @0;
                 follow.duration = resize.duration;
                 follow.timingFunction = resize.timingFunction;
-                [layer addAnimation:follow forKey:follow.keyPath];
+                [layer addAnimation:follow forKey:@"loom.resize.follow"];
             } else if (dl) playTimedLoops(display, dl, &dl->_loops, bytes, length, 0, s->radii + 2);
             break;
         }
@@ -3325,7 +3342,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 content.bounds = bounds;
                 content.opacity = 1 - s->args[3];
                 content.position = CGPointMake(bounds.size.width * content.anchorPoint.x, bounds.size.height * content.anchorPoint.y);
-                if (oldHeight) resizeFromBottom(content, oldHeight, *s);
+                if (oldSize.height) resizeFromBottom(content, oldSize, *s);
                 if (s->args[0] != 0 && display.glassPress) display.glassPress(content, s->args[0], s->args[1], s->args[2]);
             } else {
                 content.frame = bounds;

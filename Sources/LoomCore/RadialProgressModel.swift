@@ -172,38 +172,6 @@ public struct RadialSpin: Equatable {
     }
 }
 
-public struct RadialSpinState {
-    public enum Change: Equatable { case keep, stop, turn(RadialSpin) }
-
-    public private(set) var shown: RadialSpin?
-
-    public init() {}
-
-    public mutating func change(to next: RadialSpin?, isTurning: Bool) -> Change {
-        guard next != shown || next != nil && !isTurning else { return .keep }
-        shown = next
-        return next.map { .turn($0) } ?? .stop
-    }
-}
-
-public enum RadialRingPicture: Equatable {
-    case arc(RadialRingKey, opacity: CGFloat)
-    case cut(RadialRingKey)
-    case uncut
-    case unchanged
-
-    public init(_ ring: RadialRingKey, cutout: Bool, masked: Bool, resting: Bool) {
-        if !cutout {
-            let fades = ring.alpha > 0 && ring.alpha < 1
-            self = fades ? .arc(RadialRingKey(alpha: 1, progress: ring.progress), opacity: ring.alpha) : .arc(ring, opacity: 1)
-        } else if ring.alpha > 0 || masked && !resting {
-            self = .cut(ring)
-        } else {
-            self = resting ? .uncut : .unchanged
-        }
-    }
-}
-
 @dynamicMemberLookup
 public struct RadialFrame {
     public enum Content: Hashable {

@@ -927,8 +927,11 @@ impl Tree {
         if value.is_nan() || value <= 0.0 {
             return 0;
         }
-        let last = self.laid(e).len().saturating_sub(1);
-        if value < last as f64 { value as usize } else { last }
+        Self::page_index(value, self.laid(e).len())
+    }
+
+    pub fn page_index(value: f64, count: usize) -> usize {
+        (value as usize).min(count.saturating_sub(1))
     }
 
     pub fn page_attached(&mut self, e: u32, page: u32) -> bool {

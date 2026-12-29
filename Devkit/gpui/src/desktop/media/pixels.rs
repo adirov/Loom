@@ -2,7 +2,7 @@ use super::super::{
     image_cache::{FrameBuckets, bgra_height, mix_word, premultiplied},
     stage::{self, corners, rect},
 };
-use super::{Draw, enlarged::Enlarged};
+use super::{Draw, enlarged::Enlarged, unit_opacity};
 use gpui::{Bounds, Pixels, RenderImage, Window};
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, sync::Arc};
@@ -121,7 +121,7 @@ pub fn loom_pixels_paint(
     opacity: f32,
 ) -> bool {
     let Some(data) = image(width, bgra.as_slice()) else { return false };
-    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: opacity.clamp(0., 1.), data });
+    stage::image(Draw { bounds: rect(x, y, w, h), image: rect(ix, iy, iw, ih), radii: corners(a, b, c, d), opacity: unit_opacity(opacity), data });
     true
 }
 
@@ -200,5 +200,20 @@ mod tests {
         assert!(image(2, &[0; 12]).is_none());
         assert!(image(128, &vec![0; MAX_BYTES + 512]).is_none());
         assert_eq!(HELD.with_borrow(Cache::len), 0);
+    }
+
+    #[test]
+    fn pixels_paint_sanitizes_non_finite_and_out_of_range_opacity() {
+        use super::super::{stage, tests::assert_unit_opacity_scene};
+
+        let _guard = exclusive();
+        reset();
+        stage::reset();
+        let bgra = [10, 20, 30, 255];
+        assert_unit_opacity_scene(|opacity| {
+            loom_pixels_paint(bgra.as_slice().into(), 1, 0., 0., 16., 16., 0., 0., 16., 16., 0., 0., 0., 0., opacity)
+        });
+        reset();
+        stage::reset();
     }
 }

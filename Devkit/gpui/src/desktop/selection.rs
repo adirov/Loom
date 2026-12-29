@@ -101,9 +101,13 @@ impl Answers {
         let pair = self.atoms.ATOM_PAIR;
         let list = connection.get_property(false, requestor, property, pair, 0, PAIR_LIMIT * 2)?.reply()?;
         let Some(mut pairs) = atom_pairs(&list, pair) else { return Ok(false) };
-        for [target, property] in pairs.as_chunks_mut::<2>().0 {
-            if *target == self.atoms.MULTIPLE || *property == NONE || !self.convert(connection, own, [requestor, *target, *property])? {
-                *property = NONE;
+        for [target, destination] in pairs.as_chunks_mut::<2>().0 {
+            if *target == self.atoms.MULTIPLE
+                || *destination == NONE
+                || *destination == property
+                || !self.convert(connection, own, [requestor, *target, *destination])?
+            {
+                *destination = NONE;
             }
         }
         connection.change_property32(PropMode::REPLACE, requestor, property, pair, &pairs)?.check()?;
@@ -156,11 +160,135 @@ impl Answers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        io::{Read as _, Write as _},
+        os::unix::net::UnixStream,
+        thread,
+    };
+    use x11rb::rust_connection::DefaultStream;
 
     const PAIR: Atom = 10;
     const MULTIPLE: Atom = 11;
     const TARGET: Atom = 12;
     const PROPERTY: Atom = 13;
+    const OTHER_PROPERTY: Atom = 14;
+    const REQUESTOR: Window = 7;
+
+    struct FakeReply {
+        writes: Vec<(Atom, Atom, u8, Vec<u8>)>,
+        notified_property: Option<Atom>,
+    }
+
+    fn setup_reply() -> [u8; 80] {
+        let mut reply = [0u8; 80];
+        reply[0] = 1;
+        reply[2..4].copy_from_slice(&11u16.to_ne_bytes());
+        reply[6..8].copy_from_slice(&18u16.to_ne_bytes());
+        reply[12..16].copy_from_slice(&0x0010_0000u32.to_ne_bytes());
+        reply[16..20].copy_from_slice(&0x000f_ffffu32.to_ne_bytes());
+        reply[26..28].copy_from_slice(&u16::MAX.to_ne_bytes());
+        reply[28] = 1;
+        reply[32] = 32;
+        reply[33] = 32;
+        reply[34] = 8;
+        reply[35] = 255;
+        reply[40..44].copy_from_slice(&1u32.to_ne_bytes());
+        reply[60..62].copy_from_slice(&1u16.to_ne_bytes());
+        reply[62..64].copy_from_slice(&1u16.to_ne_bytes());
+        reply[64..66].copy_from_slice(&1u16.to_ne_bytes());
+        reply[66..68].copy_from_slice(&1u16.to_ne_bytes());
+        reply[68..70].copy_from_slice(&1u16.to_ne_bytes());
+        reply[70..72].copy_from_slice(&1u16.to_ne_bytes());
+        reply[78] = 24;
+        reply
+    }
+
+    fn read_atoms(bytes: &[u8]) -> Vec<u32> {
+        bytes.chunks_exact(4).map(|chunk| u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect()
+    }
+
+    fn run_multiple(initial_pairs: Vec<u32>, payload: Vec<u8>) -> (FakeReply, bool) {
+        let (client_sock, mut server_sock) = UnixStream::pair().unwrap();
+        let server = thread::spawn(move || {
+            let mut setup_req = [0u8; 12];
+            server_sock.read_exact(&mut setup_req).unwrap();
+            let auth_name = usize::from(u16::from_ne_bytes([setup_req[6], setup_req[7]]));
+            let auth_data = usize::from(u16::from_ne_bytes([setup_req[8], setup_req[9]]));
+            let padded = |len: usize| (len + 3) & !3;
+            let mut skip = vec![0u8; padded(auth_name) + padded(auth_data)];
+            server_sock.read_exact(&mut skip).unwrap();
+            server_sock.write_all(&setup_reply()).unwrap();
+
+            let mut seq = 0u16;
+            let mut writes = Vec::new();
+            let mut notified_property = None;
+            let mut header = [0u8; 4];
+            while server_sock.read_exact(&mut header).is_ok() {
+                let opcode = header[0];
+                let words = usize::from(u16::from_ne_bytes([header[2], header[3]]));
+                let mut body = vec![0u8; words * 4 - 4];
+                server_sock.read_exact(&mut body).unwrap();
+                seq = seq.wrapping_add(1);
+                match opcode {
+                    20 => {
+                        let bytes: Vec<u8> = initial_pairs.iter().flat_map(|atom| atom.to_ne_bytes()).collect();
+                        let len_words = u32::try_from(bytes.len() / 4).unwrap();
+                        let mut reply = [0u8; 32];
+                        reply[0] = 1;
+                        reply[1] = 32;
+                        reply[2..4].copy_from_slice(&seq.to_ne_bytes());
+                        reply[4..8].copy_from_slice(&len_words.to_ne_bytes());
+                        reply[8..12].copy_from_slice(&PAIR.to_ne_bytes());
+                        reply[16..20].copy_from_slice(&u32::try_from(initial_pairs.len()).unwrap().to_ne_bytes());
+                        server_sock.write_all(&reply).unwrap();
+                        server_sock.write_all(&bytes).unwrap();
+                    }
+                    18 => {
+                        let property = u32::from_ne_bytes(body[4..8].try_into().unwrap());
+                        let type_ = u32::from_ne_bytes(body[8..12].try_into().unwrap());
+                        let format = body[12];
+                        let data_len = usize::try_from(u32::from_ne_bytes(body[16..20].try_into().unwrap())).unwrap();
+                        let byte_len = data_len * usize::from(format / 8);
+                        let data = body[20..20 + byte_len].to_vec();
+                        writes.push((property, type_, format, data));
+                    }
+                    25 => {
+                        notified_property = Some(u32::from_ne_bytes(body[28..32].try_into().unwrap()));
+                    }
+                    43 | 98 => {
+                        let mut reply = [0u8; 32];
+                        reply[0] = 1;
+                        reply[2..4].copy_from_slice(&seq.to_ne_bytes());
+                        server_sock.write_all(&reply).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            FakeReply { writes, notified_property }
+        });
+
+        let (stream, _) = DefaultStream::from_unix_stream(client_sock).unwrap();
+        let connection = RustConnection::connect_to_stream(stream, 0).unwrap();
+        let mut answers = Answers {
+            atoms: Atoms { ATOM_PAIR: PAIR, INCR: 15, MULTIPLE, TARGETS: 16, TIMESTAMP: 17 },
+            transfers: Vec::new(),
+        };
+        let own = Owned { contents: vec![(TARGET, Arc::from(payload))], time: 1 };
+        let event = SelectionRequestEvent {
+            response_type: 30,
+            sequence: 0,
+            time: 1,
+            owner: 2,
+            requestor: REQUESTOR,
+            selection: 3,
+            target: MULTIPLE,
+            property: PROPERTY,
+        };
+        answers.answer(&connection, Some(&own), &event).unwrap();
+        let all_sent = answers.are_sent();
+        drop(connection);
+        (server.join().unwrap(), all_sent)
+    }
 
     fn reply(type_: Atom, format: u8, value_len: u32, atoms: &[u32]) -> GetPropertyReply {
         let value = atoms.iter().flat_map(|atom| atom.to_ne_bytes()).collect();
@@ -213,5 +341,27 @@ mod tests {
     fn atom_pairs_accepts_empty_and_even_pairs() {
         assert_eq!(atom_pairs(&reply(PAIR, 32, 0, &[]), PAIR), Some(vec![]));
         assert_eq!(atom_pairs(&reply(PAIR, 32, 4, &[TARGET, PROPERTY, TARGET, NONE]), PAIR), Some(vec![TARGET, PROPERTY, TARGET, NONE]));
+    }
+
+    #[test]
+    fn multiple_rejects_destination_equal_to_container_property() {
+        let (result, all_sent) = run_multiple(vec![TARGET, PROPERTY, TARGET, OTHER_PROPERTY], b"hello".to_vec());
+        assert!(all_sent);
+        assert_eq!(result.notified_property, Some(PROPERTY));
+        assert!(!result.writes.iter().any(|(prop, type_, _, _)| *prop == PROPERTY && *type_ == TARGET));
+        assert!(result.writes.iter().any(|(prop, type_, _, data)| *prop == OTHER_PROPERTY && *type_ == TARGET && data == b"hello"));
+        let final_write = result.writes.last().unwrap();
+        assert_eq!((final_write.0, final_write.1, final_write.2), (PROPERTY, PAIR, 32));
+        assert_eq!(read_atoms(&final_write.3), vec![TARGET, NONE, TARGET, OTHER_PROPERTY]);
+    }
+
+    #[test]
+    fn multiple_container_property_alias_does_not_leave_incr_transfer() {
+        let (result, all_sent) = run_multiple(vec![TARGET, PROPERTY], vec![b'x'; CHUNK + 1]);
+        assert!(all_sent);
+        assert_eq!(result.notified_property, Some(PROPERTY));
+        let final_write = result.writes.last().unwrap();
+        assert_eq!((final_write.0, final_write.1, final_write.2), (PROPERTY, PAIR, 32));
+        assert_eq!(read_atoms(&final_write.3), vec![TARGET, NONE]);
     }
 }

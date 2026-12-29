@@ -14,22 +14,16 @@ enum NavigationLayout {
     static var depth: CGFloat { metrics.dimension("depth") }
 
     static func pageX(_ x: CGFloat, width: CGFloat, in containerWidth: CGFloat, rightToLeft: Bool) -> CGFloat {
-        if loomRustControls { return loom_route_x(x, width, containerWidth, rightToLeft) }
-        return evaluate("axis", [.double(x), .double(width), .double(containerWidth), .bool(rightToLeft)]).dimension("x")
+        loom_route_x(x, width, containerWidth, rightToLeft)
     }
 
     static func retreat(width: CGFloat, fullSlide: Bool, shift: CGFloat?) -> CGFloat {
-        if loomRustControls { return loom_route_retreat(width, depth, fullSlide, shift ?? .nan) }
-        return evaluate("retreat", [.double(width), .bool(fullSlide), shift.map { .double($0) } ?? .null]).dimension("x")
+        loom_route_retreat(width, depth, fullSlide, shift ?? .nan)
     }
 
     static func swipePosition(delta: CGFloat, width: CGFloat, activeX: CGFloat, previousX: CGFloat, fullSlide: Bool) -> (position: CGFloat, previous: CGFloat, opacity: Float) {
-        if loomRustControls {
-            let frame = loom_route_swipe(width, depth, delta, activeX, previousX, fullSlide)
-            return (frame.active, frame.previous, frame.opacity)
-        }
-        let frame = evaluate("swipe", [.double(delta), .double(width), .double(activeX), .double(previousX), .bool(fullSlide)])
-        return (frame.dimension("position"), frame.dimension("previous"), Float(frame.dimension("opacity")))
+        let frame = loom_route_swipe(width, depth, delta, activeX, previousX, fullSlide)
+        return (frame.active, frame.previous, frame.opacity)
     }
 
     static func spring(duration: TimeInterval) -> (mass: CGFloat, stiffness: CGFloat, damping: CGFloat, duration: TimeInterval, speed: Float, curve: String) {

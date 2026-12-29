@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomStepOption: Equatable {
@@ -35,149 +36,78 @@ public struct LoomStepSliderPalette<Color: Equatable>: Equatable {
 public struct LoomStepSliderGeometry: Equatable {
     public static let thumbSize = CGSize(width: 32, height: 20)
     public static let liftedThumbSize = CGSize(width: 46, height: 28)
-    package static let square: CGFloat = 10
     public static let dot: CGFloat = 4
-    package static let markerGap: CGFloat = 12
 
     public let size: CGSize
     public let count: Int
-    private let leading: CGFloat
-    private let trailing: CGFloat
-    private let top: CGFloat
-    private let shift: CGFloat
     package let markerWidths: [CGFloat]
-    private let contentStart: CGFloat
-    private let contentEnd: CGFloat
-    public let minX: CGFloat
-    package let lineWidth: CGFloat
-    public let per: CGFloat
+    let track: LoomStepTrack
 
     public init(size: CGSize, count: Int, insets: Insets, titled: Bool, markerWidths: [CGFloat], scale: CGFloat) {
         self.size = size
         self.count = count
-        leading = insets.leading
-        trailing = insets.trailing
-        top = insets.top
-        shift = titled ? 24 - insets.bottom : 0
         self.markerWidths = markerWidths
-        let minWidth = markerWidths.first ?? 0
-        let maxWidth = markerWidths.count > 1 ? markerWidths[1] : 0
-        let gap: CGFloat = markerWidths.isEmpty ? 0 : Self.markerGap
-        contentStart = insets.leading + minWidth + gap
-        contentEnd = size.width - insets.trailing - maxWidth - gap
-        let thumbHalf = Self.thumbSize.width / 2
-        let trackStart = contentStart + thumbHalf
-        let available = max(0, contentEnd - contentStart - thumbHalf * 2)
-        let s = max(1, scale)
-        let even = available / CGFloat(max(1, count - 1))
-        per = even < Self.dot ? even : (even * s).rounded(.down) / s
-        if count > 1, even >= Self.dot {
-            lineWidth = per * CGFloat(count - 1)
-            minX = trackStart + ((max(0, available - lineWidth) / 2) * s).rounded(.down) / s
-        } else {
-            lineWidth = available
-            minX = available > 0 ? trackStart : (contentStart + contentEnd) / 2
-        }
+        let edges = LoomStepEdges(leading: insets.leading, trailing: insets.trailing, top: insets.top, bottom: insets.bottom)
+        let markers = markerWidths.map { Double($0) }
+        track = loom_step_track(Self.point(size), count, edges, titled, markers, markers.count, scale)
     }
 
-    private func focusX(_ width: CGFloat) -> CGFloat { ((size.width - width) / 2).rounded() }
-    private func focusY(_ height: CGFloat) -> CGFloat { ((size.height - height) / 2).rounded() + shift }
+    public static func == (a: LoomStepSliderGeometry, b: LoomStepSliderGeometry) -> Bool {
+        a.size == b.size && a.count == b.count && a.markerWidths == b.markerWidths && loom_step_same(a.track, b.track)
+    }
 
-    package var lineY: CGFloat { focusY(2) }
+    private static func point(_ size: CGSize) -> LoomVectorPoint { LoomVectorPoint(x: size.width, y: size.height) }
+    static func rect(_ r: LoomControlRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
+
+    public var minX: CGFloat { track.minX }
+    package var lineWidth: CGFloat { track.lineWidth }
+    public var per: CGFloat { track.per }
     package var lineEnd: CGFloat { minX + lineWidth }
-    private var squareY: CGFloat { focusY(Self.square) }
-    package var thumbCenterY: CGFloat { focusY(Self.thumbSize.height) + Self.thumbSize.height / 2 }
 
-    public var marks: Range<Int> { 0..<(per < Self.dot ? 0 : max(0, count)) }
+    public var marks: Range<Int> { 0..<loom_step_marks(track) }
 
-    public var titleStride: Int { per < Self.dot ? Int(min(CGFloat(max(1, count)), (Self.dot / per).rounded(.up))) : 1 }
+    public var titleStride: Int { loom_step_stride(track) }
 
-    public func center(_ index: Int) -> CGFloat { minX + per * CGFloat(index) }
+    public func center(_ index: Int) -> CGFloat { loom_step_center(track, index) }
 
-    public static func index(of value: Double, count: Int) -> Int {
-        guard value.isFinite, count > 0 else { return 0 }
-        return Int(min(max(value.rounded(), 0), Double(count - 1)))
-    }
+    public static func index(of value: Double, count: Int) -> Int { loom_step_index(value, count) }
 
-    package func centerX(at position: CGFloat) -> CGFloat {
-        guard count > 0 else { return minX }
-        let clamped = min(max(position, 0), CGFloat(count - 1))
-        let lower = Int(clamped.rounded(.down))
-        let upper = min(lower + 1, count - 1)
-        return center(lower) + (center(upper) - center(lower)) * (clamped - CGFloat(lower))
-    }
+    package func centerX(at position: CGFloat) -> CGFloat { loom_step_center_at(track, position) }
 
-    public static func isPassed(_ index: Int, at position: CGFloat) -> Bool { CGFloat(index) <= position + 0.001 }
+    public static func isPassed(_ index: Int, at position: CGFloat) -> Bool { loom_step_passed(index, position) }
 
-    package func remainder(after position: CGFloat) -> CGFloat { max(0, lineEnd - (minX + per * position)) }
+    package func remainder(after position: CGFloat) -> CGFloat { loom_step_remainder(track, position) }
 
-    public func position(atX x: CGFloat) -> CGFloat {
-        guard count > 1, per > 0 else { return 0 }
-        return max(0, min((x - minX) / per, CGFloat(count - 1)))
-    }
+    public func position(atX x: CGFloat) -> CGFloat { loom_step_position(track, x) }
 
-    public var lineRect: CGRect { CGRect(x: minX, y: lineY, width: lineWidth, height: 2) }
+    public var lineRect: CGRect { Self.rect(loom_step_line(track)) }
 
-    public func squareRect(_ index: Int) -> CGRect {
-        CGRect(x: center(index) - Self.square / 2, y: squareY, width: Self.square, height: Self.square)
-    }
+    public func squareRect(_ index: Int) -> CGRect { Self.rect(loom_step_square(track, index)) }
 
-    public func dotRect(_ index: Int) -> CGRect {
-        let inset = (Self.square - Self.dot) / 2
-        return squareRect(index).insetBy(dx: inset, dy: inset)
-    }
+    public func dotRect(_ index: Int) -> CGRect { Self.rect(loom_step_dot(track, index)) }
 
-    public func markerRect(_ index: Int, size marker: CGSize) -> CGRect {
-        CGRect(x: index == 0 ? leading : size.width - trailing - marker.width, y: focusY(marker.height), width: marker.width, height: marker.height)
-    }
+    public func markerRect(_ index: Int, size marker: CGSize) -> CGRect { Self.rect(loom_step_marker(track, index, Self.point(marker))) }
 
-    public func captionRect(size caption: CGSize) -> CGRect {
-        CGRect(x: focusX(caption.width), y: top, width: caption.width, height: caption.height)
-    }
+    public func captionRect(size caption: CGSize) -> CGRect { Self.rect(loom_step_caption(track, Self.point(caption))) }
 
     /// The room for the title beside the end title: after the title before it and before the end title, which stays.
     package static func titleRoom(after previous: CGRect, before end: (title: CGRect, image: CGRect?)) -> (min: CGFloat, max: CGFloat) {
-        (previous.maxX + 4, (end.image?.minX ?? end.title.minX) - 6)
+        let room = loom_step_title_room(LoomControlRect(previous), LoomControlRect(end.title), LoomControlRect(end.image ?? .zero), end.image != nil)
+        return (room.x, room.y)
     }
 
     /// A title that does not fit in `room` moves towards the start, and gets no width when the room is too small.
     public func titleRects(_ index: Int, title: CGSize, image: CGSize?, room: (min: CGFloat, max: CGFloat)? = nil) -> (title: CGRect, image: CGRect?) {
-        let square = squareRect(index)
-        let y = square.minY - 15 - title.height
-        let minTitleX = min(contentStart, contentEnd)
-        let maxTitleX = max(contentStart, contentEnd)
-        let total = title.width + (image.map { $0.width + 2 } ?? 0)
-        var x = min(max(center(index) - total / 2, minTitleX), max(minTitleX, maxTitleX - total))
-        if let room, x + total > room.max {
-            x = room.max - total
-            if x < room.min {
-                let none = CGRect(x: room.max, y: y, width: 0, height: title.height)
-                return (none, image.map { _ in none })
-            }
-        }
-        guard let image else { return (CGRect(x: x, y: y, width: title.width, height: title.height), nil) }
-        let icon = CGRect(x: x, y: y, width: image.width, height: image.height)
-        return (CGRect(x: icon.maxX + 2, y: y, width: title.width, height: title.height), icon)
+        let span = room ?? (0, 0)
+        let frames = loom_step_title(track, index, Self.point(title), Self.point(image ?? .zero), image != nil, LoomVectorPoint(x: span.min, y: span.max), room != nil)
+        return (Self.rect(frames.title), image.map { _ in Self.rect(frames.image) })
     }
 
-    public func thumbRect(at position: CGFloat) -> CGRect {
-        let s = Self.thumbSize
-        return CGRect(x: centerX(at: position) - s.width / 2, y: thumbCenterY - s.height / 2, width: s.width, height: s.height)
-    }
+    public func thumbRect(at position: CGFloat) -> CGRect { Self.rect(loom_step_thumb(track, position)) }
 
-    package func liftedRect(around rest: CGRect) -> CGRect {
-        let s = Self.liftedThumbSize
-        return CGRect(x: rest.midX - s.width / 2, y: rest.midY - s.height / 2, width: s.width, height: s.height)
-    }
+    package func liftedRect(around rest: CGRect) -> CGRect { Self.rect(loom_step_lifted(LoomControlRect(rest))) }
 
-    public var pressArea: CGRect {
-        guard count > 0 else { return .null }
-        let first = center(0), last = center(count - 1)
-        return CGRect(x: first - 20, y: thumbCenterY - 16, width: last - first + 40, height: 32)
-    }
+    public var pressArea: CGRect { Self.rect(loom_step_press_area(track)) }
 
-    public var stepRects: [CGRect] {
-        let y = focusY(20)
-        return (0..<count).map { CGRect(x: center($0) - 10, y: y, width: 20, height: 20) }
-    }
+    public var stepRects: [CGRect] { (0..<track.count).map { Self.rect(loom_step_rect(track, $0)) } }
 }

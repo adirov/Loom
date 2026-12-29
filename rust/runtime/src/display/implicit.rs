@@ -32,12 +32,23 @@ impl Track<[f64; 2]> {
 }
 
 impl Motion {
-    fn bottom_resize(&self) -> Option<(f64, f64, [f64; 4])> {
+    fn slides_vertically(&self) -> bool {
+        let Some((center, shift)) = self.center.start.as_deref() else { return false };
+        let [width, height] = self.size.target.0;
+        let Some((size, pace)) = self.size.start.as_deref() else { return center[0] == self.center.target[0] };
+        size.0[1] == height && pace.start == shift.start && pace.curve == shift.curve
+            && (center[0] - size.0[0] * 0.5 - self.center.target[0] + width * 0.5).abs() < 1e-6
+    }
+
+    fn bottom_resize(&self, framed: bool) -> Option<(f64, f64, [f64; 4])> {
         let &(size, pace) = self.size.start.as_deref()?;
         let &(center, shift) = self.center.start.as_deref()?;
         let [width, height] = self.size.target.0;
-        if size.0[0] != width || size.0[1] <= 0. || height <= 0.
-            || center[0] != self.center.target[0] || (center[1] + size.0[1] * 0.5 - self.center.target[1] - height * 0.5).abs() > 1e-6
+        let [old_width, old_height] = size.0;
+        if old_width <= 0. || old_height <= 0. || width <= 0. || height <= 0. || old_height == height
+            || !framed && old_width != width
+            || (center[0] - old_width * 0.5 - self.center.target[0] + width * 0.5).abs() > 1e-6
+            || (center[1] + old_height * 0.5 - self.center.target[1] - height * 0.5).abs() > 1e-6
             || shift.start != pace.start || shift.curve != pace.curve || pace.curve.delay != 0.
         {
             return None;
@@ -60,8 +71,9 @@ impl Motion {
         {
             return false;
         }
-        let resizes = self.size.runs();
-        let resize = (resizes && container && !self.fill.runs() && !self.radii.runs()).then(|| self.bottom_resize()).flatten();
+        let vertical = container && !framed && self.size.runs() && self.slides_vertically();
+        let resizes = !vertical && self.size.runs();
+        let resize = (resizes && container && !self.fill.runs() && !self.radii.runs()).then(|| self.bottom_resize(framed)).flatten();
         let paints = self.fill.runs() || self.radii.runs() || resizes && resize.is_none();
         let uniform = |r: [f64; 4]| r == [r[0]; 4];
         if paints && (!bare || !uniform(model.radii) || self.radii.start.as_deref().is_some_and(|(from, _)| !uniform(from.values))
@@ -91,7 +103,7 @@ impl Motion {
         let extent = model.frame.width.hypot(model.frame.height).max(1.);
         for i in 0..2 {
             let path = 5 + i as u8;
-            if resize.is_none() {
+            if resize.is_none() && (!vertical || i == 1) {
                 self.center.samples(&mut slide, path, 1., |v| [v[i] - self.center.target[i]]);
             } else if !framed && i == 1 {
                 self.size.samples(&mut slide, path, 1., |v| [self.size.target.0[i] - v.0[i]]);
@@ -99,7 +111,7 @@ impl Motion {
             if let Some(dress) = self.dress.as_deref() {
                 dress.turn.samples(&mut turn, path, 1., |v| [v.offset[i]]);
             }
-            if resize.is_none() {
+            if resizes && resize.is_none() {
                 self.size.samples(&mut fill, path, 1., |v| [(self.size.target.0[i] - v.0[i]) * 0.5]);
             }
         }
@@ -119,7 +131,7 @@ impl Motion {
         } else {
             self.radii.samples(&mut fill, 18, 1., |v| [v.values[0].max(0.)]);
         }
-        if resize.is_none() { self.size.samples(&mut fill, 19, 1., |v| v.0); }
+        if resizes && resize.is_none() { self.size.samples(&mut fill, 19, 1., |v| v.0); }
         if !slide.rows.is_empty() { plan.slide = Some(slide.play(LoopPart::Turn)); }
         if !turn.rows.is_empty() { plan.turn = Some(turn.play(LoopPart::Turn)); }
         if !fade.rows.is_empty() { plan.fade = Some(fade.play(LoopPart::Fade)); }
@@ -146,13 +158,12 @@ impl super::Movers {
 
 impl crate::layout::page::PageLayout {
     pub fn bottom_follower(&self, parent: u32, child: u32) -> bool {
-        let Some((start, duration, _)) = self.movers.playback(parent).and_then(|p| p.resize) else { return false };
         let Some(parent) = self.movers.motions.get(&parent) else { return false };
         let Some(child) = self.movers.motions.get(&child) else { return false };
         let Some((size, pace)) = parent.size.start.as_deref() else { return false };
         let Some((center, shift)) = child.center.start.as_deref() else { return false };
-        shift.start == start && shift.curve.duration == duration && shift.curve == pace.curve
-            && center[0] == child.center.target[0] && !child.size.runs()
+        shift.curve == pace.curve
+            && child.slides_vertically()
             && (center[1] - child.center.target[1] + parent.size.target.0[1] - size.0[1]).abs() < 1e-6
     }
 
@@ -165,11 +176,21 @@ impl crate::layout::page::PageLayout {
         let own = self.layout.tree.n(e).frame;
         let Some(shown) = self.movers.projected(e) else { return own };
         let layer = self.layer(e, own);
-        crate::model::Frame {
+        let mut frame = crate::model::Frame {
             x: own.x + shown.frame.x - layer.x,
             y: own.y + shown.frame.y - layer.y,
-            width: own.width + shown.frame.width - layer.width,
-            height: own.height + shown.frame.height - layer.height,
+            width: own.width - layer.width + shown.frame.width,
+            height: own.height - layer.height + shown.frame.height,
+        };
+        if self.bottom_resize(e).is_some() {
+            frame.x = own.x;
+            frame.y = own.y + own.height - frame.height;
+        } else if let Some(parent) = self.layout.tree.host(e)
+            && self.bottom_resize(parent).is_some() && self.bottom_follower(parent, e)
+        {
+            frame.x = own.x;
+            frame.y = own.y + (self.layout.tree.n(parent).frame.y - self.projected_frame(parent).y);
         }
+        frame
     }
 }

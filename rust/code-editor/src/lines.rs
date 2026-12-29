@@ -32,17 +32,23 @@ impl LineOffsetIndex {
     }
 
     pub fn rebuild(&mut self, text: &[u16]) {
-        self.total_length = text.len();
         self.starts.clear();
-        self.starts.push(0);
-        self.may_contain_non_ascii = false;
-        for (index, &unit) in text.iter().enumerate() {
+        (self.total_length, self.may_contain_non_ascii) = Self::scan(text.iter().copied(), |start| self.starts.push(start));
+    }
+
+    pub fn scan(text: impl Iterator<Item = u16>, mut line: impl FnMut(usize)) -> (usize, bool) {
+        let mut length = 0;
+        let mut non_ascii = false;
+        line(0);
+        for unit in text {
+            length += 1;
             if unit == 10 {
-                self.starts.push(index + 1);
+                line(length);
             } else if unit > 127 {
-                self.may_contain_non_ascii = true;
+                non_ascii = true;
             }
         }
+        (length, non_ascii)
     }
 
     pub fn replace(&mut self, range: NsRange, replacement: &[u16]) {
@@ -78,38 +84,55 @@ impl LineOffsetIndex {
 
     /// Applies an edit that stays inside one line. Returns false when the edit changes the lines or the length.
     pub fn apply_edit(&mut self, range: NsRange, replacement: &[u16], new_length: usize) -> bool {
-        if replacement.contains(&10) || (self.total_length + replacement.len()).checked_sub(range.length) != Some(new_length) {
+        let Some(non_ascii) = Self::adjust(&mut self.starts, self.total_length, range, replacement.iter().copied(), new_length) else {
             return false;
-        }
-        let line_index = self.line(range.location) - 1;
-        let next_start = self.starts.get(line_index + 1).copied().unwrap_or(self.total_length + 1);
-        if range.max() >= next_start {
-            return false;
-        }
+        };
         self.total_length = new_length;
-        if !self.may_contain_non_ascii {
-            self.may_contain_non_ascii = replacement.iter().any(|&unit| unit > 127);
-        }
-        if replacement.len() >= range.length {
-            let delta = replacement.len() - range.length;
-            if delta != 0 {
-                for start in &mut self.starts[line_index + 1..] {
-                    *start += delta;
-                }
-            }
-        } else {
-            let delta = range.length - replacement.len();
-            for start in &mut self.starts[line_index + 1..] {
-                *start -= delta;
-            }
-        }
+        self.may_contain_non_ascii |= non_ascii;
         true
+    }
+
+    pub fn adjust(
+        starts: &mut [usize],
+        length: usize,
+        range: NsRange,
+        replacement: impl Iterator<Item = u16>,
+        new_length: usize,
+    ) -> Option<bool> {
+        let end = range.location.checked_add(range.length)?;
+        let line = Self::locate(starts, length, range.location);
+        if end > length || starts.get(line).is_some_and(|&next| end >= next) {
+            return None;
+        }
+        let mut non_ascii = false;
+        let mut count = 0;
+        for unit in replacement {
+            if unit == 10 {
+                return None;
+            }
+            non_ascii |= unit > 127;
+            count += 1;
+        }
+        if (length - range.length).checked_add(count) != Some(new_length) {
+            return None;
+        }
+        if length != new_length {
+            let delta = new_length.wrapping_sub(length);
+            for start in starts.get_mut(line..)? {
+                *start = start.wrapping_add(delta);
+            }
+        }
+        Some(non_ascii)
+    }
+
+    pub fn locate(starts: &[usize], length: usize, offset: usize) -> usize {
+        let clamped = offset.min(length);
+        starts.partition_point(|&start| start <= clamped).max(1)
     }
 
     /// The 1-based line holding `offset`; an offset past the end belongs to the last line.
     pub fn line(&self, offset: usize) -> usize {
-        let clamped = offset.min(self.total_length);
-        self.starts.partition_point(|&start| start <= clamped).max(1)
+        Self::locate(&self.starts, self.total_length, offset)
     }
 
     pub fn line_and_column(&self, offset: usize) -> (usize, usize) {

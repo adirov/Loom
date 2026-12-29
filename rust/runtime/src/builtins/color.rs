@@ -117,6 +117,11 @@ fn unit(x: f64) -> f64 {
 fn pack(c: [f64; 4]) -> u32 {
     u32::from_be_bytes(c.map(|x| (unit(x) * 255.0).round() as u8))
 }
+#[inline]
+pub fn pack_components(c: [f64; 4]) -> u32 {
+    u32::from_be_bytes(c.map(|v| (v.min(1.).max(0.) * 255.).round() as u8))
+}
+
 fn nested_argument(s: &str) -> Option<(&str, &str)> {
     let mut depth = 0usize;
     for (i, b) in s.bytes().enumerate() {
@@ -138,8 +143,33 @@ impl<'a> Color<'a> {
     }
 
     pub fn packed(hex: &str) -> Option<u32> {
-        let v = u32::from_str_radix(hex, 16).ok()?;
-        match hex.len() {
+        let bytes = hex.as_bytes();
+        let digits = bytes.strip_prefix(b"+").unwrap_or(bytes);
+        Self::digits(digits, bytes.len())
+    }
+
+    #[inline]
+    pub fn digits(bytes: &[u8], width: usize) -> Option<u32> {
+        const HEX: [u64; 256] = {
+            let mut table = [1 << 32; 256];
+            let mut i = 0;
+            while i < 16 {
+                if i < 10 {
+                    table[b'0' as usize + i] = i as u64;
+                } else {
+                    table[b'A' as usize + i - 10] = i as u64;
+                    table[b'a' as usize + i - 10] = i as u64;
+                }
+                i += 1;
+            }
+            table
+        };
+        if width > 8 || bytes.len() > width || bytes.is_empty() {
+            return None;
+        }
+        let v = bytes.iter().fold(0, |v, &b| v << 4 | HEX[b as usize]);
+        let v = u32::try_from(v).ok()?;
+        match width {
             3 => Some(((v >> 8) * 17) << 24 | ((v >> 4 & 15) * 17) << 16 | (v & 15) * 17 << 8 | 255),
             6 => Some(v << 8 | 255),
             8 => Some(v),

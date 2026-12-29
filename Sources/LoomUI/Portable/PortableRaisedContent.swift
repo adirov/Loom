@@ -28,6 +28,8 @@ extension LoomView {
 
     @_spi(LoomDesktop) public func raises(_ element: Element) -> Bool { wantedSpace(of: element) != nil }
 
+    @_spi(LoomDesktop) public var raisesInForeground: Bool { (documentLayer as? LoomLayerHostRootLayer)?.host?.foreground.superlayer != nil }
+
     private func wantedSpace(of e: Element) -> LoomRaisedSpace? {
         if e.style.aboveNatives { return LoomRaisedSpace.aboveNatives(e, inScrolls: raisesInScrolls, liftsOverMedia: liftsOverMedia, scrollsDown: Self.scrollsDown) }
         guard overMedia[ObjectIdentifier(e)]?.element === e, LoomOverMediaMarks.staysOverMedia(e) else { return nil }
@@ -49,9 +51,10 @@ extension LoomView {
     }
 
     func syncRaisedContent(over media: some Sequence<Element>, hosted views: @autoclosure () -> [(element: Element, view: LoomHostView)]) {
-        scrollRaises = []
+        (scrollRaises, viewsInRaisedParts) = ([], [])
         let raisesNatives = raisesInScrolls && runtime.document.uses(.aboveNatives)
-        guard raisesNatives || liftsOverMedia || !overMedia.isEmpty else { return }
+        let hasRaised = pageSlots.mounts.values.contains(where: \.isRaised)
+        guard raisesNatives || liftsOverMedia || !overMedia.isEmpty || hasRaised else { return }
         var sources: [ObjectIdentifier: Element] = [:], scrolls: [Element] = []
         let nodes = Set(pageSlots.mounts.values.map { $0.element.node })
         runtime.root.forEachDescendant { e in
@@ -64,15 +67,27 @@ extension LoomView {
         }
         let hosted = views().map { (element: source($0.element), view: $0.view) }
         guard !hosted.isEmpty else { return }
+        var lifted: [(element: Element, part: Element, view: LoomHostView)] = []
         for (element, view) in hosted {
+            if hasRaised {
+                var part: Element?
+                for x in sequence(first: element, next: \.parent) where x.style.aboveNatives {
+                    if case .root? = wantedSpace(of: x) { part = x }
+                }
+                if let part { lifted.append((element, part, view)) }
+            }
             guard let scroll = LoomMediaScrollPolicy.container(for: element, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll, layer: { ($0, false, true) })?.0 else { continue }
             if let index = scrollRaises.firstIndex(where: { $0.scroll === scroll }) { scrollRaises[index].views.insert(ObjectIdentifier(view)) }
             else { scrollRaises.append(LoomScrollRaise(scroll: scroll, views: [ObjectIdentifier(view)])) }
         }
         scrolls.removeAll { scroll in scrollRaises.contains { $0.scroll === scroll } }
-        guard !scrolls.isEmpty else { return }
+        defer { viewsInRaisedParts = lifted.map { ($0.part, $0.view) } }
+        guard !scrolls.isEmpty || lifted.count > 1 else { return }
         let hosts = Set(hosted.map { ObjectIdentifier($0.element) })
         let ranks = HostedPaintOrder(from: runtime.root, hosts: { $0.kind == .scroll || hosts.contains(ObjectIdentifier($0)) }, isDrawn: { _ in false }).ranks
+        if lifted.count > 1 {
+            lifted.sort { ranks[ObjectIdentifier($0.element), default: 0] < ranks[ObjectIdentifier($1.element), default: 0] }
+        }
         for scroll in scrolls {
             guard let rank = ranks[ObjectIdentifier(scroll)] else { continue }
             let behind = hosted.filter { ranks[ObjectIdentifier($0.element)].map { $0 < rank } == true }

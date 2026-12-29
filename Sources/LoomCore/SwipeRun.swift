@@ -23,19 +23,19 @@ public struct LoomSwipeRun {
     static let fillOverhang = 74.0
 
     public let direction: CGFloat
-    public private(set) var motion = LoomSwipeMotion()
+    public private(set) var motion: LoomSwipeMotion
     public private(set) var time: Double
-    public private(set) var awaitsUpdate = false
-    public var samples = LoomSwipeSamples()
+    public private(set) var awaitsUpdate: Bool
+    public var samples: LoomSwipeSamples
     public var rest: Rest?
 
     public init(direction: CGFloat, time: Double) {
-        self.direction = direction > 0 ? 1 : -1
-        self.time = time
+        self.init(direction: direction, time: time, motion: LoomSwipeMotion(), awaitsUpdate: false, samples: LoomSwipeSamples())
     }
 
     init(direction: CGFloat, time: Double, motion: LoomSwipeMotion, awaitsUpdate: Bool, samples: LoomSwipeSamples) {
-        self.init(direction: direction, time: time)
+        self.direction = direction > 0 ? 1 : -1
+        self.time = time
         (self.motion, self.awaitsUpdate, self.samples) = (motion, awaitsUpdate, samples)
     }
 
@@ -47,7 +47,8 @@ public struct LoomSwipeRun {
 
     public mutating func configure(_ parameters: LoomSwipeParameters, animated: Bool) {
         motion.configure(parameters)
-        guard motion.state == .open || motion.state == .settling(open: true) else { return }
+        let state = motion.state
+        guard state == .open || state == .settling(open: true) else { return }
         motion.settle(to: parameters.openDistance, velocity: motion.body.velocity, animated: animated)
     }
 

@@ -395,15 +395,17 @@ impl RichMarkdown {
 }
 
 pub(crate) fn has_marker(text: &str) -> bool {
-    fn marker(byte: u8) -> bool {
-        (byte == 42) | (byte == 126) | (byte == 91) | (byte == 96) | (byte == 92) | (byte == 124)
-    }
-    let (chunks, tail) = text.as_bytes().as_chunks::<32>();
+    marked_bytes(text.as_bytes())
+}
+
+pub fn marker(byte: u8) -> bool {
+    (byte == 42) | (byte == 126) | (byte == 91) | (byte == 96) | (byte == 92) | (byte == 124)
+}
+
+fn marked_bytes(text: &[u8]) -> bool {
+    let (chunks, tail) = text.as_chunks::<32>();
     chunks.iter().any(|chunk| {
-        chunk
-            .iter()
-            .fold(0u8, |mask, &byte| mask | u8::from(marker(byte)))
-            != 0
+        chunk.iter().fold(0u8, |mask, &byte| mask | u8::from(marker(byte))) != 0
     }) || tail.iter().any(|&b| marker(b))
 }
 

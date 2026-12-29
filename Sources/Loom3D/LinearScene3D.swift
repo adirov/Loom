@@ -73,15 +73,8 @@ final class LinearPipelines3D {
         func surface(_ vertex: String) -> MTLRenderPipelineState? {
             library.pipeline(vertex, "loom3dGlossFragment", [.bgra8Unorm_srgb], samples: Metal3D.sampleCount)
         }
-        let depth = MTLDepthStencilDescriptor()
-        depth.depthCompareFunction = .lessEqual
-        depth.isDepthWriteEnabled = false
-        let sampling = MTLSamplerDescriptor()
-        sampling.minFilter = .linear
-        sampling.magFilter = .linear
-        sampling.mipFilter = .nearest
         guard let model = surface("loom3dGlossModelVertex"), let mesh = surface("loom3dGlossMeshVertex"),
-              let readDepth = device.makeDepthStencilState(descriptor: depth), let picture = device.makeSamplerState(descriptor: sampling) else { return nil }
+              let readDepth = device.sceneDepth(.lessEqual, write: false), let picture = device.sceneSampler(mip: .nearest) else { return nil }
         self.library = library
         self.model = model
         self.mesh = mesh
@@ -297,12 +290,9 @@ extension SceneRenderer {
         guard inFlight.wait(timeout: .now()) == .success else { stats.skipped += 1; return false }
         guard let commands = metal.queue.makeCommandBuffer() else { inFlight.signal(); return false }
         texturesPending = false
-        pass.colorAttachments[0].texture = msaaColor
-        pass.colorAttachments[0].resolveTexture = target.texture
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: Self.decoded(clear.red), green: Self.decoded(clear.green), blue: Self.decoded(clear.blue), alpha: clear.alpha)
-        pass.depthAttachment.texture = msaaDepth
+        let decoded = MTLClearColor(red: Self.decoded(clear.red), green: Self.decoded(clear.green), blue: Self.decoded(clear.blue), alpha: clear.alpha)
         var calls = 0, triangles = 0, culled = 0
-        if let enc = commands.makeRenderCommandEncoder(descriptor: pass) {
+        if let enc = commands.makeRenderCommandEncoder(descriptor: colorPass(target.texture, decoded)) {
             var frame = LinearUniforms3D(uniforms, lights: SceneLights3D(scene.authoredNodes))
             enc.setDepthStencilState(metal.depthLess)
             enc.setFrontFacing(.counterClockwise)
@@ -315,13 +305,7 @@ extension SceneRenderer {
             calls += drawEmitters(scene, frame: frame, pipelines: pipelines, encoder: enc, linear: true)
             enc.endEncoding()
         }
-        finish(commands, drawable: target.drawable, wait: snapshot != nil)
-        stats.drawCalls = calls
-        stats.instances = calls
-        stats.culled = culled
-        stats.triangles = triangles
-        stats.gpuMs = lastGPUMs
-        return snapshot == nil || commands.status == .completed
+        return finish(commands, target: target.drawable, calls: calls, instances: calls, triangles: triangles, culled: culled)
     }
 
     static let inlineEmitterInstances = 64

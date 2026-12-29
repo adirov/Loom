@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 #if os(Windows)
 import WinSDK
@@ -10,13 +12,8 @@ public enum LoomAccess: UInt8, CaseIterable, Comparable {
 
     public static func < (a: LoomAccess, b: LoomAccess) -> Bool { a.rawValue < b.rawValue }
 
-    public var name: String {
-        switch self {
-        case .public: return "public"
-        case .user: return "user"
-        case .app: return "app"
-        }
-    }
+    private static let names = ["public", "user", "app"]
+    public var name: String { Self.names[Int(rawValue)] }
 
     public init?(named name: String) {
         guard let matched = Self.allCases.first(where: { $0.name == name }) else { return nil }
@@ -31,17 +28,12 @@ public enum LoomTrust: UInt8, CaseIterable, Comparable {
 
     public static func < (a: LoomTrust, b: LoomTrust) -> Bool { a.rawValue < b.rawValue }
 
-    public func allows(_ access: LoomAccess) -> Bool { access.rawValue <= rawValue }
+    public func allows(_ access: LoomAccess) -> Bool { loom_host_allows(rawValue, access.rawValue) }
 
-    public var blurLimit: CGFloat { self == .untrusted ? 30 : 200 }
+    public var blurLimit: CGFloat { loom_host_blur_limit(rawValue) }
 
-    public var name: String {
-        switch self {
-        case .untrusted: return "untrusted"
-        case .user: return "user"
-        case .app: return "app"
-        }
-    }
+    private static let names = ["untrusted", "user", "app"]
+    public var name: String { Self.names[Int(rawValue)] }
 }
 
 public enum LoomSensitivity: UInt8, CaseIterable {
@@ -54,22 +46,13 @@ public enum LoomSensitivity: UInt8, CaseIterable {
     case developer
     case connection
 
-    public var reason: String {
-        switch self {
-        case .signIn: return "signs in or out"
-        case .security: return "changes the passcode, two-step verification or other sign-in protection"
-        case .sessions: return "ends sessions or signs other devices out"
-        case .account: return "deletes or resets the account"
-        case .secrets: return "reveals secret keys or sign-in data"
-        case .money: return "moves money (payments, Stars, TON or gifts)"
-        case .developer: return "changes developer settings, opens developer tools, crashes the app or resets its data"
-        case .connection: return "changes how the app connects (proxy servers)"
-        }
+    private static let reasons = allCases.map { sensitivity in
+        String(decoding: (try? loom_host_reason(sensitivity.rawValue).bytes()) ?? [], as: UTF8.self)
     }
+    public var reason: String { Self.reasons[Int(rawValue)] }
 
-    public func refusal(_ name: String) -> String {
-        "\(name) \(reason), so a screen change can't use it"
-    }
+    private static let refusals = reasons.map { " \($0), so a screen change can't use it" }
+    public func refusal(_ name: String) -> String { name + Self.refusals[Int(rawValue)] }
 
     public init?(named name: String) {
         guard let matched = Self.allCases.first(where: { "\($0)" == name }) else { return nil }
@@ -104,6 +87,11 @@ public final class LoomFunction: Equatable {
     public let sensitive: LoomSensitivity?
     public let summary: String
 
+    private let grants: UInt64
+    fileprivate func binding(_ trust: LoomTrust, _ refuse: Bool) -> UInt8 {
+        UInt8(truncatingIfNeeded: grants >> (trust.rawValue &* 8 &+ (refuse ? 32 : 0)))
+    }
+
     public init(_ name: String, _ parameters: [String] = [], parameterTypes: [String] = [], optional: Int = 0, kind: Kind = .pure, access: LoomAccess = .public, returnType: String? = nil, permission: String? = nil, example: String? = nil, sensitive: LoomSensitivity? = nil, summary: String) {
         self.name = name
         self.parameters = parameters
@@ -115,6 +103,7 @@ public final class LoomFunction: Equatable {
         self.permission = permission
         self.example = example
         self.sensitive = sensitive
+        self.grants = loom_host_grants(kind.rawValue, access.rawValue, sensitive != nil)
         self.summary = summary
     }
 
@@ -143,6 +132,13 @@ public struct LoomLibrary: Equatable {
     public let summary: String
     public let functions: [LoomFunction]
     public let binding: String?
+
+    fileprivate init(_ library: LoomLibrary, functions: [LoomFunction]) {
+        self.name = library.name
+        self.summary = library.summary
+        self.binding = library.binding
+        self.functions = functions
+    }
 
     public init(name: String, summary: String, sensitive: LoomSensitivity? = nil, binding: String? = nil, functions: [LoomFunction]) {
         self.binding = binding
@@ -507,8 +503,7 @@ public final class LoomLibraries {
 
     public func invokeAsync(_ name: String, _ args: [Value], _ call: LoomCall) -> String? {
         guard let f = asyncFunctions[name] else { return "unknown function \(name)" }
-        guard call.trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(call.trust.name)" }
-        if let refused = refusal(name, f) { return refused }
+        if let error = violation(name, f, call.trust, refusesSensitive) { return error }
         guard f.arity.contains(args.count) else { return "\(name) takes \(f.arity.lowerBound == f.arity.upperBound ? "\(f.arity.lowerBound)" : "\(f.arity.lowerBound)...\(f.arity.upperBound)") arguments, not \(args.count)" }
         guard let body = asyncActions[name] else { return "unimplemented" }
         body(args, call)
@@ -551,25 +546,7 @@ public final class LoomLibraries {
         return out
     }
 
-    public func refusingSensitive() -> LoomLibraries {
-        guard !refusesSensitive else { return self }
-        let out = LoomLibraries()
-        out.libraries = libraries
-        out.functions = functions
-        out.asyncFunctions = asyncFunctions
-        out.pure = pure
-        out.actions = actions
-        out.asyncActions = asyncActions
-        out.sources = sources
-        out.linkValue = linkValue
-        out.refusesSensitive = true
-        #if DEBUG
-        out.stubs = stubs
-        #endif
-        return out
-    }
-
-    public func recordingActions(keeping kept: LoomLibraries, _ record: @escaping (String) -> Void) -> LoomLibraries {
+    private func copyDeclarations() -> LoomLibraries {
         let out = LoomLibraries()
         out.libraries = libraries
         out.functions = functions
@@ -581,6 +558,20 @@ public final class LoomLibraries {
         #if DEBUG
         out.stubs = stubs
         #endif
+        return out
+    }
+
+    public func refusingSensitive() -> LoomLibraries {
+        guard !refusesSensitive else { return self }
+        let out = copyDeclarations()
+        out.actions = actions
+        out.asyncActions = asyncActions
+        out.refusesSensitive = true
+        return out
+    }
+
+    public func recordingActions(keeping kept: LoomLibraries, _ record: @escaping (String) -> Void) -> LoomLibraries {
+        let out = copyDeclarations()
         out.actions = actions.replacing(keeping: { kept.function($0, kind: .action) != nil && kept.actions[$0] != nil }) { name in
             { _, _ in record(name) }
         }
@@ -594,8 +585,7 @@ public final class LoomLibraries {
     }
 
     public func refusal(_ name: String, _ function: LoomFunction) -> String? {
-        guard refusesSensitive, let sensitive = function.sensitive else { return nil }
-        return sensitive.refusal(name)
+        function.binding(.app, refusesSensitive) == LOOM_HOST_SENSITIVE ? function.sensitive?.refusal(name) : nil
     }
 
     public var sensitiveFunctions: [LoomFunction] {
@@ -606,9 +596,9 @@ public final class LoomLibraries {
 
     public func granted(_ names: Set<String>) -> LoomLibraries {
         let declarations = libraries.values.compactMap { library -> LoomLibrary? in
-            let functions = library.functions.filter { names.contains($0.name) && LoomTrust.user.allows($0.access) }
+            let functions = library.functions.filter { names.contains($0.name) && !loom_host_restricted($0.access.rawValue) }
             guard !functions.isEmpty else { return nil }
-            return LoomLibrary(name: library.name, summary: library.summary, binding: library.binding, functions: functions)
+            return LoomLibrary(library, functions: functions)
         }
         let result = LoomLibraries(declarations.sorted { $0.name < $1.name })
         result.refusesSensitive = refusesSensitive
@@ -623,30 +613,38 @@ public final class LoomLibraries {
         pure.fallback != nil || actions.fallback != nil || asyncActions.fallback != nil || sources.fallback != nil
     }
 
-    private func violation(_ name: String, _ f: LoomFunction?, _ trust: LoomTrust) -> String? {
+    private static let denials = LoomTrust.allCases.map { trust in
+        LoomAccess.allCases.map { " needs \($0.name) access; this screen is \(trust.name)" }
+    }
+
+    private func violation(_ name: String, _ f: LoomFunction?, _ trust: LoomTrust, _ refuse: Bool) -> String? {
         guard let f else { return "unknown function \(name)" }
-        guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
-        return refusal(name, f)
+        switch f.binding(trust, refuse) {
+        case LOOM_HOST_SENSITIVE: return f.sensitive?.refusal(name)
+        case LOOM_HOST_DENIED: return name + Self.denials[Int(trust.rawValue)][Int(f.access.rawValue)]
+        default: return nil
+        }
     }
 
     public func violation(functionNames: [String], trust: LoomTrust) -> String? {
         for name in functionNames {
-            if let error = violation(name, functions[name] ?? asyncFunctions[name], trust) { return error }
+            if let error = violation(name, functions[name] ?? asyncFunctions[name], trust, refusesSensitive) { return error }
         }
         return nil
     }
 
     public func violation(_ document: Document, trust: LoomTrust) -> String? {
         if !document.hasAsyncActions {
+            let functions = functions, refuse = refusesSensitive
             for name in document.functions {
-                if let error = violation(name, functions[name], trust) { return error }
+                if let error = violation(name, functions[name], trust, refuse) { return error }
             }
             return nil
         }
         guard let uses = document.functionUses else { return "invalid document function references" }
         for (name, kind) in uses {
             let f = kind == .async ? asyncFunctions[name] ?? functions[name] : functions[name] ?? (kind == nil ? asyncFunctions[name] : nil)
-            if let error = violation(name, f, trust) { return error }
+            if let error = violation(name, f, trust, refusesSensitive) { return error }
         }
         return nil
     }
@@ -659,16 +657,15 @@ public final class LoomLibraries {
         var result: Bindings = (Array(repeating: nil, count: count), Array(repeating: nil, count: count),
                                 Array(repeating: nil, count: hasAsync ? count : 0), Array(repeating: false, count: hasAsync ? count : 0),
                                 Array(repeating: nil, count: count))
+        let binding = { [refusesSensitive] (f: LoomFunction) in LoomFunction.Kind(rawValue: f.binding(trust, refusesSensitive)) }
         for (i, name) in document.functions.enumerated() {
-            if let f = functions[name], trust.allows(f.access), refusal(name, f) == nil {
-                switch f.kind {
-                case .pure: result.pure[i] = pure[name]
-                case .action: result.actions[i] = actions[name]
-                case .source: result.sources[i] = sources[name]
-                case .async: break
-                }
+            switch functions[name].flatMap(binding) {
+            case .pure: result.pure[i] = pure[name]
+            case .action: result.actions[i] = actions[name]
+            case .source: result.sources[i] = sources[name]
+            default: break
             }
-            if hasAsync, let f = asyncFunctions[name], trust.allows(f.access), refusal(name, f) == nil {
+            if hasAsync, asyncFunctions[name].flatMap(binding) == .async {
                 result.asyncActions[i] = asyncActions[name]
                 result.asyncAllowed[i] = true
             }

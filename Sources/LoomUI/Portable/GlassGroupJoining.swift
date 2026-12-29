@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -29,8 +30,6 @@ extension LoomTransform3D {
 }
 
 enum LoomGlassGroupSearch {
-    static let depthLimit = 64
-
     static func canShare(_ e: Element, clips: Bool) -> Bool {
         if clips || LoomGlassTouchPlan.isInteractive(e) { return false }
         if case .record = e.style.mask { return false }
@@ -38,14 +37,10 @@ enum LoomGlassGroupSearch {
     }
 
     static func nearest<Group>(above e: Element, group: (Element) -> Group?) -> Group? {
-        var parent = e.parent
-        var depth = 0
-        while let x = parent, depth < depthLimit {
-            if x.style.glassGroup > 0 { return nil }
-            if x.style.glassGroup >= 0, let found = group(x) { return found }
-            if LoomGlassTouchPlan.isInteractive(x) { return nil }
-            parent = x.parent
-            depth += 1
+        for (depth, x) in sequence(first: e, next: \.parent).dropFirst().enumerated() {
+            let step = loom_glass_group_ancestor(depth, Double(x.style.glassGroup), LoomGlassTouchPlan.isInteractive(x))
+            if step.candidate, let found = group(x) { return found }
+            if !step.ascend { return nil }
         }
         return nil
     }
@@ -65,36 +60,28 @@ struct LoomGlassSurroundings<Layer: LoomGlassNeighbor> where Layer.Related == La
     }
 
     func isCovered(_ glass: Layer, frame: CGRect, hosts: Set<ObjectIdentifier>, members: Set<ObjectIdentifier>) -> Bool {
-        for layer in group.sublayers ?? [] {
-            if let found = search(layer, for: glass, frame: frame, hosts: hosts, members: members) { return found == .content }
+        let target = LoomGlassFieldRect(frame)
+        func search(_ layers: [Layer]?) -> Bool? {
+            for layer in layers ?? [] {
+                if layer === glass { return false }
+                let id = ObjectIdentifier(layer)
+                if layer.isHidden || hosts.contains(id) { continue }
+                let own = layer.convert(layer.bounds, to: group)
+                let step = loom_glass_group_neighbor(LoomGlassFieldRect(own), target, layer.isLoomLayer, members.contains(id))
+                if step.covered || (step.checkPaint && draws(layer)) { return true }
+                guard step.enter || (step.checkClip && (!layer.masksToBounds || holds(glass, in: layer))) else { continue }
+                if let covered = search(layer.sublayers) { return covered }
+            }
+            return nil
         }
-        return true
-    }
-
-    private enum Found { case content, glass }
-
-    private func search(_ layer: Layer, for glass: Layer, frame: CGRect, hosts: Set<ObjectIdentifier>, members: Set<ObjectIdentifier>) -> Found? {
-        if layer === glass { return .glass }
-        if layer.isHidden || hosts.contains(ObjectIdentifier(layer)) { return nil }
-        let own = layer.convert(layer.bounds, to: group)
-        if !members.contains(ObjectIdentifier(layer)), draws(layer), own.intersects(frame) { return .content }
-        guard layer.isLoomLayer, !layer.masksToBounds || own.intersects(frame) || holds(glass, in: layer) else { return nil }
-        for child in layer.sublayers ?? [] {
-            if let found = search(child, for: glass, frame: frame, hosts: hosts, members: members) { return found }
-        }
-        return nil
+        return search(group.sublayers) ?? true
     }
 
     private func draws(_ layer: Layer) -> Bool {
-        !layer.isLoomLayer || layer.hasGlassContents || layer.borderWidth > 0 || layer.shadowOpacity > 0 || layer.glassBackgroundAlpha > 0
+        layer.hasGlassContents || layer.borderWidth > 0 || layer.shadowOpacity > 0 || layer.glassBackgroundAlpha > 0
     }
 
     private func holds(_ glass: Layer, in ancestor: Layer) -> Bool {
-        var current = glass.superlayer
-        while let layer = current {
-            if layer === ancestor { return true }
-            current = layer.superlayer
-        }
-        return false
+        sequence(first: glass, next: \.superlayer).dropFirst().contains { $0 === ancestor }
     }
 }

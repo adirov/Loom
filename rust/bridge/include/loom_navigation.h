@@ -88,7 +88,6 @@ LoomControlRect loom_lift_extent(const LoomControlRect *_Nonnull slots, size_t n
 typedef struct { double duration, fade, span, opacity, scale; bool zoom; } LoomFlightDropLook;
 LoomFlightDropLook loom_flight_drop(double scale, double duration, double fade, bool spring, double elapsed);
 bool loom_flight_visible(LoomControlRect frame);
-bool loom_flight_accepts(LoomControlRect frame, LoomControlRect bounds);
 double loom_flight_wait(double timeout);
 double loom_flight_end(double since, double hold, double timeout);
 bool loom_flight_poll(bool empty, bool polling);

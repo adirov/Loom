@@ -577,13 +577,12 @@ final class AsyncRuntimeTests: XCTestCase {
                 XCTAssertTrue(rt.handle("meanwhile"))
                 try XCTUnwrap(pending).reply(reply)
                 spin(0.5) { rt.pendingAwaitCount == 0 }
-                let list: Value?
+                let tags = Value.list(expected.map(Value.string))
                 switch handler {
-                case "append", "remove": list = rt.value(of: "plain")
-                case "appendField", "removeField": list = rt.value(of: "note").map { VM.field($0, "tags") }
-                default: list = rt.value(of: "rows").map { VM.field(VM.field($0, "first"), "tags") }
+                case "append", "remove": XCTAssertEqual(rt.value(of: "plain"), tags, handler)
+                case "appendField", "removeField": XCTAssertEqual(rt.value(of: "note"), .record(["tags": tags]), handler)
+                default: XCTAssertEqual(rt.value(of: "rows"), .list([.record(["tags": tags])]), handler)
                 }
-                XCTAssertEqual(list, .list(expected.map(Value.string)), handler)
             }
         }
     }

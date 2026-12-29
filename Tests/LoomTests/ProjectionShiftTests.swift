@@ -9,13 +9,13 @@ final class ProjectionShiftTests: XCTestCase {
         ScrollView { List { for row in sortBy(rows, r => r.rank) key row.id { Text(row.id) } } }
         """)
         let large = 1 << 53
-        let cases: [[Value]] = [
-            [.int(large + 1), .double(Double(large)), .int(large), .int(.max), .double(-0.5)],
-            ["é", "b", "e\u{301}", "a", "z"]
+        let cases: [(ranks: [Value], order: [Int])] = [
+            ([.int(large + 1), .double(Double(large)), .int(large), .int(.max), .double(-0.5)], [2, 1, 1, 3, 0]),
+            (["é", "b", "e\u{301}", "a", "z"], [3, 1, 3, 0, 2])
         ]
-        for ranks in cases {
-            var keys = (0..<180).map { ranks[$0 % ranks.count] }
-            var records = keys.indices.map { Value.record(["id": .int($0), "rank": keys[$0]]) }
+        for (ranks, positions) in cases {
+            var keys = (0..<180).map { $0 % ranks.count }
+            var records = keys.indices.map { Value.record(["id": .int($0), "rank": ranks[keys[$0]]]) }
             let runtime = LoomRustSession(document: doc, initialState: ["rows": .list(records)], trust: .app)
             _ = runtime.flush()
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
@@ -23,14 +23,14 @@ final class ProjectionShiftTests: XCTestCase {
                 for pass in 1...2 {
                     let edits: [LoomListOp] = (0..<count).map { i in
                         let index = i * 7 % records.count
-                        keys[index] = ranks[(index + pass + count) % ranks.count]
-                        records[index] = .record(["id": .int(index), "rank": keys[index], "revision": .int(pass)])
+                        keys[index] = (index + pass + count) % ranks.count
+                        records[index] = .record(["id": .int(index), "rank": ranks[keys[index]], "revision": .int(pass)])
                         return .update(key: .int(index), record: records[index], at: index)
                     }
                     XCTAssertTrue(runtime.applyListOps("rows", edits))
                 }
                 _ = runtime.flush()
-                let expected = keys.indices.sorted { (VM.compare(keys[$0], keys[$1]) ?? 0) < 0 }.map { records[$0] }
+                let expected = keys.indices.sorted { positions[keys[$0]] < positions[keys[$1]] }.map { records[$0] }
                 let actual = runtime.projectedLocals(list)?.compactMap { $0.dropLast().last }
                 XCTAssertEqual(actual, expected)
             }

@@ -484,10 +484,10 @@ public final class LoomMenuPresenter {
     }
 
     static func pointerRows(in content: LoomView, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let page = content.rustPage, page.isLive { return page.menuRows(entries, at: point, highlight: includingHighlight) }
-        #endif
-        return LoomMenuPointer.rows(in: content.runtime.root, entries: entries, at: point, includingHighlight: includingHighlight, rect: { content.rect(of: $0) })
+        guard let page = content.presentedPage else { return (nil, nil) }
+        let p = content.projectedPoint(fromView: point)
+        let hit = loom_menu_rows(page.id, entries.map(\.menuFlags), entries.count, p.x, p.y, includingHighlight)
+        return (hit.hovered < 0 ? nil : hit.hovered, hit.highlighted < 0 ? nil : hit.highlighted)
     }
 
     private func pointerRows(in level: Level, at screenPoint: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {

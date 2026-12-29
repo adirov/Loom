@@ -31,18 +31,13 @@ public enum LoomDocCatalog {
         var reader = LoomRustReader(reply ?? [])
         return reader.items { r in
             let function = r.optionalText()
-            return r.libraryEntry(library.name, function, shapes)
+            return r.completionEntry(library.name, function, shapes)
         } ?? []
     }
 
     public static func entry(for function: LoomFunction, library: LoomLibrary, recordShapes: [LoomCompletionHints.RecordShape] = []) -> LoomDocEntry {
         entries(library, single: function, shapes: recordShapes).last ?? LoomDocEntry(name: function.name, category: library.name,
             kind: LoomDocEntry.Kind(rawValue: function.kind.name) ?? .pure, signature: function.name, summary: function.summary)
-    }
-
-    public static func libraryEntry(_ library: LoomLibrary) -> LoomDocEntry {
-        entries(library, function: -2).first ?? LoomDocEntry(name: library.name, category: "Libraries", kind: .library,
-                                                                            signature: library.name, summary: library.summary)
     }
 
     struct Prelude: Equatable {
@@ -163,50 +158,16 @@ public enum LoomDocCatalog {
 
     static func parsePages(_ pages: [(topic: String, markdown: String)]) -> PageDocs {
         var docs = PageDocs()
-        let views = Set(LoomSyntax.views)
-        for (topic, markdown) in pages {
-            for section in LoomDocs.sections(topic, markdown: markdown) where section.level == 3 {
-                for name in section.names {
-                    if views.contains(name) {
-                        guard docs.views[name] == nil else { continue }
-                        docs.views[name] = hoverText(section.lines, dropSignature: true)
-                        docs.locations[name] = (topic, section.heading)
-                    } else if name.first?.isLowercase == true, docs.modifiers[name] == nil {
-                        docs.modifiers[name] = hoverText(section.lines, dropSignature: false)
-                        docs.locations["." + name] = (topic, section.heading)
-                    }
-                }
-            }
-            var heading = ""
-            for line in LoomDocText.markdownLines(markdown) {
-                if line.hasPrefix("#") { heading = line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) }
-                guard line.hasPrefix("- `") else { continue }
-                let body = String(line.dropFirst(2))
-                for name in scanBacktickNames(body.prefix(120), stripDot: true, stopAtColon: true, limit: 4) where docs.modifiers[name] == nil {
-                    docs.modifiers[name] = body
-                    docs.locations["." + name] = (topic, heading)
-                }
-            }
+        let sources: [Value] = pages.map { .list([.string($0.topic), .string($0.markdown)]) }
+        var reply = Documentation.request("descriptions", [.list(LoomSyntax.views.map(Value.string)), .list(sources)])
+        guard let count = reply.count() else { return docs }
+        for _ in 0..<count {
+            guard let name = reply.text(), let topic = reply.text(), let heading = reply.text(), let body = reply.text(),
+                  let view = reply.byte() else { return PageDocs() }
+            if view != 0 { docs.views[name] = body } else { docs.modifiers[name] = body }
+            docs.locations[view != 0 ? name : "." + name] = (topic, heading)
         }
         return docs
-    }
-
-    static func hoverText(_ lines: [String], dropSignature: Bool) -> String {
-        var paragraphs: [String] = []
-        var current: [String] = []
-        func flush() { if !current.isEmpty { paragraphs.append(current.joined(separator: " ")); current = [] } }
-        var fence = false
-        for line in lines {
-            if line.hasPrefix("```") { fence.toggle(); flush(); continue }
-            if fence || line.hasPrefix("    ") { continue }
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { flush(); continue }
-            if line.hasPrefix("- ") || line.hasPrefix("|") { flush() }
-            current.append(line.trimmingCharacters(in: .whitespaces))
-        }
-        flush()
-        if dropSignature, let first = paragraphs.first, first.hasPrefix("`") { paragraphs.removeFirst() }
-        if dropSignature { paragraphs.removeAll { $0.hasPrefix("Also written ") } }
-        return paragraphs.joined(separator: "\n")
     }
 
     static func parsePreludeTable(_ markdown: String) -> [String: String] {
@@ -218,42 +179,27 @@ public enum LoomDocCatalog {
         var result = symbolQuery("cells", [.string(line)])
         return result.items { $0.text() } ?? []
     }
-
-    private static func scanBacktickNames(_ text: Substring, stripDot: Bool = false, stopAtColon: Bool = false, limit: Int = .max) -> [String] {
-        var out: [String] = []
-        var i = text.startIndex
-        while i < text.endIndex && out.count < limit {
-            if text[i] == "`" {
-                let start = text.index(after: i)
-                if let end = text[start...].firstIndex(of: "`") {
-                    var inner = text[start..<end]
-                    if stripDot, inner.hasPrefix(".") { inner.removeFirst() }
-                    let ident = String(inner.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
-                    if !ident.isEmpty, !stripDot || ident.first?.isLowercase == true {
-                        out.append(ident)
-                    }
-                    i = text.index(after: end)
-                    continue
-                }
-            }
-            if stopAtColon && text[i] == ":" && !out.isEmpty { break }
-            i = text.index(after: i)
-        }
-        return out
-    }
 }
 
-private extension LoomRustReader {
-    mutating func libraryEntry(_ library: String, _ function: String?, _ shapes: [LoomCompletionHints.RecordShape]) -> LoomDocEntry? {
+extension LoomRustReader {
+    mutating func completionEntry(_ library: String? = nil, _ function: String? = nil, _ shapes: [LoomCompletionHints.RecordShape] = []) -> LoomDocEntry? {
         guard let name = text(), let type = text(), let kind = LoomDocEntry.Kind(rawValue: type),
               let signature = text(), let category = text(), let params = parameterDocs() else { return nil }
         let returns = optionalText(), access = byte().flatMap(LoomAccess.init(rawValue:)), permission = optionalText()
         guard let summary = text(), let detail = text() else { return nil }
         let example = optionalText(), insert = optionalText()
-        guard byte() == 0 else { return nil }
-        return LoomDocEntry(name: name, qualifiedName: function ?? library, category: category, kind: kind, signature: signature,
-                            parameters: params, returnType: returns, returnShape: LoomCompletionHints.recordShape(for: returns, in: shapes),
-                            access: access, permission: permission, summary: summary, detail: detail, example: example, insertTemplate: insert,
-                            sourceLocation: .library(name: library, function: function))
+        let source: LoomDocSource, shape: String?
+        if let library {
+            guard byte() == 0 else { return nil }
+            source = .library(name: library, function: function)
+            shape = LoomCompletionHints.recordShape(for: returns, in: shapes)
+        } else {
+            guard byte() == 1, let range = symbolRange() else { return nil }
+            source = .document(range)
+            shape = optionalText()
+        }
+        return LoomDocEntry(name: name, qualifiedName: function ?? library ?? name, category: category, kind: kind, signature: signature,
+                            parameters: params, returnType: returns, returnShape: shape, access: access, permission: permission,
+                            summary: summary, detail: detail, example: example, insertTemplate: insert, sourceLocation: source)
     }
 }

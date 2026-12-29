@@ -1,3 +1,4 @@
+pub(crate) mod mesh;
 pub(crate) mod playback;
 use crate::terrain_particles::rig::{LoomRigMatrix, LoomRigPose, LoomRigVector};
 use crate::{LoomBridgeAnswer, find, keep, with};

@@ -76,7 +76,7 @@ class LoomGameRules2D {
     var pathScratch: [SIMD2<Int32>] = []
 
     var wantsClock: Bool {
-        !controllers.isEmpty || fixedTicking || sprites.contains(where: Self.animates) || (camera != nil && !rig.settled)
+        !controllers.isEmpty || fixedTicking || sprites.contains(where: Self.animates) || camera?.motion.moving == true
     }
 
     private static func animates(_ sprite: Sprite) -> Bool {

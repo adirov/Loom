@@ -14,14 +14,14 @@ struct ParticleRanks3D {
 
     mutating func rank(_ scene: Scene3DModel, camera: F3, planes: [F4]) {
         draws.removeAll(keepingCapacity: true)
-        let wind = scene.sceneWindVelocity * scene.gust
+        let speed = simd_length(scene.sceneWindVelocity * scene.gust)
         for n in scene.particleNodes where n.shown {
             guard let spec = n.particles, spec.count > 0 else { continue }
             let rank: Float
             if spec.followCamera {
                 rank = -1
             } else {
-                let box = spec.bounds(centre: n.worldPosition + spec.at, windVelocity: wind)
+                let box = spec.bounds(centre: n.worldPosition + spec.at, windSpeed: speed)
                 guard Scene3DModel.visible(planes, box.lo, box.hi, margin: 0) else { continue }
                 rank = simd_length(simd_clamp(camera, box.lo, box.hi) - camera)
             }
@@ -40,7 +40,7 @@ struct ParticleRanks3D {
     }
 
     func forEachSystem(in scene: Scene3DModel, heights: ParticleHeights3D?, _ body: (ParticlesSpec3D, ParticlesGPU) -> Void) {
-        var budget = ParticlesSpec3D.budget(scene.trust)
+        var budget = scene.particleBudget
         for draw in draws {
             guard let spec = draw.node.particles else { continue }
             let count = min(spec.count, budget)

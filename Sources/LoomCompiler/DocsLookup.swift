@@ -97,11 +97,6 @@ extension LoomDocs {
         return clip(found.map { "\($0.topic) topic\n\n\($0.text)" }.joined(separator: "\n\n"), limit)
     }
 
-    static let secondaryPages: Set<String> = {
-        var reply = Documentation.request("secondary")
-        return Set(reply.items(minimum: 4) { $0.text() } ?? [])
-    }()
-
     public static func definitions(_ term: String, maxHits: Int = 4) -> [String] {
         let rows: [Value] = pages.compactMap { name in
             page(name).map { .list([.string(name), .string($0)]) }

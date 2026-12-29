@@ -70,10 +70,7 @@ public final class LoomShaders {
     private(set) var failures: [Int: String] = [:]
     var tripped: Set<String> = []
     private(set) lazy var placeholder: MTLTexture? = {
-        guard let device = device else { return nil }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
-        d.usage = .shaderRead
-        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        guard let texture = makeTexture(width: 1, height: 1) else { return nil }
         texture.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](repeating: 0, count: 4), bytesPerRow: 4)
         return texture
     }()
@@ -310,9 +307,9 @@ public final class LoomShaders {
         return p
     }
 
-    func makeTexture(width: Int, height: Int, renderTarget: Bool = false) -> MTLTexture? {
-        guard let device = device else { return nil }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+    func makeTexture(width: Int, height: Int, renderTarget: Bool = false, format: MTLPixelFormat = .bgra8Unorm, mipmapped: Bool = false) -> MTLTexture? {
+        guard let device else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: mipmapped)
         d.usage = renderTarget ? [.shaderRead, .renderTarget] : .shaderRead
         d.storageMode = device.loomUnifiedMemory ? .shared : .managed
         return device.makeTexture(descriptor: d)
@@ -370,10 +367,8 @@ public final class LoomShaders {
     }
 
     static func refreshElementInputs(after host: LoomShaderHost) {
-        guard LoomShaderTextures.elementCaptures > 0, let s = instance else { return }
-        for state in s.states.all {
-            guard let inputs = state.inputs, inputs.capturesElements, state.shaderHost === host else { continue }
-            inputs.refresh()
+        for state in instance?.states.all ?? [] where state.shaderHost === host && state.inputs?.capturesElements == true {
+            state.inputs?.refresh()
         }
     }
 

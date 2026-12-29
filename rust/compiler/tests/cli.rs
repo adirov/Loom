@@ -112,6 +112,40 @@ fn swift_module_root_and_bounded_file_errors() {
 }
 
 #[test]
+fn compile_reads_an_aseprite_sheet_beside_the_page() {
+    let folder = std::env::temp_dir().join(format!("loom-sheet-test-{}", std::process::id()));
+    let pages = folder.join("Loom/Pages");
+    fs::create_dir_all(&pages).unwrap();
+    let sheet = include_bytes!("../../../Tests/Fixtures/aseprite/tags3.aseprite");
+    let input = pages.join("one.loom");
+    let output = folder.join("one.loomb");
+    let run = |path: &str| {
+        fs::write(&input, format!("spritesheet hero(aseprite: \"{path}\")\nSprite(\"hero\")")).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_loomc-source")).arg(&input).arg("-o").arg(&output).output().unwrap()
+    };
+    let error = |path: &str, expected: &str| {
+        let result = run(path);
+        assert!(!result.status.success());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains(&format!("spritesheet aseprite: {expected}")), "{message}");
+    };
+    error("hero.aseprite", "module file not found or unreadable");
+    for file in [folder.join("hero.aseprite"), folder.join("Loom/hero.aseprite"), pages.join("hero.aseprite")] {
+        fs::write(file, sheet).unwrap();
+    }
+    error("../../hero.aseprite", "module path leaves the source directory");
+    for path in ["hero.aseprite", "./hero.aseprite", "../hero.aseprite"] {
+        let result = run(path);
+        assert!(result.status.success(), "{path}: {}", String::from_utf8_lossy(&result.stderr));
+        let document = fs::read(&output).unwrap();
+        assert!(document.windows(8).any(|bytes| bytes == b"pingpong"), "{path}");
+    }
+    fs::write(pages.join("hero.aseprite"), vec![0; 1_048_577]).unwrap();
+    error("hero.aseprite", "module must be a regular file of at most 1 MiB");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn compile_with_the_module_names_of_an_exported_profile() {
     let folder = std::env::temp_dir().join(format!("loom-profile-modules-{}", std::process::id()));
     let host = folder.join("host");

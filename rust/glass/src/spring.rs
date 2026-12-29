@@ -425,6 +425,49 @@ mod tests {
     }
 
     #[test]
+    fn settling_matches_a_full_scan_across_damping_regimes() {
+        for spring in [
+            Spring::LIFT,
+            Spring::DROP,
+            Spring::MOVE,
+            Spring::FLEX_PRESS,
+            Spring::GLOW_RELEASE,
+            crate::press::GLOW_FOLLOW,
+            Spring::new(0.3, 0.02),
+            Spring::new(0.3, 1.0 + 1e-8),
+            Spring::new(0.3, 1.0 - 1e-8),
+            Spring::new(0.3, 6.0),
+            Spring::new(8.0, 0.5),
+            Spring::new(0.3, 0.0),
+        ] {
+            for (d, v) in [(40.0, 0.0), (-3.0, 900.0), (0.0, -250.0), (0.1, 0.1)] {
+                for eps in [6.1e-4, 0.265, 50.0] {
+                    let mut end = 0;
+                    for i in 0..=10_000 {
+                        if spring.evaluate(d, v, f64::from(i) * 0.0005).0.abs() >= eps {
+                            end = i + 1;
+                        }
+                    }
+                    assert_eq!(spring.settle_time(d, v, eps), f64::from(end) * 0.0005);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zero_tolerance_never_settles() {
+        assert_eq!(Spring::MOVE.settle_time(1.0, 0.0, 0.0), 10_001.0 * 0.0005);
+        assert_eq!(Spring::MOVE.settle_time(0.0, 0.0, 0.1), 0.0);
+    }
+
+    #[test]
+    fn settling_checks_every_step_that_can_count() {
+        let distance = |t| if t < 1.0 { 1.0 } else { 0.0 };
+        assert_eq!(Spring::settle_from(0.5, STEP_LIMIT, distance), 1.0);
+        assert_eq!(Spring::settle_from(0.5, STEP_LIMIT, |_| 0.0), 0.0);
+    }
+
+    #[test]
     fn retarget_uses_continuous_motion_until_the_quantized_end() {
         let mut value = SpringValue::new(0.0, Spring::LIFT);
         value.retarget(10.0, Spring::MOVE, 0.0, 0.01);

@@ -36,38 +36,6 @@ struct LoomPixelGrid {
 
     @inline(__always)
     static func color(_ bytes: SIMD4<UInt8>) -> SIMD4<Float> { SIMD4<Float>(SIMD4<Int32>(truncatingIfNeeded: bytes)) / 255 }
-
-    func smooth(_ x: Double, _ y: Double) -> SIMD4<Float> { mixed(LoomPixelSpot(x), LoomPixelSpot(y)) }
-
-    @inline(__always)
-    func mixed(_ x: LoomPixelSpot, _ y: LoomPixelSpot) -> SIMD4<Float> {
-        func line(_ row: Int) -> SIMD4<Float> { x.blend == 0 ? pixel(x.first, row) : pixel(x.first, row) * (1 - x.blend) + pixel(x.first + 1, row) * x.blend }
-        return y.blend == 0 ? line(y.first) : line(y.first) * (1 - y.blend) + line(y.first + 1) * y.blend
-    }
-
-    @inline(__always)
-    static func levels(_ color: SIMD4<Float>) -> SIMD4<UInt8> {
-        let below = SIMD4(repeating: 255).replacing(with: color, where: color .< 255), inside = SIMD4<Float>.zero.replacing(with: below, where: below .>= 0)
-        let whole: Float = 12_582_912, near = inside + whole
-        let level = near + SIMD4<Float>.zero.replacing(with: SIMD4(repeating: 1), where: inside - (near - whole) .>= 0.5)
-        return SIMD4<UInt8>(truncatingIfNeeded: SIMD4(level.x.bitPattern, level.y.bitPattern, level.z.bitPattern, level.w.bitPattern))
-    }
-}
-
-struct LoomPixelSpot {
-    private static let blends: [Float] = [0, 0.0625, 0.125, 0.25, 0.5, 0.75, 0.875, 0.9375, 1]
-
-    let first: Int
-    let blend: Float
-
-    init(_ at: Double) {
-        let at = max(-1e9, min(1e9, at)) - 0.5, whole = Int(at)
-        first = Double(whole) > at ? whole - 1 : whole
-        let place = (at - Double(first)) * 8, step = Int(place)
-        blend = Self.blends[place - Double(step) < 0.5 ? step : step + 1]
-    }
-
-    init(whole: Int) { (first, blend) = (whole, 0) }
 }
 
 final class LoomPathArea: LoomPathSink {

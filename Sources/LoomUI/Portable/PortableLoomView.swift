@@ -524,6 +524,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var liftsContentOverMedia = false { didSet { if liftsContentOverMedia != oldValue { raisesAgain() } } }
     var overMedia = LoomOverMediaMarks()
     @_spi(LoomDesktop) public internal(set) var scrollRaises: [LoomScrollRaise] = []
+    @_spi(LoomDesktop) public internal(set) var viewsInRaisedParts: [(part: Element, view: LoomHostView)] = []
     public var copyText: LoomTextCopier? { didSet { surface.textRules.copies = copyText } }
     public var copyAttributedText: LoomAttributedTextCopier?
     public var textMenu: LoomTextMenuPresenter?

@@ -67,32 +67,8 @@ public enum LoomDocText {
     }
 
     public static func excerpt(_ text: String, matching terms: Set<String>, width: Int = 180) -> String {
-        var best = ""
-        var bestScore = -1
-        var fence = false
-        for line in markdownLines(text) {
-            if line.hasPrefix("```") { fence.toggle(); continue }
-            let trimmed = Self.trimmed(line)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("|---") else { continue }
-            let found = Set(words(trimmed)).intersection(terms).count * 2 - (fence ? 1 : 0)
-            if found > bestScore {
-                bestScore = found
-                best = trimmed
-            }
-        }
-        guard best.count > width else { return best }
-        let lowered = best.lowercased()
-        var anchor = 0
-        for term in terms.sorted() {
-            if let range = lowered.range(of: term) {
-                anchor = lowered.distance(from: lowered.startIndex, to: range.lowerBound)
-                break
-            }
-        }
-        let start = max(0, min(anchor - width / 3, best.count - width))
-        let from = best.index(best.startIndex, offsetBy: start)
-        let to = best.index(from, offsetBy: width)
-        return (start > 0 ? "…" : "") + best[from..<to] + "…"
+        var result = Documentation.request("excerpt", [.string(text), .list(terms.map(Value.string)), .int(max(0, width))])
+        return result.text() ?? ""
     }
 }
 
@@ -151,38 +127,24 @@ public final class LoomDocIndex {
     }
 
     public static func size(_ bytes: Int) -> String {
-        bytes < 1024 ? "\(bytes) B" : String(format: "%.1f KB", Double(bytes) / 1024)
+        var result = Documentation.request("size", [.int(bytes)])
+        return result.text() ?? ""
     }
 
     public func search(_ query: String, kinds: Set<String>? = nil, budget: Int = 6000, maxHits: Int = 8, read: (String) -> String) -> String? {
-        let hits = rank(query, kinds: kinds, limit: maxHits)
-        guard let best = hits.first else { return nil }
-        let strong = hits.filter { $0.score >= best.score * 0.2 }
-        var lines = ["\(strong.count) section\(strong.count == 1 ? "" : "s") for \"\(query)\", best first. Read one with \(read("<id>")); a long one continues with part 2, 3, …", ""]
-        for (offset, hit) in strong.enumerated() {
-            let bytes = hit.section.text.utf8.count
-            lines.append("\(offset + 1). \(hit.section.id) · \(hit.section.title) · \(Self.size(bytes))")
-            let excerpt = LoomDocText.excerpt(hit.section.text, matching: hit.matched)
-            if !excerpt.isEmpty { lines.append("   " + excerpt) }
-        }
-        var out = lines.joined(separator: "\n")
-        var shown = 0
-        for hit in strong.prefix(2) {
-            let remaining = budget - out.utf8.count - 80
-            let text = hit.section.text
-            if text.utf8.count <= remaining {
-                out += "\n\n--- \(hit.section.id)\n" + text
-                shown += 1
-            } else if shown == 0, remaining > 1200 {
-                out += "\n\n--- \(hit.section.id) (first part)\n" + LoomDocIndex.clip(text, remaining) + "\n… continues: \(read(hit.section.id))"
-                shown += 1
-            }
+        let filter: Value = kinds.map { .list($0.map(Value.string)) } ?? .null
+        var result = Documentation.request("search", [.string(query), filter, .int(maxHits)], index: index)
+        guard let prefix = result.text(), let suffix = result.text(), let previews = result.counts() else { return nil }
+        var out = prefix + read("<id>") + suffix
+        var shown = false
+        for position in previews {
+            var preview = Documentation.request("preview", [.int(position), .int(out.utf8.count), .int(budget), .bool(shown)], index: index)
+            guard let body = preview.text() else { continue }
+            out += body
+            if let more = preview.text() { out += read(more) }
+            shown = true
         }
         return out
-    }
-
-    private static func lines(of text: String) -> [Substring] {
-        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
     }
 
     public static func clip(_ text: String, _ limit: Int) -> String {
@@ -201,32 +163,16 @@ public final class LoomDocIndex {
     }
 
     public static func page(_ text: String, id: String, title: String, part: Int, limit: Int, read: (String, Int) -> String) -> String {
-        let all = pages(text, limit: max(1000, limit - 300))
-        let index = min(max(1, part), all.count)
-        var header = "\(id) · \(title)"
-        if all.count > 1 { header += " · part \(index) of \(all.count)" }
-        var out = header + "\n\n" + all[index - 1]
-        if index < all.count { out += "\n\n… next: \(read(id, index + 1))" }
-        return out
+        paged("page", [.string(text), .string(id), .string(title)], part: part, limit: limit) { read(id, $0) }
     }
 
     public static func contents(_ markdown: String, title: String, part: Int, limit: Int, read: (Int) -> String) -> String {
-        guard markdown.utf8.count > limit else { return markdown }
-        var toc: [String] = []
-        var fence = false
-        for line in Self.lines(of: markdown) {
-            if line.hasPrefix("```") { fence.toggle() }
-            guard !fence, let level = LoomDocs.headingLevel(String(line)), level >= 2, level <= 3 else { continue }
-            toc.append(String(repeating: "  ", count: level - 2) + "- " + line.dropFirst(level + 1))
-        }
-        var tocText = toc.joined(separator: "\n")
-        if tocText.utf8.count > limit / 4 { tocText = clip(tocText, limit / 4) + "\n  …" }
-        let all = pages(markdown, limit: max(1000, limit - tocText.utf8.count - 400))
-        let index = min(max(1, part), all.count)
-        var out = "\(title): part \(index) of \(all.count) (\(size(markdown.utf8.count)) in all)"
-        if !tocText.isEmpty { out += "\n\nContents:\n" + tocText }
-        out += "\n\n" + all[index - 1]
-        if index < all.count { out += "\n\n… next part: \(read(index + 1))" }
-        return out
+        paged("contents", [.string(markdown), .string(title)], part: part, limit: limit, read: read)
+    }
+
+    private static func paged(_ command: String, _ values: [Value], part: Int, limit: Int, read: (Int) -> String) -> String {
+        var result = Documentation.request(command, values + [.int(max(0, part)), .int(max(0, limit))])
+        guard let body = result.text(), let next = result.count() else { return "" }
+        return next == 0 ? body : body + read(next)
     }
 }

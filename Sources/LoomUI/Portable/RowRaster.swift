@@ -22,7 +22,6 @@ public enum LoomRasterSpace {
     }
 
     static let chromaticThreshold = 24
-    static let maxDeepRasterDepth = 6
 
     static func isChromatic(red: Double, green: Double, blue: Double) -> Bool {
         (max(red, green, blue) - min(red, green, blue)) * 255 > Double(chromaticThreshold)

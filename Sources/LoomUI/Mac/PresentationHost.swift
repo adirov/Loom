@@ -52,11 +52,6 @@ final class LoomHostedPresentation: LoomPresentationRoute {
 
 extension LoomFlights {
     static var overlays: [ObjectIdentifier: LoomPresentationHost] = [:]
-    static let dropKey = LoomPresentationHostPlan.dropKey
-
-    static func contentView(of window: LoomHostWindow) -> NSView? {
-        (window as? NSWindow)?.contentView
-    }
 
     static func unclippedHost(frame: CGRect) -> LoomPresentationHost {
         let host = LoomPresentationHost(frame: frame)
@@ -65,7 +60,7 @@ extension LoomFlights {
     }
 
     static func overlay(in window: LoomHostWindow) -> LoomPresentationHost? {
-        guard let content = contentView(of: window) else { return nil }
+        guard let content = (window as? NSWindow)?.contentView else { return nil }
         let key = ObjectIdentifier(window)
         if let existing = overlays[key], existing.superview === content {
             if content.subviews.last !== existing { content.addSubview(existing, positioned: .above, relativeTo: nil) }
@@ -85,7 +80,7 @@ extension LoomFlights {
         guard let overlay = overlays[key] else { return }
         guard LoomPresentationHostPlan.shouldReleaseOverlay(
             usesOverlay: registry.usesOverlay(of: window),
-            hasDropAnimation: overlay.layer?.sublayers?.contains(where: { $0.animation(forKey: dropKey) != nil }) == true
+            hasDropAnimation: overlay.layer?.sublayers?.contains(where: { $0.animation(forKey: LoomPresentationHostPlan.dropKey) != nil }) == true
         ) else { return }
         overlay.removeFromSuperview()
         overlays[key] = nil
@@ -117,7 +112,7 @@ extension LoomFlights {
         group.duration = drop.span
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
-        parked.add(group, forKey: dropKey)
+        parked.add(group, forKey: LoomPresentationHostPlan.dropKey)
         LoomLayerTransaction.commit()
     }
 
@@ -132,7 +127,6 @@ extension LoomFlights {
 }
 
 enum LoomFlightStandIns {
-    static let fadeKey = LoomPresentationHostPlan.standInFadeKey
     static var queue = LoomFlightStandInQueue<CALayer, CALayer>()
 
     static func show(_ snapshot: LoomPixelImage, crop: CGRect, on image: CALayer, until: CFTimeInterval) {
@@ -164,7 +158,7 @@ enum LoomFlightStandIns {
         CATransaction.setCompletionBlock { [weak poster] in poster?.removeFromSuperlayer() }
         poster.opacity = 0
         let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomPresentationHostPlan.standInFadeDuration, curve: .init(name: .easeInEaseOut))
-        poster.add(fade, forKey: fadeKey)
+        poster.add(fade, forKey: LoomPresentationHostPlan.standInFadeKey)
         LoomLayerTransaction.commit()
     }
 
@@ -200,6 +194,16 @@ extension LoomView {
         return true
     }
 
+    public func motionLayers(for element: Element) -> [(CALayer, CGFloat)] {
+        let drawn = captureLayers(of: element) ?? LoomLayerOrder.topLayers(element)
+        var layers: [(CALayer, CGFloat)] = drawn.compactMap { $0.superlayer == nil ? nil : ($0, 1) }
+        for (id, control) in natives {
+            guard let owner = renderer.controls[id], owner === element || owner.isDescendant(of: element), let layer = control.view.layer else { continue }
+            layers.append((layer, control.view.superview?.isFlipped == true ? 1 : -1))
+        }
+        return layers
+    }
+
     var presentationRoutes: [ObjectIdentifier: LoomHostedPresentation] {
         get { renderer.presentations }
         set { renderer.presentations = newValue }
@@ -227,10 +231,7 @@ extension LoomNativeContainerView {
     static func holding(_ control: LoomNativeControl) -> LoomNativeContainerView { LoomLayerSlot(control).slotView }
 
     func move(to frame: CGRect, curve: LoomCurve?, with control: LoomNativeControl) {
-        guard let layer else {
-            self.frame = frame
-            return
-        }
+        guard let layer else { return self.frame = frame }
         var targets: [(CALayer, [LoomLayerProperty])] = [(layer, [.position, .bounds, .sublayerTransform])]
         if let inner = control.view.layer { targets.append((inner, [.position, .bounds])) }
         LoomCurve.update(targets, curve: curve) { self.frame = frame }
@@ -371,9 +372,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
         resolveWindowTarget?(window).map { ($0.window, $0.parent, $0.inset, $0.overlay) }
     }
 
-    static func resolveOverlay(for window: NSWindow) -> LoomModalOverlayPresentation? {
-        LoomModalOverlayPresentation.resolve(for: window)
-    }
+    static func resolveOverlay(for window: NSWindow) -> LoomModalOverlayPresentation? { LoomModalOverlayPresentation.resolve(for: window) }
 
     static func overlayWindow(_ overlay: LoomModalOverlayPresentation) -> NSWindow { overlay.window }
 

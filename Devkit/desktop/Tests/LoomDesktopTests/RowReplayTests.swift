@@ -277,8 +277,6 @@ final class RowReplayTests: ScreenTestCase {
         (0..<loom_host_page_kept_picture(handle, 0).count).map { loom_host_page_kept_picture(handle, $0) }
     }
 
-    private func numbers(_ values: some Sequence<Int>) -> Value { .list(values.map(Value.int)) }
-
     private func compare(of source: String? = nil, _ steps: some Sequence<Int>, scale: Double = 2, _ act: @escaping (Int, Screen) -> Void) throws {
         for count in steps {
             let painted = try play(of: source, count, scale: scale, reuses: false, act), replayed = try play(of: source, count, scale: scale, reuses: true, act)

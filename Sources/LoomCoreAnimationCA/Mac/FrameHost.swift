@@ -149,8 +149,6 @@ extension CALayer: LoomAnimatedLayer {
 }
 
 package enum LoomBackdropFilter {
-    package static func blend(named name: String) -> NSObject? { CIFilter(name: name) }
-
     package static func colorControls(saturation: CGFloat, brightness: CGFloat) -> NSObject? {
         CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
     }
@@ -243,20 +241,6 @@ public enum LoomKeyframeGeometry {
     public static let matrixKey = LoomKeyframeMaskPolicy.matrixKey
     public static let maskKey = LoomKeyframeMaskPolicy.maskKey
     public static let marker = LoomKeyframeMaskPolicy.marker
-    public static var serial = 0
-
-    public static func matrices(_ k: LoomKeyframes, model: CATransform3D) -> [CATransform3D]? {
-        guard let frames = k.lists["matrix"], frames.count >= 2 else { return nil }
-        let xs = LoomKeyframeGeometryMath.foldsOffset(k, "x") ? k.values["x"] : nil
-        let ys = LoomKeyframeGeometryMath.foldsOffset(k, "y") ? k.values["y"] : nil
-        return frames.enumerated().map { index, frame in
-            var t = CATransform3DConcat(CATransform3D(loom: frame) ?? CATransform3DIdentity, model)
-            if let offset = LoomKeyframeMaskPolicy.translationOffset(xs: xs, ys: ys, index: index) {
-                t = CATransform3DConcat(t, CATransform3DMakeTranslation(offset.x, offset.y, 0))
-            }
-            return t
-        }
-    }
 
     private static func planar(_ t: CATransform3D) -> LoomPlanarMatrix {
         LoomPlanarMatrix(
@@ -264,17 +248,6 @@ public enum LoomKeyframeGeometry {
             m21: Double(t.m21), m22: Double(t.m22), m24: Double(t.m24),
             m41: Double(t.m41), m42: Double(t.m42), m44: Double(t.m44)
         )
-    }
-
-    public static func path(_ points: [CGPoint], origin: CGPoint) -> CGPath {
-        let path = CGMutablePath()
-        path.addLines(between: LoomKeyframeGeometryMath.paddedVertices(points, origin: origin, limit: LoomKeyframeMaskPolicy.vertices))
-        path.closeSubpath()
-        return path
-    }
-
-    public static func polygon(_ rect: CGRect, bounds: CGRect, anchor a: CGPoint, transform t: CATransform3D) -> [CGPoint] {
-        LoomKeyframeGeometryMath.polygon(rect, bounds: bounds, anchor: a, matrix: planar(t))
     }
 
     public static func mask(of layer: CALayer?) -> CAShapeLayer? {
@@ -305,19 +278,6 @@ public enum LoomKeyframeGeometry {
             host = next
         }
         return nil
-    }
-
-    public static func install(_ paths: [CGPath], on l: CALayer, animation: CAAnimation) {
-        let mask = mask(of: l) ?? CAShapeLayer()
-        mask.name = LoomKeyframeMaskPolicy.maskName
-        mask.fillColor = CGColor(gray: 0, alpha: 1)
-        mask.frame = l.bounds
-        mask.path = paths.last
-        serial += 1
-        mask.setValue(serial, forKey: LoomKeyframeMaskPolicy.serialKey)
-        mask.setValue(CACurrentMediaTime(), forKey: LoomKeyframeMaskPolicy.startKey)
-        attach(mask, to: l)
-        mask.add(animation, forKey: LoomKeyframeMaskPolicy.maskKey)
     }
 
     public static func conjugated(_ m: CATransform3D, scale: CGSize, pivot: CGPoint) -> CATransform3D {

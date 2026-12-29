@@ -125,7 +125,7 @@ final class CoreTextBackendTests: XCTestCase {
                 ("copies", "\(ranges.map { box.attributed($0) })"),
                 ("find", "\(found)"),
                 ("path", "\(TextPathLetters.pens(box).sorted { ($0.key.line, $0.key.location) < ($1.key.line, $1.key.location) })"),
-                ("morph", "\(TextMorphText(lines: box.lines, origins: box.origins, string: box.string, at: .zero).ranges)"),
+                ("morph", "\(box.lines.map(\.characterRange))"),
                 ("widths", "\(stride(from: box.width, to: box.width + 60, by: 1).map(box.serves))"),
                 ("colours", "\(recolored?.lines.map { $0.glyphRuns.flatMap { $0.parts(of: recolored?.colorRanges ?? []) }.map(\.glyphs) } as Any)"),
             ]

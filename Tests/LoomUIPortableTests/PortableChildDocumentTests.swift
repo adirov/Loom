@@ -198,9 +198,9 @@ final class PortableChildDocumentTests: XCTestCase {
         }
         XCTAssertEqual(editor.frame, CGRect(x: 105, y: 188, width: 90, height: 24))
         let slots = try XCTUnwrap(view.slots), mounted = view.pageSlots.elements
-        XCTAssertEqual(mounted.map(slots.receipt), [.pending, .pending, .ready])
+        XCTAssertEqual(mounted.map { slots.host(of: $0) != nil }, [false, false, true])
         ready = true; view.updateNow(); XCTAssertEqual(cards.count, 2)
-        XCTAssertEqual(mounted.map(slots.receipt), [.ready, .ready, .ready])
+        XCTAssertEqual(mounted.map { slots.host(of: $0) != nil }, [true, true, true])
         view.set("swap", .bool(true)); view.updateNow()
         XCTAssertEqual(view.subviews.filter { $0 !== editor }, Array(cards.reversed()))
         XCTAssertTrue(editor.superview === view)

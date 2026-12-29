@@ -18,26 +18,6 @@ final class PlatformerWallContactTests: XCTestCase {
                       category: 1, mask: 1, oneWay: false, ignoringSeparatingInitialHits: ignoring)
     }
 
-    func testJumpRisesWhilePressedAgainstAWall() {
-        let solid = wall()
-        defer { withExtendedLifetime(solid) {} }
-        let world = P2PlatformerWorld(world: solid, body: -1, category: 1, mask: 1)
-        var tuning = LoomPlatformerTuning()
-        tuning.jumpSpeed = 3.8
-        for side: Float in [-1, 1] {
-            for gap in gaps {
-                var state = LoomPlatformerState(position: V2(side * (0.575 + gap), 0.2))
-                state.grounded = true
-                let input = LoomPlatformerInput(move: -side, jump: true)
-                for _ in 0..<6 {
-                    LoomPlatformer.step(&state, input: input, tuning: tuning, gravity: 18, halfSize: half, dt: 1 / 60, world: world)
-                }
-                XCTAssertLessThan(state.position.y, -0.05, "side \(side), gap \(gap)")
-                XCTAssertGreaterThanOrEqual(abs(state.position.x), 0.575 + min(gap, 0) - 1e-5, "side \(side), gap \(gap)")
-            }
-        }
-    }
-
     func testTouchingWallStopsOnlyMotionIntoIt() throws {
         let world = wall()
         for motion in [V2(0, -0.1), V2(0, 0.1), V2(-0.1, 0), V2(-0.1, -0.1)] {

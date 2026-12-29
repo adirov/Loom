@@ -200,7 +200,7 @@ fn unknown(offset: usize, what: &str, value: u32) -> DecodeError {
 }
 
 #[inline(never)]
-fn long_varint(input: &[u8], start: usize) -> Result<(u64, usize)> {
+pub fn long_varint(input: &[u8], start: usize) -> Result<(u64, usize)> {
     let mut value = 0;
     let mut position = start;
     for shift in (0..64).step_by(7) {
@@ -217,6 +217,40 @@ fn long_varint(input: &[u8], start: usize) -> Result<(u64, usize)> {
         }
     }
     Err(failure(position, "varint too long"))
+}
+
+pub fn child_indices(input: &[u8], position: usize, nodes: u32, count: usize, out: &mut [i32]) -> Result<(u64, usize)> {
+    let mut at = Cursor { input, position };
+    if !out.is_empty() {
+        if out.len() != count {
+            return Err(at.error("bad child count"));
+        }
+        for slot in out {
+            *slot = at.index(nodes)? as i32;
+        }
+        return Ok((0, at.position));
+    }
+    if count == 0 || count > u16::MAX as usize {
+        return Ok((0, position));
+    }
+    let first = at.index(nodes)?;
+    for i in 1..count as u32 {
+        if at.index(nodes)? != first + i {
+            return Ok((0, position));
+        }
+    }
+    Ok((u64::from(first) + 1, at.position))
+}
+
+#[test]
+fn child_lists_use_the_wire_indices_and_offsets() {
+    assert_eq!(child_indices(&[27, 2, 3, 4], 1, 5, 3, &mut []), Ok((3, 4)));
+    assert_eq!(child_indices(&[27, 2, 4, 3], 1, 5, 3, &mut []), Ok((0, 1)));
+    let mut out = [0; 3];
+    assert_eq!(child_indices(&[27, 2, 4, 3], 1, 5, 3, &mut out), Ok((0, 4)));
+    assert_eq!(out, [2, 4, 3]);
+    assert_eq!(child_indices(&[2, 3, 5], 0, 5, 3, &mut []).unwrap_err(), out_of_range(3, 5, 5));
+    assert_eq!(child_indices(&[2, 3, 128], 0, 5, 3, &mut []).unwrap_err(), failure(3, "unexpected end"));
 }
 
 #[inline(never)]

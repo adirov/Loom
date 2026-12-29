@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomDeformables
@@ -171,27 +172,17 @@ extension LoomPhysicsSimulation {
         var colliders: [ParticleCollider] = []
         var sensors: [ParticleSensor] = []
         for body in bodies where colliders.count + sensors.count < 64 {
-            guard case let .record(r) = body.spec else { continue }
-            let isSensor = r["type"]?.asString == "sensor" || r["sensor"]?.isTruthy == true
-            if isSensor && !tracksSensors { continue }
-            let geometry = P2BodyPlan.geometry(body.element, r, scale: config.scale)
-            var half = SIMD3<Float>.zero
-            var rounded: Float = 0
-            switch geometry {
-            case let .circle(_, radius): rounded = radius * config.scale
-            default:
-                guard let hull = world.outline(of: geometry) else { continue }
-                for vertex in hull.points {
-                    half.x = max(half.x, abs(vertex.x * config.scale))
-                    half.y = max(half.y, abs(vertex.y * config.scale))
-                }
-                rounded = hull.radius * config.scale
-            }
+            let spec = body.collider
+            if spec.sensor && !tracksSensors { continue }
+            let e = body.element
+            let outline = loom_physics_outline(spec, e.frame.width, e.frame.height, config.scale, e.kind == .circle, e.style.cornerRadius)
+            guard outline.valid else { continue }
+            let half = SIMD3<Float>(outline.x, outline.y, 0)
             let position = world.position(body.id) * config.scale
             let collider = ParticleCollider(center: SIMD3(position.x, position.y, 0), half: half,
-                                            rotation: simd_quatf(angle: world.angle(body.id), axis: SIMD3(0, 0, 1)), rounded: rounded,
-                                            category: body.category, mask: body.mask, oneWay: !isSensor && r["oneWay"]?.isTruthy == true)
-            if isSensor {
+                                            rotation: simd_quatf(angle: world.angle(body.id), axis: SIMD3(0, 0, 1)), rounded: outline.rounded,
+                                            category: body.category, mask: body.mask, oneWay: spec.oneWay)
+            if spec.sensor {
                 sensors.append(ParticleSensor(key: body.id, name: body.element.style.id, shape: collider))
             } else {
                 colliders.append(collider)

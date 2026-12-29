@@ -555,6 +555,7 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
         weak var element: Element?
         let name: String
     }
+    var departingSecrets: [TextBlock] = []
     var privatePage: UInt64 = 0 { willSet { if privatePage != 0 && privatePage != newValue { loom_text_private_forget(privatePage) } } }
     private(set) var secretTexts: [ObjectIdentifier: SecretText] = [:]
     private var frame = 0
@@ -619,6 +620,7 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
 
     func setSecret(_ text: String?, for name: String) -> Bool {
         guard secrets[name] != text else { return false }
+        departingSecrets.removeAll()
         if text == nil { privatePage = 0 }
         (secrets[name], generation) = (text, generation + 1)
         return true

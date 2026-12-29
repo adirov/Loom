@@ -18,10 +18,16 @@ final class CounterTests: LoomUITestCase {
             for ch in text { general.append(CounterBox.Segment(text: String(ch), numeric: ch.wholeNumberValue != nil)) }
             XCTAssertEqual(CounterBox.segments(text, count: text), general, text)
         }
-        let m = LoomCounterText.Match(["1", "2", "3"], ["1", "3"])
-        XCTAssertEqual(m.kept, [0: 0, 1: 2])
-        XCTAssertEqual(m.removed, [1])
-        XCTAssertNil(m.replaced(0))
+        let shorter = plan("123", "13")
+        XCTAssertEqual(shorter.steps, [.keep(0), .keep(2)])
+        XCTAssertEqual(shorter.removed, [1])
+    }
+
+    private func plan(_ old: String, _ new: String) -> LoomCounterRoll.Plan {
+        func glyphs(_ text: String) -> [LoomCounterRoll.Plan.Glyph] {
+            CounterBox.segments(text, count: text).map { .init(segment: $0, position: .zero) }
+        }
+        return .init(from: glyphs(old), leaving: [], to: glyphs(new), animated: false, reversed: false)
     }
 
     func testSegmentsFollowCount() {
@@ -38,19 +44,16 @@ final class CounterTests: LoomUITestCase {
     }
 
     func testMatchKeepsPrefixAndSuffixAndAlignsTheRestRight() {
-        let grow = LoomCounterText.Match(["9", "9"], ["1", "0", "0"])
-        XCTAssertEqual(grow.replaced, [1: 0, 2: 1])
-        XCTAssertTrue(grow.kept.isEmpty)
+        let grow = plan("99", "100")
+        XCTAssertEqual(grow.steps, [.enter(replacing: nil), .enter(replacing: 0), .enter(replacing: 1)])
         XCTAssertTrue(grow.removed.isEmpty)
-        let tick = LoomCounterText.Match(["1", ",", "2", "3", "4"], ["1", ",", "2", "3", "5"])
-        XCTAssertEqual(tick.kept, [0: 0, 1: 1, 2: 2, 3: 3])
-        XCTAssertEqual(tick.replaced, [4: 4])
-        let shrink = LoomCounterText.Match(["1", ",", "0", "0", "0"], ["9", "9", "9"])
-        XCTAssertEqual(shrink.replaced, [0: 2, 1: 3, 2: 4])
+        let tick = plan("1,234", "1,235")
+        XCTAssertEqual(tick.steps, [.keep(0), .keep(1), .keep(2), .keep(3), .enter(replacing: 4)])
+        let shrink = plan("1,000", "999")
+        XCTAssertEqual(shrink.steps, [.enter(replacing: 2), .enter(replacing: 3), .enter(replacing: 4)])
         XCTAssertEqual(shrink.removed, [0, 1])
-        let comma = LoomCounterText.Match(["1", ",", "9", "9", "9"], ["2", ",", "0", "0", "0"])
-        XCTAssertEqual(comma.kept, [1: 1])
-        XCTAssertEqual(comma.replaced.count, 4)
+        let comma = plan("1,999", "2,000")
+        XCTAssertEqual(comma.steps, [.enter(replacing: 0), .keep(1), .enter(replacing: 2), .enter(replacing: 3), .enter(replacing: 4)])
     }
 
     func testCompilesCounterModifiersAndRejectsModes() throws {

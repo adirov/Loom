@@ -56,32 +56,73 @@ pub(crate) fn hex(value: u32) -> Hex {
     Hex { digits: Color::hex(value) }
 }
 
-pub(crate) fn leaf(mode: u64, text: &str) -> u64 {
-    const TOKEN: u64 = 1 << 32;
-    const COMPOUND: u64 = 2 << 32;
-    const ABSENT: u64 = 3 << 32;
-    if let Some(hex) = text.strip_prefix('#')
-        && matches!(hex.len(), 3 | 6 | 8)
-        && hex.as_bytes().first().is_some_and(u8::is_ascii_hexdigit)
-        && let Some(value) = Color::packed(hex)
-        && (mode != 2 || hex.len() != 3)
-    {
-        return value as u64;
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Components(pub [f64; 4]);
+
+pub(crate) fn packed(input: u64, length: usize) -> u64 {
+    let bytes = input.to_be_bytes();
+    let digits = match length {
+        6 => &bytes[2..],
+        8 => &bytes[..],
+        _ => return u64::MAX,
+    };
+    Color::digits(digits, length).map_or(u64::MAX, u64::from)
+}
+
+const TOKEN: u64 = 1 << 32;
+
+const fn token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
+}
+
+pub(crate) fn short(mode: u64, head: u64, tail: u64, size: usize) -> u64 {
+    const INVALID: [u8; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            table[i] = !token_byte(i as u8) as u8;
+            i += 1;
+        }
+        table
+    };
+    let first = head.to_be_bytes();
+    let last = tail.to_be_bytes();
+    if size == 7 && first[1] == b'#' {
+        return packed(head, 6);
     }
-    match (mode, text) {
-        (2, _) | (_, "") => ABSENT,
-        (1, "none" | "clear") => 0,
-        (_, "none" | "clear") => ABSENT,
-        _ if text.len() <= 64 && text.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')) => TOKEN,
-        _ => COMPOUND,
+    if size == 9 && first[0] == b'#' {
+        return packed(tail, 8);
+    }
+    if mode == 2 {
+        return u64::MAX;
+    }
+    let invalid = |word: [u8; 8]| word.iter().fold(0, |v, &b| v | INVALID[b as usize]);
+    match size {
+        1..=8 => match &first[8 - size..] {
+            b"none" | b"clear" if mode == 1 => 0,
+            b"none" | b"clear" => u64::MAX,
+            bytes if bytes.iter().copied().all(token_byte) => TOKEN,
+            _ => u64::MAX,
+        },
+        9..=16 if invalid(first) | invalid(last) == 0 => TOKEN,
+        _ => u64::MAX,
     }
 }
 
-pub(crate) fn parse(_: u64, input: &[u8], mut output: &mut [u8]) -> bool {
-    let Some(color) = std::str::from_utf8(input).ok().and_then(Color::parse) else {
+pub(crate) fn parse(mode: u64, input: &[u8], mut output: &mut [u8]) -> bool {
+    let Ok(text) = str::from_utf8(input) else {
         return false;
     };
-    encode(&mut output, &color).is_ok()
+    let color = match (mode, text) {
+        (2, _) => text.strip_prefix('#')
+            .filter(|s| matches!(s.len(), 6 | 8) && s.as_bytes()[0].is_ascii_hexdigit())
+            .and_then(Color::packed)
+            .map(Color::Rgba),
+        (1, "clear" | "none") => Some(Color::Rgba(0)),
+        _ => Color::parse(text),
+    };
+    color.is_some_and(|color| encode(&mut output, &color).is_ok())
 }
 
 fn unpack<'a>(value: Input<'a>) -> Option<Color<'a>> {
@@ -139,4 +180,88 @@ pub(crate) fn transform(_: u64, input: &[u8]) -> LoomBridgeAnswer {
             Some(out)
         })
     })
+}
+
+#[test]
+fn packed_colors_check_every_byte_and_preserve_the_last_alpha_digit() {
+    for base in [b"0aBcDe".as_slice(), b"0aBcDeF1".as_slice()] {
+        let start = 8 - base.len();
+        let mut bytes = [0; 8];
+        bytes[start..].copy_from_slice(base);
+        for i in start..8 {
+            for digit in 0..=255 {
+                bytes[i] = digit;
+                let expected = if digit.is_ascii_hexdigit() {
+                    let n =
+                        u64::from_str_radix(str::from_utf8(&bytes[start..]).unwrap(), 16).unwrap();
+                    if start == 2 { (n << 8) | 255 } else { n }
+                } else {
+                    u64::MAX
+                };
+                assert_eq!(packed(u64::from_be_bytes(bytes), base.len()), expected);
+            }
+            bytes[i] = base[i - start];
+        }
+    }
+    assert_eq!(packed(0, 3), u64::MAX);
+    assert_eq!(packed(0, usize::MAX), u64::MAX);
+}
+
+#[test]
+fn short_colors_agree_with_the_full_parser_in_each_mode() {
+    for mode in 0..=2 {
+        for text in [
+            "",
+            "a",
+            "clear",
+            "none",
+            "a_B.c-9",
+            "12345678",
+            "123456789",
+            "1234567890123456",
+            "#ff8822",
+            "#24ff2280",
+            "#01020300",
+            "#FFFFFFFF",
+            "é",
+            "#fff",
+            "red@0.8",
+            "red|green",
+            "#+1234567",
+            "a-b.c_d\0",
+            "abcdefgh\0ijklmn",
+            "#0000000g",
+            "𝓐1234",
+        ] {
+            let bytes = text.as_bytes();
+            let n = bytes.len();
+            let word = |bytes: &[u8]| bytes.iter().fold(0u64, |v, &b| v << 8 | u64::from(b));
+            let result = short(
+                mode,
+                word(&bytes[..n.min(8)]),
+                word(&bytes[n.saturating_sub(8)..]),
+                n,
+            );
+            let mut buffer = [0; 256];
+            let valid = parse(mode, bytes, &mut buffer);
+            if result == TOKEN {
+                assert!(valid && buffer[0] == 0);
+                assert_eq!(&buffer[5..5 + n], bytes);
+            } else if result != u64::MAX {
+                assert!(valid && buffer[0] == 1);
+                assert_eq!(&buffer[1..5], &(result as u32).to_le_bytes());
+            }
+            if matches!(text, "#ff8822" | "#24ff2280" | "#01020300" | "#FFFFFFFF") {
+                assert!(result <= u32::MAX as u64);
+            }
+            if mode != 2
+                && matches!(
+                    text,
+                    "a_B.c-9" | "12345678" | "123456789" | "1234567890123456"
+                )
+            {
+                assert_eq!(result, TOKEN);
+            }
+        }
+    }
 }

@@ -42,7 +42,6 @@ final class TabInkMaskTests: XCTestCase {
     private final class Layer: TabInkLayer {
         weak var superlayer: Layer?
         var sublayers: [Layer]?
-        var mask: Layer?
         var bounds = CGRect(x: 0, y: 0, width: 10, height: 20)
         var position = CGPoint.zero
         var isHidden = false
@@ -133,27 +132,5 @@ final class TabInkMaskTests: XCTestCase {
         parent.animatesGlass = false
         XCTAssertFalse(snapshot().active)
         XCTAssertNotEqual(snapshot().signature, active.signature)
-    }
-
-    func testOnlyOwnedMasksCanBeReusedOrRemoved() {
-        let icon = Layer(), other = Layer(), original = Layer()
-        other.mask = original
-        var hidden = TabInkVisibility<Layer>()
-        hidden.show([icon, other], makeMask: Layer.init)
-        let mask = icon.mask
-        XCTAssertNotNil(mask)
-        XCTAssertTrue(hidden.usable(icon))
-        XCTAssertFalse(hidden.usable(other))
-        hidden.show([icon], makeMask: Layer.init)
-        XCTAssertTrue(icon.mask === mask)
-        XCTAssertTrue(other.mask === original)
-        icon.mask = original
-        XCTAssertFalse(hidden.usable(icon))
-        hidden.show([], makeMask: Layer.init)
-        XCTAssertTrue(icon.mask === original)
-        icon.mask = nil
-        hidden.show([icon], makeMask: Layer.init)
-        hidden.show([], makeMask: Layer.init)
-        XCTAssertNil(icon.mask)
     }
 }

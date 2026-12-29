@@ -53,7 +53,8 @@ final class IntegerOrderingTests: XCTestCase {
                 var keys = (0..<count).map { Value.int(ranks[$0 % ranks.count]) }
                 if keys.indices.contains(change) { keys[change] = .double(Double(large)) }
                 let rows = keys.indices.map { Value.record(["rank": keys[$0], "id": .int($0)]) }
-                let expected = keys.indices.sorted { (VM.compare(keys[$0], keys[$1]) ?? 0) < 0 }.map { rows[$0] }
+                func rank(_ i: Int) -> Int { i == change ? large : ranks[i % ranks.count] }
+                let expected = keys.indices.sorted { rank($0) < rank($1) }.map { rows[$0] }
                 var work = 0
                 let result = VM.eval(sort, slots: [.list(rows)], locals: [], env: nil, program: [field], work: &work)
                 XCTAssertEqual(result, .list(expected))
@@ -104,13 +105,13 @@ final class IntegerOrderingTests: XCTestCase {
         let sort = Expr(code: [.slot(0), .each(.sortBy, 0, 0)])
         let key = Expr(code: [.local(0), .field("rank")])
         let large = 1 << 53
-        let cases: [[Value]] = [
-            [.int(.max), .int(.min), 0, .int(.max), -1, .int(.min)],
-            ["é", "z", "e\u{301}", "a", "z", "é"],
-            [.int(large + 1), .double(Double(large)), .int(large), .double(-0.5), .int(large + 1)],
-            [30, 10, .null, 20, .null, 5]
+        let cases: [(ranks: [Value], order: [Int])] = [
+            ([.int(.max), .int(.min), 0, .int(.max), -1, .int(.min)], [3, 0, 2, 3, 1, 0]),
+            (["é", "z", "e\u{301}", "a", "z", "é"], [2, 1, 2, 0, 1, 2]),
+            ([.int(large + 1), .double(Double(large)), .int(large), .double(-0.5), .int(large + 1)], [2, 1, 1, 0, 2]),
+            ([30, 10, .null, 20, .null, 5], [3, 1, 4, 2, 4, 0])
         ]
-        for ranks in cases {
+        for (ranks, positions) in cases {
             func row(_ i: Int) -> Value {
                 .record(["id": .int(i), "rank": ranks[i]])
             }
@@ -119,7 +120,7 @@ final class IntegerOrderingTests: XCTestCase {
             _ = runtime.flush()
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             func verify() {
-                let expected = indices.sorted { VM.sortOrder(ranks[$0], ranks[$1]) < 0 }.map(row)
+                let expected = indices.sorted { positions[$0] < positions[$1] }.map(row)
                 let result = VM.eval(sort, slots: [.list(indices.map(row))], locals: [], env: nil, program: [key])
                 XCTAssertEqual(result, .list(expected))
                 let projected = runtime.projectedLocals(list)?.compactMap { $0.dropLast().last }

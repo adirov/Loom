@@ -1,6 +1,48 @@
 #![forbid(unsafe_code)]
 
-use loom_tools::docs::pages;
+use loom_tools::docs::{catalog, index_sources, pages};
+
+#[test]
+fn language_headings_without_a_catalog_entry_are_searchable() {
+    catalog::with(|catalog| {
+        let index = catalog.index();
+        for (name, id) in [
+            ("onSwipeDrag", "lists/onswipedrag"),
+            ("focusedField", "input/focusedfield"),
+            (
+                "accessibilityAdjustable",
+                "accessibility/accessibilityadjustable",
+            ),
+        ] {
+            assert_eq!(index.rank(name, None, 1)[0].section.id, id);
+            assert!(index.read(id, 1).unwrap().contains(name));
+        }
+        for id in [
+            "keyword/for",
+            "lists/for",
+            "library/text.measure",
+            "text/text.measure",
+        ] {
+            assert!(index.read(id, 1).is_some(), "{id}");
+        }
+        for id in ["layout/padding", "lists/scrollview"] {
+            assert!(index.read(id, 1).is_none(), "{id}");
+        }
+        assert!(index.read("lists/scrollview#2", 1).is_some());
+    });
+}
+
+#[test]
+fn a_shared_heading_needs_catalog_entries_for_all_its_names() {
+    let page =
+        "### .padding\n\nSpacing inside the view.\n\n### .padding, .inset\n\nRelated options.";
+    let sections =
+        index_sources::language_pages([("layout", page)].into_iter(), [".padding"].into_iter());
+    assert_eq!(
+        sections.map(|s| s.names).collect::<Vec<_>>(),
+        ["padding inset"]
+    );
+}
 
 #[test]
 fn long_rows_keep_whole_characters_and_reopen_code_fences() {

@@ -14,59 +14,12 @@ public struct LoomMarkdown {
         return 0
     }()
 
-    private static let star = UInt8(ascii: "*")
-
     public static func needsParsing(_ text: String, bold: Bool = true) -> Bool {
-        guard mayHoldMarkers(text, rich: false, bold: bold) else { return false }
-        var first: UInt8 = 0, second: UInt8 = 0
-        var read = 0
-        for byte in text.utf8 {
-            read += 1
-            if byte == UInt8(ascii: "[") { return true }
-            guard bold, byte & 0xC0 != 0x80 else { continue }
-            if byte == star, second == star, !mayPrepend(first), startsCluster(text.utf8.dropFirst(read)) { return true }
-            first = second
-            second = byte
-        }
-        return bold && text.contains("**")
-    }
-
-    private static func mayPrepend(_ lead: UInt8) -> Bool {
-        switch lead {
-        case 0xD8, 0xDB, 0xDC, 0xE0, 0xF0: return true
-        default: return false
-        }
-    }
-
-    private static func startsCluster(_ bytes: some Sequence<UInt8>) -> Bool {
-        var next = bytes.makeIterator()
-        guard let lead = next.next(), lead >= 0x80 else { return true }
-        switch lead {
-        case 0xC2...0xCB, 0xD0, 0xD1, 0xE4...0xE9: return true
-        case 0xE2:
-            guard let second = next.next(), let third = next.next() else { return false }
-            return second == 0x80 ? (0x90...0xA7).contains(third) : (0x84...0xAF).contains(second)
-        case 0xF0:
-            guard let second = next.next(), let third = next.next() else { return false }
-            return second == 0x9F && third != 0x8F
-        default: return false
-        }
+        loom_markdown_needs(text, text.utf8.count, bold)
     }
 
     static func mayHoldMarkers(_ text: String, rich: Bool, bold: Bool = true) -> Bool {
-        var second: UInt8 = 0, first: UInt8 = 0
-        for byte in text.utf8 {
-            switch byte {
-            case UInt8(ascii: "["): return true
-            case UInt8(ascii: "*"): if rich || bold { return true }
-            case UInt8(ascii: "`"), UInt8(ascii: "~"), UInt8(ascii: "|"), UInt8(ascii: "\\"): if rich { return true }
-            case 0xAF: if rich, second == 0xE1, first == 0xBF { return true }
-            default: break
-            }
-            second = first
-            first = byte
-        }
-        return false
+        loom_markdown_may_hold(text, text.utf8.count, rich, bold)
     }
 
     public static func parse(_ text: String, bold detectBold: Bool = true) -> LoomMarkdown {
@@ -110,9 +63,10 @@ public struct LoomMarkdown {
         }
     }
 
-    package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
-        guard range.length > 0 else { return }
-        if let last = links.last, last.range.upperBound == range.location, LoomText.identical(last.target, target) {
+    @inline(__always) package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)], limit: Int = .max) {
+        let action = loom_span_region(range.location, range.length, links.last?.range.upperBound ?? -1, limit)
+        guard action != 0 else { return }
+        if action == 2, let last = links.last, LoomText.identical(last.target, target) {
             links[links.count - 1].range.length += range.length
         } else {
             links.append((range, target))

@@ -27,28 +27,6 @@ extension LoomHitWalkHost {
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { walkPosingHit(e, p, true) { x, _ in match(x) } }
 
-    func walkHit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
-        if e.kind.isTransparent {
-            let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin {
-                for view in e.pinnedViews.reversed() { if let r = walkHit(view, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r } }
-            }
-            if e.isLazy, let window = Self.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkHit(c, p, match) { return r } }
-                return nil
-            }
-            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkHit(c, p, match) { return r } }
-            return nil
-        }
-        guard e.frame.contains(p) else { return nil }
-        let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
-        var local = own
-        if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += visibleOffsetY(e) }
-        for c in hitChildren(e).reversed() { if let r = walkHit(c, local, match) { return r } }
-        return Self.inHitShape(e, own) && match(e, own) ? (e, own) : nil
-    }
-
     func walkPosingHit(_ e: Element, _ p: CGPoint, _ careful: Bool, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
         if e.style.hidden { return nil }
         var p = p

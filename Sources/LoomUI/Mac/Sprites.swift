@@ -79,41 +79,6 @@ final class LoomSpriteView: SKView, SpriteHost {
         fieldNode?.position = point
     }
 
-    fileprivate static func drawn(_ particles: SpriteParticles, theme: LoomTheme, scale: CGFloat) -> SKEmitterNode {
-        let node = SKEmitterNode(), emission = particles.emission, spread = particles.spread, side = particles.textureSize, name = particles.texture
-        let size = CGSize(width: side, height: side)
-        let image = name.isEmpty ? LoomParticleCell.dot(size: side, scale: scale) : (theme.images?(name) ?? ImageLayer.render(name, size: size, color: LoomTheme.rgb(0xFFFFFF), scale: scale, weight: nil))
-        if let image {
-            node.particleTexture = SKTexture(cgImage: image)
-            node.particleSize = size
-        }
-        node.particleBirthRate = emission.birthRate
-        (node.particleLifetime, node.particleLifetimeRange) = (emission.lifetime, emission.lifetimeRange)
-        (node.particleSpeed, node.particleSpeedRange) = (emission.velocity, emission.velocityRange)
-        (node.emissionAngle, node.emissionAngleRange) = (-emission.direction, emission.emissionRange)
-        (node.particleRotationSpeed, node.particleRotationRange) = (emission.spin, emission.spinRange)
-        (node.particleScale, node.particleScaleRange) = (emission.scale, emission.scaleRange)
-        node.particleScaleSpeed = emission.scaleSpeed
-        node.particleAlphaSpeed = emission.alphaSpeed
-        node.particleAlphaRange = emission.alphaRange
-        (node.xAcceleration, node.yAcceleration) = (emission.xAcceleration, -emission.yAcceleration)
-        node.particlePositionRange = CGVector(dx: spread.width, dy: spread.height)
-        node.numParticlesToEmit = particles.count
-        node.particleColorBlendFactor = 1
-        node.particleBlendMode = particles.isAdditive ? .add : .alpha
-        let color = { (ref: ColorRef?) in NSColor(cgColor: theme.color(ref, default: "white")) ?? .white }
-        node.particleColor = color(particles.tint)
-        let ramp = particles.ramp
-        if !ramp.isEmpty { node.particleColorSequence = sequence(ramp.map(color), particles.times(ramp.count)) }
-        node.particleScaleSequence = particles.scales.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
-        node.particleAlphaSequence = particles.alphas.map { sequence($0.values.map { NSNumber(value: $0) }, $0.times) }
-        return node
-    }
-
-    private static func sequence(_ values: [Any], _ times: [Double]) -> SKKeyframeSequence {
-        SKKeyframeSequence(keyframeValues: values, times: times.map { NSNumber(value: $0) })
-    }
-
     private static func field(_ plan: LoomSpriteFieldPlan) -> SKFieldNode {
         let node: SKFieldNode
         switch plan.kind {
@@ -145,11 +110,7 @@ extension LoomView {
         }
         LoomSpriteView.sync(sprites, in: &views, frame: frame, attach: addSubview) { view, e in
             let particles = SpriteParticles(e.style.particles, image: e.style.image, foreground: e.style.foreground)
-            let theme = appliedTheme
-            view.configure(particles, isDark: theme.isDark, limit: SpriteLimit(particles: LoomLimits.of(trust).particles),
-                           color: { theme.color($0, default: "white").components ?? [] },
-                           load: { SKEmitterNode(fileNamed: $0) },
-                           draw: { LoomSpriteView.drawn($0, theme: theme, scale: themeScale) })
+            view.configure(particles, limit: SpriteLimit(particles: LoomLimits.of(trust).particles)) { SKEmitterNode(fileNamed: $0) }
         }
     }
 }

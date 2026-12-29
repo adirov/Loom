@@ -378,6 +378,9 @@ impl Segments {
     pub fn tracking(&self) -> bool {
         self.tracking.is_some()
     }
+    pub(super) fn follow_title_count(&mut self, count: usize) {
+        self.follow(self.options, self.layout.style.overlapping, self.choice.index, count);
+    }
     pub fn drop_tracking(&mut self) {
         self.tracking = None;
     }

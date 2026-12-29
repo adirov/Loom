@@ -40,6 +40,7 @@ module CLoomBridge {
     header "loom_tokens.h"
     header "loom_token_layout.h"
     header "loom_clock.h"
+    header "loom_step_slider.h"
     header "loom_time_picker.h"
     header "loom_scroll.h"
     header "loom_token_renderer.h"

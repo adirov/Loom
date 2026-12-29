@@ -5,9 +5,14 @@ import XCTest
 @testable import LoomUI
 
 final class ParticleColorOverLifeTests: XCTestCase {
-    private func emitter(_ particles: String) throws -> (LoomLayerHost, CAEmitterLayer) {
-        let doc = try Document(data: LoomCompiler.compile("ZStack { Particles(\(particles)).frame(width: 100, height: 100).id(\"fx\") }").encoded())
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 100), trust: .user)
+    private func emitter(_ particles: String, state: String = "", height: Int = 100) throws -> (LoomLayerHost, CAEmitterLayer) {
+        let doc = try Document(data: LoomCompiler.compile("""
+        \(state)
+        ZStack {
+            Particles(\(particles)).frame(width: 100, height: \(height)).id("fx")
+        }
+        """).encoded())
+        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: CGFloat(height)), trust: .user)
         let layer = try XCTUnwrap(host.element(id: "fx")?.renderObject as? LoomLayer)
         return (host, try XCTUnwrap(layer.surface?.emitter))
     }
@@ -32,7 +37,7 @@ final class ParticleColorOverLifeTests: XCTestCase {
             XCTAssertEqual(rgb.locations, [0, 0.3, 1])
         }
         for cell in fx.emitterCells ?? [] {
-            XCTAssertEqual(cell.color?.alpha, 0)
+            XCTAssertEqual(cell.color?.alpha, 1, "the keyframes multiply the cell's colour")
             XCTAssertEqual(cell.alphaSpeed, 0)
             XCTAssertEqual(cell.alphaRange, 0)
             XCTAssertEqual(cell.redRange, 0)
@@ -52,14 +57,7 @@ final class ParticleColorOverLifeTests: XCTestCase {
     }
 
     func testColorsWithoutTimesAreEvenlySpacedAndRemovedWithTheOption() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
-        state fading = true
-        ZStack {
-            Particles(birthRate: 4, lifetime: 2, colors: fading ? ["#FF0000", "#0000FF", "#00FF00"] : []).frame(width: 100, height: 100).id("fx")
-        }
-        """).encoded())
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 100), trust: .user)
-        let fx = try XCTUnwrap((host.element(id: "fx")?.renderObject as? LoomLayer)?.surface?.emitter)
+        let (host, fx) = try emitter("birthRate: 4, lifetime: 2, colors: fading ? [\"#FF0000\", \"#0000FF\", \"#00FF00\"] : []", state: "state fading = true")
         let blue = try XCTUnwrap(channel(fx, "color.blue"))
         XCTAssertEqual(blue.locations, [0, 0.5, 1])
         XCTAssertEqual(blue.values.map { ($0 * 100).rounded() / 100 }, [0, 1, 0])
@@ -69,14 +67,7 @@ final class ParticleColorOverLifeTests: XCTestCase {
     }
 
     func testMovingTheEmitterKeepsItsCellsSoLiveParticlesStayWhereTheyWereBorn() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
-        state at = 0.9
-        ZStack {
-            Particles(birthRate: 4, lifetime: 2, x: at, y: 0.8, width: 0, height: 0.25, shape: "rectangle").frame(width: 100, height: 20).id("fx")
-        }
-        """).encoded())
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 20), trust: .user)
-        let fx = try XCTUnwrap((host.element(id: "fx")?.renderObject as? LoomLayer)?.surface?.emitter)
+        let (host, fx) = try emitter("birthRate: 4, lifetime: 2, x: at, y: 0.8, width: 0, height: 0.25, shape: \"rectangle\"", state: "state at = 0.9", height: 20)
         let cells = try XCTUnwrap(fx.emitterCells)
         let began = fx.beginTime
         XCTAssertEqual(fx.emitterPosition, CGPoint(x: 90, y: 16))
@@ -90,14 +81,7 @@ final class ParticleColorOverLifeTests: XCTestCase {
     }
 
     func testPlayingTogglesOnlyTheBirthRateAndKeepsTheCells() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
-        state on = true
-        ZStack {
-            Particles(birthRate: 4, lifetime: 2, playing: on).frame(width: 100, height: 100).id("fx")
-        }
-        """).encoded())
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 100), trust: .user)
-        let fx = try XCTUnwrap((host.element(id: "fx")?.renderObject as? LoomLayer)?.surface?.emitter)
+        let (host, fx) = try emitter("birthRate: 4, lifetime: 2, playing: on", state: "state on = true")
         let cells = try XCTUnwrap(fx.emitterCells)
         let began = fx.beginTime
         XCTAssertEqual(fx.birthRate, 1)
@@ -114,14 +98,7 @@ final class ParticleColorOverLifeTests: XCTestCase {
     }
 
     func testAPausedOneShotEmitterBurstsWhenItPlays() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
-        state on = false
-        ZStack {
-            Particles(birthRate: 4, lifetime: 2, duration: 0.5, playing: on).frame(width: 100, height: 100).id("fx")
-        }
-        """).encoded())
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 100, height: 100), trust: .user)
-        let fx = try XCTUnwrap((host.element(id: "fx")?.renderObject as? LoomLayer)?.surface?.emitter)
+        let (host, fx) = try emitter("birthRate: 4, lifetime: 2, duration: 0.5, playing: on", state: "state on = false")
         XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
         host.set("on", .bool(true))
@@ -131,6 +108,27 @@ final class ParticleColorOverLifeTests: XCTestCase {
         host.updateNow()
         XCTAssertNil(fx.animation(forKey: LoomPipelineHost.burstKey))
         XCTAssertEqual(fx.birthRate, 0)
+    }
+
+    func testParticlesThatStartClearShowTheirColour() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: LoomRasterSpace.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(.white)
+        context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let cell = CAEmitterCell(), emitter = CAEmitterLayer(), root = CALayer()
+        (cell.contents, cell.birthRate, cell.lifetime) = (context.makeImage(), 20, 1.5)
+        root.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+        emitter.frame = root.bounds
+        emitter.emitterPosition = CGPoint(x: 16, y: 16)
+        emitter.beginTime = CACurrentMediaTime() - 5
+        root.addSublayer(emitter)
+        let frames = [0.0, 1, 1, 0].enumerated().map { LoomParticleColorKeyframe(time: Double($0.offset) / 3, red: 1, green: 0.5, blue: 0, alpha: $0.element) }
+        LoomParticleColors.start(frames, on: [cell])
+        XCTAssertTrue(LoomParticleColors.apply(frames, to: emitter))
+        emitter.emitterCells = [cell]
+        let shown = try XCTUnwrap(coreAnimationImage(of: root).colorAt(x: 16, y: 16))
+        XCTAssertGreaterThan(shown.redComponent, 0.9)
+        XCTAssertEqual(shown.greenComponent, 0.5, accuracy: 0.1)
+        XCTAssertLessThan(shown.blueComponent, 0.1)
     }
 
     func testTheFallbackFadesFromTheMostOpaqueKeyframe() {

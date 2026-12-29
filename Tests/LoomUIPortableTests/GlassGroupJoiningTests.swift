@@ -1,5 +1,5 @@
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomGeometry
 @testable import LoomUI
 import XCTest
@@ -75,6 +75,18 @@ final class GlassGroupJoiningTests: XCTestCase {
         }
         XCTAssertTrue(try reaches(63))
         XCTAssertFalse(try reaches(64))
+    }
+
+    func testTheDepthLimitOnAttachedElements() {
+        let chain = (0...65).map { Element(node: Int32($0), kind: .zstack) }
+        let root = chain[0]
+        root.updateStyle { $0.glassGroup = 0 }
+        for (parent, child) in zip(chain, chain.dropFirst()) {
+            child.attach(to: parent)
+        }
+        let match: (Element) -> Element? = { $0 === root ? root : nil }
+        XCTAssertTrue(LoomGlassGroupSearch.nearest(above: chain[64], group: match) === root)
+        XCTAssertNil(LoomGlassGroupSearch.nearest(above: chain[65], group: match))
     }
 
     func testClippedMaskedAndInteractiveGlassStaysAlone() throws {

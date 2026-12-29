@@ -593,7 +593,47 @@ impl Morph {
     }
 }
 
-pub(crate) struct Reach(Vec<Bounds>);
+pub struct Reach(Vec<Bounds>);
+
+fn include_weights(ranges: &mut [[f32; 2]], weights: impl Iterator<Item = f32>) {
+    let targets = ranges.len();
+    for (i, weight) in weights.enumerate() {
+        let [lo, hi] = ranges[i % targets];
+        ranges[i % targets] = [lower(lo, weight), higher(hi, weight)];
+    }
+}
+
+fn extend_reach(reach: &mut Bounds, shift: Vec3, from: f32, to: f32) {
+    let (a, b) = (scale(shift, from), scale(shift, to));
+    reach.lo = add(reach.lo, low(a, b));
+    reach.hi = add(reach.hi, high(a, b));
+}
+
+impl Morph {
+    pub fn vertex_count(&self) -> usize {
+        self.count
+    }
+    pub fn reach(&self, weights: &[f32]) -> Option<Reach> {
+        if self.rest.is_empty() || weights.is_empty() {
+            return None;
+        }
+        let mut ranges: Vec<_> = self.rest.iter().map(|&w| [w, w]).collect();
+        include_weights(&mut ranges, weights.iter().copied());
+        if ranges.iter().all(|[lo, hi]| lo == hi) {
+            return None;
+        }
+        let mut reach = vec![Bounds::ZERO; self.count];
+        for ((target, range), rest) in self.targets.iter().zip(ranges).zip(&self.rest) {
+            let [from, to] = range.map(|v| v - rest);
+            if from != to {
+                for (i, shift, _) in target.deltas() {
+                    extend_reach(&mut reach[i as usize], shift, from, to);
+                }
+            }
+        }
+        Some(Reach(reach))
+    }
+}
 
 impl Reach {
     pub fn all(model: &payload::Model<'_>) -> Vec<Option<Self>> {
@@ -604,11 +644,7 @@ impl Reach {
             .collect();
         for track in model.morph_clips().iter().flat_map(|clip| &clip.tracks) {
             let ranges = &mut ranges[track.mesh as usize];
-            let targets = ranges.len();
-            for (i, weight) in track.weights.floats().enumerate() {
-                let [lo, hi] = ranges[i % targets];
-                ranges[i % targets] = [lower(lo, weight), higher(hi, weight)];
-            }
+            include_weights(ranges, track.weights.floats());
         }
         model
             .meshes()
@@ -635,9 +671,7 @@ impl Reach {
             }
             for (reach, shift) in reach.iter_mut().zip(target.positions.rows()) {
                 let shift = shift.map(f32::from_le_bytes);
-                let (a, b) = (scale(shift, from), scale(shift, to));
-                reach.lo = add(reach.lo, low(a, b));
-                reach.hi = add(reach.hi, high(a, b));
+                extend_reach(reach, shift, from, to);
             }
         }
         Some(Self(reach))

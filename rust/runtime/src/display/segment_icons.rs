@@ -1,6 +1,9 @@
 use super::segments::SegmentTitles;
 use crate::controls::{Point, segments::Style};
 use crate::model::Frame;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_ICON: AtomicU64 = AtomicU64::new(1);
 
 const ENTRANCE: f64 = 0.2;
 const EXIT: f64 = 0.25;
@@ -8,6 +11,7 @@ const SMALLEST: f64 = 0.01;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentIcon {
+    pub serial: u64,
     pub name: String,
     pub tab: usize,
     pub opacity: f64,
@@ -23,6 +27,7 @@ enum Place {
 impl SegmentIcon {
     pub(super) fn resting(tab: usize, slot: usize, name: &str) -> Self {
         Self {
+            serial: 0,
             name: name.to_owned(),
             tab,
             opacity: 1.,
@@ -63,6 +68,7 @@ impl SegmentIcon {
 
 #[derive(Default)]
 struct Icon {
+    serial: u64,
     name: String,
     x: Option<f64>,
     waits: bool,
@@ -88,6 +94,7 @@ impl Icons {
                 .find(|icon| icon.as_ref().is_some_and(|icon| icon.name == *name))
                 .and_then(Option::take)
                 .unwrap_or_else(|| Icon {
+                    serial: NEXT_ICON.fetch_add(1, Ordering::Relaxed),
                     name: name.clone(),
                     waits: animated,
                     ..Default::default()
@@ -132,6 +139,7 @@ impl Icons {
 
     pub fn placed(&self, tab: usize) -> impl Iterator<Item = SegmentIcon> + '_ {
         let icon = move |icon: &Icon, place| SegmentIcon {
+            serial: icon.serial,
             name: icon.name.clone(),
             tab,
             opacity: icon.progress.clamp(0., 1.),

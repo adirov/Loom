@@ -19,21 +19,25 @@ final class ShapingBatchTests: XCTestCase {
         VStack(spacing: 4, alignment: .leading) {
             for i in range(\(count)) key i {
                 HStack(spacing: 6) {
-                    Text("Row \\(i) of round \\(round) has a preview that is cut after its second line because the row is narrow").font(size: 13).lineLimit(2)
+                    Text("Row \\(i) of round \\(round) has a preview that is cut after its second line because the row is narrow").font(size: 13).lineLimit(2).id("text0-\\(i)")
                     Spacer()
-                    Text("\\(i)").font(size: 12)
+                    Text("\\(i)").font(size: 12).id("text1-\\(i)")
                 }.frame(height: 40).fillWidth()
-                Text("Row \\(i) of round \\(round) fills the column and wraps as often as it has to").font(size: 13).fillWidth()
+                Text("Row \\(i) of round \\(round) fills the column and wraps as often as it has to").font(size: 13).fillWidth().id("text2-\\(i)")
             }
         }
         """
     }
 
-    private func texts(_ view: LoomView) -> [String: CGRect] {
+    private func texts(_ view: LoomView, rows: Int, columns: Int = 3) throws -> [String: CGRect] {
         var found: [String: CGRect] = [:]
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let box = e.textLayout as? TextBox else { return }
-            found["\(box.string as String) \(box.lines.count) \(box.truncated) \(box.size)"] = e.frame
+        for row in 0..<rows {
+            for column in 0..<columns {
+                let id = "text\(column)-\(row)"
+                let element = try XCTUnwrap(view.element(id: id), id)
+                let box = try XCTUnwrap(view.textBox(element), id)
+                found["\(id) \(box.string as String) \(box.lines.count) \(box.truncated) \(box.size)"] = try XCTUnwrap(view.rustPage?.frame(of: id))
+            }
         }
         return found
     }
@@ -45,7 +49,7 @@ final class ShapingBatchTests: XCTestCase {
                 updated.runtime.set("round", .int(round))
                 updated.updateNow()
                 let fresh = try make(rows(count).replacingOccurrences(of: "state round = 0", with: "state round = \(round)"))
-                XCTAssertEqual(texts(updated), texts(fresh), "\(count) rows, round \(round)")
+                XCTAssertEqual(try texts(updated, rows: count), try texts(fresh, rows: count), "\(count) rows, round \(round)")
             }
         }
     }
@@ -55,9 +59,9 @@ final class ShapingBatchTests: XCTestCase {
         state round = 0
         VStack(spacing: 4, alignment: .leading) {
             for i in range(20) key i {
-                Text("Row \\(i) of round \\(round) has the same words").font(size: 13).fillWidth()
-                HStack { Text("Row \\(i) of round \\(round) has the same words").font(size: 13); Spacer() }.frame(width: 120)
-                HStack { Text("Row \\(i) of round \\(round) has the same words").font(size: 13) }
+                Text("Row \\(i) of round \\(round) has the same words").font(size: 13).fillWidth().id("text0-\\(i)")
+                HStack { Text("Row \\(i) of round \\(round) has the same words").font(size: 13).id("text1-\\(i)"); Spacer() }.frame(width: 120)
+                HStack { Text("Row \\(i) of round \\(round) has the same words").font(size: 13).id("text2-\\(i)") }
             }
         }
         """
@@ -66,7 +70,7 @@ final class ShapingBatchTests: XCTestCase {
             updated.runtime.set("round", .int(round))
             updated.updateNow()
             let fresh = try make(source.replacingOccurrences(of: "state round = 0", with: "state round = \(round)"))
-            XCTAssertEqual(texts(updated), texts(fresh))
+            XCTAssertEqual(try texts(updated, rows: 20), try texts(fresh, rows: 20))
         }
     }
 
@@ -124,8 +128,8 @@ final class ShapingBatchTests: XCTestCase {
         state round = 0
         VStack(spacing: 4, alignment: .leading) {
             for i in range(20) key i {
-                Text("Row \\(i) of \\(round)\\nsecond line").font(size: 13).lineLimit(1).fillWidth()
-                HStack { Text("Row \\(i) of \\(round)\\nsecond line").font(size: 13).lineLimit(1); Spacer() }.fillWidth()
+                Text("Row \\(i) of \\(round)\\nsecond line").font(size: 13).lineLimit(1).fillWidth().id("text0-\\(i)")
+                HStack { Text("Row \\(i) of \\(round)\\nsecond line").font(size: 13).lineLimit(1).id("text1-\\(i)"); Spacer() }.fillWidth()
             }
         }
         """
@@ -133,15 +137,19 @@ final class ShapingBatchTests: XCTestCase {
         view.runtime.set("round", .int(1))
         view.updateNow()
         let fresh = try make(source.replacingOccurrences(of: "state round = 0", with: "state round = 1"))
-        XCTAssertEqual(texts(view), texts(fresh))
+        XCTAssertEqual(try texts(view, rows: 20, columns: 2), try texts(fresh, rows: 20, columns: 2))
         var count = 0
-        view.runtime.root.forEachDescendant { e in
-            guard e.kind == .text, let box = e.textLayout as? TextBox, let line = box.lines.last else { return }
-            count += 1
-            XCTAssertTrue(box.truncated)
-            let text = (box.string as String).components(separatedBy: "\n")[0] + "\u{2026}"
-            let expected = LoomCoreTextBackend.Label(text, font: view.textSystem.cachedFont(FontSpec(size: 13))).line
-            XCTAssertEqual(LoomTypesetter.lineWidth(line), LoomTypesetter.lineWidth(expected), accuracy: 0.5)
+        for row in 0..<20 {
+            for column in 0..<2 {
+                let element = try XCTUnwrap(view.element(id: "text\(column)-\(row)"))
+                let box = try XCTUnwrap(view.textBox(element))
+                let line = try XCTUnwrap(box.lines.last)
+                count += 1
+                XCTAssertTrue(box.truncated)
+                let text = (box.string as String).components(separatedBy: "\n")[0] + "\u{2026}"
+                let expected = LoomCoreTextBackend.Label(text, font: view.textSystem.cachedFont(FontSpec(size: 13))).line
+                XCTAssertEqual(LoomTypesetter.lineWidth(line), LoomTypesetter.lineWidth(expected), accuracy: 0.5)
+            }
         }
         XCTAssertEqual(count, 40)
     }

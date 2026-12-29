@@ -4,9 +4,6 @@ import LoomCore
 import LoomGeometry
 
 public final class LoomNativeSlotRegistry {
-    enum Receipt { case pending, ready }
-    func receipt(for element: Element) -> Receipt { host(of: element) == nil ? .pending : .ready }
-
     private final class Slot {
         let element: Element
         var control: LoomNativeControl?
@@ -96,13 +93,6 @@ public final class LoomNativeSlotRegistry {
     }
 
     func isPlaced(_ element: Element, at frame: CGRect) -> Bool { slots[ObjectIdentifier(element)].map { $0.frame == frame } ?? true }
-
-    func move(_ element: Element, to frame: CGRect) {
-        let id = ObjectIdentifier(element)
-        guard let slot = slots[id], slot.frame != frame else { return }
-        slot.frame = frame
-        _ = place(slot, id: id, created: false)
-    }
 
     private func place(_ slot: Slot, id: ObjectIdentifier, created: Bool) -> LoomNativeControl? {
         guard let control = slot.control, let host = slot.host else { return nil }
@@ -227,6 +217,7 @@ struct LoomPageSlots {
     struct Mount {
         let rank: Int, element: Element, ancestors: [Element], scrolls: [(Element, ArraySlice<Int>)]
         let pin: UInt64, flags: UInt8, level: Float, pathOpacity: Double?, pose: LoomTransform3D?, slide: CGPoint?, cube: CubeFace?
+        var isRaised: Bool { flags & 2 != 0 }
     }
     private weak var source: LoomBridgeObject?
     private var cursor = 0, fields: [UInt64: Int] = [:]

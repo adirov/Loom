@@ -129,6 +129,18 @@ pub fn edges<T: Cluster>(clusters: &[T], room: f64, cut: Cut) -> (usize, usize) 
     (head, tail)
 }
 
+pub const FITS: u32 = 0;
+pub const CLIPPED: u32 = 1;
+pub const MARK_ONLY: u32 = 2;
+
+pub fn last_line(ink: f64, width: f64, room: f64, mark: f64) -> u32 {
+    if ink > width {
+        if mark > room { MARK_ONLY } else { CLIPPED }
+    } else {
+        FITS
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Clip {
@@ -247,6 +259,30 @@ mod tests {
         assert_eq!(clip(&cs, &[2, 1, 1, 1, 1], 10., 1, false).level, 1);
         assert_eq!(clip(&cs, &[0, 1, 2, 3, 4], 5., 0, false).level, 1);
         assert_eq!(clip(&cs, &[0, 1, 2, 3, 4], 5., 2, false).level, 3);
+    }
+
+    #[test]
+    fn a_last_line_is_cut_only_when_its_ink_is_wider_than_its_box() {
+        assert_eq!(last_line(80., 80., 80., 10.), FITS);
+        assert_eq!(last_line(79.75, 80., 80., 10.), FITS);
+        assert_eq!(last_line(80.25, 80., 80., 10.), CLIPPED);
+        assert_eq!(last_line(80. + f64::EPSILON * 64., 80., 80., 10.), CLIPPED);
+        assert_eq!(last_line(60., 70., 70., 10.), FITS);
+        assert_eq!(last_line(0., 0., 0., 10.), FITS);
+        assert_eq!(last_line(f64::NAN, 80., 80., 10.), FITS);
+        assert_eq!(last_line(80., f64::NAN, 80., 10.), FITS);
+    }
+
+    #[test]
+    fn a_mark_wider_than_the_room_stands_alone() {
+        assert_eq!(last_line(80., 5., 5., 10.), MARK_ONLY);
+        assert_eq!(last_line(80., 10., 10., 10.), CLIPPED);
+        assert_eq!(last_line(80., 50., 30., 30.), CLIPPED);
+        assert_eq!(last_line(80., 50., 30., 30.25), MARK_ONLY);
+        assert_eq!(last_line(80., 50., -1., 0.), MARK_ONLY);
+        assert_eq!(last_line(40., 50., 5., 10.), FITS);
+        assert_eq!(last_line(80., 50., 50., f64::NAN), CLIPPED);
+        assert_eq!(last_line(80., 50., 50., 0.), CLIPPED);
     }
 
     #[test]

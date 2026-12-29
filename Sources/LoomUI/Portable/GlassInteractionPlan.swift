@@ -16,15 +16,6 @@ enum GlassInteractionPlan {
         return true
     }
 
-    static func pressedAncestor<Node: AnyObject, Entry>(over node: Node, parent: (Node) -> Node?, lookup: (Node) -> Entry?) -> Entry? {
-        var current = parent(node)
-        while let candidate = current {
-            if let entry = lookup(candidate) { return entry }
-            current = parent(candidate)
-        }
-        return nil
-    }
-
     static func picksLongestEnding(currentEnd: Double?, candidateStart: Double, candidateDuration: Double) -> Bool {
         guard let currentEnd else { return true }
         return currentEnd < candidateStart + candidateDuration

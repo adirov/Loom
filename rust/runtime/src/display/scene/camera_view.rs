@@ -2,7 +2,7 @@ use super::{Affine, Frame, Grid, PageLayout};
 use crate::display::effects::Fields;
 use crate::layout::page::label;
 use crate::model::Value;
-use crate::values::Result;
+use crate::values::{Result, Values};
 use loom_scene_2d::{CameraOptions, CameraState, Point, world_size};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,6 +10,34 @@ pub(in crate::display) struct View {
     world: Option<Point>,
     target: String,
     options: CameraOptions<'static>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn host_camera(
+    values: Values<'_>,
+    record: Value,
+    camera: &mut CameraState,
+    world: Option<Point>,
+    size: Point,
+    seed: u64,
+    paused: bool,
+    position: Option<Point>,
+) -> Result<bool> {
+    let Some(view) = View::read(&Fields { values, record })? else {
+        return Ok(false);
+    };
+    camera.configure(
+        Some(CameraOptions {
+            target: &view.target,
+            ..view.options
+        }),
+        world,
+        size,
+        seed,
+        paused,
+        position,
+    );
+    Ok(true)
 }
 
 impl View {

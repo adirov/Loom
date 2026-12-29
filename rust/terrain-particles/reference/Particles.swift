@@ -1,5 +1,6 @@
 @testable import Loom3D
 @testable import LoomCore
+import LoomSIMD
 
 #if !LOOM_TERRAIN_BRIDGE
 private typealias ParticleFlightProbe = ParticleFlight3D
@@ -16,7 +17,7 @@ func writeParticles(_ writer: inout CompareWriter, _ rng: inout CompareRNG) thro
     var specs = [particleFalling(), particleWrapped(), particleStill()]
     for (index, spec) in specs.enumerated() {
         let name = "prepared-\(index)"
-        let bounds = spec.bounds(centre: particleCentre, windVelocity: particleWind)
+        let bounds = spec.bounds(centre: particleCentre, windSpeed: simd_length(particleWind))
         try writer.floats("\(name).bounds.lo", [bounds.lo.x, bounds.lo.y, bounds.lo.z])
         try writer.floats("\(name).bounds.hi", [bounds.hi.x, bounds.hi.y, bounds.hi.z])
         let glyphs = ParticlesGPU.pack(spec.glyphs), splash = ParticlesGPU.pack(spec.splashGlyphs)

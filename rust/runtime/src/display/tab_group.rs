@@ -685,6 +685,11 @@ impl PageLayout {
         Some((stretch, tabs.glow.as_ref().map(Press::is_pressed), tabs.bar.state.reordering().is_some()))
     }
 
+    pub fn tab_glow(&self) -> Option<(bool, [f64; 2])> {
+        let glow = self.tabs.group.as_ref()?.glow.as_ref()?;
+        Some((glow.is_pressed(), [glow.pointer().x, glow.pointer().y]))
+    }
+
     pub fn tab_stretch(&self) -> Option<[f64; 4]> {
         let tabs = self.tabs.group.as_ref()?;
         Some(tabs.stretch.value(tabs.now))

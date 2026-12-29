@@ -106,6 +106,24 @@ impl Edit {
         Self { start, old_end, new_end: moved(old_end) }
     }
 
+    fn covering_slices(self, values: Values<'_>, old: &[Value], new: &[Value], count: usize) -> Self {
+        let compared = self.start.min(count - self.old_end);
+        let start = first_row_diff(values, &old[compared..self.start], &new[compared..self.start])
+            .map_or(self.start, |off| compared + off);
+        let after_len = (count - compared) - self.old_end;
+        let old_end = last_row_diff(
+            values,
+            &old[self.old_end..self.old_end + after_len],
+            &new[self.new_end..self.new_end + after_len],
+        )
+        .map_or(self.old_end, |off| self.old_end + off + 1);
+        Self {
+            start,
+            old_end,
+            new_end: old_end - self.old_end + self.new_end,
+        }
+    }
+
     pub(super) fn find(m: usize, n: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let limit = m.min(n);
         let edit = |start, old_end, new_end| Self {
@@ -334,6 +352,102 @@ impl FrameState {
     }
 }
 
+fn first_row_diff(values: Values<'_>, old: &[Value], new: &[Value]) -> Option<usize> {
+    let n = old.len().min(new.len());
+    let mut i = 0;
+    while i < n {
+        let matched = super::changes::matching_prefix(&old[i..n], &new[i..n]);
+        i += matched;
+        if i == n {
+            return None;
+        }
+        if same(values, old[i], values, new[i], 0) != Some(true) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn last_row_diff(values: Values<'_>, old: &[Value], new: &[Value]) -> Option<usize> {
+    let mut end = old.len().min(new.len());
+    while end > 0 {
+        let matched = super::changes::matching_suffix(&old[..end], &new[..end]);
+        end -= matched;
+        if end == 0 {
+            return None;
+        }
+        let at = end - 1;
+        if same(values, old[at], values, new[at], 0) != Some(true) {
+            return Some(at);
+        }
+        end = at;
+    }
+    None
+}
+
+fn fast_patched_edit(
+    m: usize,
+    mut range: Range<usize>,
+    trim: impl FnOnce(Range<usize>) -> Range<usize>,
+    same_at: impl Fn(usize, usize) -> bool,
+) -> (Edit, Edit) {
+    range = trim(range);
+    if range.start == range.end {
+        let mid = m.div_ceil(2);
+        let empty = Edit { start: mid, old_end: mid, new_end: mid };
+        return (empty, empty);
+    }
+    let covering = Edit {
+        start: range.start,
+        old_end: range.end,
+        new_end: range.end,
+    };
+    let edit = if range.end - range.start == 1 {
+        covering
+    } else {
+        let back = m - range.end;
+        if range.start <= back {
+            let front = range.start;
+            let mut skipped = 0;
+            let mut budget = REALIGN_BUDGET;
+            let mut found = None;
+            while front + skipped < range.end && budget > 0 {
+                let old = front + skipped;
+                if same_at(old, old) {
+                    found = Some(Edit {
+                        start: front,
+                        old_end: old,
+                        new_end: old,
+                    });
+                    break;
+                }
+                skipped += 1;
+                budget -= 1;
+            }
+            found.unwrap_or(covering)
+        } else {
+            let mut start = range.end;
+            while start > range.start && !same_at(start - 1, start - 1) {
+                start -= 1;
+            }
+            Edit {
+                start,
+                old_end: range.end,
+                new_end: range.end,
+            }
+        }
+    };
+    debug_assert_eq!(
+        (edit, covering),
+        {
+            let expected = Edit::find(m, m, &same_at);
+            (expected, expected.covering(m, &same_at))
+        }
+    );
+    (edit, covering)
+}
+
 impl Session<'_> {
     pub(crate) fn is_edited_in_place(&self, id: InstanceId) -> bool {
         self.frame.lists.get(&id).is_some_and(|list| list.is_edited_in_place)
@@ -362,76 +476,66 @@ impl Session<'_> {
         }
         let values = self.values();
         let edits = seen.map(|(seen, before)| {
-            let same = equal_rows(values, seen, values, now);
             let m = before as usize;
             let n = count as usize;
-            let fast = patched
-                .filter(|(base, range)| *base == seen && m == n && range.start < range.end && range.end <= m)
-                .map(|(_, mut range)| {
-                    while range.start < range.end && same(range.start, range.start) {
-                        range.start += 1;
-                    }
-                    while range.start < range.end && same(range.end - 1, range.end - 1) {
-                        range.end -= 1;
-                    }
-                    if range.start == range.end {
-                        let mid = m.div_ceil(2);
-                        let empty = Edit { start: mid, old_end: mid, new_end: mid };
-                        return (empty, empty);
-                    }
-                    let covering = Edit {
-                        start: range.start,
-                        old_end: range.end,
-                        new_end: range.end,
-                    };
-                    let edit = if range.end - range.start == 1 {
-                        covering
-                    } else {
-                        let back = m - range.end;
-                        if range.start <= back {
-                            let front = range.start;
-                            let mut skipped = 0;
-                            let mut budget = REALIGN_BUDGET;
-                            let mut found = None;
-                            while front + skipped < range.end && budget > 0 {
-                                let old = front + skipped;
-                                if same(old, old) {
-                                    found = Some(Edit {
-                                        start: front,
-                                        old_end: old,
-                                        new_end: old,
-                                    });
-                                    break;
+            if m == n && super::changes::same_handle(seen, now) {
+                let mid = m.div_ceil(2);
+                let empty = Edit { start: mid, old_end: mid, new_end: mid };
+                return (empty, empty);
+            }
+            let patched = patched.filter(|(base, range)| {
+                *base == seen && m == n && range.start < range.end && range.end <= m
+            });
+            if let (Some(old), Some(new)) = (items(values, seen), items(values, now))
+                && old.len() >= m
+                && new.len() >= n
+            {
+                let same_at = |i: usize, j: usize| {
+                    super::changes::same_handle(old[i], new[j])
+                        || same(values, old[i], values, new[j], 0) == Some(true)
+                };
+                if let Some((_, range)) = patched {
+                    return fast_patched_edit(
+                        m,
+                        range,
+                        |mut r| {
+                            match first_row_diff(values, &old[r.start..r.end], &new[r.start..r.end]) {
+                                Some(off) => r.start += off,
+                                None => r.start = r.end,
+                            }
+                            if r.start < r.end {
+                                match last_row_diff(values, &old[r.start..r.end], &new[r.start..r.end]) {
+                                    Some(off) => r.end = r.start + off + 1,
+                                    None => r.end = r.start,
                                 }
-                                skipped += 1;
-                                budget -= 1;
                             }
-                            found.unwrap_or(covering)
-                        } else {
-                            let mut start = range.end;
-                            while start > range.start && !same(start - 1, start - 1) {
-                                start -= 1;
-                            }
-                            Edit {
-                                start,
-                                old_end: range.end,
-                                new_end: range.end,
-                            }
-                        }
-                    };
-                    debug_assert_eq!(
-                        (edit, covering),
-                        {
-                            let expected = Edit::find(m, n, &same);
-                            (expected, expected.covering(m, &same))
-                        }
+                            r
+                        },
+                        same_at,
                     );
-                    (edit, covering)
-                });
-            fast.unwrap_or_else(|| {
-                let edit = Edit::find(m, n, &same);
-                (edit, edit.covering(m, same))
-            })
+                }
+                let edit = Edit::find(m, n, &same_at);
+                return (edit, edit.covering_slices(values, old, new, m));
+            }
+            let same = equal_rows(values, seen, values, now);
+            if let Some((_, range)) = patched {
+                return fast_patched_edit(
+                    m,
+                    range,
+                    |mut r| {
+                        while r.start < r.end && same(r.start, r.start) {
+                            r.start += 1;
+                        }
+                        while r.start < r.end && same(r.end - 1, r.end - 1) {
+                            r.end -= 1;
+                        }
+                        r
+                    },
+                    &same,
+                );
+            }
+            let edit = Edit::find(m, n, &same);
+            (edit, edit.covering(m, same))
         });
         if let Some(list) = self.frame.lists.get_mut(&id) {
             list.seen = Some((now, count));
@@ -499,5 +603,103 @@ mod tests {
             ),
             Some(true)
         );
+    }
+
+    #[test]
+    fn covering_slices_matches_covering_across_doubles_distinct_handles_and_structural_edits() {
+        let constants = Constants::from_strings(vec!["id", "val"]);
+        let mut arena = Arena::default();
+        arena.app = true;
+
+        let make_rec = |arena: &mut Arena, id: i64, val: f64| {
+            Input::Record(&[("id", Input::Int(id)), ("val", Input::Double(val))])
+                .value(&constants, arena)
+                .unwrap()
+        };
+        let nan_a = f64::from_bits(0x7ff8_0000_0000_0001);
+        let nan_b = f64::from_bits(0x7ff8_0000_0000_0002);
+
+        let base: Vec<Value> = (0..18).map(|i| make_rec(&mut arena, i, i as f64)).collect();
+        let dup2 = make_rec(&mut arena, 2, 2.0);
+        let dup15 = make_rec(&mut arena, 15, 15.0);
+        let changed4 = make_rec(&mut arena, 4, 400.0);
+        let changed13 = make_rec(&mut arena, 13, 1300.0);
+        let extra_a = make_rec(&mut arena, 100, 1.0);
+        let extra_b = make_rec(&mut arena, 101, 2.0);
+
+        let mut same_len_multi = base.clone();
+        same_len_multi[2] = dup2;
+        same_len_multi[4] = changed4;
+        same_len_multi[13] = changed13;
+        same_len_multi[15] = dup15;
+
+        let mut appended = base.clone();
+        appended[2] = dup2;
+        appended.push(extra_a);
+        appended.push(extra_b);
+
+        let mut prepended = vec![extra_a, extra_b];
+        prepended.extend_from_slice(&base);
+        prepended[17] = dup15;
+
+        let mut removed = base.clone();
+        removed.remove(6);
+        removed.remove(6);
+
+        let mut moved = base.clone();
+        let item = moved.remove(14);
+        moved.insert(3, item);
+
+        let doubles_a = vec![
+            Value::Double(-0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(2.0),
+            Value::Double(nan_a),
+            Value::Double(3.0),
+        ];
+        let doubles_b = vec![
+            Value::Double(0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(9.0),
+            Value::Double(nan_b),
+            Value::Double(3.0),
+        ];
+        let doubles_same = vec![
+            Value::Double(0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(2.0),
+            Value::Double(nan_a),
+            Value::Double(3.0),
+        ];
+
+        let values = Values { constants: &constants, arena: &arena };
+        let pairs: &[(&[Value], &[Value])] = &[
+            (&base, &base),
+            (&base, &same_len_multi),
+            (&base, &appended),
+            (&base, &prepended),
+            (&base, &removed),
+            (&base, &moved),
+            (&doubles_a, &doubles_b),
+            (&doubles_a, &doubles_same),
+        ];
+
+        for &(old, new) in pairs {
+            let same_fn = |i: usize, j: usize| {
+                old[i] == new[j] || same(values, old[i], values, new[j], 0) == Some(true)
+            };
+            let edit = Edit::find(old.len(), new.len(), &same_fn);
+            let want = edit.covering(old.len(), &same_fn);
+            let got = edit.covering_slices(values, old, new, old.len());
+            assert_eq!(got, want);
+        }
+
+        assert_eq!(first_row_diff(values, &doubles_a, &doubles_same), None);
+        assert_eq!(last_row_diff(values, &doubles_a, &doubles_same), None);
+        assert_eq!(first_row_diff(values, &doubles_a, &doubles_b), Some(3));
+        assert_eq!(last_row_diff(values, &doubles_a, &doubles_b), Some(4));
     }
 }

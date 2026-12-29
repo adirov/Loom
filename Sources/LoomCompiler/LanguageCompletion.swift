@@ -152,95 +152,14 @@ struct DocumentSymbols {
         return input.byte().flatMap(CursorScope.init(rawValue:)) ?? .topLevel
     }
 
-    func isAfterAwait(at location: Int, dotted: Bool) -> Bool { query("await", location, .bool(dotted)).firstFlag }
-
-    func localsInScope(at offset: Int) -> [LocalInfo] {
+    func localsInScope(at offset: Int) -> [LoomDocEntry] {
         var input = query("locals", offset)
-        return input.items(LocalInfo.read) ?? []
-    }
-
-    func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
-        var input = query("documented", offset, .string(name))
-        return LocalInfo.read(&input)
-    }
-
-    func hasLocalOrState(named name: String, at offset: Int) -> Bool { query("value", offset, .string(name)).firstFlag }
-
-    func variableType(named name: String, at offset: Int) -> String? {
-        var input = query("type", offset, .string(name))
-        return input.text()
-    }
-
-    func recordFields(forType raw: String) -> [(String, String)]? {
-        var input = query("fields", 0, .string(raw))
-        return input.pairs()
-    }
-
-    func expectedEnumName(beforeDotAt dotPos: Int) -> String? {
-        var input = query("enum", dotPos)
-        return input.text()
-    }
-
-    func isComparison(beforeDotAt dotPos: Int) -> Bool { query("comparison", dotPos).firstFlag }
-
-    func stateDoc(_ s: StateInfo) -> LoomDocEntry {
-        var sig = "state \(s.name)"
-        if let t = s.typeName { sig += ": \(t)" }
-        if let src = s.sourceCall { sig += " from \(src)(...)" }
-        let summary = s.sourceCall.map { "State slot fed by \($0)." } ?? (s.typeName.map { "State slot of type \($0)." } ?? "Document state slot.")
-        return LoomDocEntry(name: s.name, qualifiedName: s.name, category: "This Document", kind: .state, signature: sig, returnType: s.typeName, summary: summary, insertTemplate: s.name, sourceLocation: .document(s.range))
-    }
-
-    func localDoc(_ l: LocalInfo) -> LoomDocEntry {
-        let sig = l.typeName.map { "let \(l.name): \($0)" } ?? "let \(l.name)"
-        let summary = l.typeName.map { "Local value of type \($0)." } ?? "Local variable or parameter in scope."
-        return LoomDocEntry(name: l.name, qualifiedName: l.name, category: "This Document", kind: .state, signature: sig, returnType: l.typeName, summary: summary, insertTemplate: l.name, sourceLocation: .document(l.range))
-    }
-
-    func functionDoc(_ f: FunctionInfo) -> LoomDocEntry {
-        let pSig = f.params.map(\.displayLabel).joined(separator: ", ")
-        var sig = "\(f.isAsync ? "async " : "")func \(f.name)(\(pSig))"
-        if let r = f.returnType { sig += " -> \(r)" }
-        let insert = "\(f.name)(\(f.params.map { "\($0.name): " }.joined(separator: ", ")))"
-        return LoomDocEntry(name: f.name, qualifiedName: f.name, category: "This Document", kind: f.isAsync ? .async : .pure, signature: sig, parameters: f.params, returnType: f.returnType, summary: "Document helper function.", insertTemplate: insert, sourceLocation: .document(f.range))
-    }
-
-    func componentDoc(_ c: ComponentInfo) -> LoomDocEntry {
-        let pSig = c.params.map(\.displayLabel).joined(separator: ", ")
-        let sig = "\(c.name)(\(pSig))"
-        let insertArgs = c.params.map { "\($0.name): " }.joined(separator: ", ")
-        let insert = c.params.isEmpty ? "\(c.name)()" : "\(c.name)(\(insertArgs))"
-        return LoomDocEntry(name: c.name, qualifiedName: c.name, category: "This Document", kind: .component, signature: sig, parameters: c.params, summary: "Document component.", insertTemplate: insert, sourceLocation: .document(c.range))
-    }
-
-    func handlerDoc(_ h: HandlerInfo) -> LoomDocEntry {
-        let sig = "on \(h.name)(\(h.params.joined(separator: ", ")))"
-        return LoomDocEntry(name: h.name, qualifiedName: h.name, category: "This Document", kind: .action, signature: sig, parameters: h.params.map { LoomParameterDoc(name: $0) }, summary: "Document event handler.", sourceLocation: .document(h.range))
-    }
-
-    func typeDoc(_ name: String) -> LoomDocEntry? {
-        guard let info = types[name] else { return nil }
-        let fieldsStr = info.fields.map { "\($0.0): \($0.1)" }.joined(separator: ", ")
-        let sig = "type \(name) { \(fieldsStr) }"
-        return LoomDocEntry(name: name, qualifiedName: name, category: "This Document", kind: .type, signature: sig, returnShape: "{ \(fieldsStr) }", summary: "Document record type with \(info.fields.count) field\(info.fields.count == 1 ? "" : "s").", insertTemplate: name, sourceLocation: .document(info.range))
-    }
-
-    func enumDoc(_ name: String) -> LoomDocEntry? {
-        guard let info = enums[name] else { return nil }
-        let casesStr = info.cases.joined(separator: ", ")
-        let sig = "enum \(name) { \(casesStr) }"
-        return LoomDocEntry(name: name, qualifiedName: name, category: "This Document", kind: .type, signature: sig, returnShape: casesStr, summary: "Document enum with cases: \(casesStr).", insertTemplate: name, sourceLocation: .document(info.range))
+        return input.items(minimum: 32) { $0.completionEntry() } ?? []
     }
 
     func allDocEntries() -> [LoomDocEntry] {
-        var out: [LoomDocEntry] = []
-        out += components.map(componentDoc)
-        out += functions.map(functionDoc)
-        out += states.map(stateDoc)
-        out += types.keys.sorted().compactMap(typeDoc)
-        out += enums.keys.sorted().compactMap(enumDoc)
-        out += handlers.map(handlerDoc)
-        return out
+        var input = query("entries", 0)
+        return input.items(minimum: 32) { $0.completionEntry() } ?? []
     }
 }
 

@@ -126,7 +126,10 @@ fn append_utf8(bytes: &[u8], letters: &mut Vec<u16>) {
         let value = tail
             .iter()
             .fold(head, |value, byte| value << 6 | u32::from(byte & 0x3F));
-        let scalar = char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER);
+        let min = if count == 2 { 0x800 } else { 0x10000 };
+        let scalar = char::from_u32(value)
+            .filter(|_| value >= min)
+            .unwrap_or(char::REPLACEMENT_CHARACTER);
         letters.extend_from_slice(scalar.encode_utf16(&mut [0; 2]));
     }
 }
@@ -269,5 +272,15 @@ mod tests {
         let expected = "\u{80}\u{7FF}\u{FFFD}!\u{FFFD}\u{A2}\u{FFFD}";
         let letters = Encoding::Utf8.letters(bytes);
         assert!(letters.into_iter().eq(expected.encode_utf16()));
+    }
+
+    #[test]
+    fn three_and_four_byte_overlong_sequences_are_rejected() {
+        assert_eq!(Encoding::Utf8.letters(b"\xE0\x80\x80"), [0xFFFD]);
+        assert_eq!(Encoding::Utf8.letters(b"\xE0\x9F\xBF"), [0xFFFD]);
+        assert_eq!(Encoding::Utf8.letters(b"\xF0\x80\x80\x80"), [0xFFFD]);
+        assert_eq!(Encoding::Utf8.letters(b"\xF0\x8F\xBF\xBF"), [0xFFFD]);
+        assert_eq!(Encoding::Utf8.letters(b"\xE0\xA0\x80"), [0x0800]);
+        assert_eq!(Encoding::Utf8.letters(b"\xF0\x90\x80\x80"), [0xD800, 0xDC00]);
     }
 }

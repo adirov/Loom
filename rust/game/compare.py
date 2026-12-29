@@ -15,7 +15,7 @@ parser.add_argument("--runs", type=int, default=3000, help="random runs of the c
 parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids, meshes, tile maps and runs")
 parser.add_argument("--limit", type=int, default=1800, help="seconds until a program that does not end is reported")
 arguments = parser.parse_args()
-SWITCHED = {"GridPath": "79d6e31c5", "NavGrid": "79d6e31c5", "Tilemap": "79d6e31c5"}
+SWITCHED = {"GridPath": "79d6e31c5", "NavGrid": "79d6e31c5", "Tilemap": "79d6e31c5", "Platformer": "6e827baf1"}
 crate = Path(__file__).resolve().parent
 arguments.out.mkdir(parents=True, exist_ok=True)
 

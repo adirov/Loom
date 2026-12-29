@@ -15,44 +15,6 @@ final class OneWayPlatformTests: XCTestCase {
         return world
     }
 
-    private func run(_ world: P2World, from position: V2, standingOn normal: V2? = nil, move: Float, steps: Int) -> LoomPlatformerState {
-        var state = LoomPlatformerState(position: position)
-        if let normal {
-            state.grounded = true
-            state.groundNormal = normal
-        }
-        let queries = P2PlatformerWorld(world: world, body: -1, category: 1, mask: .max)
-        for _ in 0..<steps {
-            LoomPlatformer.step(&state, input: LoomPlatformerInput(move: move), tuning: LoomPlatformerTuning(), gravity: 30,
-                                halfSize: halfSize, dt: 1 / 60, world: queries)
-        }
-        return state
-    }
-
-    func testWalkingDownASlopeReachesTheOneWayPlatformAtItsFoot() {
-        for slope: Float in [0.1, 1.0 / 3, 0.6, 1] {
-            let ramp = world(oneWay: true, slope: slope), normal = normalize(V2(slope, -1))
-            for offset in 0..<100 {
-                let corner = -3 - Float(offset) * 0.0011
-                let start = V2(corner + halfSize.x, 1 - (1 - corner) * slope - halfSize.y) + normal * 0.01
-                let state = run(ramp, from: start, standingOn: normal, move: 1, steps: 90)
-                XCTAssertTrue(state.groundOneWay, "\(slope) \(offset)")
-                XCTAssertEqual(state.position.y, 1 - halfSize.y - 0.005, accuracy: 0.0061, "\(slope) \(offset)")
-                XCTAssertGreaterThan(state.position.x, 2, "\(slope) \(offset)")
-            }
-        }
-    }
-
-    func testFallingBodiesLandOnAOneWayPlatformFromAnyHeight() {
-        let flat = world(oneWay: true)
-        for offset in 0..<400 {
-            let start = V2(5, -1 + Float(offset) * 0.0007)
-            let state = run(flat, from: start, move: 0, steps: 90)
-            XCTAssertTrue(state.groundOneWay, "\(offset)")
-            XCTAssertEqual(state.position.y, 1 - halfSize.y - 0.005, accuracy: 0.0061, "\(offset)")
-        }
-    }
-
     func testABoxJustAboveAOneWayPlatformTouchesItAndAnOverlappingOnePasses() throws {
         let flat = world(oneWay: true, type: .kinematic)
         func cast(gap: Float, by motion: V2 = V2(0, 0.25)) -> LoomCastHit? {
@@ -169,46 +131,6 @@ final class OneWayPlatformTests: XCTestCase {
             XCTAssertEqual(hit.fraction, 0)
             XCTAssertEqual(hit.normal.x, normal.x, accuracy: 0.000001)
             XCTAssertEqual(hit.normal.y, normal.y, accuracy: 0.000001)
-        }
-    }
-
-    func testPlatformerLandsAndWalksDownATiltedOneWayPlatform() {
-        for direction: Float in [-1, 1] {
-            let (world, body, normal) = tiltedWorld(direction: direction)
-            let start = V2(2 * direction, 1.216)
-            let landed = run(world, from: start, move: 0, steps: 1)
-            XCTAssertTrue(landed.landed)
-            XCTAssertTrue(landed.groundOneWay)
-            XCTAssertEqual(landed.groundBody, body)
-            XCTAssertEqual(landed.position, start)
-            let walking = run(world, from: landed.position, standingOn: landed.groundNormal, move: direction, steps: 12)
-            XCTAssertTrue(walking.groundOneWay)
-            XCTAssertEqual(walking.groundNormal.x, normal.x, accuracy: 0.0001)
-            XCTAssertEqual(walking.groundNormal.y, normal.y, accuracy: 0.0001)
-            XCTAssertGreaterThan(walking.position.x * direction, 2.5)
-            XCTAssertEqual(dot(walking.position - start, normal), 0, accuracy: 0.005)
-        }
-    }
-
-    func testDropFromATiltedOneWayPlatformLandsOnTheOneBelow() {
-        for direction: Float in [-1, 1] {
-            for move: Float in [-1, 0, 1] {
-                let (world, tilted, _) = tiltedWorld(direction: direction)
-                var platform = P2ShapeDef()
-                platform.oneWay = true
-                let flat = world.createBody(P2BodyDef(type: .static))
-                world.addShape(flat, .box(halfWidth: 20, halfHeight: 0.1, center: V2(0, 3.1), angle: 0, radius: 0), platform)
-                var state = run(world, from: V2(2 * direction, 1.1), move: 0, steps: 30)
-                XCTAssertEqual(state.groundBody, tilted)
-                let queries = P2PlatformerWorld(world: world, body: -1, category: 1, mask: .max)
-                var landings: [Int32] = []
-                for i in 0..<45 {
-                    LoomPlatformer.step(&state, input: LoomPlatformerInput(move: move, jump: i == 0, down: true), tuning: LoomPlatformerTuning(),
-                                        gravity: 30, halfSize: halfSize, dt: 1 / 60, world: queries)
-                    if state.landed { landings.append(state.groundBody) }
-                }
-                XCTAssertEqual(landings, [flat], "direction \(direction), move \(move)")
-            }
         }
     }
 

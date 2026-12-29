@@ -58,7 +58,6 @@ final class SpriteHostTests: XCTestCase {
         var field: LoomSpriteFieldPlan?
         var position = CGPoint.zero
         var loads: [String] = []
-        var draws = 0
         var removed = false
 
         init(frame: CGRect) { self.frame = frame }
@@ -75,19 +74,15 @@ final class SpriteHostTests: XCTestCase {
             removed = true
         }
 
-        func update(_ options: LoomRecord = [:], image: String = "", shade: CGFloat = 1) {
-            configure(SpriteParticles(.record(options), image: image, foreground: nil), isDark: false, limit: SpriteLimit(particles: 300),
-                      color: { _ in [shade] }, load: { name in
+        func update(_ options: LoomRecord = [:], image: String = "Fire.sks") {
+            configure(SpriteParticles(.record(options), image: image, foreground: nil), limit: SpriteLimit(particles: 300)) { name in
                 loads.append(name)
                 return name == "Fire.sks" ? Emitter() : nil
-            }, draw: { _ in
-                draws += 1
-                return Emitter()
-            })
+            }
         }
     }
 
-    func testMoveResizeAndPlaybackPreserveTheSceneUntilThePaletteChanges() throws {
+    func testMoveResizeAndPlaybackPreserveTheSceneUntilAnOptionChanges() throws {
         let view = Host(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
         var options: LoomRecord = ["field": .string("vortex"), "y": .double(0.25)]
         view.update(options)
@@ -102,17 +97,17 @@ final class SpriteHostTests: XCTestCase {
         view.update(options)
         XCTAssertEqual(view.position, CGPoint(x: 50, y: 60))
         XCTAssertEqual(first.particleBirthRate, 0)
-        view.update(options, shade: 0.5)
+        options["strength"] = .double(0.5)
+        view.update(options)
         let second = try XCTUnwrap(view.emitterNode)
         XCTAssertFalse(first === second)
         XCTAssertEqual(second.particleBirthRate, 0)
         options["playing"] = .bool(true)
-        view.update(options, shade: 0.5)
+        view.update(options)
         XCTAssertTrue(view.emitterNode === second)
         XCTAssertEqual(second.particleBirthRate, 150)
-        XCTAssertEqual(second.resets, 0)
-        XCTAssertEqual(view.draws, 2)
-        XCTAssertTrue(view.loads.isEmpty)
+        XCTAssertEqual(second.resets, 1)
+        XCTAssertEqual(view.loads, ["Fire.sks", "Fire.sks"])
     }
 
     func testArchivedBurstResumesOnceAndMissingFileClearsTheScene() throws {
@@ -120,7 +115,7 @@ final class SpriteHostTests: XCTestCase {
         view.update(["playing": .bool(false)], image: "Fire.sks")
         let burst = try XCTUnwrap(view.emitterNode)
         XCTAssertEqual(burst.particleBirthRate, 0)
-        view.update(image: "Fire.sks", shade: 0.5)
+        view.update(image: "Fire.sks")
         view.update(image: "Fire.sks")
         XCTAssertEqual(burst.resets, 1)
         XCTAssertEqual(burst.particleBirthRate, 150)
@@ -128,7 +123,8 @@ final class SpriteHostTests: XCTestCase {
         XCTAssertNil(view.emitterNode)
         XCTAssertNil(view.field)
         XCTAssertEqual(view.loads, ["Fire.sks", "missing.sks"])
-        XCTAssertEqual(view.draws, 0)
+        view.update(image: "dot")
+        XCTAssertEqual(view.loads.count, 2, "only a file is loaded")
     }
 
     func testPauseFollowsWindowVisibilityHiddenStateAndSize() {
@@ -167,7 +163,7 @@ final class SpriteHostTests: XCTestCase {
         XCTAssertEqual(views.count, 1)
         XCTAssertTrue(views.values.first === hosts[2])
         XCTAssertEqual(hosts[2].frame, rect)
-        XCTAssertEqual(hosts[2].draws, 1)
+        XCTAssertEqual(hosts[2].loads.count, 1)
         XCTAssertEqual(attached, 3)
         sync([:])
         XCTAssertTrue(views.isEmpty)

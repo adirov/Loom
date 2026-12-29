@@ -1161,9 +1161,10 @@ fn resizing_clip_and_glass_share_the_row_clock() {
 state extra = 0
 ZStack(alignment: .topLeading) {
     let h = 40 + extra
+    let w = extra >= 51 ? 306 : 280
     Rect().frame(width: 120, height: 35).fill(.accent).margin(top: 586 - extra).animation(duration: 0.2, curve: "easeOut").id("row")
     ZStack(alignment: .topLeading) {
-        ZStack {}.frame(width: 280, height: h).glass(radius: 20, interactive: true)
+        ZStack {}.frame(width: w, height: h).glass(radius: 20, interactive: true)
             .margin(leading: 50, top: 630 - extra).animation(duration: 0.2, curve: "easeOut").id("field")
     }.frame(width: 420, height: 680).glassGroup(spacing: 5)
     ZStack(alignment: .topLeading) {
@@ -1171,11 +1172,11 @@ ZStack(alignment: .topLeading) {
         Rect().frame(width: 20, height: 20).fill(.accent).margin(leading: 245, top: h - 30).animation(duration: 0.2, curve: "easeOut").id("smile")
         Rect().frame(width: 32, height: 15).fill(.accent).margin(leading: 48, top: 10).id("text")
         Rect().frame(width: 2, height: 17).fill(.accent).margin(leading: 82, top: h - 30).animation(duration: 0.2, curve: "easeOut").id("caret")
-    }.frame(width: 280, height: h).cornerRadius(20).margin(leading: 50, top: 630 - extra)
+    }.frame(width: w, height: h).cornerRadius(20).margin(leading: 50, top: 630 - extra)
         .clip().animation(duration: 0.2, curve: "easeOut").id("crop")
     ZStack(alignment: .topLeading) {
         Rect().frame(width: 32, height: 32).fill(.accent).margin(top: h - 36).animation(duration: 0.2, curve: "easeOut").id("button")
-    }.frame(width: 40, height: h).margin(leading: 340, top: 630 - extra).clip().animation(duration: 0.2, curve: "easeOut")
+    }.frame(width: w - 240, height: h).margin(leading: 350, top: 630 - extra).clip().animation(duration: 0.2, curve: "easeOut")
 }.frame(width: 420, height: 680)
 "#;
     for native in [false, true] {
@@ -1204,7 +1205,14 @@ ZStack(alignment: .topLeading) {
                 let close = |a: f64, b: f64| assert!((a - b).abs() < 0.01, "native={native}, t={t}, {a} vs {b}");
                 close(field.y + field.height, 670.);
                 close(clip.y, field.y);
+                close(clip.width, field.width);
+                close(field.x, 50.);
                 close(photo.y, 633.);
+                if native {
+                    assert_eq!(photo.y, 633., "pinned photo at {t}");
+                    assert_eq!(smile.y, 640., "pinned smile at {t}");
+                    assert_eq!(clip.y + clip.height, 670., "fixed edge at {t}");
+                }
                 close(smile.y, 640.);
                 close(motion_tests::rect(page, "button").y, 634.);
                 close(caret.y, 640.);
@@ -1215,4 +1223,61 @@ ZStack(alignment: .topLeading) {
         }
         assert!(crate::free(display) && crate::free(page));
     }
+}
+
+#[test]
+fn a_bottom_child_measured_before_the_clip_uses_its_resize() {
+    use loom_runtime::session::Input;
+    let page = motion_tests::nesting_page(r#"
+state step = 0
+ZStack(alignment: .topLeading) {
+    let h = step == 2 ? 40 : 170
+    ZStack(alignment: .topLeading) {
+        Rect().frame(width: 30, height: 30).fill(.accent).margin(top: step == 0 ? 135 : 5).animation(duration: 0.2, curve: "easeOut").id("button")
+    }.frame(width: step == 2 ? 311 : 361, height: h).margin(top: 668 - h).clip().animation(duration: 0.2, curve: "easeOut")
+}.frame(width: 420, height: 680)
+"#);
+    motion_tests::hosted(page);
+    let display = open().id;
+    present(display, page, 2., 0, accept).unwrap();
+    for (time, step) in [(10., 1), (10.01, 2)] {
+        motion_tests::change_slot(page, time, Input::Int(step));
+        present(display, page, 2., 0, accept).unwrap();
+    }
+    let presenter = crate::find::<Mutex<Presenter>>(display).unwrap();
+    assert!(presenter.lock().unwrap().previous.nodes.iter().any(|(_, n)| n.style.kind == 4 && n.style.flags & super::BOTTOM_CONTENT != 0));
+    for i in 0..=12 {
+        let t = 10.01 + f64::from(i) / 60.;
+        later(page, t);
+        assert_eq!(motion_tests::rect(page, "button").y, 633., "at {t}");
+    }
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn a_widening_bottom_child_stays_on_its_animated_clip() {
+    let page = motion_tests::nesting_page(r#"
+state wide = false
+ZStack(alignment: .topLeading) {
+    let w = wide ? 576 : 566
+    let h = wide ? 92 : 74
+    ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 30, height: 30).margin(leading: 2, top: 3).fill(.accent).id("icon")
+        }.frame(width: w - 52, height: 38).margin(leading: 4, top: h - 38).animation(duration: 0.2, curve: "easeOut").id("bar")
+    }.frame(width: w, height: h).margin(leading: 12, top: 588 - h).clip().animation(duration: 0.2, curve: "easeOut")
+}.frame(width: 600, height: 600)
+"#);
+    motion_tests::hosted(page);
+    let display = open().id;
+    present(display, page, 2., 0, accept).unwrap();
+    motion_tests::change(page, 10., true);
+    present(display, page, 2., 0, accept).unwrap();
+    resting(page, 10.2);
+    for i in 0..=12 {
+        let t = 10. + f64::from(i) / 60.;
+        later(page, t);
+        assert_eq!(motion_tests::rect(page, "icon").y, 553., "at {t}");
+    }
+    assert!(crate::free(display) && crate::free(page));
 }

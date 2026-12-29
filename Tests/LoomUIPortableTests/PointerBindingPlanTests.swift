@@ -64,7 +64,7 @@ final class PointerBindingPlanTests: XCTestCase {
         XCTAssertTrue(binding === initial)
         XCTAssertNil(binding.color)
         XCTAssertTrue(restoreBackground)
-        XCTAssertEqual(Plan.backgroundRestore(for: element, hasShader: false)?.reference, .token("baseInk"))
+        XCTAssertEqual(element.style.foreground, .token("baseInk"))
         XCTAssertEqual(lookups, 1)
 
         guard case let .update(unchanged, _, restoreUnchanged) = Plan.make(for: element, layer: layer, previous: binding, paletteGeneration: 1, resolveColor: unexpectedColor) else {
@@ -80,79 +80,28 @@ final class PointerBindingPlanTests: XCTestCase {
         XCTAssertFalse(restoreRecolored)
     }
 
-    func testRestoredShapeBackgroundUsesForegroundOnlyWhenBackgroundIsAbsent() {
-        let kinds: [NodeKind] = [.rect, .circle, .text]
-        for kind in kinds {
-            let element = Element(node: 0, kind: kind)
-            element.updateStyle { $0.foreground = .token("ink") }
-            XCTAssertEqual(Plan.backgroundRestore(for: element, hasShader: false)?.reference, kind == .text ? nil : .token("ink"))
-            element.updateStyle { $0.background = .token("paper") }
-            XCTAssertEqual(Plan.backgroundRestore(for: element, hasShader: false)?.reference, .token("paper"))
-        }
-    }
-
-    func testDividerAndTextFieldRestoreTheirThemeDefaults() throws {
-        let divider = Element(node: 0, kind: .divider)
-        let field = Element(node: 1, kind: .textField)
-
-        let defaultDivider = try XCTUnwrap(Plan.backgroundRestore(for: divider, hasShader: false))
-        let defaultField = try XCTUnwrap(Plan.backgroundRestore(for: field, hasShader: false))
-        XCTAssertNil(defaultDivider.reference)
-        XCTAssertNil(defaultField.reference)
-        XCTAssertEqual(defaultDivider.defaultToken, "separator")
-        XCTAssertEqual(defaultField.defaultToken, "surface")
-
-        for element in [divider, field] {
-            element.updateStyle {
-                $0.foreground = .token("ink")
-                $0.background = .token("paper")
-            }
-        }
-        let styledDivider = try XCTUnwrap(Plan.backgroundRestore(for: divider, hasShader: false))
-        let styledField = try XCTUnwrap(Plan.backgroundRestore(for: field, hasShader: false))
-        XCTAssertEqual(styledDivider.reference, .token("ink"))
-        XCTAssertEqual(styledField.reference, .token("paper"))
-        XCTAssertEqual(styledDivider.defaultToken, "separator")
-        XCTAssertEqual(styledField.defaultToken, "surface")
-        XCTAssertNil(Plan.backgroundRestore(for: divider, hasShader: true))
-        XCTAssertNil(Plan.backgroundRestore(for: field, hasShader: true))
-    }
-
-    func testPaletteReplacementTracksOnlyInheritedShaderColorAndClearsItOnce() throws {
+    func testPaletteReplacementUsesTheNewColorAndClearsItOnLookupFailure() {
         let element = Element(node: 0, kind: .rect)
         let layer = Layer()
-        let applied = LoomColor.fallbackInk
         #if canImport(CoreGraphics)
         let independent = LoomColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
         #else
         let independent = LoomColor(red: 1, green: 0, blue: 0)
         #endif
-        let previous = Binding(layer: layer, reference: element, specification: .record([:]), colors: [applied])
-        previous.lastAppliedBackgroundColor = applied
+        let previous = Binding(layer: layer, reference: element, specification: .record([:]), colors: [.fallbackInk])
         element.updateStyle {
             $0.pointerTransform = .record(["colors": .list([.string("current")])])
         }
         guard case let .replace(binding, _, false) = Plan.make(for: element, layer: layer, previous: previous, paletteGeneration: 0, resolveColor: { _ in independent }) else {
             return XCTFail()
         }
-        XCTAssertNil(previous.lastAppliedBackgroundColor)
         XCTAssertEqual(binding.color, independent)
-        XCTAssertEqual(binding.lastAppliedBackgroundColor, applied)
 
         guard case let .update(updated, _, true) = Plan.make(for: element, layer: layer, previous: binding, paletteGeneration: 1, resolveColor: { _ in nil }) else {
             return XCTFail()
         }
         XCTAssertTrue(updated === binding)
         XCTAssertNil(updated.color)
-        let inherited = try XCTUnwrap(Plan.backgroundRestore(for: element, hasShader: true, shaderBackground: applied, binding: binding))
-        XCTAssertNil(inherited.reference)
-        XCTAssertNil(inherited.defaultToken)
-        XCTAssertNil(binding.lastAppliedBackgroundColor)
-        XCTAssertNil(Plan.backgroundRestore(for: element, hasShader: true, shaderBackground: applied, binding: binding))
-
-        binding.lastAppliedBackgroundColor = applied
-        XCTAssertNil(Plan.backgroundRestore(for: element, hasShader: true, shaderBackground: independent, binding: binding))
-        XCTAssertNil(binding.lastAppliedBackgroundColor)
     }
 
     func testMissingReferenceRemovesBindingAndRestoresOnlyColoredBackground() {

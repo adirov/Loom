@@ -11,16 +11,7 @@ final class ParallelTests: XCTestCase {
         for count in counts {
             let expected = (0 ..< count).map(square)
             XCTAssertEqual(LoomParallel.map(count, square), expected)
-            XCTAssertEqual(LoomParallel.mapOnWorkers(count, queue: queue, square), expected)
             XCTAssertEqual(LoomParallel.mapOffMain(count, queue: queue, square), expected)
-        }
-    }
-
-    func testTheCallerDrawsTheFirstPieceItself() {
-        for count in counts.dropFirst() {
-            let ranOnMain = LoomParallel.mapOnWorkers(count, queue: queue) { _ in Thread.isMainThread }
-            XCTAssertEqual(ranOnMain.first, true)
-            XCTAssertFalse(ranOnMain.dropFirst().contains(true))
         }
     }
 

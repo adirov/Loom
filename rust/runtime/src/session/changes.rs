@@ -61,13 +61,115 @@ impl Session<'_> {
     }
 }
 
+#[inline(always)]
+pub(super) fn same_handle(a: Value, b: Value) -> bool {
+    if let (Value::Record(x), Value::Record(y)) = (a, b) {
+        return x == y;
+    }
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
+        (Value::String(x), Value::String(y)) => x == y,
+        (Value::List(x), Value::List(y)) => x == y,
+        (Value::Spans(x), Value::Spans(y)) => x == y,
+        _ => false,
+    }
+}
+
+#[inline(always)]
+fn eq_records_4(a: &[Value; 4], b: &[Value; 4]) -> bool {
+    matches!(
+        (a, b),
+        (
+            [Value::Record(a0), Value::Record(a1), Value::Record(a2), Value::Record(a3)],
+            [Value::Record(b0), Value::Record(b1), Value::Record(b2), Value::Record(b3)],
+        ) if (a0 == b0) & (a1 == b1) & (a2 == b2) & (a3 == b3)
+    )
+}
+
+pub(super) fn matching_prefix(a: &[Value], b: &[Value]) -> usize {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (ca, _) = a.as_chunks::<4>();
+    let (cb, _) = b.as_chunks::<4>();
+    let mut k = 0;
+    while k < ca.len() && eq_records_4(&ca[k], &cb[k]) {
+        k += 1;
+    }
+    let mut i = k * 4;
+    while i < n && same_handle(a[i], b[i]) {
+        i += 1;
+    }
+    i
+}
+
+pub(super) fn matching_suffix(a: &[Value], b: &[Value]) -> usize {
+    let n = a.len().min(b.len());
+    let (a, b) = (&a[..n], &b[..n]);
+    let (_, ca) = a.as_rchunks::<4>();
+    let (_, cb) = b.as_rchunks::<4>();
+    let mut k = ca.len();
+    while k > 0 && eq_records_4(&ca[k - 1], &cb[k - 1]) {
+        k -= 1;
+    }
+    let mut end = n - (ca.len() - k) * 4;
+    while end > 0 && same_handle(a[end - 1], b[end - 1]) {
+        end -= 1;
+    }
+    n - end
+}
+
 pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
     compare(values, a, values, b, remaining)
+}
+
+pub(super) fn first_diff(
+    values: Values<'_>,
+    a: &[Value],
+    b: &[Value],
+    remaining: &mut usize,
+) -> Option<Option<usize>> {
+    let n = a.len().min(b.len());
+    if std::ptr::eq(a.as_ptr(), b.as_ptr()) {
+        return match remaining.checked_sub(n) {
+            Some(left) => {
+                *remaining = left;
+                Some(None)
+            }
+            None => {
+                *remaining = 0;
+                None
+            }
+        };
+    }
+    let mut i = 0;
+    while i < n {
+        let limit = n.min(i.saturating_add(*remaining));
+        let matched = matching_prefix(&a[i..limit], &b[i..limit]);
+        *remaining -= matched;
+        i += matched;
+        if i == n {
+            return Some(None);
+        }
+        if *remaining == 0 {
+            return None;
+        }
+        if !compare(values, a[i], values, b[i], remaining)? {
+            return Some(Some(i));
+        }
+        i += 1;
+    }
+    Some(None)
 }
 
 fn compare(values: Values<'_>, a: Value, prior: Values<'_>, b: Value, remaining: &mut usize) -> Option<bool> {
     *remaining = remaining.checked_sub(1)?;
     let shared = std::ptr::eq(values.arena, prior.arena);
+    if shared && same_handle(a, b) {
+        return Some(true);
+    }
     Some(match (a, b) {
         (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
         (Value::String(x), Value::String(y)) if !shared || x != y => {
@@ -124,6 +226,9 @@ fn all_identical(
     b: &[Value],
     remaining: &mut usize,
 ) -> Option<bool> {
+    if std::ptr::eq(values.arena, prior.arena) {
+        return first_diff(values, a, b, remaining).map(|diff| diff.is_none());
+    }
     for (&a, &b) in a.iter().zip(b) {
         if !compare(values, a, prior, b, remaining)? {
             return Some(false);
@@ -358,5 +463,100 @@ impl Turn<'_, '_> {
         self.state.apply(update, &self.doc.constants);
         self.state.changed = None;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binary::Constants;
+    use crate::values::Arena;
+
+    #[test]
+    fn first_diff_matches_naive_compare_for_doubles_distinct_handles_and_budgets() {
+        let constants = Constants::from_strings(vec!["id", "v"]);
+        let mut arena = Arena::default();
+        arena.app = true;
+
+        let make_rec = |arena: &mut Arena, id: i64, v: f64| {
+            Input::Record(&[("id", Input::Int(id)), ("v", Input::Double(v))])
+                .value(&constants, arena)
+                .unwrap()
+        };
+        let recs: Vec<Value> = (0..11).map(|i| make_rec(&mut arena, i, i as f64)).collect();
+        let dup5 = make_rec(&mut arena, 5, 5.0);
+        let diff9 = make_rec(&mut arena, 9, 99.0);
+        let nan_a = f64::from_bits(0x7ff8_0000_0000_0001);
+        let nan_b = f64::from_bits(0x7ff8_0000_0000_0002);
+
+        let a_equal = recs.clone();
+        let mut b_equal = recs.clone();
+        b_equal[5] = dup5;
+
+        let mut b_diff = recs.clone();
+        b_diff[5] = dup5;
+        b_diff[9] = diff9;
+
+        let a_doubles = vec![
+            Value::Double(0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(-0.0),
+            Value::Double(nan_a),
+        ];
+        let b_doubles_zero = vec![
+            Value::Double(-0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(-0.0),
+            Value::Double(nan_a),
+        ];
+        let b_doubles_nan = vec![
+            Value::Double(0.0),
+            Value::Double(nan_a),
+            Value::Double(1.0),
+            Value::Double(-0.0),
+            Value::Double(nan_b),
+        ];
+        let b_doubles_same = a_doubles.clone();
+
+        let values = Values { constants: &constants, arena: &arena };
+        let naive = |a: &[Value], b: &[Value], remaining: &mut usize| -> Option<Option<usize>> {
+            for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+                if !compare(values, x, values, y, remaining)? {
+                    return Some(Some(i));
+                }
+            }
+            Some(None)
+        };
+
+        let cases: &[(&[Value], &[Value])] = &[
+            (&a_equal, &a_equal),
+            (&a_equal, &b_equal),
+            (&a_equal, &b_diff),
+            (&a_doubles, &b_doubles_same),
+            (&a_doubles, &b_doubles_zero),
+            (&a_doubles, &b_doubles_nan),
+            (&recs[..0], &recs[..0]),
+            (&recs[..1], &recs[..1]),
+            (&recs[..3], &recs[..3]),
+            (&recs[..4], &recs[..4]),
+        ];
+
+        for &(a, b) in cases {
+            for budget in [0usize, 1, 2, 3, 4, 5, 6, 8, 10, 11, 15, 64, usize::MAX] {
+                let mut r_fast = budget;
+                let mut r_naive = budget;
+                let got = first_diff(values, a, b, &mut r_fast);
+                let want = naive(a, b, &mut r_naive);
+                assert_eq!(got, want, "budget={budget}");
+                assert_eq!(r_fast, r_naive, "remaining mismatch for budget={budget}");
+            }
+        }
+
+        assert_eq!(matching_prefix(&a_equal, &b_diff), 5);
+        assert_eq!(matching_suffix(&a_equal, &b_diff), 1);
+        assert_eq!(matching_prefix(&a_equal, &a_equal), 11);
+        assert_eq!(matching_suffix(&a_equal, &a_equal), 11);
     }
 }

@@ -87,26 +87,13 @@ fn screen(key: &str, source: &str, replacing: bool, catalog: &Value) -> Result<u
 }
 
 fn component(name: &str, text: &str, m: &Value, catalog: &Value, user: bool) -> Result<(), String> {
-    let Some(version) = catalog.field("versions").integer(name) else {
-        return Err(format!(
-            "1:1: Unknown component {name}. Read the contracts with loom docs skins."
-        ));
-    };
-    let Some(requested) = m.field("contracts").integer(name) else {
-        return Err(format!(
-            "1:1: Name the contract version of {name} in manifest.contracts (the app has {version})"
-        ));
-    };
-    if requested != version {
-        return Err(format!(
-            "1:1: {name} implements contract version {requested}, the app has {version}"
-        ));
-    }
-    if user && strings(catalog, "protected").contains(&name) {
-        return Err(format!(
-            "1:1: {name} frames protected screens, so only official skins implement it"
-        ));
-    }
+    loom_compiler::layer_contract(
+        name,
+        catalog.field("versions").integer(name),
+        m.field("contracts").integer(name),
+        strings(catalog, "protected").contains(&name),
+        !user,
+    ).map_err(|e| e.to_string())?;
     let alias = catalog.field("aliases").string(name).unwrap_or(name);
     let args = catalog.field("headers").string(alias).ok_or(INVALID)?;
     let signature = format!("component {alias}({args}) {{");

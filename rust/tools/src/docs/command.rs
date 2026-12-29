@@ -37,23 +37,7 @@ pub(super) fn document(lib: &Library, manifest: &Value) -> Value {
 
 fn reference_with(source: &str, desktop: bool) -> String {
     let mut out = reference::reference(false);
-    out.push_str("## Prelude components\n\n");
-    if let Ok(file) = loom_compiler::parse(source) {
-        let mut components: Vec<_> = file.components.values().collect();
-        components.sort_by_key(|c| c.loc.offset);
-        for component in components {
-            let params = component
-                .params
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            out.push_str(&format!("- `{}({params})`\n", component.name));
-        }
-    }
-    out.push_str("\n```\n");
-    out.push_str(source.trim());
-    out.push_str("\n```\n\n");
+    loom_compiler::documentation::reference::component_section(&mut out, "Prelude", source, None);
     if desktop {
         out.push_str(&reference::reference(true)[reference::reference(false).len()..])
     }
@@ -231,6 +215,19 @@ pub(crate) fn run(args: &[String]) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn reference_lists_declared_parameters_and_keeps_unfinished_headers() {
+        let source = r#"component Tile(name = "Doe, Jane", inset = [4, 8]) { Text(name) }
+component Badge(label = "(new)", total = 3) { Text(label) }"#;
+        let draft = "component Card(title, size = 2) {";
+        let text = reference::with_host(false, source, draft, &Default::default());
+        let signatures = "- `Tile(name, inset)`\n- `Badge(label, total)`";
+        assert!(text.contains(signatures));
+        assert!(reference_with(source, false).contains(signatures));
+        assert!(text.contains("## User components\n\n- `Card(title, size)`"));
+        assert!(!reference_with(draft, false).contains("- `Card("));
+    }
 
     #[test]
     fn host_guides_symbols_library_pages_and_repository_cli() {

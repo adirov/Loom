@@ -9,7 +9,47 @@ pub(crate) struct Cloud {
     splashes: Vec<u8>,
 }
 
-pub(super) fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
+#[derive(Default)]
+pub struct Alphabet {
+    pub table: Vec<char>,
+    pub dropped: usize,
+    pub extended: bool,
+}
+
+impl Alphabet {
+    pub fn new(assigned: &[u32], extended: bool) -> Option<Self> {
+        if assigned.len() > 64 {
+            return None;
+        }
+        Some(Self {
+            table: assigned
+                .iter()
+                .copied()
+                .map(char::from_u32)
+                .collect::<Option<_>>()?,
+            dropped: 0,
+            extended,
+        })
+    }
+
+    pub fn text(&mut self, text: &str, limit: usize) -> Vec<u8> {
+        encode(
+            text,
+            limit,
+            &mut self.table,
+            self.extended,
+            &mut self.dropped,
+        )
+    }
+}
+
+fn encode(
+    text: &str,
+    limit: usize,
+    table: &mut Vec<char>,
+    extended: bool,
+    dropped: &mut usize,
+) -> Vec<u8> {
     text.chars()
         .take(256)
         .filter_map(|c| match c as u32 {
@@ -22,9 +62,12 @@ pub(super) fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
             | 0x2100..=0x214f
             | 0x2190..=0x22ff
             | 0x2500..=0x27bf
-            | 0x2800..=0x28ff => {
+            | 0x2800..=0x28ff
+                if extended =>
+            {
                 let slot = table.iter().position(|&v| v == c).or_else(|| {
                     if table.len() == 64 {
+                        *dropped += 1;
                         return None;
                     }
                     table.push(c);
@@ -34,13 +77,60 @@ pub(super) fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
             }
             _ => None,
         })
-        .take(16)
-        .filter(|&code| code > 32)
+        .take(limit)
         .collect()
+}
+
+pub(super) fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
+    let mut glyphs = encode(text, 16, table, true, &mut 0);
+    glyphs.retain(|&code| code > 32);
+    glyphs
+}
+
+pub struct ParticleSettings {
+    pub at: V,
+    pub spec: Spec<'static>,
+    pub glyphs: Vec<u8>,
+    pub splashes: Vec<u8>,
+    pub rings: f32,
+}
+
+impl ParticleSettings {
+    pub fn read(values: Values<'_>, value: Value, alphabet: &mut Alphabet) -> Self {
+        let r = Record::new(values, value);
+        let c = Cloud::from_record(0, r, |text| {
+            let mut codes = alphabet.text(text, 16);
+            codes.retain(|&code| code > 32);
+            codes
+        });
+        Self {
+            at: c.at,
+            spec: c.spec,
+            glyphs: c.glyphs,
+            splashes: c.splashes,
+            rings: r.float("rings", 0.).clamp(0., 1.),
+        }
+    }
+}
+
+pub fn particle_budget(trust: Trust) -> usize {
+    match trust {
+        Trust::Untrusted => 3000,
+        Trust::User => 8000,
+        Trust::App => 20000,
+    }
 }
 
 impl Cloud {
     pub(super) fn read(order: usize, r: Record<'_>, table: &mut Vec<char>) -> Self {
+        Self::from_record(order, r, |s| codes(s, table))
+    }
+
+    fn from_record(
+        order: usize,
+        r: Record<'_>,
+        mut glyph_codes: impl FnMut(&str) -> Vec<u8>,
+    ) -> Self {
         let vector = |v: Option<Value>, max: f32| {
             let v = v.unwrap_or(Value::Null);
             let p = if r.values.double(v).is_some() {
@@ -72,18 +162,17 @@ impl Cloud {
         let start = r.color(colors.map(|l| l[0]).or_else(|| r.get("color")), u32::MAX);
         let end = r.color(colors.map(|l| l[1]), start);
         let splash = Record::new(r.values, r.get("splash").unwrap_or(Value::Null));
-        let mut glyphs = codes(r.text("glyphs").unwrap_or("*"), table);
+        let mut glyphs = glyph_codes(r.text("glyphs").unwrap_or("*"));
         if glyphs.is_empty() {
             glyphs.push(b'*');
         }
         let splashes =
             if r.boolean("splash", false) || matches!(r.get("splash"), Some(Value::Record(_))) {
-                codes(
+                glyph_codes(
                     splash
                         .text("glyphs")
                         .or_else(|| r.text("splash"))
                         .unwrap_or(".,'"),
-                    table,
                 )
             } else {
                 vec![]
@@ -248,11 +337,7 @@ pub(crate) fn draw(
         eye: view.eye,
         right: view.right,
         up: view.up,
-        budget: match trust {
-            Trust::Untrusted => 3000,
-            Trust::User => 8000,
-            Trust::App => 20000,
-        },
+        budget: particle_budget(trust),
     };
     let mut result = Vec::new();
     if particles::step(&systems, &frame, None, &mut result).is_ok() {

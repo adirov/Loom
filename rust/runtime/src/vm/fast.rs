@@ -395,7 +395,7 @@ pub(crate) fn try_eval<const IN_EXPR: bool>(
             let Some(t2) = truth_fast(v2) else {
                 return Ok(None);
             };
-            charge::<IN_EXPR>(budget, if t2 { 10 } else { 9 } + extra)?;
+            charge::<IN_EXPR>(budget, (if t2 { 10 } else { 9 }) + extra)?;
             Ok(Some(if t2 { yes2 } else { no }))
         }
     }
@@ -622,6 +622,86 @@ mod tests {
                 assert_eq!(fast_budget.left(), slow_budget.left(), "budget {expr:?}");
             }
         }
+    }
+
+    #[test]
+    fn ternary_two_charges_long_string_comparison_on_true_branch() {
+        use Instruction::*;
+        let strings: &'static [&'static str] = &[
+            "kind",
+            "out",
+            "a string long enough to charge comparison work beyond the base cost",
+            "a different long string that takes work to compare against the first",
+            "accent",
+            "card",
+        ];
+        let sid = |name: &str| StringId(strings.iter().position(|&s| s == name).unwrap() as u32);
+        let mut program = Program::default();
+        let expression = add_expr(
+            &mut program,
+            vec![
+                Local(0),
+                Field(sid("kind")),
+                Push(Value::String(sid("a string long enough to charge comparison work beyond the base cost"))),
+                Binary(5),
+                JumpIfFalse(7),
+                Push(Value::String(sid("accent"))),
+                Jump(13),
+                Local(0),
+                Field(sid("out")),
+                JumpIfFalse(12),
+                Push(Value::String(sid("accent"))),
+                Jump(13),
+                Push(Value::String(sid("card"))),
+            ],
+        );
+        let doc = make_doc(&strings, program);
+        assert!(matches!(doc.program.expr_plan(expression), Some(ExprPlan::LocalFieldTernary2 { .. })));
+        let hosts = Hosts::resolve(&doc, &[]).unwrap();
+        let mut arena = Arena::default();
+        let record = arena
+            .record(
+                &doc.constants,
+                &[sid("kind"), sid("out")],
+                &[
+                    Value::String(sid("a different long string that takes work to compare against the first")),
+                    Value::Bool(true),
+                ],
+            )
+            .unwrap();
+        let locals = [record];
+        let mut fast_budget = Budget::frame();
+        let mut slow_budget = Budget::frame();
+        let mut fast_reads = Vec::new();
+        let mut slow_reads = Vec::new();
+        let mut fast_stack = Vec::new();
+        let mut slow_stack = Vec::new();
+        let fast = Machine {
+            document: &doc,
+            arena: &mut arena,
+            trust: Trust::Untrusted,
+            hosts: &hosts,
+            slots: &[],
+            budget: &mut fast_budget,
+            reads: &mut fast_reads,
+            stack: &mut fast_stack,
+        }
+        .eval(expression, &locals)
+        .unwrap();
+        let slow = Machine {
+            document: &doc,
+            arena: &mut arena,
+            trust: Trust::Untrusted,
+            hosts: &hosts,
+            slots: &[],
+            budget: &mut slow_budget,
+            reads: &mut slow_reads,
+            stack: &mut slow_stack,
+        }
+        .eval_slow(expression, &locals)
+        .unwrap();
+        assert_eq!(fast, slow);
+        assert_eq!(fast_budget.left(), slow_budget.left());
     }
 
     #[test]

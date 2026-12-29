@@ -8,15 +8,10 @@ public enum LoomComponentContracts {
         try CompilerReply.text(["operation": "implementation", "source": source, "definition": definition, "base": base])
     }
 
-    private static func bindings(_ sample: String) throws -> [String] {
-        try CompilerReply.request(["operation": "bindings", "source": sample]).bindings ?? []
-    }
-
     public static func probe(_ contract: LoomComponentContract) throws -> (String, [StateSlot]) {
-        let names = try bindings(contract.sample)
-        let states = names.map { StateSlot(name: $0, initial: .string("")) }
-        let prefix = names.map { "state \($0) = \"\"\n" }.joined()
-        return (prefix + contract.name + "(" + contract.sample + ")", states)
+        let reply = try CompilerReply.request(["operation": "probe", "name": contract.name, "source": contract.sample])
+        guard let source = reply.text, let names = reply.bindings else { throw failure("Invalid component probe") }
+        return (source, names.map { StateSlot(name: $0, initial: .string("")) })
     }
 
     public static func check(_ contract: LoomComponentContract, prelude: LoomCompiler.PreparedPrelude, spent: (Int) -> Void = { _ in }) throws {
@@ -58,22 +53,17 @@ public enum LoomSkinComposer {
             let prefix = position == layers.count - 1 ? "component." : "component." + layer.id + "."
             for (name, source) in layer.components.sorted(by: { $0.key < $1.key }) {
                 do {
-                    guard let original = definition(name) else {
-                        throw LoomComponentContracts.failure("Unknown component \(name). Read the contracts with loom docs skins.")
+                    let original = definition(name), contract = contracts[name]
+                    let resolved: String
+                    if original != nil && contract == nil {
+                        resolved = try legacy(name, source)
+                    } else {
+                        resolved = try CompilerReply.text([
+                            "operation": "layer", "name": name, "source": source, "definition": original as Any,
+                            "base": (current[name] ?? original) as Any, "version": contract?.version as Any,
+                            "requested": layer.versions[name] as Any, "protected": contract?.protected == true, "official": layer.official
+                        ])
                     }
-                    let contract = contracts[name]
-                    if let contract {
-                        guard let version = layer.versions[name] else {
-                            throw LoomComponentContracts.failure("Name the contract version of \(name) in manifest.contracts (the app has \(contract.version))")
-                        }
-                        guard version == contract.version else {
-                            throw LoomComponentContracts.failure("\(name) implements contract version \(version), the app has \(contract.version)")
-                        }
-                        guard !contract.protected || layer.official else {
-                            throw LoomComponentContracts.failure("\(name) frames protected screens, so only official skins implement it")
-                        }
-                    }
-                    let resolved = try contract == nil ? legacy(name, source) : LoomComponentContracts.implementation(source, contract: original, base: current[name] ?? original)
                     result.bytes += resolved.utf8.count
                     result.refusal = refusing(result.bytes, result.steps, name)
                     if result.refusal != nil { break compose }

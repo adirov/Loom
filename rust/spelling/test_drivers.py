@@ -1,8 +1,9 @@
 import io
 import subprocess
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,6 +47,42 @@ class TextTests(unittest.TestCase):
 
     def test_different_answers_with_the_right_tags(self):
         self.assertFalse(self.matches(self.output, self.output.replace(b"C\t1", b"C\t0", 1)))
+
+
+class DictionaryTests(unittest.TestCase):
+    def compare_replies(self, swift, rust):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            fixtures = out / "fixtures"
+            fixtures.mkdir()
+            for suffix in ("aff", "dic", "words"):
+                (fixtures / ("case." + suffix)).write_text("one\n")
+            args = ["compare.py", str(out), "--fixtures", str(fixtures),
+                    "--swift-sources", str(out), "--case", "case"]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", args), \
+                    patch.object(compare, "build_programs", return_value=(Path("swift"), Path("rust"))), \
+                    patch.object(compare, "compare_text", return_value=(True, 0)), \
+                    patch.object(compare, "run_case", side_effect=[swift, rust]), \
+                    redirect_stdout(stdout), redirect_stderr(stderr):
+                status = compare.main()
+            return status, stdout.getvalue(), stderr.getvalue()
+
+    def test_invalid_refusal_has_no_trailing_replies(self):
+        refusal = ["!invalid"]
+        extra = ["!invalid", "unexpected extra reply"]
+        self.assertEqual(self.compare_replies(refusal, refusal)[0], 0)
+        for swift, rust in ((refusal, extra), (extra, refusal), (extra, extra)):
+            with self.subTest(swift=swift, rust=rust):
+                status, output, error = self.compare_replies(swift, rust)
+                self.assertEqual(status, 1)
+                self.assertNotIn("zero differences", output)
+                self.assertIn("invalid dictionary reply count", error)
+
+    def test_normal_dictionary_replies_still_compare(self):
+        rows = ["ok 1", "1"]
+        self.assertEqual(self.compare_replies(rows, rows)[0], 0)
+        self.assertEqual(self.compare_replies(rows, ["ok 1", "0"])[0], 1)
 
 
 class BenchmarkTests(unittest.TestCase):

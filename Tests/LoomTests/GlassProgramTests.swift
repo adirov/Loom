@@ -488,10 +488,6 @@ final class GlassProgramTests: XCTestCase {
             }
         }
     }
-
-    func testShadowOffsetsSpanTheGlowTexture() {
-        XCTAssertEqual(MetalGlassGlowTables.shadows.map { $0.offset + $0.side * $0.side }.max(), 21780)
-    }
 }
 
 private struct RustStep {

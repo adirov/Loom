@@ -139,17 +139,6 @@ public enum LoomMenuSubtree {
         }
     }
 
-    public static func pointerRows(rects: (Int) -> CGRect?, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
-        var hovered: Int?, highlighted: Int?
-        for index in entries.indices where entries[index].selectable {
-            guard let rect = rects(index) else { continue }
-            let hit = loom_menu_row(index, .init(rect), point.x, point.y, includingHighlight, hovered ?? -1, highlighted ?? -1)
-            (hovered, highlighted) = (hit.hovered < 0 ? nil : hit.hovered, hit.highlighted < 0 ? nil : hit.highlighted)
-            if hit.stop { break }
-        }
-        return (hovered, highlighted)
-    }
-
     public struct PointerMove: Equatable {
         public var highlighted: Int? = nil, clearsSelection = false, leavesSubmenu = false, opening: Int? = nil
     }

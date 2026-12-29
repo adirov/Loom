@@ -112,13 +112,16 @@ impl CameraView {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CameraState {
     camera: Option<Camera>,
     rig: CameraRig,
     shown: Option<CameraView>,
 }
 impl CameraState {
+    pub fn rig(&self) -> &CameraRig {
+        &self.rig
+    }
     pub fn camera(&self) -> Option<&Camera> {
         self.camera.as_ref()
     }

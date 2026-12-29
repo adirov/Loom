@@ -42,20 +42,6 @@ fn number(row: &Row, key: &str) -> Option<f64> {
     }
 }
 
-fn prefix(text: &str, count: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut starts: Vec<usize> = vec![];
-    for (range, _) in loom_text_tools::clusters(&units, 0..units.len()) {
-        if !(range.start > 0 && units[range.start - 1] == 0x0D && units[range.start] == 0x0A) {
-            starts.push(range.start);
-        }
-    }
-    match starts.get(count) {
-        Some(&end) => String::from_utf16_lossy(&units[..end]),
-        None => text.to_string(),
-    }
-}
-
 pub fn candidates(
     variants: &[Row],
     source: &str,
@@ -81,7 +67,7 @@ pub fn expanded(
     for (ordinal, item) in variants.iter().enumerate() {
         let key = item.string("skin").unwrap_or("builtin");
         let theme = item.string("theme");
-        if !(key == "builtin" || key == "all" || skins.iter().any(|s| s == key))
+        if !(key == "builtin" || key == "all" || skins.iter().any(|s| loom_strings::equal(s, key)))
             || theme.is_some_and(|t| !["light", "dark", "both"].contains(&t))
         {
             return Err("Unknown skin or theme".into());
@@ -131,13 +117,15 @@ pub fn expanded(
         } else {
             vec![key.to_string()]
         };
+        let title: String = loom_strings::characters(item.string("label").unwrap_or(""))
+            .take(48)
+            .collect();
         for skin in &named {
             for name in &themes {
                 if result.len() >= 12 {
                     return Err("Expanded sheet exceeds 12 variants".into());
                 }
                 scenario.theme = Some(name.clone());
-                let title = prefix(item.string("label").unwrap_or(""), 48);
                 let label = [title.as_str(), skin.as_str(), name.as_str()]
                     .into_iter()
                     .filter(|s| !s.is_empty())

@@ -541,7 +541,7 @@ pub(super) fn segments(
         });
     }
     let icons = scene.segment_icons(page.layout, cmd.element);
-    let mut pictures = icons.into_iter().enumerate().peekable();
+    let mut pictures = icons.into_iter().peekable();
     for (index, (slot, label)) in layout.slots(offset).zip(bounds).enumerate() {
         let mut node = Node {
             identity,
@@ -564,14 +564,23 @@ pub(super) fn segments(
             scale,
         )?;
         parts.push(node);
-        while let Some((ordinal, icon)) = pictures.next_if(|(_, icon)| icon.tab == index) {
+        while let Some(icon) = pictures.next_if(|icon| icon.tab == index) {
             if icon.opacity <= 0. { continue; }
             let rect = titles.contents(&layout, index, label, origin, scale, Some(&icon));
+            let resource_instance = labels.keep(crate::page::host::segment_picture(&icon.name)?)?;
+            const FRAME_PICTURE: u64 = 1 << 54;
+            const KEPT_PICTURE: u64 = 1 << 55;
+            let copies = u64::from(super::MOST_COPIES) + 1;
+            let picture = if (1..KEPT_PICTURE / copies).contains(&icon.serial) {
+                KEPT_PICTURE | (icon.serial * copies) | (identity >> super::COPY_SHIFT)
+            } else {
+                FRAME_PICTURE | u64::from(resource_instance)
+            };
             let mut image = Node {
-                identity: identity | ((ordinal as u64 + 1) << 40),
+                identity: picture,
                 instance: cmd.instance,
                 resource: page.resources,
-                resource_instance: labels.keep(crate::page::host::segment_picture(&icon.name)?)?,
+                resource_instance,
                 name: icon.name,
                 ..Node::default()
             };
@@ -845,8 +854,9 @@ mod tests {
             }
         };
         let translucent = source.replace("\"accent\"", "\"#2481cc80\"");
-        let half = crate::page::host::tests::hosted_surface(&test_document(&translucent), 1, 0);
-        let hosted = crate::page::host::tests::hosted_surface(&test_document(source), 1, 0);
+        let native = |source: &str| crate::page::motion_tests::hosted(crate::page::host::tests::deferred_document(&test_document(source), 1));
+        let half = native(&translucent);
+        let hosted = native(source);
         let drawn = crate::page::motion_tests::test_page(source);
         for id in [hosted, drawn, half] {
             let time = [b"LPI0".as_slice(), &0.1f64.to_le_bytes()].concat();
@@ -920,6 +930,31 @@ mod tests {
             }
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn reordered_segment_pictures_keep_their_layers_even_with_repeated_names() {
+        let document = test_document(r#"
+            state swap = false
+            Segments(titles: [["id": "g", "title": "Gifts", "icons": swap ? ["gift:B", "gift:A", "gift:A"] : ["gift:A", "gift:B", "gift:A"]]], selected: 0).id("tabs")
+        "#);
+        let id = hosted_document(&document, 1);
+        let mut presenter = Presenter::default();
+        let mut pictures = |swap| {
+            let packet = crate::page::motion_tests::packet(Some(swap), None);
+            assert_eq!(crate::page::step(id, Some(&packet), crate::page::Output::Host).state, crate::DONE);
+            let tree = crate::page::with_display(id, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels))).flatten().unwrap();
+            let pictures = tree.nodes.iter().filter(|(_, n)| n.style.kind == 10)
+                .map(|(layer, n)| (*layer, n.name.clone())).collect::<Vec<_>>();
+            presenter.previous = tree;
+            pictures
+        };
+        let before = pictures(false);
+        assert_eq!(before.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(), ["gift:A", "gift:B", "gift:A"]);
+        assert_ne!(before[0].0, before[2].0);
+        assert_eq!(pictures(true), [before[1].clone(), before[0].clone(), before[2].clone()]);
+        assert_eq!(pictures(false), before);
+        assert!(crate::free(id));
     }
 
     #[test]

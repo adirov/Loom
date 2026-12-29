@@ -2,11 +2,10 @@
 #define LOOM_POSE_H
 
 #include "loom_terrain_particles.h"
+#include "loom_morph.h"
 
 LoomBridgeAnswer loom_pose_demo(bool rig);
 LoomBridgeAnswer loom_pose_robot(bool binary);
-uint32_t loom_pose_normals(const float *_Nonnull positions, size_t floats, const uint32_t *_Nonnull indices,
-                           size_t count, LoomRigVector *_Nonnull normals, size_t vertices);
 
 typedef struct {
     uint32_t joint, keys, channels;
@@ -28,15 +27,39 @@ typedef struct {
 } LoomPoseBounds;
 
 typedef struct {
-    LoomPoseBounds bounds;
-    uint32_t submesh;
-    int32_t joint;
-} LoomPoseBox;
+    int32_t rank, count, joint, parentFirst;
+} LoomMeshOrder;
 
 typedef struct {
-    LoomPoseBounds bind;
-    float least_weight, most_weight, card;
-} LoomPoseReach;
+    LoomBridgeAnswer mesh;
+    LoomPoseBounds bounds;
+    size_t ranks;
+    bool cards;
+} LoomMeshInfo;
+
+typedef struct {
+    LoomBridgeAnswer poses;
+    LoomPoseBounds bind, animated;
+} LoomMeshSummary;
+
+LoomBridgeAnswer loom_mesh_begin(const LoomPoseJoint *_Nonnull joints, size_t count);
+LoomMeshSummary loom_mesh_finish(uint64_t id, const uint64_t *_Nonnull clips, const float *_Nonnull durations, size_t count);
+LoomMeshInfo loom_mesh_prepare(uint64_t id, uint64_t morph,
+                               const float *_Nonnull positions, size_t positions_count,
+                               const float *_Nonnull normals, size_t normals_count,
+                               const uint32_t *_Nonnull indices, size_t indices_count,
+                               const float *_Nonnull uv, size_t uv_count,
+                               const uint8_t *_Nonnull colors, size_t colors_count,
+                               const float *_Nonnull cards, size_t cards_count,
+                               const float *_Nonnull weights, size_t weights_count,
+                               const uint16_t *_Nonnull joints, size_t joints_count,
+                               const float *_Nonnull tracks, size_t tracks_count);
+uint32_t loom_mesh_order(uint64_t id, LoomMeshOrder *_Nonnull output, size_t count);
+uint32_t loom_mesh_global(uint64_t id, void *_Nonnull output, size_t count);
+uint32_t loom_mesh_vertices(uint64_t id, LoomModelVertex3D *_Nonnull output, size_t count);
+uint32_t loom_mesh_indices(uint64_t id, uint32_t *_Nonnull output, size_t count);
+uint32_t loom_mesh_offsets(uint64_t id, uint32_t *_Nonnull output, size_t count);
+uint32_t loom_mesh_bounds(uint64_t id, LoomRigVector *_Nonnull output, size_t count);
 
 #define LOOM_POSE_BASE 0u
 #define LOOM_POSE_FROM 1u
@@ -75,8 +98,6 @@ LoomPlaybackStatus loom_playback_advance(uint64_t id, float dt, size_t pending, 
 
 LoomBridgeAnswer loom_pose_clip(const LoomJointTrack *_Nonnull tracks, size_t count, const float *_Nonnull values, size_t length);
 uint32_t loom_pose_keys(uint64_t clip, uint32_t joint, LoomJointKey *_Nonnull output, size_t count);
-LoomBridgeAnswer loom_pose_set(const LoomPoseJoint *_Nonnull joints, size_t count, const uint64_t *_Nonnull clips, size_t length,
-                               const LoomPoseBox *_Nonnull boxes, size_t box_count);
 uint32_t loom_pose_evaluate(uint64_t set, const LoomPoseSample *_Nonnull samples, size_t count,
                             const LoomRigPose *_Nonnull snapshot, size_t saved, LoomRigPose *_Nonnull output, size_t length);
 uint32_t loom_pose_frame(uint64_t set, const LoomPoseSample *_Nonnull samples, size_t count,
@@ -86,8 +107,5 @@ uint32_t loom_pose_compose(uint64_t set, const LoomRigPose *_Nonnull local, void
 uint32_t loom_pose_skin(uint64_t set, const void *_Nonnull globals, void *_Nonnull skins, size_t length);
 uint32_t loom_pose_bounds(uint64_t set, const void *_Nonnull skins, size_t count,
                           const uint8_t *_Nonnull hidden, size_t submeshes, LoomPoseBounds *_Nonnull output);
-uint32_t loom_pose_animated_bounds(uint64_t set, const float *_Nonnull durations, size_t clips,
-                                   const float *_Nonnull radii, size_t joints, LoomPoseReach reach,
-                                   LoomPoseBounds *_Nonnull output);
 
 #endif

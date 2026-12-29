@@ -79,22 +79,23 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         let direct35 = LoomTheme.rgb(0, 0.35)
         XCTAssertEqual(rgba(direct35), rgba(copied35))
 
-        let shimmer = LoomShimmerMask()
-        let shimmerColors = try XCTUnwrap(shimmer.colors as? [CGColor])
+        func colors(_ value: Value) throws -> [CGColor] {
+            let mask = try XCTUnwrap(LoomMovingMask(value, width: 100, at: 0))
+            return [mask.center - mask.reach, mask.center, mask.center + mask.reach].map { LoomTheme.rgb(0, mask.alpha(at: $0)) }
+        }
+        let shimmerColors = try colors(.string("shimmer"))
         XCTAssertEqual(shimmerColors.count, 3)
         XCTAssertEqual(rgba(shimmerColors[0])[3], 0.35, accuracy: 0.0001)
         XCTAssertEqual(rgba(shimmerColors[1])[3], 1.0, accuracy: 0.0001)
         XCTAssertEqual(rgba(shimmerColors[2])[3], 0.35, accuracy: 0.0001)
 
-        let pending = LoomPendingMask()
-        let initialPending = try XCTUnwrap(pending.colors as? [CGColor])
+        let initialPending = try colors(.string("pending"))
         XCTAssertEqual(initialPending.count, 3)
         XCTAssertEqual(rgba(initialPending[0])[3], 1.0, accuracy: 0.0001)
         XCTAssertEqual(rgba(initialPending[1])[3], 0.3, accuracy: 0.0001)
         XCTAssertEqual(rgba(initialPending[2])[3], 1.0, accuracy: 0.0001)
 
-        pending.update(CGRect(x: 0, y: 0, width: 100, height: 20), sweep: .init(band: 40, alpha: 0.65, period: 1.2, curve: .linear))
-        let updatedPending = try XCTUnwrap(pending.colors as? [CGColor])
+        let updatedPending = try colors(.record(["value": .string("pending"), "band": .int(40), "alpha": .double(0.65), "period": .double(1.2)]))
         XCTAssertEqual(rgba(updatedPending[1])[3], 0.65, accuracy: 0.0001)
 
         XCTAssertTrue(TextLayer.sameInk(LoomTheme.rgb(0x112233), LoomTheme.rgb(0x112233)))

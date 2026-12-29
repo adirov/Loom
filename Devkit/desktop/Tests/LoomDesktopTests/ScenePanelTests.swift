@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import Loom3D
 import LoomCompiler
 import LoomCore
@@ -21,7 +22,17 @@ final class ScenePanelTests: ScreenTestCase {
         return Array(picture.pixels[at..<at + 4])
     }
 
-    private func drawings(_ screen: Screen) throws -> Int { try XCTUnwrap(screen.scenes?.panels).pictures }
+    private var initialDraws: UInt64 = 0
+
+    override func setUp() {
+        super.setUp()
+        initialDraws = loom_panel_draws()
+    }
+
+    private func drawings(_ screen: Screen) throws -> Int {
+        _ = try XCTUnwrap(screen.scenes?.panels)
+        return Int(loom_panel_draws() &- initialDraws)
+    }
 
     func testTheViewsOfAPanelAreInTheScene() throws {
         let views = "HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 50, height: 100); VStack(spacing: 0) { Rect().fill(\"#00ff00\").frame(width: 50, height: 50); Rect().fill(\"#0000ff\").frame(width: 50, height: 50) } }"

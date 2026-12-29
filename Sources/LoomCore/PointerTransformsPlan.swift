@@ -7,12 +7,6 @@ public enum LoomPointerTransformsPlan {
         count > 0 && count <= maxColors
     }
 
-    public static func targetOpacity(hidesWithoutShift: Bool, shiftVisible: Bool, styleOpacity: Float, currentOpacity: Float) -> Float? {
-        guard hidesWithoutShift else { return nil }
-        let next: Float = shiftVisible ? styleOpacity : 0
-        return next == currentOpacity ? nil : next
-    }
-
     public static func shouldReuseBinding(sameSpecification: Bool, sameReference: @autoclosure () -> Bool) -> Bool {
         sameSpecification && sameReference()
     }
@@ -23,9 +17,5 @@ public enum LoomPointerTransformsPlan {
 
     public static func shouldClearBackground(hadColors: Bool, hasColors: Bool) -> Bool {
         hadColors && !hasColors
-    }
-
-    public static func shouldReplaceBackgroundColor(hasColor: Bool, hasShader: Bool, colorsEqual: @autoclosure () -> Bool) -> Bool {
-        hasColor && !hasShader && !colorsEqual()
     }
 }

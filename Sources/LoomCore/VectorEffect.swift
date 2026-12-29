@@ -22,7 +22,6 @@ public struct VectorShadow: Hashable {
 }
 
 public struct VectorEffect: Hashable {
-    public static let maxShadows = 8
     public static let maxBlur: Float = 1e4
 
     public var blur: Float = 0

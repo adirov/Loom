@@ -39,7 +39,10 @@ final class HitWalkTests: XCTestCase {
 
         func hit(_ x: CGFloat, _ y: CGFloat, posing: Bool = false, _ match: (Element) -> Bool = { !$0.style.id.isEmpty }) -> String? {
             let p = CGPoint(x: x, y: y)
-            let found = posing ? walkPosingHit(session.runtime.root, p, true) { e, _ in match(e) } : walkHit(session.runtime.root, p) { e, _ in match(e) }
+            let transforms = Self.poses
+            if !posing { Self.poses = [:] }
+            defer { Self.poses = transforms }
+            let found = walkPosingHit(session.runtime.root, p, posing) { e, _ in match(e) }
             return found.map { "\($0.0.style.id) \(Int($0.1.x)),\(Int($0.1.y))" }
         }
 

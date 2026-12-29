@@ -35,9 +35,7 @@ public enum ContainerLayout {
     }
 
     static func back(_ style: ViewControllerStyle, animated: Bool, empty: Bool = false, always: Bool = false, forced: Bool = false) -> ViewControllerStyle {
-        if loomRustControls { return loom_nav_back(animated, empty, always, forced) ? style : .none }
-        let plan = evaluate("navigationBack", [.bool(animated), .bool(empty), .bool(always), .bool(forced)])
-        return plan["animated"] == .bool(true) ? style : .none
+        loom_nav_back(animated, empty, always, forced) ? style : .none
     }
 
     public static func controller(_ frame: CGRect, bar: CGFloat, leading: CGFloat = 0) -> CGRect {

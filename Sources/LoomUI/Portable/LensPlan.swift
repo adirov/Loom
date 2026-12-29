@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -6,27 +7,28 @@ struct LoomLensState: Equatable {
     let progress: CGFloat
     let size: CGSize
     let scale: CGFloat
+    let restingOpacity: CGFloat
     let restingTint: LoomColor?
     let sources: [CGRect]
 
     init?(frame: CGRect, progress: CGFloat, size: CGSize, scale: CGFloat, restingTint: LoomColor?, sources: [CGRect]) {
-        guard frame.width.isFinite, frame.height.isFinite, frame.minX.isFinite, frame.minY.isFinite, progress.isFinite, scale.isFinite else { return nil }
+        let reading = loom_lens_reading(.init(frame), progress, scale)
+        guard reading.valid else { return nil }
         self.frame = frame
-        self.progress = min(1, max(0, progress))
+        self.progress = reading.progress
         self.size = size
-        self.scale = max(1, scale)
+        self.scale = reading.scale
+        restingOpacity = reading.resting_opacity
         self.restingTint = restingTint
         self.sources = sources
     }
 
-    private var hasArea: Bool { frame.width > 0 && frame.height > 0 }
+    var needsSurface: Bool { loom_lens_visible(.init(frame), progress) }
 
-    var needsSurface: Bool { progress > 0 && hasArea }
-
-    func showsRestingBackdrop(blurRadius: CGFloat) -> Bool { blurRadius > 0 && hasArea }
+    func showsRestingBackdrop(blurRadius: CGFloat) -> Bool { loom_lens_visible(.init(frame), blurRadius) }
 
     func renderBounds(in bounds: CGRect, outset: CGFloat) -> CGRect {
-        bounds.union(frame).insetBy(dx: -outset, dy: -outset)
+        loom_lens_render_bounds(.init(bounds), .init(frame), outset).tokenRect
     }
 }
 
@@ -36,8 +38,8 @@ struct LoomLensChange {
 
     var openingFrame: CGRect { previous?.frame ?? next.frame }
     var openingProgress: CGFloat { previous?.progress ?? 0 }
-    var openingRestingOpacity: CGFloat { 1 - (previous ?? next).progress }
-    var restingOpacity: CGFloat { 1 - next.progress }
+    var openingRestingOpacity: CGFloat { (previous ?? next).restingOpacity }
+    var restingOpacity: CGFloat { next.restingOpacity }
 }
 
 struct LoomLensStage {
@@ -47,43 +49,45 @@ struct LoomLensStage {
         case after(TimeInterval)
     }
 
-    private(set) var state: LoomLensState?
-    private(set) var generation = 0
+    private var plan = LoomLensStagePlan()
+    var generation: Int { plan.generation }
+    private(set) var state: LoomLensState? {
+        didSet {
+            plan = loom_lens_advance(plan, state != nil, Double(state?.progress ?? 0))
+        }
+    }
 
     mutating func advance(to next: LoomLensState) -> LoomLensChange? {
         guard next != state else { return nil }
         let change = LoomLensChange(previous: state, next: next)
         state = next
-        generation += 1
         return change
     }
 
     mutating func reset() {
-        generation += 1
         state = nil
     }
 
     func surfaceRemoval(duration: TimeInterval, hasSurface: Bool) -> Removal {
-        guard state?.progress == 0 else { return .keep }
-        return duration > 0 && hasSurface ? .after(duration) : .now
+        let removal = loom_lens_removal(plan, duration, hasSurface)
+        return removal.delayed ? .after(duration) : removal.now ? .now : .keep
     }
 
     func removesSurface(scheduledIn generation: Int) -> Bool {
-        self.generation == generation && state?.progress == 0
+        loom_lens_removes(plan, generation)
     }
 }
 
 struct LoomLensMask: Equatable {
-    static let outset: CGFloat = 128
-
     let outer: CGRect
     let hole: CGRect
     let cornerRadius: CGFloat
 
     init(bounds: CGRect, frame: CGRect) {
-        outer = bounds.union(frame).insetBy(dx: -Self.outset, dy: -Self.outset)
+        let mask = loom_lens_mask(.init(bounds), .init(frame))
+        outer = mask.outer.tokenRect
         hole = frame
-        cornerRadius = frame.height / 2
+        cornerRadius = mask.corner_radius
     }
 }
 

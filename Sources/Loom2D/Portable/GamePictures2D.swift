@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 import LoomGame
@@ -6,38 +8,33 @@ public struct LoomGamePixels {
     public let width: Int
     public let height: Int
     public let bytes: [UInt8]
+    private let source = Source()
+
+    private final class Source {
+        let lock = NSLock()
+        var kept: LoomBridgeObject?
+    }
 
     public init?(width: Int, height: Int, bytes: [UInt8]) {
-        guard width > 0, height > 0, bytes.count == width * height * 4 else { return nil }
+        guard width > 0, height > 0, width <= bytes.count / 4 / height, bytes.count == width * height * 4 else { return nil }
         (self.width, self.height, self.bytes) = (width, height, bytes)
     }
 
+    fileprivate var atlas: LoomBridgeObject? {
+        source.lock.lock()
+        defer { source.lock.unlock() }
+        if source.kept == nil {
+            source.kept = try? LoomBridgeObject(loom_pixels_atlas(Int64(width), Int64(height), bytes, bytes.count))
+        }
+        return source.kept
+    }
+
     public func scaled(_ part: LoomPixelRect, width: Int, height: Int, flipped: Bool = false) -> LoomGamePixels? {
-        guard P2Atlas.contains((part.x, part.y, part.width, part.height), width: self.width, height: self.height), width > 0, height > 0 else { return nil }
-        let columns = (0..<width).map { x in
-            let column = (2 * x + 1) * part.width / (2 * width)
-            return (part.x + (flipped ? part.width - 1 - column : column)) * 4
-        }
-        var made: [UInt8] = []
-        made.reserveCapacity(width * height * 4)
-        var row = [UInt8](repeating: 0, count: width * 4), last = -1
-        for y in 0..<height {
-            let line = part.y + (2 * y + 1) * part.height / (2 * height)
-            if line != last {
-                let start = line * self.width * 4
-                for x in 0..<width {
-                    let from = start + columns[x], to = x * 4
-                    let red = bytes[from], green = bytes[from + 1], blue = bytes[from + 2], alpha = bytes[from + 3]
-                    row[to + 3] = alpha
-                    row[to] = red
-                    row[to + 1] = green
-                    row[to + 2] = blue
-                }
-                last = line
-            }
-            made.append(contentsOf: row)
-        }
-        return LoomGamePixels(width: width, height: height, bytes: made)
+        guard (1...16384).contains(width), (1...16384).contains(height), let atlas else { return nil }
+        let count = width * height * 4
+        var rgba = [UInt8](repeating: 0, count: count)
+        guard atlas.use({ loom_pixels_sprite($0, part.region(width, height), flipped, &rgba, count) }) else { return nil }
+        return LoomGamePixels(width: width, height: height, bytes: rgba)
     }
 }
 
@@ -46,6 +43,10 @@ public struct LoomPixelRect: Hashable {
     public let y: Int
     public let width: Int
     public let height: Int
+
+    fileprivate func region(_ w: Int, _ h: Int) -> LoomPixelRegion {
+        LoomPixelRegion(x: Int64(x), y: Int64(y), width: Int64(width), height: Int64(height), outWidth: Int64(w), outHeight: Int64(h))
+    }
 
     public init(x: Int, y: Int, width: Int, height: Int) {
         (self.x, self.y, self.width, self.height) = (x, y, width, height)
@@ -57,7 +58,6 @@ public struct LoomGameAtlas {
     public let image: String
     let art: LoomPixelArt?
 
-    public var isDrawnInDocument: Bool { art != nil }
     public func pixels() -> LoomGamePixels? { art.flatMap { LoomGamePixels(width: $0.width, height: $0.height, bytes: $0.premultipliedRGBA()) } }
 }
 
@@ -82,11 +82,10 @@ public struct LoomTilemapPicture {
     public let chunkHeight: Int
     private let map: LoomTilemap
     private let draw: Set<String>?
-    private let columns: Int
 
     init(_ t: LoomGameRules2D.Tilemap, visible: CGRect, arts: [String: LoomPixelArt]) {
         let layout = t.layout, columns = layout.columns
-        (map, draw, self.columns) = (t.map, t.draw, columns)
+        (map, draw) = (t.map, t.draw)
         (chunkWidth, chunkHeight) = (P2TileLayout.chunkTiles * t.map.tileWidth, P2TileLayout.chunkTiles * t.map.tileHeight)
         atlases = zip(t.atlasKeys, t.map.tilesets).map { LoomGameAtlas(key: $0, image: $1.image, art: arts[$0]) }
         guard let range = layout.chunks(in: visible), range.x <= range.z, range.y <= range.w else {
@@ -107,100 +106,23 @@ public struct LoomTilemapPicture {
     }
 
     func drawn(_ chunk: Chunk, _ part: LoomPixelRect, width: Int, height: Int, atlases: [LoomGamePixels?]) -> LoomGamePixels? {
-        let isEnlarged = width * height >= 2 * part.width * part.height
-        let width = isEnlarged ? min(width, part.width) : width, height = isEnlarged ? min(height, part.height) : height
-        let n = P2TileLayout.chunkTiles, left = chunk.index % columns * n, top = chunk.index / columns * n
-        guard var sheet = P2TileSheet(part, width: width, height: height) else { return nil }
-        for layer in map.layers where layer.visible && layer.hasValidExtent && (draw?.contains(layer.name) ?? true) {
-            for y in top..<max(top, min(top + n, layer.height)) {
-                for x in left..<max(left, min(left + n, layer.width)) {
-                    let gid = layer.gids[y * layer.width + x]
-                    guard gid != 0, let (k, local) = map.tileset(for: gid), atlases.indices.contains(k), let atlas = atlases[k] else { continue }
-                    let tiles = map.tilesets[k], source = tiles.sourceRect(local: local)
-                    guard P2Atlas.contains(source, width: atlas.width, height: atlas.height) else { continue }
-                    sheet.draw(atlas, LoomPixelRect(x: source.x, y: source.y, width: source.width, height: source.height),
-                               x: (x - left) * map.tileWidth, y: (y - top + 1) * map.tileHeight - tiles.tileHeight, flips: gid, opacity: layer.opacity)
-                }
-            }
+        let request = LoomTileChunk(width: Int64(map.width), height: Int64(map.height), tileWidth: Int64(map.tileWidth),
+                                    tileHeight: Int64(map.tileHeight), index: chunk.index, region: part.region(width, height))
+        let sets = map.tilesets.enumerated().map { index, tiles in
+            let id = atlases.indices.contains(index) ? atlases[index]?.atlas?.id : nil
+            return LoomTileAtlas(id: id ?? 0, first: tiles.firstGid, width: Int64(tiles.tileWidth), height: Int64(tiles.tileHeight),
+                                 columns: Int64(tiles.columns), count: Int64(tiles.tileCount), margin: Int64(tiles.margin), spacing: Int64(tiles.spacing))
         }
-        return sheet.isEmpty ? nil : LoomGamePixels(width: width, height: height, bytes: sheet.bytes)
-    }
-}
-
-struct P2TileSheet {
-    private struct Axis {
-        let texels: [Int]
-        private let first: Int
-        private let starts: [Int]
-
-        init(_ first: Int, _ length: Int, _ count: Int) {
-            self.first = first
-            let texels = (0..<count).map { first + (2 * $0 + 1) * length / (2 * count) }
-            var starts = [Int](repeating: count, count: length + 1), next = 0
-            for texel in 0..<length {
-                while next < count, texels[next] < first + texel { next += 1 }
-                starts[texel] = next
+        let answer = withExtendedLifetime(atlases) { loom_pixels_chunk(request, sets, sets.count) }
+        guard let canvas = try? LoomBridgeObject(answer) else { return nil }
+        return canvas.use { id in
+            for layer in map.layers where layer.visible && (draw?.contains(layer.name) ?? true) {
+                let result = loom_pixels_layer(id, Int64(layer.width), Int64(layer.height), layer.opacity, layer.gids, layer.gids.count)
+                guard result == LOOM_BRIDGE_DONE else { return nil }
             }
-            (self.texels, self.starts) = (texels, starts)
-        }
-
-        func pixels(_ from: Int, _ length: Int) -> Range<Int> {
-            let last = starts.count - 1, low = starts[min(last, max(0, from - first))]
-            return low..<max(low, starts[min(last, max(0, from + length - first))])
-        }
-    }
-
-    private let across: Axis
-    private let down: Axis
-    private let width: Int
-    private let isTexelWide: Bool
-    private(set) var bytes: [UInt8]
-    private(set) var isEmpty = true
-
-    init?(_ part: LoomPixelRect, width: Int, height: Int) {
-        guard part.width > 0, part.height > 0, width > 0, height > 0 else { return nil }
-        (across, down) = (Axis(part.x, part.width, width), Axis(part.y, part.height, height))
-        self.width = width
-        isTexelWide = width == part.width
-        bytes = [UInt8](repeating: 0, count: width * height * 4)
-    }
-
-    mutating func draw(_ atlas: LoomGamePixels, _ part: LoomPixelRect, x: Int, y: Int, flips: UInt32, opacity: Float) {
-        let turned = flips & LoomTilemap.flipDiagonal != 0, mirrored = flips & LoomTilemap.flipHorizontal != 0, upsideDown = flips & LoomTilemap.flipVertical != 0
-        let tileWidth = turned ? part.height : part.width, tileHeight = turned ? part.width : part.height
-        let left = x + (part.width - tileWidth) / 2, top = y + (part.height - tileHeight) / 2
-        let alpha = Int((min(1, max(0, opacity)) * 255).rounded()), columns = across.pixels(left, tileWidth)
-        guard alpha > 0 else { return }
-        let pixels = atlas.bytes, start = mirrored ? tileWidth - 1 : 0, step = (turned ? atlas.width : 1) * (mirrored ? -4 : 4)
-        let isCopied = isTexelWide && !turned && !mirrored && alpha == 255
-        for row in down.pixels(top, tileHeight) {
-            let line = down.texels[row] - top, v = upsideDown ? tileHeight - 1 - line : line
-            let first = ((part.y + (turned ? start : v)) * atlas.width + part.x + (turned ? v : start)) * 4
-            if isCopied, let column = columns.first {
-                let from = first + (across.texels[column] - left) * 4
-                let to = (row * width + column) * 4, count = columns.count * 4
-                if stride(from: from + 3, to: from + count, by: 4).allSatisfy({ pixels[$0] == 255 }) {
-                    bytes.replaceSubrange(to..<to + count, with: pixels[from..<from + count])
-                    isEmpty = false
-                    continue
-                }
-            }
-            for column in columns {
-                let from = first + (across.texels[column] - left) * step, to = (row * width + column) * 4
-                let below = 255 * 255 - Int(pixels[from + 3]) * alpha
-                if below == 0 {
-                    let red = pixels[from], green = pixels[from + 1], blue = pixels[from + 2]
-                    bytes[to + 3] = pixels[from + 3]
-                    bytes[to] = red
-                    bytes[to + 1] = green
-                    bytes[to + 2] = blue
-                } else if below < 255 * 255 {
-                    for channel in 0..<4 {
-                        bytes[to + channel] = UInt8(min(255, (Int(pixels[from + channel]) * alpha * 255 + Int(bytes[to + channel]) * below + 32_512) / 65_025))
-                    }
-                } else { continue }
-                isEmpty = false
-            }
+            let image = loom_pixels_finish(id)
+            guard let rgba = try? image.rgba.bytes() else { return nil }
+            return LoomGamePixels(width: Int(image.width), height: Int(image.height), bytes: rgba)
         }
     }
 }

@@ -8,7 +8,11 @@ extension LoomDocs {
     }
 
     public static func markdownSections(_ markdown: String, id base: String, topic: String, kind: String, maxBytes: Int = 4000, prior: Double = 1) -> [LoomDocSection] {
-        var data = Documentation.request("markdown", [.string(markdown), .string(base), .string(topic), .string(kind), .int(maxBytes), .double(prior)])
+        sections("markdown", [.string(markdown), .string(base), .string(topic), .string(kind), .int(maxBytes), .double(prior)])
+    }
+
+    private static func sections(_ command: String, _ values: [Value]) -> [LoomDocSection] {
+        var data = Documentation.request(command, values)
         return data.items(minimum: 32) { input -> LoomDocSection? in
             guard let id = input.text(), let title = input.text(), let kind = input.text(), let names = input.text(),
                   let keywords = input.text(), let text = input.text(), let prior = input.double() else { return nil }
@@ -20,80 +24,52 @@ extension LoomDocs {
         Documentation.strings("chunks", text, limit: maxBytes)
     }
 
-    static var catalogNames: Set<String> {
-        Set(LoomDocCatalog.languageViewDocs.keys).union(LoomDocCatalog.languageModifierDocs.keys)
+    public static func pageSections(_ topics: [String] = pages) -> [LoomDocSection] {
+        let entries = LoomDocCatalog.viewEntries + LoomDocCatalog.modifierEntries
+        let pages: [Value] = topics.compactMap { topic in page(topic).map { .list([.string(topic), .string($0)]) } }
+        return sections("languagePages", [.list(pages), .list(entries.map { .string($0.qualifiedName) })])
     }
 
-    public static func pageSections(_ topics: [String] = pages) -> [LoomDocSection] {
-        let covered = catalogNames
-        var out: [LoomDocSection] = []
-        for topic in topics {
-            guard let text = page(topic) else { continue }
-            let prior = secondaryPages.contains(topic) ? 0.85 : 1
-            for section in markdownSections(text, id: topic, topic: topic, kind: "language", prior: prior) {
-                let names = section.names.split(separator: " ").map(String.init)
-                if !names.isEmpty, names.allSatisfy({ covered.contains($0) || covered.contains("." + $0) }), !section.id.contains("#") { continue }
-                out.append(section)
-            }
+    private static func record(_ entry: LoomDocEntry, kind: String) -> Value {
+        let params: [Value] = entry.parameters.map { p in
+            .record(["name": .string(p.name), "type": p.type.map(Value.string) ?? .null,
+                     "default": p.defaultValue.map(Value.string) ?? .null, "summary": p.summary.map(Value.string) ?? .null])
         }
-        return out
+        return .record(["name": .string(entry.name), "kind": .string(kind), "category": .string(entry.category),
+                        "signature": .string(entry.signature), "parameters": .list(params), "summary": .string(entry.summary),
+                        "detail": .string(entry.detail), "example": entry.example.map(Value.string) ?? .null,
+                        "permission": entry.permission.map(Value.string) ?? .null])
     }
 
     public static func entryText(_ entry: LoomDocEntry, maxBytes: Int = 4000) -> String {
-        var lines = ["`\(entry.signature)`", "", entry.summary]
-        if !entry.parameters.isEmpty {
-            lines.append("")
-            for parameter in entry.parameters {
-                var line = "- \(parameter.name)"
-                if let type = parameter.type { line += ": \(type)" }
-                if let value = parameter.defaultValue { line += " = \(value)" }
-                if let summary = parameter.summary { line += " — \(summary)" }
-                lines.append(line)
-            }
-        }
-        if let example = entry.example { lines += ["", "Example: `\(example)`"] }
-        if let permission = entry.permission { lines += ["", "Permission: \(permission)"] }
-        if entry.detail != entry.summary, !entry.detail.isEmpty { lines += ["", entry.detail] }
-        return LoomDocIndex.clip(lines.joined(separator: "\n"), maxBytes)
+        var data = Documentation.request("entryText", [record(entry, kind: ""), .int(max(0, maxBytes))])
+        return data.text() ?? ""
     }
 
     public static func catalogSections() -> [LoomDocSection] {
-        var out: [LoomDocSection] = []
         let groups: [(String, [LoomDocEntry])] = [
             ("view", LoomDocCatalog.viewEntries), ("modifier", LoomDocCatalog.modifierEntries), ("function", LoomDocCatalog.stdlibEntries),
             ("timer", LoomDocCatalog.timerEntries), ("keyword", LoomDocCatalog.keywordEntries), ("type", LoomDocCatalog.builtinTypeEntries)
         ]
-        for (kind, entries) in groups {
-            for entry in entries {
-                let title = kind == "modifier" ? ".\(entry.name) modifier" : "\(entry.name) \(kind)"
-                out.append(LoomDocSection(id: "\(kind)/\(entry.name)", title: title, kind: kind, names: entry.name,
-                                          keywords: entry.category, text: entryText(entry)))
-            }
+        return groups.flatMap { kind, entries in
+            sections("catalog", [.list(entries.map { record($0, kind: kind) })])
         }
-        return out
+    }
+
+    static func libraryRecord(_ library: LoomLibrary, prior: ((String, String) -> Double)? = nil) -> Value {
+        let functions: [Value] = library.functions.map { f in
+            .record(["name": .string(f.name), "signature": .string(f.signature), "summary": .string(f.summary),
+                     "access": .string(f.access.name), "kind": .string(f.kind.name), "permission": f.permission.map(Value.string) ?? .null,
+                     "sensitive": .bool(f.sensitive != nil), "prior": .double(prior?(library.name, qualifiedName(library.name, f.name)) ?? 1)])
+        }
+        return .record(["name": .string(library.name), "summary": .string(library.summary), "functions": .list(functions)])
     }
 
     public static func librarySections(_ libraries: LoomLibraries, skip: Set<String> = [], kind: String = "library") -> [LoomDocSection] {
-        var out: [LoomDocSection] = []
         let prior = functionPrior
-        for library in libraries.libraries.values.sorted(by: { $0.name < $1.name }) where !skip.contains(library.name) {
-            var overview = ["# \(library.name) library", "", library.summary, "", "Use with `import \(library.name)`.", ""]
-            for function in library.functions { overview.append("- `\(function.signature)` — \(function.summary)") }
-            out.append(LoomDocSection(id: "library/\(library.name)", title: "\(library.name) library", kind: kind, names: library.name,
-                                      keywords: library.summary, text: LoomDocIndex.clip(overview.joined(separator: "\n"), 4000), prior: 0.9))
-            for function in library.functions {
-                let full = function.signature.hasPrefix(library.name + ".") ? function.signature : library.name + "." + function.signature
-                let qualified = qualifiedName(library.name, function.name)
-                let kindName = function.kind == .pure ? "value" : function.kind.name
-                var text = ["`\(full)`", "", function.summary, "", "Kind: \(kindName). Access: \(function.access.name). Library: \(library.name) (`import \(library.name)`)."]
-                if let permission = LoomDocCatalog.extractPermission(from: function) { text.append("Permission: \(permission).") }
-                let names = function.name == qualified ? qualified : "\(qualified) \(function.name)"
-                out.append(LoomDocSection(id: "library/\(qualified)", title: qualified, kind: kind,
-                                          names: names, keywords: library.name + " " + firstSentence(function.summary), text: text.joined(separator: "\n"),
-                                          prior: prior?(library.name, qualified) ?? 1))
-            }
+        return libraries.libraries.values.filter { !skip.contains($0.name) }.sorted { $0.name < $1.name }.flatMap { library in
+            sections("library", [.string(kind), libraryRecord(library, prior: prior)])
         }
-        return out
     }
 
     public static var functionPrior: ((_ library: String, _ qualifiedName: String) -> Double)? {
@@ -102,11 +78,6 @@ extension LoomDocs {
     }
 
     static var storedFunctionPrior: ((String, String) -> Double)?
-
-    static func firstSentence(_ text: String) -> String {
-        guard let end = text.range(of: ". ") else { return text }
-        return String(text[..<end.lowerBound])
-    }
 
     public static func qualifiedName(_ library: String, _ function: String) -> String {
         function.hasPrefix(library + ".") ? function : library + "." + function

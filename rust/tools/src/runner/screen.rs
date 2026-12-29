@@ -94,15 +94,14 @@ fn slot(doc: &Document, name: &str) -> Result<SlotId, String> {
         .map(|i| SlotId(i as u32))
         .ok_or_else(|| format!("unknown state slot {name}"))
 }
-fn answer(v: &Value) -> &Value {
-    if ["value", "reply", "replies", "publish"]
-        .iter()
-        .any(|k| v.contains(k))
-    {
-        v.field("value")
-    } else {
-        v
-    }
+fn envelope(script: &Value) -> deliveries::Envelope {
+    deliveries::envelope(
+        script.contains("value"),
+        script.contains("reply"),
+        script.contains("replies"),
+        script.contains("publish"),
+        script.contains("error"),
+    )
 }
 
 fn delay(v: &Value, name: &str) -> Result<f64, String> {
@@ -217,6 +216,7 @@ pub(super) struct Screen<'a> {
     pub runtime: Session<'a>,
     pub events: Vec<(String, Vec<Value>)>,
     pub calls: Vec<(String, Vec<Value>)>,
+    record_calls: bool,
     scenario: &'a Scenario,
     mocks: &'a Mocks<'a>,
     lookup: std::cell::RefCell<super::lookup::Lookup>,
@@ -226,7 +226,6 @@ pub(super) struct Screen<'a> {
     pub(super) settled: bool,
     keyboard: Option<Box<Keyboard>>,
     journal: Option<Rc<Log>>,
-    simulate_mocks: bool,
     active: Option<InstanceId>,
     time: f64,
     pub opened: std::time::Instant,
@@ -436,6 +435,8 @@ impl Screen<'_> {
                 runtime,
                 events: vec![],
                 calls: vec![],
+                record_calls: p.journal.is_none()
+                    || scenario.actions.iter().any(|a| a.contains("expectCall")),
                 scenario,
                 mocks: &mocks,
                 lookup: Default::default(),
@@ -445,7 +446,6 @@ impl Screen<'_> {
                 settled: false,
                 keyboard: None,
                 journal: p.journal.clone(),
-                simulate_mocks,
                 active: None,
                 time: 0.,
                 opened: std::time::Instant::now(),
@@ -723,13 +723,12 @@ impl Screen<'_> {
                     self.pending
                         .retain(|p| !matches!(p.target,Target::Source(s,_) if s == slot));
                     if let Some(script) = script {
-                        if self.journal.is_none()
-                            && (script.contains("value")
-                                || !["publish", "reply", "replies"]
-                                    .iter()
-                                    .any(|k| script.contains(k)))
-                        {
-                            immediate.push((slot, generation, answer(script).clone()));
+                        if self.journal.is_none() {
+                            let plan = envelope(script);
+                            if plan.immediate {
+                                let value = if plan.whole { script } else { script.field("value") };
+                                immediate.push((slot, generation, value.clone()));
+                            }
                         }
                         for publication in records(script.field("publish")) {
                             let delay = delay(publication, name)?;
@@ -755,29 +754,24 @@ impl Screen<'_> {
                 Some(Target::Reply(request, branch, _)) => {
                     let (delay, value, failed) = match script {
                         None if name == "time.sleep" => (
-                            args.first()
-                                .and_then(Value::as_finite_double)
-                                .filter(|&ms| ms > 0.)
-                                .map_or(0., |ms| ms.min(3_600_000.)),
+                            deliveries::sleep(args.first().and_then(Value::as_double).unwrap_or(0.)),
                             Value::Bool(true),
                             false,
                         ),
                         None => (0., Value::Null, false),
-                        Some(s) if s.contains("error") => {
-                            (delay(s, name)?, s.field("error").clone(), true)
-                        }
-                        Some(s) => (
-                            if ["value", "reply", "replies", "publish"]
-                                .iter()
-                                .any(|k| s.contains(k))
-                            {
-                                delay(s, name)?
+                        Some(s) => {
+                            let plan = envelope(s);
+                            let failed = s.contains("error");
+                            let value = if failed {
+                                s.field("error")
+                            } else if plan.whole {
+                                s
                             } else {
-                                0.
-                            },
-                            answer(s).clone(),
-                            false,
-                        ),
+                                s.field("value")
+                            };
+                            let delay = if plan.delayed { delay(s, name)? } else { 0. };
+                            (delay, value.clone(), failed)
+                        }
                     };
                     self.pending.push(self.time + delay, order, Pending {
                         target: Target::Reply(request, branch, failed),
@@ -816,7 +810,7 @@ impl Screen<'_> {
                 }
                 Some(Target::Handler(_)) => unreachable!(),
             }
-            if self.journal.is_none() {
+            if self.record_calls {
                 self.calls.push((name.to_owned(), args))
             }
             if self.pending.count() > deliveries::LIMIT {

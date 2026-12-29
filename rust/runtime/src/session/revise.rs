@@ -43,6 +43,7 @@ struct NewList {
     count: u32,
     window: rows::Window,
     items: Value,
+    patched: Option<(Value, Range<usize>)>,
 }
 
 struct NewConsumer {
@@ -61,6 +62,7 @@ struct Revision {
     changed: Vec<u32>,
     splices: Vec<Splice>,
     lists: Vec<NewList>,
+    list_patch: Option<(InstanceId, Value, Value, Range<usize>)>,
     places: bool,
     layout: bool,
     remaining: usize,
@@ -92,6 +94,7 @@ impl Revision {
             changed: Vec::new(),
             splices: Vec::new(),
             lists: Vec::new(),
+            list_patch: None,
             places: false,
             layout: false,
             remaining: crate::values::STRING_BYTES,
@@ -128,6 +131,42 @@ fn join(order: &mut Vec<Range<u32>>, range: Range<u32>, before: u32) {
         Some(last) if last.end == range.start && range.start != before => last.end = range.end,
         _ => order.push(range),
     }
+}
+
+fn outside_window_identical(
+    values: Values<'_>,
+    before: &[Value],
+    after: &[Value],
+    mut cursor: usize,
+    window: &rows::Window,
+    remaining: &mut usize,
+) -> bool {
+    let len = before.len().min(after.len());
+    let win_start = (window.range.start as usize).min(len);
+    let win_end = (window.range.end as usize).min(len);
+    let mut ret_idx = window.retained.partition_point(|&r| (r as usize) < cursor);
+    while cursor < len {
+        if cursor >= win_start && cursor < win_end {
+            cursor = win_end;
+            continue;
+        }
+        while ret_idx < window.retained.len() && (window.retained[ret_idx] as usize) < cursor {
+            ret_idx += 1;
+        }
+        if window.retained.get(ret_idx).is_some_and(|&r| r as usize == cursor) {
+            cursor += 1;
+            ret_idx += 1;
+            continue;
+        }
+        let next_win = if cursor < win_start && win_start < win_end { win_start } else { len };
+        let next_ret = window.retained.get(ret_idx).map_or(len, |&r| (r as usize).min(len));
+        let seg_end = next_win.min(next_ret);
+        if changes::first_diff(values, &before[cursor..seg_end], &after[cursor..seg_end], remaining) != Some(None) {
+            return false;
+        }
+        cursor = seg_end;
+    }
+    true
 }
 
 impl Turn<'_, '_> {
@@ -370,25 +409,91 @@ impl Turn<'_, '_> {
             }),
         }
         let known = self.state.properties[property].value;
-        if identical(self.values(), known, value, &mut revision.remaining) == Some(true) {
+        let mut list_diff = None;
+        let list_check = node.kind == 16
+            && source.key == 39
+            && !properties.iter().any(|p| p.key == 290);
+        let same = if list_check
+            && let (Value::List(old), Value::List(new)) = (known, value)
+            && old != new
+            && old.count == new.count
+            && let (Ok(before), Ok(after)) = (self.values().list(old), self.values().list(new))
+        {
+            if let Some(left) = revision.remaining.checked_sub(1) {
+                revision.remaining = left;
+                match changes::first_diff(self.values(), before, after, &mut revision.remaining) {
+                    Some(None) => Some(true),
+                    Some(Some(diff)) => {
+                        list_diff = Some((old, new, diff));
+                        Some(false)
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            }
+        } else {
+            identical(self.values(), known, value, &mut revision.remaining)
+        };
+        if same == Some(true) {
             self.state.arena.rewind_to(mark);
             return Ok(None);
         }
         self.state.properties[property].value = value;
         revision.undo.push(Undo::Property(property, known));
-        let projected = node.kind == 16 && source.key == 39
-            && !properties.iter().any(|p| p.key == 290)
-            && self.state.lists.get(&self.state.instances[at as usize].identity).is_some_and(|list| {
+        let identity = self.state.instances[at as usize].identity;
+        let mut patched_range = None;
+        let projected = list_check
+            && self.state.lists.get(&identity).is_some_and(|list| {
                 let (Value::List(old), Value::List(new)) = (known, value) else { return false };
                 if old.count != new.count { return false; }
                 let window = &list.window;
-                if window.range.len() + window.retained.len() == list.count as usize { return true; }
+                let all_shown = window.range.len() + window.retained.len() == list.count as usize;
+                let Some((_, _, diff)) = list_diff else {
+                    return all_shown;
+                };
+                if all_shown {
+                    if known == list.items && diff < old.count as usize {
+                        patched_range = Some(diff..old.count as usize);
+                    }
+                    return true;
+                }
+                let in_window = window.range.contains(&(diff as u32))
+                    || window.retained.binary_search(&(diff as u32)).is_ok();
+                if !in_window {
+                    if known == list.items && diff < old.count as usize {
+                        patched_range = Some(diff..old.count as usize);
+                    }
+                    return false;
+                }
                 let (Ok(before), Ok(after)) = (self.values().list(old), self.values().list(new)) else { return false };
-                before.iter().zip(after).enumerate().all(|(i, (&a, &b))| {
-                    window.range.contains(&(i as u32)) || window.retained.binary_search(&(i as u32)).is_ok()
-                        || identical(self.values(), a, b, &mut revision.remaining) == Some(true)
-                })
+                let ok = outside_window_identical(
+                    self.values(),
+                    before,
+                    after,
+                    diff + 1,
+                    window,
+                    &mut revision.remaining,
+                );
+                if known == list.items && diff < old.count as usize {
+                    let end = if ok {
+                        window
+                            .range
+                            .end
+                            .max(window.retained.last().map_or(0, |&r| r + 1))
+                            .min(old.count) as usize
+                    } else {
+                        old.count as usize
+                    };
+                    if diff < end {
+                        patched_range = Some(diff..end);
+                    }
+                }
+                ok
             });
+        if let Some(range) = patched_range {
+            revision.list_patch = Some((identity, known, value, range));
+        }
         if !projected { revision.layout |= crate::layout::page::resizes(node.kind, source.key); }
         if source.key != 38 && revision.changed.last() != Some(&at) {
             revision.changed.push(at);
@@ -489,8 +594,13 @@ impl Turn<'_, '_> {
             let list = turn.state.lists.get(&instance.identity).map(|list| (list.window.clone(), (list.count, list.items)));
             let window = match list {
                 Some((window, before)) => {
+                    let patched = revision
+                        .list_patch
+                        .take()
+                        .filter(|(id, base, next, _)| *id == instance.identity && *base == before.1 && *next == items)
+                        .map(|(_, base, _, range)| (base, range));
                     let window = turn.follow(at, node, items, &scope, window, before, count)?;
-                    revision.lists.push(NewList { id: instance.identity, count, window: window.clone(), items });
+                    revision.lists.push(NewList { id: instance.identity, count, window: window.clone(), items, patched });
                     window
                 }
                 None => rows::Window { range: 0..count, ..Default::default() },
@@ -613,11 +723,30 @@ impl FrameState {
         }
         for new in revision.lists.drain(..) {
             if let Some(list) = self.lists.get_mut(&new.id) {
-                if list.pending_edit.take().is_some() && list.seen == Some((list.items, list.count)) {
+                let had_pending = list.pending_edit.take().is_some();
+                if had_pending && list.seen == Some((list.items, list.count)) {
                     list.seen = None;
                 }
                 list.pending_touched = None;
-                (list.count, list.window, list.items, list.patched) = (new.count, new.window, new.items, None);
+                let next_patched = if !had_pending
+                    && new.count == list.count
+                    && let Some((base, range)) = new.patched
+                    && base == list.items
+                    && let Some((seen_base, seen_count)) = list.seen
+                    && seen_count == new.count
+                {
+                    match list.patched.take() {
+                        None if seen_base == base => Some((seen_base, range)),
+                        Some((prev_base, prev_range)) if prev_base == seen_base => Some((
+                            seen_base,
+                            prev_range.start.min(range.start)..prev_range.end.max(range.end),
+                        )),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                (list.count, list.window, list.items, list.patched) = (new.count, new.window, new.items, next_patched);
             }
         }
     }
@@ -737,5 +866,162 @@ impl Session<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::binary::{Constants, DecodeProfile};
+    use crate::document::decode;
+    use crate::values::Arena;
+
+    #[test]
+    fn outside_window_identical_handles_ranges_retained_and_distinct_handles() {
+        let constants = Constants::from_strings(vec!["id", "text"]);
+        let mut arena = Arena::default();
+        arena.app = true;
+        let make = |arena: &mut Arena, id: i64, text: &str| {
+            Input::Record(&[("id", Input::Int(id)), ("text", Input::Text(text))])
+                .value(&constants, arena)
+                .unwrap()
+        };
+        let base: Vec<Value> = (0..12).map(|i| make(&mut arena, i, "same")).collect();
+        let dup_out = make(&mut arena, 1, "same");
+        let changed_in_win = make(&mut arena, 6, "changed");
+        let changed_retained = make(&mut arena, 2, "changed");
+        let changed_out = make(&mut arena, 10, "changed");
+        let values = Values { constants: &constants, arena: &arena };
+
+        let window = rows::Window {
+            range: 5..9,
+            retained: vec![2, 11],
+            before: None,
+        };
+
+        let mut after_in = base.clone();
+        after_in[1] = dup_out;
+        after_in[2] = changed_retained;
+        after_in[6] = changed_in_win;
+        let mut rem = 1024;
+        assert!(outside_window_identical(values, &base, &after_in, 0, &window, &mut rem));
+        assert!(outside_window_identical(values, &base, &after_in, 7, &window, &mut rem));
+
+        let mut after_out = after_in.clone();
+        after_out[10] = changed_out;
+        let mut rem = 1024;
+        assert!(!outside_window_identical(values, &base, &after_out, 0, &window, &mut rem));
+        assert!(!outside_window_identical(values, &base, &after_out, 7, &window, &mut rem));
+
+        let empty_range_window = rows::Window {
+            range: 0..0,
+            retained: vec![2, 6],
+            before: None,
+        };
+        let mut after_ret_only = base.clone();
+        after_ret_only[2] = changed_retained;
+        after_ret_only[6] = changed_in_win;
+        let mut rem = 1024;
+        assert!(outside_window_identical(values, &base, &after_ret_only, 0, &empty_range_window, &mut rem));
+
+        let mut zero_rem = 0;
+        assert!(!outside_window_identical(values, &base, &after_in, 0, &window, &mut zero_rem));
+    }
+
+    #[test]
+    fn revised_list_preserves_and_invalidates_patched_range_for_row_edits() {
+        let hex = include_str!("../../tests/fixtures/kept-rows.txt").trim();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let list_ids: Vec<InstanceId> = session.frame.lists.keys().copied().collect();
+        let list_id = list_ids[0];
+        let list_slot = SlotId(
+            session
+                .frame
+                .slots
+                .iter()
+                .position(|v| matches!(v, Value::List(_)))
+                .unwrap() as u32,
+        );
+        let total = session.frame.lists[&list_id].count;
+        assert!(total >= 12);
+
+        let win_start = total - 5;
+        for &id in &list_ids {
+            session.step(&[Event::RowsWith(id, win_start..total, &[1])]).unwrap();
+            session.row_edits(id).unwrap();
+        }
+
+        let key_at = |session: &Session<'_>, idx: usize| -> i64 {
+            let Value::List(range) = session.frame.slots[list_slot.0 as usize] else { panic!() };
+            let Value::Record(rec) = session.values().list(range).unwrap()[idx] else { panic!() };
+            let (keys, vals) = session.values().record(rec).unwrap();
+            let pos = keys.iter().position(|&k| session.values().string(k).unwrap() == "id").unwrap();
+            let Value::Int(id) = vals[pos] else { panic!() };
+            id
+        };
+
+        let in_idx = (win_start + 2) as usize;
+        let in_key = key_at(&session, in_idx);
+        let patch_a = [("extra", Input::Int(701))];
+        let op_a = [ListOp::Patch { key: Input::Int(in_key), fields: &patch_a, at: Some(in_idx) }];
+        session
+            .step(&[
+                Event::Animate(loom_motion::Curve::named("easeOut", 0.25, 0.0)),
+                Event::ListOps { slot: list_slot, field: None, generation: None, ops: &op_a },
+            ])
+            .unwrap();
+        assert!(session.frame.paint_only);
+        assert_eq!(
+            session.frame.lists[&list_id].patched.as_ref().map(|(_, r)| r.clone()),
+            Some(in_idx..total as usize)
+        );
+
+        let in_idx2 = (win_start + 3) as usize;
+        let in_key2 = key_at(&session, in_idx2);
+        let patch_b = [("tag", Input::Int(702))];
+        let op_b = [ListOp::Patch { key: Input::Int(in_key2), fields: &patch_b, at: Some(in_idx2) }];
+        session
+            .step(&[
+                Event::Animate(loom_motion::Curve::named("easeOut", 0.25, 0.0)),
+                Event::ListOps { slot: list_slot, field: None, generation: None, ops: &op_b },
+            ])
+            .unwrap();
+        assert!(session.frame.lists[&list_id].patched.is_some());
+        let edits = session.row_edits(list_id).unwrap().unwrap();
+        assert_eq!(edits.1, Edit { start: in_idx, old_end: in_idx2 + 1, new_end: in_idx2 + 1 });
+
+        let out_idx = 3usize;
+        let out_key = key_at(&session, out_idx);
+        let patch_out = [("extra", Input::Int(703))];
+        let op_out = [ListOp::Patch { key: Input::Int(out_key), fields: &patch_out, at: Some(out_idx) }];
+        session
+            .step(&[
+                Event::Animate(loom_motion::Curve::named("easeOut", 0.25, 0.0)),
+                Event::ListOps { slot: list_slot, field: None, generation: None, ops: &op_out },
+            ])
+            .unwrap();
+        assert!(!session.frame.paint_only);
+        let edits = session.row_edits(list_id).unwrap().unwrap();
+        assert_eq!(edits.0, Edit { start: out_idx, old_end: out_idx + 1, new_end: out_idx + 1 });
+        assert_eq!(edits.1, Edit { start: out_idx, old_end: out_idx + 1, new_end: out_idx + 1 });
+
+        let inserted = [("id", Input::Int(999_999)), ("tag", Input::Int(704))];
+        let op_ins = [ListOp::Insert { at: total as i64, record: Input::Record(&inserted) }];
+        session
+            .step(&[
+                Event::Animate(loom_motion::Curve::named("easeOut", 0.25, 0.0)),
+                Event::ListOps { slot: list_slot, field: None, generation: None, ops: &op_ins },
+            ])
+            .unwrap();
+        assert!(session.frame.lists[&list_id].patched.is_none());
+        let edits = session.row_edits(list_id).unwrap().unwrap();
+        assert_eq!(
+            edits.1,
+            Edit { start: total as usize, old_end: total as usize, new_end: total as usize + 1 }
+        );
     }
 }

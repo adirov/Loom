@@ -1,98 +1,21 @@
-use super::{catalog::SYMBOL_PAGES, lines, page, reference::VIEWS, sections};
+use super::{catalog::SYMBOL_PAGES, page, reference::VIEWS};
 use std::{collections::HashMap, sync::LazyLock};
 
 pub(super) static DESCRIPTIONS: LazyLock<HashMap<&str, String>> =
     LazyLock::new(|| descriptions(SYMBOL_PAGES.iter().filter_map(|topic| page(topic))));
 
 fn descriptions<'a>(pages: impl Iterator<Item = &'a str>) -> HashMap<&'a str, String> {
-    let mut result = HashMap::new();
-    for text in pages {
-        for section in sections::sections(text)
-            .into_iter()
-            .filter(|s| s.level == 3)
-        {
-            for name in sections::names(section.heading) {
-                let view = VIEWS.contains(&name);
-                if view || name.starts_with(char::is_lowercase) {
-                    result
-                        .entry(name)
-                        .or_insert_with(|| hover(&section.body, view));
-                }
-            }
-        }
-        for line in lines(text).filter(|line| line.starts_with("- `")) {
-            let body = &line[2..];
-            for name in bullet_names(body) {
-                result.entry(name).or_insert_with(|| body.to_owned());
-            }
-        }
-    }
-    result
-}
-
-fn bullet_names(body: &str) -> impl Iterator<Item = &str> {
-    let end = loom_strings::characters(body)
-        .take(120)
-        .map(str::len)
-        .sum::<usize>();
-    let mut rest = &body[..end];
-    let mut found = false;
-    std::iter::from_fn(move || {
-        loop {
-            let (before, after) = rest.split_once('`')?;
-            if found && before.contains(':') {
-                return None;
-            }
-            let (mark, tail) = after.split_once('`')?;
-            rest = tail;
-            let name = mark
-                .strip_prefix('.')
-                .unwrap_or(mark)
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next()?;
-            if name.starts_with(char::is_lowercase) {
-                found = true;
-                return Some(name);
-            }
-        }
-    })
-    .take(4)
-}
-
-fn hover(lines: &[&str], view: bool) -> String {
-    let mut paragraphs = Vec::new();
-    let mut current = Vec::new();
-    let mut fenced = false;
-    for line in lines.iter().copied().chain([""]) {
-        let marker = line.starts_with("```");
-        if marker {
-            fenced = !fenced;
-        } else if fenced || line.starts_with("    ") {
-            continue;
-        }
-        let blank = line.trim().is_empty();
-        if (marker || blank || line.starts_with("- ") || line.starts_with('|'))
-            && !current.is_empty()
-        {
-            paragraphs.push(current.join(" "));
-            current.clear();
-        }
-        if !marker && !blank {
-            current.push(line.trim());
-        }
-    }
-    if view {
-        if paragraphs.first().is_some_and(|p| p.starts_with('`')) {
-            paragraphs.remove(0);
-        }
-        paragraphs.retain(|p| !p.starts_with("Also written "));
-    }
-    paragraphs.join("\n")
+    let views = VIEWS.iter().copied().collect();
+    loom_compiler::documentation::descriptions(&views, pages.map(|text| ("", text)))
+        .into_iter()
+        .map(|(name, symbol)| (name, symbol.body))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_compiler::documentation::bullet_names;
 
     #[test]
     fn headings_win_within_a_page_and_the_first_page_wins_across_pages() {

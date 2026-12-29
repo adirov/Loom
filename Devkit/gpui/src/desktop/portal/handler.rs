@@ -2,9 +2,11 @@ use super::URI_LIMIT;
 use std::{
     ffi::OsStr,
     fs,
+    io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
     thread,
 };
 
@@ -61,8 +63,26 @@ pub fn open(target: &OsStr, token: Option<&str>) -> bool {
     if let Some(token) = token {
         command.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
     }
-    let waiting = thread::Builder::new().name("loom-xdg-open".into());
-    let Ok(mut child) = command.spawn() else { return false };
-    _ = waiting.spawn(move || child.wait());
+    open_with(command, |task| thread::Builder::new().name("loom-xdg-open".into()).spawn(task).map(|_| ()))
+}
+
+pub(super) fn open_with(mut command: Command, spawn_waiter: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>) -> bool {
+    let (send, recv) = mpsc::channel::<Child>();
+    if spawn_waiter(Box::new(move || {
+        if let Ok(mut child) = recv.recv() {
+            let _ = child.wait();
+        }
+    }))
+    .is_err()
+    {
+        return false;
+    }
+    let Ok(child) = command.spawn() else { return false };
+    if let Err(err) = send.send(child) {
+        let mut child = err.0;
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    }
     true
 }

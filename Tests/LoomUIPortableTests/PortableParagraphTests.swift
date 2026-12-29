@@ -77,6 +77,13 @@ final class PortableParagraphTests: XCTestCase {
         XCTAssertEqual(shape.embeddedItems.map(\.range), [hidden])
         XCTAssertEqual(shape.embeddedItems.first?.rect.width, 44)
         XCTAssertEqual(paragraph.shape(width: 1000).lines.count, 1)
+        var options = LoomParagraphOptions()
+        options.penFlush = 0.5
+        let natural = paragraph.shape(width: 1000, options: options)
+        options.fillsWidth = true
+        let filled = paragraph.shape(width: 1000, options: options)
+        XCTAssertEqual(filled.size.width, 1000)
+        XCTAssertEqual(filled.embeddedItems.map(\.rect), natural.embeddedItems.map(\.rect))
     }
 
     func testDecorationsAreSeenAndTheStrikeIsTakenOut() {

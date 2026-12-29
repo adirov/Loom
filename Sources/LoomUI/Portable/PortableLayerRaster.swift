@@ -112,17 +112,6 @@ struct LoomLayerCanvas {
         return stride(from: 0, to: bytes.count, by: 4).map { bytes[pixel: $0] }
     }
 
-    mutating func keep(_ coverage: LoomLayerCoverage) {
-        var runs: [Double] = []
-        for row in coverage.rows.clamped(to: top ..< top + height) {
-            for index in coverage.runs(in: row) {
-                let run = coverage.runs[index]
-                runs += [Double(row), Double(run.columns.lowerBound), Double(run.columns.upperBound), Double(run.value)]
-            }
-        }
-        edit { loom_picture_layer_mask($0, runs, runs.count) }
-    }
-
     private mutating func combine(_ other: LoomLayerCanvas, _ operation: Int, _ opacity: Float, _ rect: CGRect = .zero) {
         edit { id in other.layer.use { loom_picture_layer_combine(id, $0, UInt32(operation), opacity, LoomPictureRect(rect)) } }
     }

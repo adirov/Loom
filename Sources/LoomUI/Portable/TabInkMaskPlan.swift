@@ -4,7 +4,6 @@ protocol TabInkLayer: AnyObject {
     associatedtype Related
     var superlayer: Related? { get }
     var sublayers: [Related]? { get }
-    var mask: Related? { get set }
     var bounds: CGRect { get }
     var position: CGPoint { get }
     var isHidden: Bool { get }
@@ -12,34 +11,6 @@ protocol TabInkLayer: AnyObject {
     var shownContents: AnyObject? { get }
     var contentsRect: CGRect { get }
     var animatesGlass: Bool { get }
-}
-
-struct TabInkVisibility<Layer: TabInkLayer> where Layer.Related == Layer {
-    private struct Hidden {
-        weak var icon: Layer?
-        let mask: Layer
-    }
-
-    private var hidden: [Hidden] = []
-
-    func usable(_ layer: Layer) -> Bool {
-        guard let mask = layer.mask else { return true }
-        return hidden.contains { $0.icon === layer && $0.mask === mask }
-    }
-
-    mutating func show(_ icons: [Layer], makeMask: () -> Layer) {
-        hidden = hidden.filter { entry in
-            guard let icon = entry.icon, icon.mask === entry.mask else { return false }
-            if icons.contains(where: { $0 === icon }) { return true }
-            icon.mask = nil
-            return false
-        }
-        for icon in icons where icon.mask == nil {
-            let mask = makeMask()
-            icon.mask = mask
-            hidden.append(Hidden(icon: icon, mask: mask))
-        }
-    }
 }
 
 struct TabInkSnapshot<Layer: TabInkLayer> where Layer.Related == Layer {

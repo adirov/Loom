@@ -16,14 +16,14 @@
     "description": "Searches localisation keys and English text, for l10n(\"Key\").",
     "parameters": [
       [
-        "limit",
-        "integer",
-        "maximum results, default 20"
-      ],
-      [
         "query",
         "string",
         "words or key fragment"
+      ],
+      [
+        "limit",
+        "integer",
+        "maximum results, default 20"
       ]
     ],
     "required": [
@@ -43,7 +43,7 @@
       [
         "id",
         "string",
-        "screen id, e.g. app.settings"
+        "screen id, e.g. {exampleScreenID}"
       ]
     ],
     "required": [
@@ -55,6 +55,16 @@
     "description": "Compiles Loom source and reports errors with line and column; with id, also checks the screen contract and returns a diff against the screen's current source. With id and edits instead of source, checks the screen with the edits applied. findings are things the user would notice, such as a list that gets slow or a view that flashes, each with the better way to write it; repairable ones are repaired by fix, which returns the new source and its diff and installs nothing.",
     "parameters": [
       [
+        "source",
+        "string",
+        "Loom source"
+      ],
+      [
+        "id",
+        "string",
+        "screen id to check the contract against"
+      ],
+      [
         "edits",
         "array",
         "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
@@ -63,16 +73,6 @@
         "fix",
         "boolean",
         "return the source with the certain repairs"
-      ],
-      [
-        "id",
-        "string",
-        "screen id to check the contract against"
-      ],
-      [
-        "source",
-        "string",
-        "Loom source"
       ]
     ],
     "required": []
@@ -82,19 +82,14 @@
     "description": "Compare screen history versions.",
     "parameters": [
       [
-        "color",
-        "number",
-        "channel tolerance"
-      ],
-      [
         "id",
         "string",
         "screen id"
       ],
       [
-        "points",
+        "version",
         "number",
-        "geometry tolerance"
+        "baseline"
       ],
       [
         "to",
@@ -102,9 +97,14 @@
         "target"
       ],
       [
-        "version",
+        "points",
         "number",
-        "baseline"
+        "geometry tolerance"
+      ],
+      [
+        "color",
+        "number",
+        "channel tolerance"
       ]
     ],
     "required": [
@@ -169,14 +169,14 @@
     "description": "Step forward or back.",
     "parameters": [
       [
-        "direction",
-        "string",
-        "forward or back"
-      ],
-      [
         "screen",
         "string",
         "screen id"
+      ],
+      [
+        "direction",
+        "string",
+        "forward or back"
       ]
     ],
     "required": [
@@ -188,11 +188,6 @@
     "description": "Fix measured layout findings with bounded AST edits.",
     "parameters": [
       [
-        "budget",
-        "number",
-        "max attempts"
-      ],
-      [
         "goal",
         "string",
         "layout rule"
@@ -201,6 +196,11 @@
         "screen",
         "string",
         "screen id"
+      ],
+      [
+        "budget",
+        "number",
+        "max attempts"
       ],
       [
         "tokens",
@@ -224,14 +224,14 @@
     "description": "Apply compiler edits after preview checks.",
     "parameters": [
       [
-        "edits",
-        "array",
-        "structural operations"
-      ],
-      [
         "id",
         "string",
         "screen id"
+      ],
+      [
+        "edits",
+        "array",
+        "structural operations"
       ]
     ],
     "required": [
@@ -263,14 +263,14 @@
     "description": "Compare screen or component variants in a labeled sheet.",
     "parameters": [
       [
-        "component",
-        "string",
-        "contract name"
-      ],
-      [
         "screen",
         "string",
         "screen id"
+      ],
+      [
+        "component",
+        "string",
+        "contract name"
       ],
       [
         "variants",
@@ -287,14 +287,14 @@
     "description": "Compiler dependencies or reverse users.",
     "parameters": [
       [
-        "offset",
-        "number",
-        "resume cursor"
-      ],
-      [
         "query",
         "string",
         "screen, component or library function"
+      ],
+      [
+        "offset",
+        "number",
+        "resume cursor"
       ]
     ],
     "required": [
@@ -340,14 +340,14 @@
     "description": "Inspect a screen subtree.",
     "parameters": [
       [
-        "element",
-        "string",
-        "id or @ path"
-      ],
-      [
         "screen",
         "string",
         "screen id"
+      ],
+      [
+        "element",
+        "string",
+        "id or @ path"
       ],
       [
         "tokens",
@@ -364,6 +364,11 @@
     "description": "Explain position, truncation or color.",
     "parameters": [
       [
+        "screen",
+        "string",
+        "screen id"
+      ],
+      [
         "element",
         "string",
         "id or @ path"
@@ -372,11 +377,6 @@
         "question",
         "string",
         "why"
-      ],
-      [
-        "screen",
-        "string",
-        "screen id"
       ]
     ],
     "required": [
@@ -390,19 +390,9 @@
     "description": "Renders Loom source or a screen to a PNG and returns its path, the element tree, emitted events and timings. With id and edits, renders the screen with the edits applied. Actions run in order: {\"tap\": \"text or id\"}, {\"set\": {\"slot\": value}}, {\"scroll\": dy}. App actions are recorded in skippedActions, not run.",
     "parameters": [
       [
-        "actions",
-        "array",
-        "interactions to run before capturing"
-      ],
-      [
-        "edits",
-        "array",
-        "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
-      ],
-      [
-        "height",
-        "number",
-        "default 700"
+        "source",
+        "string",
+        "Loom source"
       ],
       [
         "id",
@@ -410,9 +400,9 @@
         "screen id (instead of source)"
       ],
       [
-        "source",
-        "string",
-        "Loom source"
+        "edits",
+        "array",
+        "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
       ],
       [
         "state",
@@ -420,14 +410,24 @@
         "initial state slot values"
       ],
       [
+        "width",
+        "number",
+        "default 400"
+      ],
+      [
+        "height",
+        "number",
+        "default 700"
+      ],
+      [
         "theme",
         "string",
         "theme name, e.g. Day or Night"
       ],
       [
-        "width",
-        "number",
-        "default 400"
+        "actions",
+        "array",
+        "interactions to run before capturing"
       ]
     ],
     "required": []
@@ -437,14 +437,14 @@
     "description": "Checks and installs a screen override; the running screen updates live. Ask the user first. Pass request, the user's wish in their words, so the change can be redone when the bundled screen changes. For a small change, loom_edit_screen sends only the edits.",
     "parameters": [
       [
-        "apply",
-        "boolean",
-        "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft"
-      ],
-      [
         "id",
         "string",
         "screen id"
+      ],
+      [
+        "source",
+        "string",
+        "Loom source"
       ],
       [
         "request",
@@ -452,9 +452,9 @@
         "what the user asked for, kept with the change"
       ],
       [
-        "source",
-        "string",
-        "Loom source"
+        "apply",
+        "boolean",
+        "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft"
       ]
     ],
     "required": [
@@ -467,14 +467,9 @@
     "description": "Changes a screen by exact text replacements on its current source (the user's change if there is one, else the original), checks the result like loom_write_screen and installs it. Every old text must occur exactly once; the edits apply in order, all or none. Returns a short diff, or compile errors with line numbers and the line's text. dry_run checks without installing. Read the screen with loom_read_screen first and copy old text from it exactly.",
     "parameters": [
       [
-        "apply",
-        "boolean",
-        "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft"
-      ],
-      [
-        "dry_run",
-        "boolean",
-        "check and return the diff without installing"
+        "id",
+        "string",
+        "screen id"
       ],
       [
         "edits",
@@ -482,14 +477,19 @@
         "[{\"old\": exact text from the current source, \"new\": its replacement}, ...]; each old must occur exactly once"
       ],
       [
-        "id",
-        "string",
-        "screen id"
-      ],
-      [
         "request",
         "string",
         "what the user asked for, kept with the change"
+      ],
+      [
+        "dry_run",
+        "boolean",
+        "check and return the diff without installing"
+      ],
+      [
+        "apply",
+        "boolean",
+        "while the screen is open in an editor that keeps drafts, true installs the change; without it the change becomes the editor's unapplied draft"
       ]
     ],
     "required": [
@@ -622,9 +622,9 @@
     "description": "Checks and replaces the user component library. It may redefine a prelude constant (let pageInset = 24) or a prelude component; the later definition wins. Changing a shared constant is the preferred way to change spacing everywhere. Every installed library is a version that loom_undo, loom_redo and loom_goto reach with the id components. dry_run returns the diff without writing.",
     "parameters": [
       [
-        "dry_run",
-        "boolean",
-        "check and return the diff without writing"
+        "source",
+        "string",
+        "Loom source with constant and component declarations only"
       ],
       [
         "request",
@@ -632,9 +632,9 @@
         "what the user asked for, kept with the version"
       ],
       [
-        "source",
-        "string",
-        "Loom source with constant and component declarations only"
+        "dry_run",
+        "boolean",
+        "check and return the diff without writing"
       ]
     ],
     "required": [
@@ -652,14 +652,14 @@
     "description": "Opens the Loom editor with a live preview so the user can see and try the source.",
     "parameters": [
       [
-        "id",
-        "string",
-        "screen id (instead of source, or to save into)"
-      ],
-      [
         "source",
         "string",
         "Loom source"
+      ],
+      [
+        "id",
+        "string",
+        "screen id (instead of source, or to save into)"
       ],
       [
         "title",

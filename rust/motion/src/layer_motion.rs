@@ -63,7 +63,7 @@ impl PixelStepTrack {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MatchedPlace {
     pub frame: Rect,
     pub corner: f64,
@@ -93,23 +93,66 @@ impl MatchedPlace {
     }
 }
 pub fn matched_curve(style: Option<Curve>, seconds: f64, limit: f64, update: Option<Curve>, duration: f64) -> Curve {
-    style.unwrap_or_else(|| {
-        if seconds > 0. {
-            Curve::named("default", min(seconds, limit), 0.)
-        } else {
-            update.unwrap_or_else(|| Curve::named("easeOut", duration, 0.))
-        }
-    })
+    let choice = match_timing(style.is_some(), seconds, limit, update.is_some(), duration);
+    match choice.source {
+        1 => style.unwrap(),
+        2 => update.unwrap(),
+        3 => Curve::named("default", choice.seconds, 0.),
+        _ => Curve::named("easeOut", choice.seconds, 0.),
+    }
 }
-#[derive(Default)]
-pub struct MatchedViews {
-    shown: Vec<(String, u64, MatchedPlace)>,
-    before: Vec<(String, u64, MatchedPlace)>,
-    left: HashMap<String, (u64, MatchedPlace)>,
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MatchTiming {
+    pub source: u8,
+    pub seconds: f64,
+}
+
+#[inline]
+pub fn match_timing(style: bool, seconds: f64, limit: f64, update: bool, duration: f64) -> MatchTiming {
+    if style {
+        MatchTiming { source: 1, seconds: 0. }
+    } else if seconds > 0. {
+        MatchTiming { source: 3, seconds: min(seconds, limit) }
+    } else if update {
+        MatchTiming { source: 2, seconds: 0. }
+    } else {
+        MatchTiming { source: 0, seconds: duration }
+    }
+}
+
+pub type MatchedViews = Matches<MatchedPlace>;
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum MatchKey {
+    Inline([u8; 16]),
+    Text(String),
+}
+
+impl MatchKey {
+    fn new(id: &str) -> Self {
+        let text = loom_strings::canonical(id);
+        if text.len() > 15 {
+            return Self::Text(text.into_owned());
+        }
+        let mut bytes = [0; 16];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        bytes[15] = text.len() as u8;
+        Self::Inline(bytes)
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Matches<P> {
+    shown: Vec<(Option<MatchKey>, u64, P)>,
+    before: Vec<(Option<MatchKey>, u64, P)>,
+    left: HashMap<MatchKey, (u64, P)>,
     indexed: bool,
     taken: HashSet<u64>,
 }
-impl MatchedViews {
+
+impl<P: Copy> Matches<P> {
     pub fn is_empty(&self) -> bool {
         self.before.is_empty()
     }
@@ -122,29 +165,31 @@ impl MatchedViews {
         self.left.clear();
         self.indexed = false;
     }
-    pub fn note(&mut self, id: &str, link: u64, place: MatchedPlace) {
-        self.shown.push((loom_strings::canonical(id).into_owned(), link, place))
+    pub fn note(&mut self, id: &str, link: u64, place: P) {
+        self.shown.push((Some(MatchKey::new(id)), link, place))
     }
-    pub fn add_left(&mut self, id: &str, link: u64, place: MatchedPlace) {
+    pub fn add_left(&mut self, id: &str, link: u64, place: P) {
         if !id.is_empty() {
-            self.before.push((loom_strings::canonical(id).into_owned(), link, place))
+            self.before.push((Some(MatchKey::new(id)), link, place))
         }
     }
-    pub fn take(&mut self, id: &str, attached: impl Fn(u64) -> bool) -> Option<MatchedPlace> {
+    pub fn take(&mut self, id: &str, attached: impl Fn(u64) -> bool) -> Option<P> {
+        self.take_with(id, |link, _| attached(link)).map(|(place, _)| place)
+    }
+    pub fn take_with(&mut self, id: &str, attached: impl Fn(u64, P) -> bool) -> Option<(P, bool)> {
         if id.is_empty() || self.before.is_empty() {
             return None;
         }
         if !self.indexed {
-            for (key, link, place) in &self.before {
-                if !attached(*link) {
-                    self.left.insert(key.clone(), (*link, *place));
+            for (key, link, place) in &mut self.before {
+                if !attached(*link, *place) && let Some(key) = key.take() {
+                    self.left.insert(key, (*link, *place));
                 }
             }
             self.indexed = true;
         }
-        let (link, place) = self.left.remove(loom_strings::canonical(id).as_ref())?;
-        self.taken.insert(link);
-        Some(place)
+        let (link, place) = self.left.remove(&MatchKey::new(id))?;
+        Some((place, self.taken.insert(link)))
     }
     pub fn is_taken(&self, link: u64) -> bool {
         self.taken.contains(&link)

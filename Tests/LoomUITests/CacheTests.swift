@@ -5,13 +5,13 @@ import XCTest
 @testable import LoomUI
 
 final class CacheTests: XCTestCase {
-    func testImageBytesIncludesKnobImages() {
-        BarLayer.knobs.removeAll()
-        defer { BarLayer.knobs.removeAll() }
+    func testImageBytesIncludesPlaceholders() {
+        ImageLayer.placeholders.removeAll()
+        defer { ImageLayer.placeholders.removeAll() }
         let before = LoomCaches.imageBytes
-        let knob = image(16, 16)
-        BarLayer.knobs.set("knob", knob)
-        XCTAssertEqual(LoomCaches.imageBytes, before + knob.bytesPerRow * knob.height)
+        let placeholder = image(16, 16)
+        ImageLayer.placeholders.set(.init(name: "pending", width: 16, height: 16, color: 0, scale: 1, weight: nil), placeholder)
+        XCTAssertEqual(LoomCaches.imageBytes, before + placeholder.bytesPerRow * placeholder.height)
         LoomCaches.purge()
         XCTAssertEqual(LoomCaches.imageBytes, 0)
     }
@@ -122,14 +122,14 @@ final class CacheTests: XCTestCase {
         }
     }
 
-    func testPurgeClearsKnobImages() throws {
-        BarLayer.knobs.removeAll()
-        defer { BarLayer.knobs.removeAll() }
-        _ = try XCTUnwrap(BarLayer.shadowedKnobImage(16, shift: 0, scale: 2))
-        XCTAssertGreaterThan(BarLayer.knobs.bytes, 0)
+    func testPurgeClearsPlaceholderImages() {
+        ImageLayer.placeholders.removeAll()
+        defer { ImageLayer.placeholders.removeAll() }
+        ImageLayer.placeholders.set(.init(name: "pending", width: 16, height: 16, color: 0, scale: 1, weight: nil), image(16, 16))
+        XCTAssertGreaterThan(ImageLayer.placeholders.bytes, 0)
         LoomCaches.purge()
-        XCTAssertEqual(BarLayer.knobs.count, 0)
-        XCTAssertEqual(BarLayer.knobs.bytes, 0)
+        XCTAssertEqual(ImageLayer.placeholders.count, 0)
+        XCTAssertEqual(ImageLayer.placeholders.bytes, 0)
     }
 
     func testPurgeEmptiesSharedCaches() {

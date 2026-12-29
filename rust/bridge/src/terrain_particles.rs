@@ -2,6 +2,7 @@
 
 use loom_terrain_particles::Mesh;
 
+pub(crate) mod cloud;
 pub(crate) mod confetti;
 pub(crate) mod emitter;
 pub(crate) mod grass;

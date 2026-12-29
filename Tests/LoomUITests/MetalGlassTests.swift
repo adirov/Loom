@@ -410,7 +410,7 @@ final class MetalLensTests: XCTestCase {
         guard slots.count == 3 else { return XCTFail("Missing lens slots") }
         let slot = slots[1].offsetBy(dx: frame.minX, dy: frame.minY)
         func lift(_ progress: CGFloat) {
-            layers.update(lensFrame: slot, progress: progress, backingScale: 2, animation: .immediate, restingBlurRadius: 16, restingTint: nil, sources: [])
+            layers.update(lensFrame: slot, progress: progress, backingScale: 2, animation: .immediate, restingBlurRadius: 16, restingTint: nil)
         }
         lift(1)
         let metal = try XCTUnwrap(layers.metal)

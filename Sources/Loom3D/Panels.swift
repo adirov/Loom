@@ -186,22 +186,25 @@ extension LoomScenePlugin {
         }
         let layer: CALayer? = renderer?.layer ?? hostStorage.fallback
         guard let l = layer else { return }
-        if l.superlayer !== host {
-            LoomLayerTransaction.begin(animated: false)
-            host.addSublayer(l)
-            LoomLayerTransaction.commit()
-            needsDraw = true
+        attach(l, to: host)
+    }
+
+    func attachNative(_ renderer: SceneRenderer, to host: CALayer) {
+        attach(renderer.layer, to: host)
+    }
+
+    private func attach(_ layer: CALayer, to host: CALayer) {
+        let fallback = layer === hostStorage.fallback
+        let frame = fallback ? CGRect(x: 0, y: max(0, host.bounds.height / 2 - 9), width: host.bounds.width, height: 18) : host.bounds
+        guard layer.superlayer !== host || layer.frame != frame else { return }
+        LoomLayerTransaction.begin(animated: false)
+        if layer.superlayer !== host { host.addSublayer(layer) }
+        if !fallback, layer.frame != frame {
+            layer.contentsGravity = ScenePluginPolicy.stretchesPicture(width: frame.width, height: frame.height, from: (layer.bounds.width, layer.bounds.height)) ? .resize : .center
         }
-        let frame = l === hostStorage.fallback ? CGRect(x: 0, y: max(0, host.bounds.height / 2 - 9), width: host.bounds.width, height: 18) : host.bounds
-        if l.frame != frame {
-            LoomLayerTransaction.begin(animated: false)
-            if renderer != nil {
-                l.contentsGravity = ScenePluginPolicy.stretchesPicture(width: frame.width, height: frame.height, from: (l.bounds.width, l.bounds.height)) ? .resize : .center
-            }
-            l.frame = frame
-            LoomLayerTransaction.commit()
-            needsDraw = true
-        }
+        layer.frame = frame
+        LoomLayerTransaction.commit()
+        needsDraw = true
     }
 
     @_spi(LoomTools) public func withSnapshot<T>(_ capture: () -> T) -> T? {
@@ -215,18 +218,22 @@ extension LoomScenePlugin {
     }
 
     func still() -> CALayer? {
-        guard let renderer, let view, let parent = renderer.layer.superlayer else { return nil }
+        guard let renderer, let view else { return nil }
         renderer.setLinear(scene.linear)
-        let scale = backingScale(view)
-        let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes, tiltShift: tiltShift != nil)
-        guard dimensions.width > 0, dimensions.height > 0,
-              let texture = makeRenderTarget(renderer, size: dimensions, storage: .managed) else { return nil }
+        guard renderer.resize(size, scale: backingScale(view), textureCap: scene.limits.textureBytes, tiltShift: tiltShift != nil) != .zero else { return nil }
+        return nativeStill(renderer) { target in
+            let draws = stats.draws
+            render(dt: 0, snapshot: target)
+            return stats.draws > draws
+        }
+    }
+
+    func nativeStill(_ renderer: SceneRenderer, draw: (MTLTexture) -> Bool) -> CALayer? {
+        guard let parent = renderer.layer.superlayer,
+              let texture = makeRenderTarget(renderer, size: renderer.layer.drawableSize, storage: .managed), draw(texture) else { return nil }
         let width = texture.width, height = texture.height
-        let draws = stats.draws
-        render(dt: 0, snapshot: texture)
         let rowBytes = LoomBitmap.rowBytes(width)
-        guard stats.draws > draws,
-              let total = LoomTexturePixels.bufferSize(height: height, bytesPerRow: rowBytes),
+        guard let total = LoomTexturePixels.bufferSize(height: height, bytesPerRow: rowBytes),
               let buffer = renderer.metal.queue.makeCommandBuffer(),
               let blit = buffer.makeBlitCommandEncoder() else { return nil }
         blit.synchronize(resource: texture)
@@ -303,10 +310,7 @@ extension LoomScenePlugin {
 
     private func makeRenderTarget(_ renderer: SceneRenderer, size: CGSize, storage: MTLStorageMode) -> MTLTexture? {
         let (width, height) = ScenePluginPolicy.textureSize(width: size.width, height: size.height)
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat, width: width, height: height, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = storage
-        return renderer.metal.device.makeTexture(descriptor: d)
+        return renderer.metal.device.sceneTexture(renderer.pixelFormat, width, height, storage: storage)
     }
 
     @_spi(Benchmark) public func gpuThroughput(frames: Int) -> (msPerFrame: Double, gpuMs: [Double]) {

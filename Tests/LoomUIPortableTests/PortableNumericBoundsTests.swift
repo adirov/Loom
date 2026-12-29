@@ -67,17 +67,11 @@ final class PortableNumericBoundsTests: XCTestCase {
         XCTAssertEqual(TextRollModel.sampleCount(duration: .nan), 2)
     }
 
-    func testScrollFlightAndTabGroupAndMorphAndVariableBlurClampExtremeValues() {
+    func testScrollFlightAndTabGroupAndVariableBlurClampExtremeValues() {
         let track = LoomScrollFlightTiming.pinTrack(from: 10, begin: 0, end: 1e20) { _ in 0.5 }
         XCTAssertEqual(track.times.count, 12_001)
         let nanTrack = LoomScrollFlightTiming.pinTrack(from: 10, begin: 0, end: .infinity) { _ in 0.5 }
         XCTAssertEqual(nanTrack.times.count, 2)
-
-        let raster = TextMorphRaster(width: 100, height: 50, scale: 2, outset: .zero)
-        XCTAssertEqual(raster.pixel(x: 1e20), 100)
-        XCTAssertEqual(raster.pixel(x: -1e20), 0)
-        XCTAssertEqual(raster.pixel(x: .infinity), 100)
-        XCTAssertEqual(raster.pixel(y: .nan), 0)
 
         let dims = LoomVariableBlurPlan.pixelDimensions(maskHeight: 1e20, scale: 2)
         XCTAssertEqual(dims.width, 2)

@@ -38,13 +38,13 @@ pub enum Lens {
 #[derive(Debug, Default)]
 pub struct StepSlider {
     pub current: usize,
-    settle: Option<Settle>,
-    press: Option<(f64, bool)>,
-    committed: Option<(usize, f64)>,
-    reported: Option<usize>,
-    host_current: usize,
-    count: usize,
-    shown: bool,
+    pub settle: Option<Settle>,
+    pub press: Option<(f64, bool)>,
+    pub committed: Option<(usize, f64)>,
+    pub reported: Option<usize>,
+    pub host_current: usize,
+    pub count: usize,
+    pub shown: bool,
 }
 
 impl StepSlider {
@@ -225,7 +225,7 @@ impl Settle {
         times.clear();
         times.push(0.);
         for (time, position) in self.samples() {
-            let next = (index as f64) <= position + 0.001;
+            let next = Geometry::passed(index, position);
             if passed.last() == Some(&next) {
                 continue;
             }
@@ -249,10 +249,10 @@ pub struct Geometry {
     pub min_x: f64,
     pub line_width: f64,
     pub per: f64,
-    insets: Insets,
-    shift: f64,
-    start: f64,
-    end: f64,
+    pub insets: Insets,
+    pub shift: f64,
+    pub start: f64,
+    pub end: f64,
 }
 
 fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
@@ -325,6 +325,9 @@ impl Geometry {
         } else {
             1
         }
+    }
+    pub fn passed(index: usize, pos: f64) -> bool {
+        index as f64 <= pos + 0.001
     }
     pub fn center(&self, index: usize) -> f64 {
         self.min_x + self.per * index as f64

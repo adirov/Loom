@@ -104,6 +104,13 @@ mod glass;
 pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
+pub mod picture_2d {
+    pub use loom_scene_2d::{ChunkImage, Pixels};
+}
+pub mod camera_2d {
+    pub use super::scene::camera_view::host_camera;
+    pub use loom_scene_2d::{Camera, CameraState, CameraView, world_size};
+}
 pub mod platformer {
     pub use loom_scene_2d::{BodyFilter, Controller, ControllerPhysics, held_input};
 }
@@ -114,9 +121,10 @@ pub mod confetti {
     };
 }
 mod scene;
+pub use scene::physics::plans as physics_plans;
 mod scroll_path;
 mod pin_scroll;
-pub use pin_scroll::{PinBounds, PinPlacement, PinPosition, PinScroll, PinSpan};
+pub use pin_scroll::{PinBounds, PinLayer, PinPlacement, PinPosition, PinScroll, PinSpan};
 pub(crate) use scroll_path::PathShift;
 pub use scroll_path::ScrollPath;
 pub(crate) use scene::sprite::Note as SpriteNote;
@@ -208,11 +216,54 @@ impl crate::layout::page::PageLayout {
         self.movers.shown(element).map(|shown| self.turned(element, shown.turn, frame))
     }
 
-    pub fn mounted_transform(&self, element: u32, frame: crate::model::Frame) -> Option<loom_motion::transforms::Matrix> {
+    pub(crate) fn tilt_look(
+        &self,
+        element: u32,
+        effects: Option<&Effects>,
+        size: [f64; 2],
+        scale: f64,
+    ) -> Option<pointer_tilt::Look> {
+        let tilt = effects?.tilt()?;
+        let unit = effects
+            .and_then(|fx| fx.anchor)
+            .map_or([0.5; 2], |a| a.unit(self.layout.tree.n(element).has(crate::layout::tree::bit::RTL)));
+        Some(self.tilts.look(element, tilt, size, scale, unit))
+    }
+
+    pub fn mounted_transform(
+        &self,
+        element: u32,
+        frame: crate::model::Frame,
+        required: bool,
+    ) -> Option<(Option<loom_motion::transforms::Matrix>, bool)> {
         use loom_motion::transforms::Matrix;
-        let local = self.movers.matrix(element, self.effects.get(&element).map(|value| value.as_ref()))?;
-        let [x, y] = self.pivot(element, frame);
-        Some(local.translated(-x, -y, 0.).concat(Matrix::IDENTITY.translated(x, y, 0.)))
+        let layer = if self.paints[element as usize].insets { self.layer(element, frame) } else { frame };
+        let effects = self.effects.get(&element).map(std::sync::Arc::as_ref);
+        let own = self.movers.matrix(element, effects).copied();
+        if required && own.is_none() {
+            return None;
+        }
+        let look = self.tilt_look(element, effects, [layer.width, layer.height], self.layout.scale.max(1.));
+        let visible = look.as_ref().is_none_or(|look| look.is_visible);
+        let leaning = look.and_then(|look| look.matrix);
+        let local = match (leaning, own) {
+            (Some(leaning), Some(own)) => Some(leaning.concat(own)),
+            (Some(m), None) | (None, Some(m)) => Some(m),
+            (None, None) => None,
+        };
+        let projected = local.map(|m| {
+            let [x, y] = self.pivot(element, layer);
+            m.translated(-x, -y, 0.).concat(Matrix::IDENTITY.translated(x, y, 0.))
+        });
+        let pose = self.turn_of(element, layer).map(|t| {
+            Matrix([t.a, t.b, 0., 0., t.c, t.d, 0., 0., 0., 0., 1., 0., t.tx, t.ty, 0., 1.])
+        });
+        let total = match (projected, pose) {
+            (Some(projected), Some(pose)) => Some(projected.concat(pose)),
+            (Some(m), None) | (None, Some(m)) => Some(m),
+            (None, None) => None,
+        };
+        Some((total, visible))
     }
 
     pub fn moving_offset_delta(&self, element: u32) -> [f64; 2] {

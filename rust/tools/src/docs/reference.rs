@@ -1,4 +1,4 @@
-use loom_compiler::{Builtin, Lexer, PropKey, TokenKind};
+use loom_compiler::{Builtin, PropKey, documentation::reference::{Vocabulary, render}};
 
 pub const VIEWS: &[&str] = &[
     "VStack",
@@ -169,53 +169,8 @@ impl Default for HostVocabulary {
     }
 }
 
-fn sorted_csv(items: &[String]) -> String {
-    let mut sorted: Vec<&str> = items.iter().map(String::as_str).collect();
-    sorted.sort_unstable();
-    sorted.join(", ")
-}
-
 pub fn reference(desktop: bool) -> String {
     with_host(desktop, "", "", &HostVocabulary::default())
-}
-
-fn component_section(out: &mut String, title: &str, source: &str) {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    if source.is_empty() {
-        return;
-    }
-    out.push_str(&format!("## {title} components\n\n"));
-    let (tokens, _) = Lexer::new(source, 0, 1).tokens_without_invalid();
-    let mut tokens = tokens.iter().map(|t| &t.kind).peekable();
-    while let Some(token) = tokens.next() {
-        if !matches!(token, TokenKind::Ident(word) if word == "component") {
-            continue;
-        }
-        let Some(TokenKind::Ident(name)) = tokens.next() else {
-            continue;
-        };
-        let mut params = Vec::new();
-        if matches!(tokens.peek(), Some(TokenKind::Symbol("("))) {
-            tokens.next();
-            let mut parameter = true;
-            for token in tokens.by_ref() {
-                match token {
-                    TokenKind::Symbol(")") => break,
-                    TokenKind::Symbol(",") => parameter = true,
-                    TokenKind::Ident(value) if parameter => {
-                        params.push(value.as_str());
-                        parameter = false;
-                    }
-                    TokenKind::Eof => params.clear(),
-                    _ => {}
-                }
-            }
-        }
-        out.push_str(&format!("- `{name}({})`\n", params.join(", ")));
-    }
-    out.push_str("\n```\n");
-    out.push_str(source.trim());
-    out.push_str("\n```\n\n");
 }
 
 pub(super) fn with_host(
@@ -224,11 +179,7 @@ pub(super) fn with_host(
     components: &str,
     host: &HostVocabulary,
 ) -> String {
-    let mut out = format!(
-        "# Loom reference (generated from the running engine)\n\n## Views\n\n{}\n\n",
-        VIEWS.join(", ")
-    );
-    let mut props: Vec<_> = PropKey::ALL
+    let props: Vec<_> = PropKey::ALL
         .iter()
         .filter(|p| {
             !p.is_internal()
@@ -250,11 +201,6 @@ pub(super) fn with_host(
         })
         .map(|p| p.name())
         .collect();
-    props.sort_unstable();
-    out.push_str(&format!(
-        "## Properties (use as `.name(value)` or `name:`)\n\n{}\n\n",
-        props.join(", ")
-    ));
     let mut aliases: Vec<_> = PropKey::aliases()
         .iter()
         .map(|(a, p)| format!("{a} → {}", p.name()))
@@ -263,38 +209,26 @@ pub(super) fn with_host(
         "direction → layoutDirection".into(),
         "features → fontFeatures".into(),
     ]);
-    aliases.sort();
-    aliases.dedup();
-    out.push_str(&format!("Aliases: {}\n\n", aliases.join(", ")));
-    out.push_str("Shorthand modifiers: bold(), fillWidth(), fillHeight(), grow(), border(), shadow(), animation(), padding(h:v:top:bottom:leading:trailing:), margin(h:v:top:bottom:leading:trailing:), lineHeight(n)/lineHeight(points:), cornerRadius(topLeading:topTrailing:bottomLeading:bottomTrailing:), border(color, top:bottom:leading:trailing:), border(color, width, dash:), frame(width:height:min…:max…:), offset(x:y:), font(size:weight:)\n\n");
     let functions: Vec<_> = Builtin::ALL
         .iter()
         .filter(|b| b.name() != "entries" && !b.name().starts_with('#'))
         .map(|b| b.name())
         .collect();
-    out.push_str(&format!("## Functions\n\n{} (aliases: len, string, tr, sorted, reversed, where)\n\nWith a lambda (`x => e`, `(x, i) => e`): map, filter, sum, sortBy, any, all, count, first, findIndex, minBy, maxBy, reduce, groupBy, find\n\n",functions.join(", ")));
-    out.push_str(&format!("## Keywords\n\n{}\n\n", KEYWORDS.join(", ")));
-    component_section(&mut out, "Prelude", prelude);
-    component_section(&mut out, "User", components);
-    if desktop {
-        if !host.colors.is_empty() {
-            out.push_str(&format!(
-                "## Theme colour tokens\n\n{}\n\n",
-                sorted_csv(&host.colors)
-            ));
-        }
-        if !host.fonts.is_empty() {
-            out.push_str(&format!(
-                "## Font styles\n\n{}\n\n",
-                sorted_csv(&host.fonts)
-            ));
-        }
-        if !host.images.is_empty() {
-            out.push_str(&format!(
-                "## Images\n\n{}\n\nAny other name is drawn as an SF Symbol.\n\n",
-                sorted_csv(&host.images)
-            ));
-        }
+    fn items(values: &[String], desktop: bool) -> Vec<&str> {
+        if desktop { values.iter().map(String::as_str).collect() } else { Vec::new() }
     }
-    out
+    render(Vocabulary {
+        views: VIEWS.to_vec(),
+        properties: props,
+        aliases,
+        functions,
+        lambdas: vec!["map", "filter", "sum", "sortBy", "any", "all", "count", "first", "findIndex", "minBy", "maxBy", "reduce", "groupBy", "find"],
+        keywords: KEYWORDS.to_vec(),
+        colors: items(&host.colors, desktop),
+        fonts: items(&host.fonts, desktop),
+        images: items(&host.images, desktop),
+        capabilities: Vec::new(),
+    }, prelude.strip_prefix('\u{feff}').unwrap_or(prelude),
+       components.strip_prefix('\u{feff}').unwrap_or(components),
+       loom_text_tools::is_word_scalar)
 }

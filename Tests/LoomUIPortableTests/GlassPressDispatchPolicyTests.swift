@@ -19,29 +19,6 @@ final class GlassPressDispatchPolicyTests: XCTestCase {
         }
     }
 
-    func testTierReceivesOriginalAndFollowRunsLast() {
-        for tier in [nil, 2] {
-            for transform in [0, 7] {
-                var events: [Int?] = []
-                Press.dispatch(transform, identity: transform == 0, tier: tier,
-                    members: { events += [$0, $1] }, apply: { events.append($0) }, follow: { events += [9, $0] })
-                let press = transform == 0 ? nil : transform
-                XCTAssertEqual(events, tier == nil ? [press, 9, press] : [2, transform, 9, press])
-            }
-        }
-    }
-
-    func testMotionSkipsOnlyRedundantRelease() {
-        var applied: [Int?] = []
-        for transform: Int? in [nil, 0, 7, nil] {
-            Press.dispatchMotion(transform, hasPress: applied.last != nil) { applied.append($0) }
-        }
-        XCTAssertEqual(applied, [0, 7, nil])
-        var pressChecks = 0
-        Press.dispatchMotion(5, hasPress: { pressChecks += 1; return false }()) { _ in }
-        XCTAssertEqual(pressChecks, 0)
-    }
-
     func testPlacementUnwrapsOneChildAndRequiresGeometry() {
         func geometry(_ path: String, _ children: [String]? = nil) -> String? {
             Scan.geometry(path, children: children, basic: { $0 == "group" ? nil : $0 }, path: { $0 })

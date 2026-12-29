@@ -64,7 +64,7 @@ final class LoomCompletionIndex {
 
     let preludeEntries: [LoomDocEntry]
     private let libraries: [LoomLibrary], hints: LoomCompletionHints
-    private let docByName: [String: LoomDocEntry], functionDocs: [String: (library: Int, function: Int)]
+    let docByName: [String: LoomDocEntry]
     private let browserLock = NSLock()
     private var browser: (LoomBridgeObject, [LoomDocEntry])?
     let modifierDocs: [String: LoomDocEntry]
@@ -144,21 +144,13 @@ final class LoomCompletionIndex {
         self.preludeEntries = preludeEntries
         for entry in preludeEntries { docs[entry.name] = entry }
 
-        var functions: [String: (library: Int, function: Int)] = [:]
         for (index, lib) in data.libraries.enumerated() {
             docs[lib.name] = LoomDocCatalog.entries(lib, at: index, editor: editor, function: -2).first
-            for (offset, function) in lib.functions.enumerated() { functions[function.name] = (index, offset) }
         }
         libraries = data.libraries
         hints = data.hints
         docByName = docs
-        functionDocs = functions
         modifierDocs = modDocs
-    }
-
-    func doc(named name: String) -> LoomDocEntry? {
-        guard let (index, position) = functionDocs[name] else { return docByName[name] }
-        return LoomDocCatalog.entries(libraries[index], at: index, editor: editor, function: position, shapes: hints.recordShapes).first
     }
 
     private static func metadata(_ entry: LoomDocEntry) -> Value {

@@ -32,14 +32,6 @@ public enum LoomGameValues {
         return out
     }
 
-    public static func pixels(_ art: LoomPixelArt) -> Value {
-        .record(LoomRecord(pairs: [
-            ("w", .int(art.width)), ("h", .int(art.height)),
-            ("palette", .list(art.palette.map { .int(Int($0)) })),
-            ("grid", .string(art.encoded())),
-        ]))
-    }
-
     public static func pixels(_ v: Value?) -> LoomPixelArt? {
         guard case let .record(r)? = v, let w = r["w"]?.asInt, let h = r["h"]?.asInt, let colors = r["palette"]?.asList, let grid = r["grid"]?.asString,
               colors.count <= LoomPixelArt.maxColors + 1,
@@ -137,17 +129,6 @@ public enum LoomGameValues {
                                  x: float(o["x"]), y: float(o["y"]), width: float(o["w"]), height: float(o["h"]), properties: props)
         }
         return (LoomTilemap(width: w, height: h, tileWidth: tw, tileHeight: th, tilesets: tilesets, layers: layers, objects: objects), pixelArt)
-    }
-
-    public static func objects(_ map: LoomTilemap) -> Value {
-        .list(map.objects.map { o in
-            var pairs: [(String, Value)] = [
-                ("id", .int(o.id)), ("name", .string(o.name)), ("type", .string(o.type)),
-                ("x", .double(Double(o.x))), ("y", .double(Double(o.y))), ("w", .double(Double(o.width))), ("h", .double(Double(o.height))),
-            ]
-            pairs.append(("props", .record(LoomRecord(o.properties.mapValues { .string($0) }))))
-            return .record(LoomRecord(pairs: pairs))
-        })
     }
 
     public static func spriteSheet(_ sheet: LoomSpriteSheet, pixels: Value?) -> Value {

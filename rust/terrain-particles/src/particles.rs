@@ -25,6 +25,9 @@ pub struct Grid {
 
 impl Grid {
     pub fn centered(center: [f32; 2], cell: f32) -> Result<Self, Error> {
+        if !valid_coordinates(center) {
+            return Err(Error::InvalidData);
+        }
         let half_span = (cell * HEIGHT_SIDE as f32) / 2.0;
         let grid = Self {
             origin: center.map(|coordinate| ((coordinate - half_span) / cell).floor() * cell),
@@ -100,6 +103,27 @@ impl Grid {
             return Ok(None);
         }
         Ok(Some(cell))
+    }
+
+    pub fn sample_into(
+        self,
+        mut terrain: impl FnMut(f32, f32) -> Option<f32>,
+        obstacles: impl IntoIterator<Item = Bounds>,
+        samples: &mut [f32; HEIGHT_COUNT],
+    ) -> Result<(), Error> {
+        self.validate()?;
+        let [xs, zs] = self.sample_axes();
+        let (rows, _) = samples.as_chunks_mut::<HEIGHT_SIDE>();
+        for (z, values) in zs.into_iter().zip(rows) {
+            for (x, height) in xs.into_iter().zip(values) {
+                *height = terrain(x, z).unwrap_or(0.0);
+                if !valid_height(*height) {
+                    return Err(Error::InvalidData);
+                }
+            }
+        }
+        self.apply_obstacles(samples, obstacles);
+        Ok(())
     }
 
     pub fn rebuild_samples(
@@ -233,22 +257,12 @@ impl Heights {
         &mut self,
         center: [f32; 2],
         cell: f32,
-        mut terrain: impl FnMut(f32, f32) -> Option<f32>,
+        terrain: impl FnMut(f32, f32) -> Option<f32>,
         obstacles: &[Bounds],
     ) -> Result<(), Error> {
         let grid = Grid::centered(center, cell)?;
-        let [xs, zs] = grid.sample_axes();
         let mut samples = [0.0; HEIGHT_COUNT];
-        let (rows, _) = samples.as_chunks_mut::<HEIGHT_SIDE>();
-        for (z, values) in zs.into_iter().zip(rows) {
-            for (x, height) in xs.into_iter().zip(values) {
-                *height = terrain(x, z).unwrap_or(0.0);
-                if !valid_height(*height) {
-                    return Err(Error::InvalidData);
-                }
-            }
-        }
-        grid.apply_obstacles(&mut samples, obstacles.iter().copied());
+        grid.sample_into(terrain, obstacles.iter().copied(), &mut samples)?;
         self.grid = grid;
         self.samples = samples;
         self.last_update = None;
@@ -2075,7 +2089,7 @@ fn mix([low, high]: [f32; 2], fraction: f32) -> f32 {
     low + (high - low) * fraction
 }
 
-fn rgb(color: u32) -> Vec3 {
+pub fn rgb(color: u32) -> Vec3 {
     [0, 8, 16].map(|shift| ((color >> shift) & 255) as f32 / 255.0)
 }
 
@@ -2083,7 +2097,7 @@ fn valid_coordinates<const N: usize>(values: [f32; N]) -> bool {
     values.into_iter().all(valid_height)
 }
 
-fn valid_height(value: f32) -> bool {
+pub fn valid_height(value: f32) -> bool {
     value.abs() <= MAX_COORDINATE
 }
 

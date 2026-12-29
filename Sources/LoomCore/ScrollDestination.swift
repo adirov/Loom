@@ -17,10 +17,6 @@ public extension LoomScrollRequest {
         return element
     }
 
-    func destination(from element: Element, goal: CGFloat? = nil) -> LoomScrollDestination? {
-        destination(from: element, goal: goal, frame: LoomFocusTraversal.absoluteFrame)
-    }
-
     func destination(from element: Element, goal: CGFloat? = nil, frame: (Element) -> CGRect) -> LoomScrollDestination? {
         switch target {
         case let .offset(offset):

@@ -85,6 +85,67 @@ final class PointerTransformTests: XCTestCase {
         XCTAssertTrue(try record() == frames)
     }
 
+    @MainActor func testNativeViewFollowsAncestorPointerTransform() throws {
+        let probe = EmptyControl(followsTransforms: true)
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ZStack { Rect().fill("blue").frame(width: 30, height: 20).id("twin") }.frame(width: 30, height: 20)
+                    .offset(x: 40, y: 30).pointerTransform(reference: "card", parallaxX: 4, parallaxY: 4, returnSpring: 0)
+                ZStack { Media("probe").frame(width: 30, height: 20) }.frame(width: 30, height: 20)
+                    .offset(x: 40, y: 30).pointerTransform(reference: "card", parallaxX: 4, parallaxY: 4, returnSpring: 0)
+            }.frame(width: 200, height: 120)
+                .pointerTransform(reference: "card", pitch: 6.5, yaw: 6.5, perspective: 800, origin: [0, 0], returnSpring: 0)
+                .transform(matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.0005, 0, 0, 0, 1]).id("face")
+        }.frame(width: 200, height: 120).id("card")
+        """
+        let view = try rustView(source, size: CGSize(width: 200, height: 120))
+        view.media = { element, _ in element.style.image == "probe" ? probe : nil }
+        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
+        let window = makeWindow(view)
+        defer { window.close() }
+        XCTAssertEqual(view.rustPage?.isLive, true)
+        let probeLayer = try XCTUnwrap(probe.view.layer)
+        let viewLayer = try XCTUnwrap(view.layer)
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 30, y: 0), CGPoint(x: 0, y: 20), CGPoint(x: 30, y: 20)]
+        func place(_ layer: CALayer, flipped: Bool) -> [CGPoint] {
+            let origin = layer.bounds.origin
+            return corners.map { c in
+                let p = view.isFlipped == flipped ? c : CGPoint(x: c.x, y: 20 - c.y)
+                return layer.convert(CGPoint(x: origin.x + p.x, y: origin.y + p.y), to: viewLayer)
+            }
+        }
+        func checkMatch() throws -> [CGPoint] {
+            let twinLayer = try XCTUnwrap(view.rustPage?.layers(id: "twin").first)
+            let native = place(probeLayer, flipped: probe.view.isFlipped)
+            let expected = place(twinLayer, flipped: true)
+            for (got, want) in zip(native, expected) {
+                XCTAssertEqual(got.x, want.x, accuracy: 1e-4)
+                XCTAssertEqual(got.y, want.y, accuracy: 1e-4)
+            }
+            return native
+        }
+        let rest = try checkMatch()
+        send(.mouseMoved, to: view, CGPoint(x: 180, y: 10), at: clock.time)
+        for _ in 0..<60 { clock.advance() }
+        XCTAssertFalse(CATransform3DIsIdentity(probeLayer.transform))
+        XCTAssertEqual(probeLayer.transform.m13, 0)
+        XCTAssertEqual(probeLayer.transform.m23, 0)
+        XCTAssertEqual(probeLayer.transform.m33, 1)
+        XCTAssertEqual(probeLayer.transform.m43, 0)
+        let tilted = try checkMatch()
+        XCTAssertGreaterThan(zip(tilted, rest).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0, 2)
+        view.mouseExited(with: event(view, .mouseMoved, CGPoint(x: 180, y: 10), clicks: 0, pressure: 0, at: clock.time))
+        for _ in 0..<30 { clock.advance() }
+        _ = try checkMatch()
+        for _ in 0..<180 { clock.advance() }
+        let settled = try checkMatch()
+        for (got, want) in zip(settled, rest) {
+            XCTAssertEqual(got.x, want.x, accuracy: 1e-4)
+            XCTAssertEqual(got.y, want.y, accuracy: 1e-4)
+        }
+    }
+
     @MainActor func testRoundedClipOfATransformFollowingNativeUsesTheUnposedAncestor() throws {
         let probe = EmptyControl(followsTransforms: true)
         let source = """

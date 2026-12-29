@@ -5,15 +5,6 @@ import Loom2D
 import LoomCore
 import LoomUI
 
-struct BodySyncStamp: Equatable {
-    let changes: Int
-    let moves: Int
-    let rows: Int
-    let scale: CGFloat
-    let isFocused: Bool
-    let actions: UInt64
-}
-
 extension Screen: LoomPhysicsHost {
     #if !LOOM_PORTABLE
     public var effectBudget: LoomEffectBudget? { nil }
@@ -29,43 +20,6 @@ extension Screen: LoomPhysicsHost {
     }
     public var isPhysicsFocused: Bool { painter.glass.keyWindow() }
     public var hasPhysicsWindow: Bool { true }
-
-    public func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
-        let key = ObjectIdentifier(element)
-        guard let letters = DesktopPhysicsLetters(element: element, type: type, onEnd: { [weak self] in self?.physicsLetterSets[key] = nil }) else { return nil }
-        physicsLetterSets[key] = WeakPhysicsLetters(value: letters)
-        return letters
-    }
-
-    func paintConfetti(in container: Element, _ canvas: Canvas) {
-        guard container.style.physics != .null, let samples = physicsSimulation?.particleSamples(in: container), !samples.isEmpty else { return }
-        let area = canvas.t.area(CGRect(origin: .zero, size: container.frame.size))
-        loom_clip_push(Float(area.left), Float(area.top), Float(area.width), Float(area.height))
-        defer { loom_clip_pop() }
-        for sample in samples {
-            let ink = Ink(rgb: sample.rgb, Double(sample.alpha))
-            let px = Double(sample.px), py = Double(sample.py)
-            let axx = Double(sample.axx), axy = Double(sample.axy)
-            let ayx = Double(sample.ayx), ayy = Double(sample.ayy)
-            func point(_ u: Double, _ v: Double) -> CGPoint {
-                CGPoint(x: px + u * axx + v * ayx, y: py + u * axy + v * ayy)
-            }
-            let polygon = sample.shape == 1 ? (0..<12).map { i in
-                let angle = Double.pi * Double(i) / 6
-                return point(cos(angle), sin(angle))
-            } : [point(-1, -1), point(1, -1), point(1, 1), point(-1, 1)]
-            canvas.fill(polygon, ink)
-        }
-    }
-
-    func paintPhysicsLetters(_ element: Element, _ placed: Typesetter.Placed, _ canvas: Canvas, _ visible: Area) -> Bool {
-        let key = ObjectIdentifier(element)
-        guard let letters = physicsLetterSets[key]?.value, letters.isActive else {
-            physicsLetterSets[key] = nil
-            return false
-        }
-        return letters.draw(placed, canvas, visible)
-    }
 
     func makePhysics() -> LoomPhysicsSimulation? {
         guard runtime.pageSession == nil, LoomPhysicsSimulation.applies(to: document) else { return nil }

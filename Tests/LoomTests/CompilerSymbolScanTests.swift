@@ -280,7 +280,7 @@ final class CompilerSymbolScanTests: XCTestCase {
         let symbols = DocumentSymbols.scan(source)
         let text = source as NSString
         func visible(at offset: Int) -> [String] {
-            symbols.localsInScope(at: offset).map { symbols.localDoc($0).signature }
+            symbols.localsInScope(at: offset).map(\.signature)
         }
         let expressionEnd = NSMaxRange(text.range(of: "inExpression)"))
         XCTAssertEqual(visible(at: expressionEnd), ["let width: int", "let height"])

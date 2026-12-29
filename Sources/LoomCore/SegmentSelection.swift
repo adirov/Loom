@@ -8,7 +8,6 @@ public struct LoomSegmentSelection: Equatable {
     }
 
     public var index: Int?
-    public var requestedID: String?
     public var followedPosition: Double?
 
     public static func allowsNone(_ value: Double, overlapping: Bool) -> Bool { overlapping || value == -1 }
@@ -27,17 +26,11 @@ public struct LoomSegmentSelection: Equatable {
         return value >= Double(last) ? last : Int(max(0, value))
     }
 
-    public func isSelected(id: String, at index: Int) -> Bool {
-        if let requestedID { return id == requestedID }
-        return index == self.index
-    }
-
     public mutating func update(to next: Int?, position: Double?, shown: CGFloat?, count: Int, overlapping: Bool, contentChanged: Bool) -> Change {
         if next != index || overlapping && contentChanged, overlapping || next != nil {
             let wasSelected = index != nil
             let moved = position.flatMap { $0 != followedPosition ? Self.clamped($0, count: count) : nil }
             index = next
-            requestedID = nil
             followedPosition = position
             guard let next else { return .clear }
             let target = moved ?? CGFloat(next)

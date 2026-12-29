@@ -27,6 +27,20 @@ fn field<'a>(value: Input<'a>, name: &str) -> Option<Input<'a>> {
         .find_map(|&(key, v)| (key == name).then_some(v))
 }
 
+fn answer(v: Input<'_>) -> Option<Input<'_>> {
+    if let Some(value) = field(v, "value") {
+        return Some(value);
+    }
+    let envelope = super::deliveries::envelope(
+        false,
+        field(v, "reply").is_some(),
+        field(v, "replies").is_some(),
+        field(v, "publish").is_some(),
+        false,
+    );
+    envelope.whole.then_some(v)
+}
+
 #[derive(Default)]
 struct Trace {
     calls: Vec<(String, String)>,
@@ -142,14 +156,7 @@ impl PureHost for Mocks<'_> {
             .collect::<Result<Vec<_>>>()?;
         let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
         let v = self.script(name, &args, &mut trace).unwrap_or(Input::Null);
-        let wrapped = ["reply", "replies", "publish"]
-            .iter()
-            .any(|k| field(v, k).is_some());
-        Ok(Some(field(v, "value").unwrap_or(if wrapped {
-            Input::Null
-        } else {
-            v
-        })))
+        Ok(Some(answer(v).unwrap_or(Input::Null)))
     }
 }
 impl SourceHost for Mocks<'_> {
@@ -168,11 +175,6 @@ impl SourceHost for Mocks<'_> {
             .collect::<Result<Vec<_>>>()?;
         let mut trace = self.trace.lock().map_err(|_| Error::InvalidReference)?;
         let script = self.script(name, &args, &mut trace);
-        Ok(script.and_then(|v| {
-            field(v, "value").or_else(|| {
-                let wrapped = ["reply", "replies", "publish"];
-                (!wrapped.iter().any(|k| field(v, k).is_some())).then_some(v)
-            })
-        }))
+        Ok(script.and_then(answer))
     }
 }

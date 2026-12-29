@@ -57,12 +57,10 @@ public enum NodeKind: UInt8, CaseIterable {
     }
 
     private static let kinds = (UInt8.min...UInt8.max).map(loom_style_kind_flags)
-    private var traits: UInt16 { Self.kinds[Int(rawValue)] }
+    var traits: UInt16 { Self.kinds[Int(rawValue)] }
+    var laysOutRow: Bool { traits & 512 != 0 }
+    var hasCursor: Bool { traits & 4096 != 0 }
     var isKeyField: Bool { traits & 256 != 0 }
-    var alwaysLayers: Bool { traits & 8 != 0 }
-    var canLayer: Bool { traits & 16 != 0 }
-    var insetsLayer: Bool { traits & 32 != 0 }
-    var roundsLayer: Bool { traits & 64 != 0 }
     var mirrorsControl: Bool { traits & 128 != 0 }
     public var isTransparent: Bool { traits & 1 != 0 }
     public var isFieldInput: Bool { traits & 2 != 0 }
@@ -400,7 +398,6 @@ public enum PropKey: UInt16, CaseIterable {
 
     private static let flags = (0...(PropKey.allCases.map(\.rawValue).max() ?? 0)).map(loom_style_property_flags)
     public var isInternal: Bool { Self.flags[Int(rawValue)] & 1 != 0 }
-    public var isSlotTarget: Bool { Self.flags[Int(rawValue)] & 2 != 0 }
     public var affectsLayout: Bool { Self.flags[Int(rawValue)] & 4 != 0 }
 }
 
@@ -418,31 +415,21 @@ public struct Prop: Hashable {
 }
 
 public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeReplaceableCollection, Hashable, ExpressibleByArrayLiteral, CustomStringConvertible {
-    private var list: [Int32]
-    private var base: Int32
-    private var run: UInt16
+    @usableFromInline var list: [Int32]?
+    @usableFromInline var base: Int32 = 0
+    @usableFromInline var run: UInt16 = 0
 
-    public init() {
-        list = []
-        base = 0
-        run = 0
-    }
+    public init() {}
 
-    public init(_ array: [Int32]) {
-        list = []
-        base = 0
-        run = 0
+    @inlinable public init(_ array: borrowing [Int32]) {
         guard let first = array.first else { return }
-        if array.count <= Int(UInt16.max), Int(first) + array.count - 1 <= Int(Int32.max), NodeChildren.isRun(array, from: first) {
-            base = first
-            run = UInt16(array.count)
-        } else {
-            list = array
-        }
+        run = loom_document_run(array, array.count)
+        if run == 0 { list = copy array } else { base = first }
     }
+
+    init(list: [Int32]) { self.list = list.isEmpty ? nil : list }
 
     init(run first: Int32, count: Int) {
-        list = []
         base = first
         run = UInt16(count)
     }
@@ -455,15 +442,6 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
         self.init(elements)
     }
 
-    private static func isRun(_ array: [Int32], from first: Int32) -> Bool {
-        var next = first
-        for c in array {
-            if c != next { return false }
-            next &+= 1
-        }
-        return true
-    }
-
     public typealias Index = Int
     public typealias Indices = Range<Int>
 
@@ -471,13 +449,12 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
     public var startIndex: Int { 0 }
 
     @inline(__always)
-    public var endIndex: Int { list.isEmpty ? Int(run) : list.count }
+    public var endIndex: Int { count }
+
+    @inlinable public var count: Int { list?.count ?? Int(run) }
 
     @inline(__always)
-    public var count: Int { list.isEmpty ? Int(run) : list.count }
-
-    @inline(__always)
-    public var isEmpty: Bool { list.isEmpty && run == 0 }
+    public var isEmpty: Bool { count == 0 }
 
     @inline(__always)
     public func index(after i: Int) -> Int { i + 1 }
@@ -487,31 +464,29 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public subscript(position: Int) -> Int32 {
         @inline(__always) get {
-            if list.isEmpty {
-                precondition(position >= 0 && position < Int(run), "Index out of range")
-                return base + Int32(position)
-            }
-            return list[position]
+            if let list { return list[position] }
+            precondition(position >= 0 && position < Int(run), "Index out of range")
+            return base + Int32(position)
         }
         set {
             materialize()
-            list[position] = newValue
+            list![position] = newValue
         }
     }
 
     public var array: [Int32] {
-        list.isEmpty ? (0..<Int(run)).map { base + Int32($0) } : list
+        list ?? (0..<Int(run)).map { base + Int32($0) }
     }
 
     private mutating func materialize() {
-        guard list.isEmpty, run > 0 else { return }
+        guard list == nil else { return }
         list = array
         base = 0
         run = 0
     }
 
     public mutating func append(_ newElement: Int32) {
-        if list.isEmpty {
+        if list == nil {
             if run == 0 {
                 base = newElement
                 run = 1
@@ -523,7 +498,7 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
             }
             materialize()
         }
-        list.append(newElement)
+        list!.append(newElement)
     }
 
     public mutating func replaceSubrange<C: Collection>(_ subrange: Range<Int>, with newElements: C) where C.Element == Int32 {
@@ -535,7 +510,7 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
     public mutating func reserveCapacity(_ n: Int) {}
 
     public static func == (a: NodeChildren, b: NodeChildren) -> Bool {
-        if a.list.isEmpty && b.list.isEmpty { return a.run == b.run && (a.run == 0 || a.base == b.base) }
+        if a.list == nil && b.list == nil { return a.run == b.run && (a.run == 0 || a.base == b.base) }
         return a.elementsEqual(b)
     }
 
@@ -607,19 +582,25 @@ public enum ActionOp: Hashable {
     case awaitGroup(race: Bool, branches: [LoomAwaitBranch], timeout: Int32, resultLocal: Int32, resume: Int32, catchLocal: Int32, onError: Int32)
     case jump(action: Int32)
 
-    package var blocks: [[ActionOp]] {
+    @inline(__always) var wireTag: UInt8 {
         switch self {
-        case let .animate(_, ops), let .timer(_, _, _, _, ops): return [ops]
-        case let .ifElse(_, then, otherwise): return [then, otherwise]
-        default: return []
-        }
-    }
-
-    package var nextActions: [Int32] {
-        switch self {
-        case let .awaitHost(_, _, _, _, resume, _, onError), let .awaitGroup(_, _, _, _, resume, _, onError): return [resume, onError]
-        case let .jump(action): return [action]
-        default: return []
+        case .set: return 0
+        case .append: return 1
+        case .remove: return 2
+        case .toggle: return 3
+        case .emit: return 4
+        case .setField: return 5
+        case .animate: return 6
+        case .ifElse: return 7
+        case .host: return 8
+        case .bind: return 9
+        case .setLocal: return 10
+        case .setIndex: return 11
+        case .timer: return 12
+        case .cancelTimer: return 13
+        case .awaitHost: return 14
+        case .jump: return 15
+        case .awaitGroup: return 16
         }
     }
 
@@ -632,7 +613,13 @@ public enum ActionOp: Hashable {
 
     package func visit(_ body: (ActionOp) -> Void) {
         body(self)
-        for block in blocks { for op in block { op.visit(body) } }
+        switch self {
+        case let .animate(_, ops), let .timer(_, _, _, _, ops): for op in ops { op.visit(body) }
+        case let .ifElse(_, left, right):
+            for op in left { op.visit(body) }
+            for op in right { op.visit(body) }
+        default: break
+        }
     }
 }
 
@@ -641,7 +628,11 @@ public struct Handler: Hashable {
     public var parameters: Int
     public var action: Int32
     func arguments(_ values: [Value]) -> [Value] {
-        Array(values.prefix(parameters)) + Array(repeating: Value.null, count: max(0, parameters - values.count))
+        let plan = loom_handler_arguments(max(0, parameters), values.count)
+        if plan.take == values.count, plan.pad == 0 { return values }
+        var args = Array(values.prefix(plan.take))
+        args.append(contentsOf: repeatElement(.null, count: plan.pad))
+        return args
     }
     public init(name: String, parameters: Int, action: Int32) {
         self.name = name
@@ -662,37 +653,35 @@ public struct Source: Hashable {
 }
 
 public struct Action: Hashable {
-    public var ops: [ActionOp] { didSet { isAsync = exclusive || Action.containsV7(ops) } }
-    public var exclusive: Bool { didSet { isAsync = exclusive || Action.containsV7(ops) } }
-    public private(set) var isAsync: Bool
+    public var ops: [ActionOp] { didSet { wireTags = Action.tags(ops) } }
+    public var exclusive: Bool
+    private(set) var wireTags: UInt32
+    public var isAsync: Bool { loom_document_async(exclusive, wireTags) }
     public var usesV7: Bool { isAsync }
 
     public init(ops: [ActionOp], exclusive: Bool = false) {
-        self.ops = ops
+        self.init(ops: ops, tags: Action.tags(ops))
         self.exclusive = exclusive
-        self.isAsync = exclusive || Action.containsV7(ops)
     }
 
-    init(ops: [ActionOp], exclusive: Bool, usesV7: Bool) {
+    init(ops: [ActionOp], tags: UInt32) {
         self.ops = ops
-        self.exclusive = exclusive
-        self.isAsync = usesV7
+        self.exclusive = false
+        self.wireTags = tags
     }
 
-    private static func containsV7(_ ops: [ActionOp]) -> Bool {
-        ops.contains { !$0.nextActions.isEmpty || $0.blocks.contains(where: containsV7) }
+    private static func tags(_ ops: [ActionOp]) -> UInt32 {
+        var mask: UInt32 = 0
+        for op in ops { op.visit { mask |= 1 << $0.wireTag } }
+        return mask
     }
 }
 
 struct LoomSlotIndex: Hashable {
-    static let linearLimit = 12
     let names: [String: Int]?
 
     init(_ state: [StateSlot]) {
-        guard state.count > LoomSlotIndex.linearLimit else {
-            names = nil
-            return
-        }
+        guard loom_document_index_slots(state.count) else { names = nil; return }
         var d: [String: Int] = [:]
         d.reserveCapacity(state.count)
         for (i, s) in state.enumerated() where d[s.name] == nil { d[s.name] = i }
@@ -706,7 +695,7 @@ struct LoomSlotIndex: Hashable {
 final class LoomDocumentFacts {
     private let lock = NSLock()
     private struct Cached<T> {
-        private var value: T?
+        private(set) var value: T?
         private(set) var scans = 0
 
         mutating func get(_ find: () -> T) -> T {
@@ -724,7 +713,12 @@ final class LoomDocumentFacts {
     private var secrets = Cached<Set<Int>>()
 
     func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? { lock.withLock { tooltips.get(find) } }
-    func usedProps(_ find: () -> [Bool]) -> [Bool] { lock.withLock { used.get(find) } }
+    func uses(_ keys: [PropKey], _ find: () -> [Bool]) -> Bool {
+        lock.withLock {
+            let bits = used.value ?? used.get(find)
+            return keys.contains { bits[Int($0.rawValue)] }
+        }
+    }
     func secretSlots(_ find: () -> Set<Int>) -> Set<Int> { lock.withLock { secrets.get(find) } }
     func branches(_ find: () -> [UInt8]) -> [UInt8] { lock.withLock { flags.get(find) } }
     var tooltipScans: Int { lock.withLock { tooltips.scans } }
@@ -841,18 +835,28 @@ public struct Document: Hashable {
     }
 
     public func uses(_ keys: PropKey...) -> Bool {
-        let used = facts.facts.usedProps {
-            var used = [Bool](repeating: false, count: Int(PropKey.allCases.reduce(0) { max($0, $1.rawValue) }) + 1)
+        facts.facts.uses(keys) {
+            var used = [Bool](repeating: false, count: loom_document_property_count())
             for node in nodes { for prop in node.props { used[Int(prop.key.rawValue)] = true } }
             return used
         }
-        return keys.contains { used[Int($0.rawValue)] }
     }
 
     package var usedPropScans: Int { facts.facts.usedPropScans }
 
     public func nodes(using keys: PropKey...) -> Set<Int32> {
-        Set(nodes.indices.lazy.filter { nodes[$0].props.contains { keys.contains($0.key) } }.map(Int32.init))
+        let fields = memoized("nodePropertyKeys") {
+            var raw: [UInt16] = []
+            raw.reserveCapacity(nodes.count * 4)
+            for node in nodes {
+                for p in node.props { raw.append(p.key.rawValue) }
+                raw.append(.max)
+            }
+            return raw
+        }
+        var ids = [Int32](repeating: 0, count: nodes.count)
+        let count = loom_document_matching(fields, fields.count, keys.map(\.rawValue), keys.count, &ids, ids.count)
+        return Set(ids.prefix(count))
     }
 
     package var tooltipNodes: Set<Int32>? {

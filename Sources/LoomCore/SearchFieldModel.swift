@@ -190,7 +190,6 @@ public struct LoomSearchFieldLayout: Equatable {
     public var inputFrame: CGRect { frames.input.searchRect }
     public var spinnerFrame: CGRect { frames.spinner.searchRect }
     public func clearFrame(scale: CGFloat) -> CGRect { loom_search_clear(metrics, scale, false).searchRect }
-    public func clearZone(scale: CGFloat) -> CGRect { loom_search_clear(metrics, scale, true).searchRect }
 }
 
 private extension LoomControlRect {

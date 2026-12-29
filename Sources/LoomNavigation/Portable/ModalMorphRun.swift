@@ -18,11 +18,11 @@ struct ModalMorphRun {
     }
 
     static func movesContent(of size: CGSize) -> Bool {
-        loomRustControls ? loom_nav_moves(size.width, size.height) : size.width >= 1 && size.height >= 1
+        loom_nav_moves(size.width, size.height)
     }
 
     static func canStart(reducesMotion: Bool, hasContent: Bool, control: CGRect, modal: CGRect) -> Bool {
-        loomRustControls ? loom_nav_morph(reducesMotion, hasContent, .init(control), .init(modal)) : !reducesMotion && hasContent && control.width >= 1 && control.height >= 1 && modal.width >= 1 && modal.height >= 1
+        loom_nav_morph(reducesMotion, hasContent, .init(control), .init(modal))
     }
 
     var isOpening: Bool { opening && !isFinished }
@@ -42,9 +42,7 @@ struct ModalMorphRun {
     enum Stop: UInt8 { case outdated, waits, finishes }
 
     func stopped(_ generation: Int) -> Stop {
-        if loomRustControls { return Stop(rawValue: loom_nav_stop(generation, self.generation, opening, landsLive)) ?? .outdated }
-        guard generation == self.generation else { return .outdated }
-        return finishesByItself ? .finishes : .waits
+        Stop(rawValue: loom_nav_stop(generation, self.generation, opening, landsLive)) ?? .outdated
     }
 
     mutating func finish() -> Finish? {

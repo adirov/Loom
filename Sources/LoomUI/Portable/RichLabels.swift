@@ -117,7 +117,7 @@ extension LoomCoreTextBackend {
             } else if run.emoji != nil {
                 overwrittenLength += run.length
                 if let emojiAttrs, disjoint, font === baseFont, run.kern == nil, !run.strike, !run.underline {
-                    out?.replaceFields(emojiAttrs, run.range)
+                    out?.setAttributes(emojiAttrs, range: run.range)
                 } else {
                     out?.addAttribute(LoomCoreTextBackend.colorKey, value: LoomColor.clear, range: run.range)
                     out?.removeAttribute(LoomCoreTextBackend.inkKey, range: run.range)

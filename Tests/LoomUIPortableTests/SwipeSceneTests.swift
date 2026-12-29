@@ -103,8 +103,18 @@ final class SwipeSceneTests: XCTestCase {
             let hidden = scene.simulate(motion, horizon: 600, animatedIcons: [0], playing: [true, true])
             XCTAssertEqual(hidden.iconChanges.last?.playing, false)
             XCTAssertTrue(hidden.iconChanges.allSatisfy { $0.index == 0 })
+
+            let primary = direction > 0 ? 0 : 1
+            var fading = shown.motion
+            fading.settle(to: 0, velocity: 0, animated: true)
+            for _ in 0..<600 {
+                if fading.scales[0].value <= 0.05 { break }
+                fading.advance(by: 1.0 / 120)
+            }
+            XCTAssertGreaterThan(fading.scales[0].value, 0.01)
+            XCTAssertLessThanOrEqual(fading.scales[0].value, 0.05)
+            XCTAssertTrue(fading.playsIcon(primary, in: scene.layout, playing: true))
+            XCTAssertFalse(fading.playsIcon(primary, in: scene.layout, playing: false))
         }
-        XCTAssertTrue(LoomSwipeMotion.playsIcon(scale: 0.05, opacity: 1, playing: true))
-        XCTAssertFalse(LoomSwipeMotion.playsIcon(scale: 0.05, opacity: 1, playing: false))
     }
 }

@@ -76,16 +76,17 @@ pub struct Change {
     pub recolors: bool,
 }
 
-struct Track {
-    shown: Shown,
-    from: Pose,
-    to: Pose,
-    travel: Curve,
-    fade: Curve,
+pub struct Track {
+    pub shown: Shown,
+    pub from: Pose,
+    pub to: Pose,
+    pub travel: Curve,
+    pub fade: Curve,
 }
 
 pub struct Morph {
     tracks: Vec<Track>,
+    starts: [usize; 3],
     duration: f64,
 }
 
@@ -138,6 +139,11 @@ fn ease(duration: f64, delay: f64) -> Curve {
 
 fn fade(duration: f64, delay: f64) -> Curve {
     Curve::named("easeOut", duration, delay)
+}
+
+pub fn fills(curve: Option<Curve>) -> [f64; 3] {
+    let timing = Timing::new(curve);
+    [timing.fade_out(), timing.lead(), timing.fade_in()]
 }
 
 pub fn one_line(curve: Option<Curve>) -> f64 {
@@ -221,10 +227,12 @@ impl Morph {
             });
             duration = duration.max(delay + length);
         }
-        leaving.append(&mut ghosts);
-        leaving.append(&mut moved);
-        leaving.append(&mut entering);
-        Some(Self { tracks: leaving, duration })
+        let mut starts = [leaving.len(); 3];
+        for (start, tracks) in starts.iter_mut().zip([&mut ghosts, &mut moved, &mut entering]) {
+            *start = leaving.len();
+            leaving.append(tracks);
+        }
+        Some(Self { tracks: leaving, starts, duration })
     }
 
     pub fn lines(old: usize, new: usize, kept: &[Part], change: Change) -> Self {
@@ -253,17 +261,25 @@ impl Morph {
             }
         }));
         let end = bands_end(bands);
-        Self { tracks, duration: if kept.is_empty() { end } else { timing.settle.max(end) } }
+        Self { tracks, starts: [old, old, old + kept.len()], duration: if kept.is_empty() { end } else { timing.settle.max(end) } }
     }
 
     pub fn crossfade() -> Self {
         let (duration, from) = (0.22, Pose { opacity: 0., ..Pose::REST });
         let fade = fade(duration, 0.);
-        Self { tracks: vec![Track { shown: Shown::New(0), from, to: Pose::REST, travel: fade, fade }], duration }
+        Self { tracks: vec![Track { shown: Shown::New(0), from, to: Pose::REST, travel: fade, fade }], starts: [0; 3], duration }
     }
 
     pub fn duration(&self) -> f64 {
         self.duration
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    pub fn role(&self, track: usize) -> usize {
+        self.starts.partition_point(|&start| start <= track)
     }
 
     pub fn steps(&self, elapsed: f64) -> impl Iterator<Item = Step> + '_ {
@@ -412,6 +428,11 @@ mod tests {
             let steps = morph(&old[..1], &[letter(20., 0, width, style)], &[Some(0)], Change::default()).tracks.len();
             assert_eq!(steps, if is_ghost { 2 } else { 1 });
         }
+        let shift = Change { shift: [0., 3.], ..Change::default() };
+        let ghost = &morph(&old[..1], &[letter(20., 0, 9., 0)], &[Some(0)], shift).tracks[0];
+        assert_eq!(ghost.shown, Shown::Old(0));
+        assert_eq!([4. + ghost.from.x, 5. + ghost.from.y], [4., 8.]);
+        assert_eq!([4. + ghost.to.x, 5. + ghost.to.y], [24., 5.]);
         let recolored = Change { recolors: true, ..Change::default() };
         assert_eq!(morph(&old[..1], &old[..1], &[Some(0)], recolored).tracks.len(), 2);
     }

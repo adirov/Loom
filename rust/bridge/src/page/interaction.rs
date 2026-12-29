@@ -5904,6 +5904,34 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn pasting_a_code_uses_cells_updated_by_on_change() {
+        for (change, expected_reports, expected_sent, expected_cell) in [
+            ("code = \"\"", "0 3 code=708 kind=paste", "", 0),
+            ("code = \"7\"", "0 3 code=708 kind=paste", "", 1),
+            ("code = \"987\"", "0 3 code=708 kind=paste, 0 1 987", "[987]", 2),
+        ] {
+            let id = open(&format!(
+                "state code = \"\"
+                state sent = \"\"
+                CodeField(count: 3, code: $code)
+                    .frame(width: 200, height: 40)
+                    .onChange {{ if newValue.kind == \"paste\" {{ {change} }} }}
+                    .onTap {{ sent += \"[\" + code + \"]\" }}"
+            ));
+            type_field(id, Typed::Focus(Some(0), None));
+            let data = asked(id, &[Input::Int(13), Input::Text("708")]);
+            let sent = crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_string()).unwrap();
+            let cell = find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.code_caret(None).unwrap().0;
+            assert_eq!(
+                (told_things(&data), sent.as_str(), cell),
+                (expected_reports.to_owned(), expected_sent, expected_cell),
+                "{change}"
+            );
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_busy_code_field_moves_on_tab_and_does_not_send_its_code_again() {
         for [field, around] in [[".busy(busy)", ""], ["", ".busy(busy)"]] {
             let id = open(&format!(

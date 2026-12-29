@@ -156,6 +156,15 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_ranges_reuse_earlier_rows_after_the_end_of_the_source() {
+        let requests = [(3, 1), (6, 3), (2, 1), (0, 1), (2, 24), (3, 4), (1, 0)];
+        assert_eq!(
+            super::diagnostic_ranges("\n📦\r\nA9 x\n", requests),
+            [5..7, 10..11, 1..3, 0..0, 3..4, 8..9, 0..1]
+        );
+    }
+
+    #[test]
     fn joins_marks_line_ends_and_flags() {
         assert_eq!(split("e\u{301}x"), ["e\u{301}", "x"]);
         assert_eq!(split("a\r\nb\r\r\n"), ["a", "\r\n", "b", "\r", "\r\n"]);
@@ -167,6 +176,36 @@ mod tests {
 
 pub fn utf16_column(line: &str, column: u32) -> usize {
     columns(line).take(column.saturating_sub(1) as usize).map(|c| c.encode_utf16().count()).sum()
+}
+
+pub fn diagnostic_ranges(
+    source: &str,
+    locations: impl IntoIterator<Item = (u32, u32)>,
+) -> Vec<std::ops::Range<usize>> {
+    let mut pending = Some(source);
+    let mut rows = Vec::new();
+    let mut offset = 0;
+    locations.into_iter().map(|(line, column)| {
+        if line == 0 {
+            return 0..0;
+        }
+        while rows.len() < line as usize {
+            let Some(rest) = pending.take() else {
+                return offset..offset + 1;
+            };
+            if let Some((head, tail)) = rest.split_once('\n') {
+                rows.push((offset, head.strip_suffix('\r').unwrap_or(head)));
+                offset += head.encode_utf16().count() + 1;
+                pending = Some(tail);
+            } else {
+                rows.push((offset, rest));
+                offset += rest.encode_utf16().count();
+            }
+        }
+        let (start, text) = rows[line as usize - 1];
+        let range = error_range(text, column);
+        start + range.start..start + range.end
+    }).collect()
 }
 
 pub fn error_range(line: &str, column: u32) -> std::ops::Range<usize> {

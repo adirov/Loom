@@ -150,3 +150,59 @@ pub fn parse_module(source: &str) -> Option<crate::syntax::FileAst> {
             || !file.module_imports.is_empty());
     is_module.then_some(file)
 }
+
+pub fn component_headers(source: &str, word: fn(char) -> bool) -> Vec<(&str, Vec<&str>)> {
+    const KEYWORD: &str = "component";
+    if !source.contains(KEYWORD) {
+        return Vec::new();
+    }
+    let scan = crate::SyntaxScan::new(source, false);
+    let mut hidden = scan.comments;
+    hidden.extend(scan.tokens.iter().filter_map(|token| {
+        matches!(token.kind, crate::TokenKind::String(_)).then_some((token.loc.offset, token.end))
+    }));
+    hidden.sort_unstable();
+    let mut hidden = hidden.into_iter().peekable();
+    let mut result = Vec::new();
+    let (mut start, mut offset, mut skip) = (0, 0, 0);
+    for (at, _) in source.match_indices(KEYWORD) {
+        if at < skip {
+            continue;
+        }
+        offset += source[start..at].encode_utf16().count() as u64;
+        start = at;
+        while hidden.peek().is_some_and(|&(_, end)| end <= offset) {
+            hidden.next();
+        }
+        if hidden.peek().is_some_and(|&(begin, _)| begin <= offset) {
+            continue;
+        }
+        let tail = &source[at + KEYWORD.len()..];
+        let named = tail.trim_start();
+        if named.len() == tail.len() || !named.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            continue;
+        }
+        let rest = named.trim_start_matches(word);
+        let name = &named[..named.len() - rest.len()];
+        let after = rest.trim_start();
+        skip = source.len() - after.len();
+        let parameters = if let Some((list, rest)) = after.strip_prefix('(').and_then(|s| s.split_once(')')) {
+            skip = source.len() - rest.len();
+            list.split(',')
+                .filter_map(|item| {
+                    let label = item.trim_start_matches(['=', ':']).split(['=', ':']).next()?;
+                    let label = label.trim_matches(|c: char| {
+                        c == '\t'
+                            || c == ' '
+                            || !c.is_ascii() && c.is_whitespace() && !matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
+                    });
+                    (!label.is_empty()).then_some(label)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        result.push((name, parameters));
+    }
+    result
+}

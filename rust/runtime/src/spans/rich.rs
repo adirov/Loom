@@ -46,7 +46,7 @@ fn truncate_quote_header(text: &str) -> &str {
     text
 }
 
-fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -> Result<Value> {
+pub(crate) fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -> Result<Value> {
     use Value::*;
     let Record(_) = value else { return Ok(Null) };
     let get = |a: &Arena, k| {

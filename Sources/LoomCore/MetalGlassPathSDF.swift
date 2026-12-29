@@ -7,7 +7,7 @@ extension LoomGlassFieldRect {
         self.init(x: box[0], y: box[1], width: box[2], height: box[3])
     }
 
-    init(_ r: CGRect) {
+    package init(_ r: CGRect) {
         self.init(x: Double(r.origin.x), y: Double(r.origin.y), width: Double(r.size.width), height: Double(r.size.height))
     }
 
@@ -15,18 +15,7 @@ extension LoomGlassFieldRect {
 }
 
 public enum MetalGlassPathSDF {
-    public static let normalSigmaPixels = 3.2
     public static let threshold: Float = 0.5
-
-    public static let marginTable: [(t: Double, margin: Double)] = (0..<9).map {
-        let v = loom_glass_margin_entry(false, $0)
-        return (v.x, v.margin)
-    }
-
-    public static let darkMarginTable: [(m: Double, margin: Double)] = (0..<22).map {
-        let v = loom_glass_margin_entry(true, $0)
-        return (v.x, v.margin)
-    }
 
     public static func margin(m: Double, dark: Bool = false) -> Double { loom_glass_margin(m, dark) }
 
@@ -50,11 +39,8 @@ public enum MetalGlassPathSDF {
 
     public static let segmentLimit = 2048
     public static let coordinateLimit = 1e6
-    public static let workLimit = 200_000_000
     public static let elementLimit = 1 << 15
-    public static let analysisSegmentLimit = 1 << 14
     public static let intersectionLimit = 1000
-    public static let pairLimit = 1_000_000
     public static let cachedFields = 16
     public static let cachedFieldPixels = 1 << 24
 

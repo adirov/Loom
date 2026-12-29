@@ -7,6 +7,39 @@ use loom_motion::element_transition::Pose;
 use loom_runtime::display::Affine;
 use loom_runtime::hashing::Map;
 
+struct PlacedAnchor {
+    scroll: u32,
+    shift: f64,
+    row: Option<(u32, usize, f64)>,
+    matched: bool,
+    basis: Option<f64>,
+}
+
+impl PlacedAnchor {
+    fn list(&mut self, tree: &loom_runtime::layout::tree::Tree, rows: u32, node: u32, table: Option<&loom_runtime::layout::rows::Rows>) {
+        let Some((wanted, index, place)) = self.row else { return };
+        if wanted != node { return }
+        let Some(mut at) = tree.host(rows) else { return };
+        if tree.n(at).kind == Kind::HList { return }
+        let mut leading = tree.style(at).padding.top;
+        while at != self.scroll {
+            if matches!(tree.n(at).kind, Kind::Scroll | Kind::HScroll) { return }
+            leading += tree.n(at).frame.y;
+            let Some(parent) = tree.host(at) else { return };
+            at = parent;
+        }
+        if self.matched {
+            self.row = None;
+            self.basis = None;
+            return;
+        }
+        self.matched = true;
+        if let Some(table) = table && index <= table.offsets.len() {
+            self.basis = Some(leading + table.offsets.get(index).copied().unwrap_or(table.total) - place);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Picture {
     name: std::sync::Arc<str>,
@@ -132,7 +165,11 @@ fn is_hidden(page: &loom_runtime::page::Page<'_>, at: u32) -> Option<bool> {
 }
 
 fn unique(snapshot: &loom_runtime::page::Snapshot<'_, '_>, name: &str, root: Option<u32>, reason: &mut Reason) -> Option<u32> {
-    match snapshot.layout.unique_instance(snapshot.session, name, root).ok()? {
+    unique_match(snapshot.layout.unique_instance(snapshot.session, name, root).ok()?, reason)
+}
+
+fn unique_match(matches: [Option<u32>; 2], reason: &mut Reason) -> Option<u32> {
+    match matches {
         [Some(at), None] => Some(at),
         [None, _] => { *reason = Reason::Absent; None }
         _ => { *reason = Reason::Ambiguous; None }
@@ -152,19 +189,31 @@ pub(super) fn row_scope(snapshot: &loom_runtime::page::Snapshot<'_, '_>, id: u64
     }
 }
 
-fn row_part(snapshot: &loom_runtime::page::Snapshot<'_, '_>, scope: Option<u32>, key: Input<'_>, name: &str, reason: &mut Reason) -> Option<u32> {
+fn mounted_row(snapshot: &loom_runtime::page::Snapshot<'_, '_>, scope: Option<u32>, key: Input<'_>, reason: &mut Reason, placed: impl Fn(u32) -> Option<u32>) -> Option<u32> {
     let layout = snapshot.layout;
     let root = match scope { Some(at) => Some(layout.element(at as usize)?), None => None };
     let mut row = None;
     *reason = Reason::Absent;
     snapshot.session.mounted_rows(key, |parent, at| {
-        let Some(list) = layout.element(parent as usize) else { return true };
+        let Some(list) = placed(parent).and_then(|at| layout.element(at as usize)) else { return true };
         if !layout.layout.tree.is_lazy(list) || !layout.layout.tree.is_live(list) || root.is_some_and(|root| root != list && !layout.is_inside(list, root)) { return true }
         if row.is_some() { *reason = Reason::Ambiguous; row = None; return false }
         row = Some(at);
         true
     }).ok()?;
-    unique(snapshot, name, Some(row?), reason)
+    row
+}
+
+fn row_part(snapshot: &loom_runtime::page::Snapshot<'_, '_>, scope: Option<u32>, key: Input<'_>, name: &str, reason: &mut Reason) -> Option<u32> {
+    let row = mounted_row(snapshot, scope, key, reason, Some)?;
+    unique(snapshot, name, Some(row), reason)
+}
+
+fn keyboard_row(snapshot: &loom_runtime::page::Snapshot<'_, '_>, scroll: u32, name: &str, reason: &mut Reason) -> Option<u32> {
+    let placed = |at| snapshot.layout.laid_instance(snapshot.session, at);
+    let row = mounted_row(snapshot, Some(scroll), Input::Text(name), reason, placed)?;
+    let matches = snapshot.layout.unique_row_part(snapshot.session, name, row).ok()?;
+    placed(unique_match(matches, reason)?)
 }
 
 fn row_details(page: &mut loom_runtime::page::Page<'_>, at: u32, slide: Option<loom_runtime::page::Scroll>, request: Input<'_>, w: &mut Writer, reason: &mut Reason) -> Option<()> {
@@ -452,6 +501,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let (stretch, glow, picked) = page.snapshot().ok()?.layout.tab_interaction()?;
             w.byte(glow.map_or(0, |pressed| 1 + u8::from(pressed)) | u8::from(picked) << 2)?;
             if let Some(target) = stretch { w.floats(&target)?; }
+        }
+        [Input::Text("tabGlow")] => {
+            if let Some((pressed, point)) = page.snapshot().ok()?.layout.tab_glow() {
+                w.byte(pressed.into())?;
+                w.floats(&point)?;
+            }
         }
         [Input::Text("tabStretch")] => w.floats(&page.snapshot().ok()?.layout.tab_stretch()?)?,
         [Input::Text("tabLens"), time] => {
@@ -2475,14 +2530,18 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             *reason = Reason::Absent;
             w.u32(page.with_session(|s| s.lazy_index_in(list, key, hint)).ok()??)?;
         }
-        [Input::Text("keyboardRow"), scope, key @ Input::Text(name), inset, direction, previous] => {
+        [Input::Text("keyboardRow"), scope, Input::Text(name), inset, direction, previous] => {
             let snapshot = page.snapshot().ok()?;
             if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
             let scroll = row_scope(&snapshot, id, scope, reason)??;
-            let row = row_part(&snapshot, Some(scroll), key, name, reason)?;
+            let scroll = match scope {
+                Input::Text(_) => snapshot.layout.laid_instance(snapshot.session, scroll)?,
+                _ => scroll,
+            };
+            let row = keyboard_row(&snapshot, scroll, name, reason)?;
             let previous = match previous {
                 Input::Null => None,
-                Input::Text(id) => row_part(&snapshot, Some(scroll), previous, id, &mut Reason::Absent),
+                Input::Text(id) => keyboard_row(&snapshot, scroll, id, &mut Reason::Absent),
                 _ => return None,
             };
             if let Some(y) = snapshot.layout.keyboard_offset(scroll, row, number(inset)?, super::optional_integer(direction)?, previous) {
@@ -2732,6 +2791,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
             let (mut lazy, mut told) = (None, vec![]);
+            let mut placed = Vec::new();
             for (at, item) in instances.iter().enumerate() {
                 if let Some(list) = lazy {
                     if item.parent.is_some_and(|parent| parent >= list) {
@@ -2782,7 +2842,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if let Some(s) = scroll {
                     told.push((item.identity, [s.offset.x, s.offset.y]));
                     w.floats(&[s.content.width, s.content.height, s.offset.x, s.offset.y, s.lead])?;
-                    if placement { w.u64(item.identity.0)?; }
+                    if placement {
+                        w.u64(item.identity.0)?;
+                        if let Some(anchor) = live.scrolls.anchors.get(&item.identity)
+                            && (s.anchor_shift != anchor.shift || anchor.placed.is_some()) {
+                            let row = if pager { None } else { anchor.row };
+                            placed.push(PlacedAnchor { scroll: element, shift: s.anchor_shift, row, matched: false, basis: None });
+                        }
+                    }
                 }
                 if measured {
                     w.floats(&[node.proposal.width, node.proposal.height, node.answer.width, node.answer.height])?;
@@ -2798,6 +2865,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.u32(s.pager_keep as u32)?;
                     w.floats(&[s.pager_offset, s.reveal_from, s.pager_shift])?;
                     w.byte(s.measures_pages.into())?;
+                }
+                if placement && list {
+                    for anchor in &mut placed { anchor.list(tree, element, item.node.0, table); }
                 }
                 if let Some(r) = table {
                     w.count(r.cells.map_or(0, |g| g.columns))?;
@@ -2833,6 +2903,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     let realized = rows.get(&(at as u32)).map_or(&[][..], Vec::as_slice);
                     w.count(realized.len())?;
                     for index in realized { w.u32(*index)?; }
+                }
+            }
+            for report in placed {
+                if let Some(anchor) = live.scrolls.anchors.get_mut(&snapshot.layout.identity(report.scroll)) {
+                    let moved_index = report.basis.map_or(0., |basis| basis - anchor.origin);
+                    anchor.placed = Some(report.shift - moved_index);
                 }
             }
             if host { page.tell_offsets(told); }

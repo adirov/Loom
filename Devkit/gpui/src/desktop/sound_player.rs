@@ -84,6 +84,7 @@ impl Mixer {
     fn start(&mut self, id: u32, samples: Option<Samples>, repeats: i32) -> bool {
         let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) else { return false };
         voice.samples = samples.filter(|samples| !samples.is_empty());
+        voice.at = 0;
         voice.repeats = repeats;
         if voice.samples.is_none() {
             self.stop(id);
@@ -396,5 +397,34 @@ mod tests {
     fn only_so_many_sounds_play_at_once() {
         let mut mixer = mixer(&[]);
         assert_eq!((0..40).filter(|id| mixer.add(*id, 1.)).count(), MAX_VOICES);
+    }
+
+    #[test]
+    fn restarting_a_voice_with_a_shorter_sound_starts_from_the_beginning() {
+        let mut mixer = mixer(&[(1, 1., &[0.25; 6])]);
+        let mut block = [0.; 4];
+        assert!(mixer.mix(&mut block));
+        assert_eq!(block, [0.25; 4]);
+        assert!(!mixer.start(1, Some(vec![0.5, 0.5].into()), 0));
+        block.fill(0.);
+        assert!(!mixer.mix(&mut block));
+        assert_eq!(block, [0.5, 0.5, 0., 0.]);
+        assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn restarting_a_voice_with_a_longer_sound_starts_from_the_beginning() {
+        let mut mixer = mixer(&[(1, 1., &[0.25; 6])]);
+        let mut block = [0.; 4];
+        assert!(mixer.mix(&mut block));
+        assert_eq!(block, [0.25; 4]);
+        assert!(!mixer.start(1, Some(vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].into()), 0));
+        block.fill(0.);
+        assert!(mixer.mix(&mut block));
+        assert_eq!(block, [0.1, 0.2, 0.3, 0.4]);
+        block.fill(0.);
+        assert!(!mixer.mix(&mut block));
+        assert_eq!(block, [0.5, 0.6, 0.7, 0.8]);
+        assert!(mixer.voices.is_empty());
     }
 }

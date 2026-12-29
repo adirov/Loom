@@ -61,6 +61,7 @@ pub mod shader_fills;
 pub mod shader_texture;
 pub mod silhouette;
 pub mod text_pairs;
+pub mod text_slices;
 pub mod text_path;
 pub mod turns;
 pub mod word_dust;

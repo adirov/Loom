@@ -89,11 +89,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var slideSerial = 0
     var controls: [ObjectIdentifier: Element] = [:]
     var mediaFrames: [ObjectIdentifier: (frame: CGRect, host: CALayer)] = [:]
-    private static let defaultNativeKinds: Set<NodeKind> = [.searchField, .tokenField]
-    var nativeKinds = LoomPageLayers.defaultNativeKinds {
-        didSet { plainViews.host(nativeKinds) }
-    }
-    private(set) var plainViews = LoomPlainViews(hosting: LoomPageLayers.defaultNativeKinds)
+    var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
 
     var composer: LoomTransformComposer?
     var pluginsMoveGlass = false {

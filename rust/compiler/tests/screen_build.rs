@@ -172,6 +172,43 @@ fn build_inputs_hash_decoded_text_and_report_file_failures() {
 }
 
 #[test]
+fn folders_build_pages_with_aseprite_sheets_and_follow_their_changes() {
+    use loom_compiler::command::driver::Profile;
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("loom-folder-sheet-{}", std::process::id()));
+    let source = dir.join("Loom");
+    fs::create_dir_all(&source).unwrap();
+    let page = source.join("page.loom");
+    let sheet = source.join("hero.aseprite");
+    fs::write(&page, "spritesheet hero(aseprite: \"hero.aseprite\")\nSprite(\"hero\")").unwrap();
+    fs::write(source.join("plain.loom"), "Text(\"plain\")").unwrap();
+    fs::write(&sheet, include_bytes!("../../../Tests/Fixtures/aseprite/tags3.aseprite")).unwrap();
+    let profile = Profile::load(None, None, None, &[]).unwrap();
+    let build = || {
+        let result = profile.build_folder(&source, &dir.join("out"), &dir.join("cache"), "test", |_| Ok(()));
+        assert_eq!(result.errors, Vec::<String>::new());
+        result.compiled
+    };
+    assert_eq!(build(), ["page.loom", "plain.loom"]);
+    assert!(build().is_empty());
+    let first = fs::read(dir.join("out/page.loomb")).unwrap();
+    fs::write(&sheet, include_bytes!("../../../Tests/Fixtures/aseprite/abcd.aseprite")).unwrap();
+    assert_eq!(build(), ["page.loom"]);
+    assert_ne!(fs::read(dir.join("out/page.loomb")).unwrap(), first);
+    assert!(build().is_empty());
+    let compiled = profile.compile_screen(&page, |_| Ok(())).unwrap();
+    assert_eq!(compiled.inputs.len(), 2);
+    assert_eq!(compiled.inputs[1].size, fs::metadata(&sheet).unwrap().len() as i64);
+    let bytes = fs::read(&sheet).unwrap();
+    fs::write(&sheet, [b"\xef\xbb\xbf".as_slice(), &bytes].concat()).unwrap();
+    let invalid = profile.build_folder(&source, &dir.join("out"), &dir.join("cache"), "test", |_| Ok(()));
+    assert_eq!(invalid.errors.len(), 1);
+    assert!(invalid.errors[0].contains("spritesheet aseprite"));
+    assert!(!dir.join("out/page.loomb").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn folder_profile_combines_host_modules_and_registry_libraries() {
     use loom_compiler::command::driver::Profile;
     use std::fs;

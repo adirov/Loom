@@ -9,7 +9,7 @@ protocol SpriteEmitter: AnyObject {
 }
 
 struct SpriteScene {
-    fileprivate var look: SpriteLook?
+    fileprivate var look: [Value] = []
     fileprivate var origin = SpritePlace()
     fileprivate var playback = LoomSpritePlayback()
 }
@@ -38,14 +38,12 @@ extension SpriteHost {
         place(at: sprite.origin.position(in: bounds.size))
     }
 
-    func configure(_ particles: SpriteParticles, isDark: Bool, limit: SpriteLimit,
-                   color: (ColorRef?) -> [CGFloat], load: (String) -> Emitter?, draw: (SpriteParticles) -> Emitter) {
-        let look = SpriteLook(options: LoomParticles.unplaced(particles.options), image: particles.image,
-                              isDark: isDark, colors: particles.shownColors.map(color))
+    func configure(_ particles: SpriteParticles, limit: SpriteLimit, load: (String) -> Emitter?) {
+        let look = [LoomParticles.unplaced(particles.options), .string(particles.image)]
         if sprite.look != look {
             sprite.look = look
             sprite.playback = LoomSpritePlayback()
-            let emitter = particles.isFile ? load(particles.image) : draw(particles)
+            let emitter = particles.isFile ? load(particles.image) : nil
             if let emitter {
                 emitter.particleBirthRate = limit.birthRate(emitter.particleBirthRate, lifetime: emitter.particleLifetime)
                 emitter.numParticlesToEmit = limit.count(emitter.numParticlesToEmit)

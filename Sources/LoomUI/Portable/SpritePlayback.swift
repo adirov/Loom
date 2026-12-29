@@ -10,10 +10,9 @@ struct LoomSpriteFieldPlan {
     let strength: Float
 
     init?(_ value: Value) {
-        let fields = value.spriteFields
-        guard let name = fields?["field"]?.text, let kind = Kind(rawValue: name) else { return nil }
+        guard let name = LoomParticles.field(value, "field")?.text, let kind = Kind(rawValue: name) else { return nil }
         self.kind = kind
-        strength = min(max(Float(fields?["strength"]?.asDouble ?? 1), -100), 100)
+        strength = min(max(Float(LoomParticles.field(value, "strength")?.asDouble ?? 1), -100), 100)
     }
 }
 
@@ -27,18 +26,10 @@ struct LoomSpritePlayback {
     private var playing = true
 
     mutating func update(_ value: Value, particleCount: Int, archived: Bool) -> Change? {
-        let fields = value.spriteFields
-        let next = fields?["playing"]?.isTruthy ?? true
+        let next = LoomParticles.isPlaying(value)
         guard next != playing else { return nil }
         playing = next
-        let reset = next && particleCount > 0 && ((fields?["count"]?.asDouble ?? 0) > 0 || archived)
+        let reset = next && particleCount > 0 && ((LoomParticles.field(value, "count")?.asDouble ?? 0) > 0 || archived)
         return Change(reset: reset, birthRate: next ? birthRate : 0)
-    }
-}
-
-private extension Value {
-    var spriteFields: LoomRecord? {
-        guard case let .record(fields) = self else { return nil }
-        return fields
     }
 }

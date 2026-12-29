@@ -2,10 +2,6 @@ import CLoomBridge
 import Foundation
 import LoomGeometry
 
-private extension LoomControlRect {
-    var flightFrame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-}
-
 public struct LoomFlightDrop {
     public var scale: CGFloat, duration: Double, fadeDuration: Double, spring: Bool
 

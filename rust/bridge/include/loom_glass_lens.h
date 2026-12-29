@@ -2,6 +2,20 @@
 #define LOOM_GLASS_LENS_H
 
 #include "loom_bridge.h"
+#include "loom_scroll.h"
+
+typedef struct { double progress, scale, resting_opacity; bool valid; } LoomLensReading;
+typedef struct { LoomControlRect outer; double corner_radius; } LoomLensMaskPlan;
+typedef struct { intptr_t generation; bool closing; } LoomLensStagePlan;
+typedef struct { bool now, delayed; } LoomLensRemoval;
+
+LoomLensReading loom_lens_reading(LoomControlRect frame, double progress, double scale);
+bool loom_lens_visible(LoomControlRect frame, double amount);
+LoomControlRect loom_lens_render_bounds(LoomControlRect canvas, LoomControlRect frame, double outset);
+LoomLensMaskPlan loom_lens_mask(LoomControlRect canvas, LoomControlRect frame);
+LoomLensStagePlan loom_lens_advance(LoomLensStagePlan stage, bool present, double progress);
+LoomLensRemoval loom_lens_removal(LoomLensStagePlan stage, double duration, bool has_surface);
+bool loom_lens_removes(LoomLensStagePlan stage, intptr_t generation);
 
 typedef struct {
     double time;

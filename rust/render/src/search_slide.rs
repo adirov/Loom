@@ -2,17 +2,21 @@ use loom_motion::Curve;
 use loom_runtime::{identity::InstanceId, layout::{SEARCH_SLIDE, page::PageLayout}};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Default)]
-struct Slide {
-    target: Option<f64>,
-    focused: bool,
-    from: f64,
-    start: f64,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slide {
+    pub target: Option<f64>,
+    pub focused: bool,
+    pub from: f64,
+    pub start: f64,
     drawn: bool,
 }
 
 impl Slide {
-    fn offset(&mut self, x: f64, focused: bool, still: bool, time: f64) -> f64 {
+    pub fn resumed(target: Option<f64>, focused: bool, from: f64, start: f64) -> Self {
+        Self { target, focused, from, start, drawn: false }
+    }
+
+    pub fn offset(&mut self, x: f64, focused: bool, still: bool, time: f64) -> f64 {
         match self.target {
             Some(target) if focused != self.focused && !still => {
                 self.from = target + self.remaining(time) - x;

@@ -1,32 +1,6 @@
 state tokens = nil
 state plan = nil
 
-func kept(width, requested) = width == requested ? 0 : requested
-func distance(w, full, shift) = full ? -w : shift != nil ? -min(w, shift) : -round(w / (tokens.navigationDepth ?? 3))
-
-on stage(w, leading, trailing) {
-    plan = ["slot": w - leading - trailing, "durationScale": 1 + max(0, leading) / max(1, w)]
-}
-
-on retreat(w, full, shift) { plan = ["x": distance(w, full, shift)] }
-on anchor(w, requested) { plan = ["x": kept(w, requested)] }
-on axis(x, w, container, rtl) { plan = ["x": rtl ? container - x - w : x] }
-
-on transition(push, w, exit, slot, incoming, outgoing, inset, fromX, interactive, full, shift) {
-    let reserve = kept(w, incoming)
-    let pinned = kept(w, outgoing) > 0
-    let back = distance(slot, full, shift)
-    plan = ["start": interactive ?? (push ? w : pinned ? 0 : back), "end": inset + (push ? reserve : 0),
-        "origin": fromX, "target": !push ? w : pinned ? exit : reserve > 0 ? 0 : back]
-}
-
-on swipe(delta, w, active, previous, full) {
-    let d = max(0, delta)
-    let progress = min(1, d / max(1, w))
-    plan = ["position": min(active + d, w), "previous": min(previous + d / (full ? 1 : tokens.navigationDepth ?? 3), 0),
-        "opacity": 1 - min(1, progress * (full ? 1 : 2))]
-}
-
 on metrics() {
     plan = ["depth": tokens.navigationDepth ?? 3, "header": 0.2, "headerCurve": "easeOut", "springCurve": "linear", "stiffness": 1000, "damping": 500, "duration": 0.5,
         "shadow": (tokens.modalShadowOpacity ?? 26) / 100, "radius": tokens.modalShadowRadius ?? 20,

@@ -162,7 +162,6 @@ final class GlyphCodes3D {
     static let firstExtended = 128
     let extended: Bool
     private(set) var scalars: [UInt32] = []
-    private var assigned: [UInt32: UInt8] = [:]
     private(set) var dropped = 0
 
     init(extended: Bool = true) {
@@ -170,34 +169,14 @@ final class GlyphCodes3D {
     }
 
     func codes(_ s: String, limit: Int = GlyphMaterial3D.maxGlyphs) -> [UInt8] {
-        var out: [UInt8] = []
-        var scanned = 0
-        for scalar in s.unicodeScalars {
-            scanned += 1
-            if out.count >= limit || scanned > LoomGlyphScalars.maxScanned { break }
-            let v = scalar.value
-            if LoomGlyphScalars.isASCII(v) {
-                out.append(UInt8(v))
-                continue
-            }
-            guard extended, LoomGlyphScalars.allowed(v) else { continue }
-            if let code = assigned[v] {
-                out.append(code)
-                continue
-            }
-            guard scalars.count < LoomGlyphScalars.maxPerScene else {
-                dropped += 1
-                #if DEBUG
-                if dropped == 1 { print("Loom3D: a scene draws at most \(LoomGlyphScalars.maxPerScene) distinct non-ASCII glyphs; U+\(String(v, radix: 16, uppercase: true)) and later ones are left out") }
-                #endif
-                continue
-            }
-            let code = UInt8(Self.firstExtended + scalars.count)
-            assigned[v] = code
-            scalars.append(v)
-            out.append(code)
-        }
-        return out
+        let text = Array(String(s.unicodeScalars.prefix(LoomGlyphScalars.maxScanned)).utf8)
+        return accept(loom_glyph_codes(text, text.count, scalars, scalars.count, extended, limit))
+    }
+
+    func accept(_ result: LoomGlyphList) -> [UInt8] {
+        if result.additions.id != 0, let extra = try? result.additions.numbers() { scalars += extra }
+        if result.dropped != 0 { dropped += result.dropped }
+        return (try? result.codes.bytes()) ?? []
     }
 }
 

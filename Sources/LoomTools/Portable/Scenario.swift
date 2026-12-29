@@ -15,6 +15,8 @@ public struct LoomScenario: Equatable {
 
     public init() {}
 
+    @_spi(LoomDesktop) public var expectsCalls: Bool { actions.contains { (try? LoomRecordFields($0)["expectCall"]) != nil } }
+
     fileprivate init(_ value: Value) throws {
         let item = try LoomRecordFields(value)
         state = item["state"]?.fixtureFields ?? [:]
@@ -118,22 +120,20 @@ public struct LoomScenarioFile {
 
     public static func loadIfPresent(beside screen: URL) throws -> Self? {
         let stem = screen.deletingPathExtension()
-        guard ["mock.json", "mock.loom"].contains(where: { FileManager.default.fileExists(atPath: stem.appendingPathExtension($0).path) }) else { return nil }
-        return try load(beside: screen)
-    }
-
-    public static func load(beside screen: URL) throws -> Self {
-        let stem = screen.deletingPathExtension()
         let json = stem.appendingPathExtension("mock.json")
         let loom = stem.appendingPathExtension("mock.loom")
         let files = [json, loom].filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard let file = files.first else { return Self() }
+        guard let file = files.first else { return nil }
         guard files.count == 1 else { throw LoomToolError("use one mock file for \(screen.lastPathComponent)") }
         do {
             return try file == json ? Self(json: LoomPortableJSON.read(json)) : Self(loom: String(contentsOf: loom, encoding: .utf8))
         } catch {
             throw LoomToolError("\(file.path): \(error)")
         }
+    }
+
+    public static func load(beside screen: URL) throws -> Self {
+        try loadIfPresent(beside: screen) ?? Self()
     }
 }
 

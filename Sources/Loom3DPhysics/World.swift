@@ -43,7 +43,6 @@ public final class P3World {
     private var totalsStale = false
     private var awakeStale = false
     private var commandedAt: [Int] = []
-    var inspectCache: P3WorldInspection?
 
     private var snapFlags: UInt32 = 0
     private var snapBodySlots = 0
@@ -54,7 +53,6 @@ public final class P3World {
     private var snapTouchingContactCount = 0
     private var snapStepCount = 0
     private var snapIsSleeping = true
-    private var snapListsContacts = false
     private var snapLastAdmissionError: String?
 
     private var snapBodiesOffset = 0
@@ -120,15 +118,10 @@ public final class P3World {
         }
     }
 
-    @inline(__always) func invalidateInspect() {
-        inspectCache = nil
-    }
-
     @inline(__always) func queueVoid(_ encode: (inout P3WireWriter) -> Void) {
         encode(&pending)
         pendingCount &+= 1
         snapDirty = true
-        inspectCache = nil
     }
 
     private func queueBody(_ command: UInt8, _ body: Int32, _ vector: V3? = nil, wakesOthers: Bool = false, _ encode: (inout P3WireWriter) -> Void = { _ in }) {
@@ -137,7 +130,6 @@ public final class P3World {
         if let vector { pending.v3(vector) }
         encode(&pending)
         pendingCount &+= 1
-        inspectCache = nil
         totalsStale = true
         if wakesOthers { awakeStale = true }
         guard body >= 0, Int(body) < snapBodySlots else { return }
@@ -209,7 +201,6 @@ public final class P3World {
         snapStepCount = Int(r.u64())
         let worldFlags = r.u8()
         snapIsSleeping = (worldFlags & 1) != 0
-        snapListsContacts = (worldFlags & 16) != 0
         _ = r.u64()
         profile.pairs = r.f64()
         profile.collide = r.f64()
@@ -392,11 +383,6 @@ public final class P3World {
         return snapIsSleeping
     }
 
-    var listsContacts: Bool {
-        ensureSnapshot()
-        return snapListsContacts
-    }
-
     public var memoryReport: [(String, Int)] {
         let len = execScratch { w in
             w.u8(P3WireOp.memoryReport)
@@ -418,7 +404,6 @@ public final class P3World {
 
     @discardableResult
     public func createBody(_ d: P3BodyDef) -> Int32 {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.createBody)
@@ -579,7 +564,6 @@ public final class P3World {
 
     @discardableResult
     public func addShape(_ body: Int32, _ geometry: P3Geometry, _ d: P3ShapeDef = P3ShapeDef()) -> Int32 {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.addShape)
@@ -594,7 +578,6 @@ public final class P3World {
 
     @discardableResult
     public func addShapes(_ body: Int32, _ added: [(geometry: P3Geometry, definition: P3ShapeDef)]) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.addShapes)
@@ -620,7 +603,6 @@ public final class P3World {
     }
 
     package func addHeightfield(_ body: Int32, samples: P3HeightSamples, cell: V3, definition: P3ShapeDef, initialRanges: [SIMD2<Float>]? = nil) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.addHeightfieldPrepared)
@@ -710,7 +692,6 @@ public final class P3World {
 
     @discardableResult
     public func createJoint(_ d: P3JointDef) -> Int32 {
-        invalidateInspect()
         totalsStale = true
         awakeStale = true
         let len = execScratch { w in
@@ -825,7 +806,6 @@ public final class P3World {
     }
 
     public func step(_ dt: Float, substeps: Int = 4) {
-        invalidateInspect()
         guard dt >= 1e-7, dt <= 1, !watchdog.paused else {
             cachedBeginEvents.removeAll(keepingCapacity: true)
             cachedEndEvents.removeAll(keepingCapacity: true)
@@ -938,7 +918,6 @@ public final class P3World {
     }
 
     func sceneGround(_ halfSize: Float) -> Int32 {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.sceneGround)
@@ -950,7 +929,6 @@ public final class P3World {
     }
 
     func sceneTower(height: Int, half: Float, x: Float) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.sceneTower)
@@ -962,7 +940,6 @@ public final class P3World {
     }
 
     func scenePyramid(rows: Int, half: Float) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.scenePyramid)
@@ -973,7 +950,6 @@ public final class P3World {
     }
 
     func sceneSquarePyramid(levels: Int, half: Float) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.sceneSquarePyramid)
@@ -984,7 +960,6 @@ public final class P3World {
     }
 
     func sceneHeightfieldGround(cells: Int, size: Float) -> Int32 {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.sceneHeightfieldGround)
@@ -1005,7 +980,6 @@ public final class P3World {
     }
 
     func sceneMixed(count: Int, seed: UInt64, area: Float) -> [Int32] {
-        invalidateInspect()
         snapDirty = true
         let len = execScratch { w in
             w.u8(P3WireOp.sceneMixed)

@@ -302,8 +302,8 @@ final class SpoilerTests: XCTestCase {
             layer.animation(forKey: "shimmer") != nil ? layer : layer.sublayers?.lazy.compactMap { band(in: $0) }.first
         }
         let animations = [
-            try layer("shimmer").mask?.animation(forKey: LoomShimmerMask.animationKey),
-            try layer("pending").mask?.animation(forKey: LoomPendingMask.animationKey),
+            try layer("shimmer").mask?.animation(forKey: "textShimmer"),
+            try layer("pending").mask?.animation(forKey: "pendingShimmer"),
             try band(in: layer("skeleton"))?.animation(forKey: "shimmer"),
         ]
         for animation in animations {

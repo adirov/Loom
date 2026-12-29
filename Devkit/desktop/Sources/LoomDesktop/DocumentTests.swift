@@ -136,7 +136,7 @@ enum DesktopDocumentTests {
                 hasHost = true
                 return try LoomJournal.capture(writing: output) { diagnostics, profiler in
                     let prepared = try prepare(screen, options: options)
-                    return try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: prepared.scenario, options: prepared.options, diagnostics: diagnostics, recordCalls: false, profiler: profiler)
+                    return try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: prepared.scenario, options: prepared.options, diagnostics: diagnostics, recordCalls: prepared.scenario.expectsCalls, profiler: profiler)
                 }
             }
         } catch where !hasHost {

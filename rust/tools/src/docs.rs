@@ -224,9 +224,11 @@ pub(crate) fn lookup_with_host(
             page(topic)?,
             number.parse::<i64>().ok()?.max(1) as usize,
         )),
-        [topic, rest @ ..] if !rest.is_empty() => {
-            sections::section(page(topic)?, &rest.join(" ")).map(Cow::Owned)
+        [topic, rest @ ..] => match page(topic) {
+            Some(text) => sections::section(text, &rest.join(" ")),
+            None => catalog::symbol(query),
         }
+        .map(Cow::Owned),
         _ => None,
     }
 }
@@ -241,6 +243,28 @@ pub(crate) use command::run;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handlers_and_signatures_with_spaces_resolve_as_symbols() {
+        for name in [
+            "on key",
+            "on fieldKey",
+            "on paste",
+            "on swipe",
+            "on liveScroll",
+            "on windowInput",
+        ] {
+            assert!(
+                lookup(name, false).is_some_and(|text| text.contains(&format!("`{name}("))),
+                "{name}"
+            );
+        }
+        let toggle = lookup("Toggle", false).unwrap();
+        assert_eq!(lookup("Toggle(isOn: $flag)", false).unwrap(), toggle);
+        let section = lookup("input on key", false).unwrap();
+        assert!(section.starts_with("### on key"));
+        assert!(lookup("state themeKey", false).is_none());
+    }
 
     #[test]
     fn reference_default_host_vocabulary_matches_builtins() {

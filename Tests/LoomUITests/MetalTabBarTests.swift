@@ -69,7 +69,7 @@ final class MetalTabBarTests: LoomUITestCase {
     }
 
     private func glassBytes(_ view: LoomView) throws -> (width: Int, height: Int, data: [UInt8]) {
-        let layer = try XCTUnwrap(element(view, id: "glass")?.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.glassLayer(id: "glass"))
         return try bytes(XCTUnwrap(layer.surface?.metalGlass?.group).output.contents)
     }
 
@@ -124,7 +124,7 @@ final class MetalTabBarTests: LoomUITestCase {
         spin()
         view.renderer.drawMetalGlass(still: false)
         spin()
-        let layer = try XCTUnwrap(element(view, id: "glass")?.renderObject as? LoomLayer)
+        let layer = try XCTUnwrap(view.glassLayer(id: "glass"))
         let output = try XCTUnwrap(layer.surface?.metalGlass?.group).output, picture = try bytes(output.contents)
         func alpha(_ x: CGFloat, _ y: CGFloat) -> UInt8 {
             let p = output.convert(CGPoint(x: x, y: y), from: layer), scale = output.contentsScale
@@ -150,16 +150,20 @@ final class MetalTabBarTests: LoomUITestCase {
         show(view)
         view.updateNow()
         spin()
-        let output = try XCTUnwrap((element(view, id: "tabs")?.renderObject as? LoomLayer)?.surface?.metalGlass?.group).output
+        let output = try XCTUnwrap(view.glassLayer(id: "tabs")?.surface?.metalGlass?.group).output
         let resting = try bytes(output.contents).width
         func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(NSPoint(x: 100, y: 124), to: nil), modifierFlags: [], timestamp: 0,
                                              windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
+        var time = CACurrentMediaTime() + 1
+        view.rustPage?.clock = { time }
         view.mouseDown(with: try mouse(.leftMouseDown))
+        time += 3
+        view.rustPage?.sync(.motion)
         spin()
         XCTAssertGreaterThan(try bytes(output.contents).width, resting)
-        let glass = try XCTUnwrap((element(view, id: "tabs")?.renderObject as? LoomLayer)?.surface?.metalGlass)
+        let glass = try XCTUnwrap(view.glassLayer(id: "tabs")?.surface?.metalGlass)
         let glow = try XCTUnwrap(glass.pressState), expected = LoomGlassTouchPlan.barGlow(height: 48)
         XCTAssertEqual(glow.bigGlowOpacity, expected.bigGlowLevel, accuracy: 0.05)
         XCTAssertEqual(glow.glowOpacity, expected.glowLevel, accuracy: 0.02)
@@ -186,7 +190,7 @@ final class MetalTabBarTests: LoomUITestCase {
             let view = try view("ZStack {}.frame(width: 200, height: 48).glass(radius: 24\(options)).id(\"glass\")")
             show(view)
             view.updateNow()
-            return try XCTUnwrap((element(view, id: "glass")?.renderObject as? LoomLayer)?.surface?.metalGlass).look.tint
+            return try XCTUnwrap(view.glassLayer(id: "glass")?.surface?.metalGlass).look.tint
         }
         XCTAssertEqual(try tint(""), [1, 0, 0, 0.3])
         XCTAssertEqual(try tint(", tintAlpha: 0.15"), [1, 0, 0, 0.15])

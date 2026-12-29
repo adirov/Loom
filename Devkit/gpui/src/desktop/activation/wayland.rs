@@ -223,7 +223,10 @@ impl Dispatch<WlRegistry, ()> for State {
 }
 
 impl Dispatch<WlSeat, ()> for State {
-    fn event(state: &mut Self, _: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+    fn event(state: &mut Self, seat: &WlSeat, event: wl_seat::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+        if state.seat.as_ref().map(|current| &current.seat) != Some(seat) {
+            return;
+        }
         let (wl_seat::Event::Capabilities { capabilities: WEnum::Value(capabilities) }, Some(seat)) = (event, &mut state.seat) else { return };
         if !capabilities.contains(Capability::Pointer) {
             seat.drop_pointer();
@@ -242,7 +245,10 @@ impl Dispatch<WlSeat, ()> for State {
 }
 
 impl Dispatch<WlPointer, ()> for State {
-    fn event(state: &mut Self, _: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, pointer: &WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if state.seat.as_ref().and_then(|seat| seat.pointer.as_ref()) != Some(pointer) {
+            return;
+        }
         match (event, &mut state.seat) {
             (wl_pointer::Event::Enter { surface, .. }, Some(seat)) => seat.pointed = Some(surface),
             (wl_pointer::Event::Leave { .. }, Some(seat)) => seat.pointed = None,
@@ -255,7 +261,10 @@ impl Dispatch<WlPointer, ()> for State {
 }
 
 impl Dispatch<WlKeyboard, ()> for State {
-    fn event(state: &mut Self, _: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+    fn event(state: &mut Self, keyboard: &WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
+        if state.seat.as_ref().and_then(|seat| seat.keyboard.as_ref()) != Some(keyboard) {
+            return;
+        }
         match (event, &mut state.seat) {
             (wl_keyboard::Event::Enter { surface, .. }, Some(seat)) => {
                 seat.focused = Some(surface);
@@ -277,7 +286,17 @@ impl Dispatch<ZwpPointerGesturesV1, ()> for State {
 }
 
 impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
-    fn event(state: &mut Self, _: &ZwpPointerGesturePinchV1, event: zwp_pointer_gesture_pinch_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        pinch: &ZwpPointerGesturePinchV1,
+        event: zwp_pointer_gesture_pinch_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if state.seat.as_ref().and_then(|seat| seat.pinch.as_ref()) != Some(pinch) {
+            return;
+        }
         match event {
             zwp_pointer_gesture_pinch_v1::Event::Begin { .. } => state.turns.begin(),
             zwp_pointer_gesture_pinch_v1::Event::Update { rotation, .. } => state.turns.add(-rotation as f32),
@@ -1007,5 +1026,136 @@ mod tests {
         assert!(state.seat.is_none());
         assert!(!seat_v5_proxy.is_alive());
         assert!(sent_to(&after_remove_seat_v5, seat_v5, wl_seat::REQ_RELEASE_OPCODE));
+    }
+
+    #[test]
+    fn stale_seat_pointer_keyboard_and_pinch_events_are_ignored_after_rebind() {
+        let mut desktop = Desktop::start();
+        assert!(desktop.shell.keep_awake(true));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[SEAT]);
+        announce(&desktop.socket, desktop.registry, SEAT + 20, "wl_seat", 2);
+        desktop.find_devices();
+        let (stale_seat, stale_pointer, stale_keyboard) = (desktop.seat, desktop.pointer, desktop.keyboard);
+
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[SEAT + 20]);
+        announce(&desktop.socket, desktop.registry, SEAT + 21, "wl_seat", 7);
+        desktop.find_devices();
+        let active_pointer = desktop.pointer;
+        let active_keyboard = desktop.keyboard;
+        let active_pinch = desktop.pinch;
+        let window = desktop.window();
+        let other = desktop.compositor.create_surface(&desktop.windows.handle(), ());
+        desktop.enter();
+        let active_inhibitor = desktop.inhibitor();
+        desktop.click(51, ButtonState::Pressed);
+        desktop.begin();
+        desktop.turn(5);
+        desktop.sync();
+
+        desktop.emit(stale_pointer, wl_pointer::EVT_LEAVE_OPCODE, &[10, window]);
+        assert_eq!(desktop.shell.state.seat.as_ref().and_then(|seat| seat.pointed.as_ref()), Some(&desktop.surface));
+        desktop.emit(stale_pointer, wl_pointer::EVT_ENTER_OPCODE, &[11, other.id().protocol_id(), 0, 0]);
+        assert_eq!(desktop.shell.state.seat.as_ref().and_then(|seat| seat.pointed.as_ref()), Some(&desktop.surface));
+        desktop.emit(stale_pointer, wl_pointer::EVT_BUTTON_OPCODE, &[91, 0, 0x110, ButtonState::Pressed.into()]);
+        assert_eq!(desktop.shell.state.press.as_ref().map(|press| press.serial), Some(51));
+
+        desktop.emit(stale_keyboard, wl_keyboard::EVT_LEAVE_OPCODE, &[12, window]);
+        assert_eq!(desktop.shell.state.seat.as_ref().and_then(|seat| seat.focused.as_ref()), Some(&desktop.surface));
+        desktop.emit(stale_keyboard, wl_keyboard::EVT_ENTER_OPCODE, &[13, other.id().protocol_id(), 0]);
+        assert_eq!(desktop.shell.state.seat.as_ref().and_then(|seat| seat.focused.as_ref()), Some(&desktop.surface));
+        assert_eq!(desktop.inhibitor(), active_inhibitor);
+        desktop.emit(stale_keyboard, wl_keyboard::EVT_KEY_OPCODE, &[92, 0, 28, KeyState::Pressed.into()]);
+        assert_eq!(desktop.shell.state.press.as_ref().map(|press| press.serial), Some(51));
+
+        desktop.emit(stale_seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[0]);
+        let seat = desktop.shell.state.seat.as_ref().unwrap();
+        assert_eq!(seat.pointer.as_ref().map(|pointer| pointer.id().protocol_id()), Some(active_pointer));
+        assert_eq!(seat.keyboard.as_ref().map(|keyboard| keyboard.id().protocol_id()), Some(active_keyboard));
+        assert_eq!(seat.pinch.as_ref().map(|pinch| pinch.id().protocol_id()), Some(active_pinch));
+        assert_eq!(desktop.shell.token().as_deref(), Some("token-1"));
+        assert_eq!(desktop.asked()[0][0], 51);
+        assert_eq!(desktop.takes(TouchPhase::Started), None);
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -5.)));
+
+        let mut batched = Desktop::start();
+        assert!(batched.shell.keep_awake(true));
+        let (old_seat, old_pointer, old_keyboard, old_pinch) = (batched.seat, batched.pointer, batched.keyboard, batched.pinch);
+        let window = batched.window();
+        emit(&batched.socket, batched.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[SEAT]);
+        announce(&batched.socket, batched.registry, SEAT + 9, "wl_seat", 7);
+        emit(&batched.socket, old_seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[3]);
+        emit(&batched.socket, old_pointer, wl_pointer::EVT_ENTER_OPCODE, &[20, window, 0, 0]);
+        emit(&batched.socket, old_pointer, wl_pointer::EVT_BUTTON_OPCODE, &[21, 0, 0x110, ButtonState::Pressed.into()]);
+        emit(&batched.socket, old_keyboard, wl_keyboard::EVT_ENTER_OPCODE, &[22, window, 0]);
+        emit(&batched.socket, old_keyboard, wl_keyboard::EVT_KEY_OPCODE, &[23, 0, 28, KeyState::Pressed.into()]);
+        emit(&batched.socket, old_pinch, zwp_pointer_gesture_pinch_v1::EVT_BEGIN_OPCODE, &[24, 0, window, 2]);
+        emit(&batched.socket, old_pinch, zwp_pointer_gesture_pinch_v1::EVT_UPDATE_OPCODE, &[0, 0, 0, 256, (15 * 256) as u32]);
+        batched.read();
+        batched.shell.catch_up().unwrap();
+
+        let seat = batched.shell.state.seat.as_ref().unwrap();
+        assert_eq!(seat.global, SEAT + 9);
+        assert!(seat.pointer.is_none());
+        assert!(seat.keyboard.is_none());
+        assert!(seat.pinch.is_none());
+        assert!(seat.pointed.is_none());
+        assert!(seat.focused.is_none());
+        assert!(batched.shell.state.press.is_none());
+        assert!(batched.shell.state.inhibitor.is_none());
+        assert!(batched.shell.state.turns.gestures.is_empty());
+
+        batched.find_devices();
+        batched.enter();
+        batched.click(61, ButtonState::Pressed);
+        assert_eq!(batched.shell.token().as_deref(), Some("token-1"));
+        assert_eq!(batched.asked()[0][0], 61);
+        batched.begin();
+        batched.turn(7);
+        batched.sync();
+        assert_eq!(batched.takes(TouchPhase::Started), None);
+        assert_eq!(batched.takes(TouchPhase::Moved), Some((TouchPhase::Started, -7.)));
+    }
+
+    #[test]
+    fn stale_device_and_pinch_events_are_ignored_after_capability_drop_and_readd() {
+        let mut desktop = Desktop::start();
+        assert!(desktop.shell.keep_awake(true));
+        let (old_pointer, old_keyboard, old_pinch) = (desktop.pointer, desktop.keyboard, desktop.pinch);
+        let window = desktop.window();
+
+        emit(&desktop.socket, desktop.seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[0]);
+        emit(&desktop.socket, desktop.seat, wl_seat::EVT_CAPABILITIES_OPCODE, &[3]);
+        emit(&desktop.socket, old_pointer, wl_pointer::EVT_ENTER_OPCODE, &[30, window, 0, 0]);
+        emit(&desktop.socket, old_pointer, wl_pointer::EVT_BUTTON_OPCODE, &[31, 0, 0x110, ButtonState::Pressed.into()]);
+        emit(&desktop.socket, old_keyboard, wl_keyboard::EVT_ENTER_OPCODE, &[32, window, 0]);
+        emit(&desktop.socket, old_keyboard, wl_keyboard::EVT_KEY_OPCODE, &[33, 0, 28, KeyState::Pressed.into()]);
+        emit(&desktop.socket, old_pinch, zwp_pointer_gesture_pinch_v1::EVT_BEGIN_OPCODE, &[34, 0, window, 2]);
+        emit(&desktop.socket, old_pinch, zwp_pointer_gesture_pinch_v1::EVT_UPDATE_OPCODE, &[0, 0, 0, 256, (12 * 256) as u32]);
+        desktop.read();
+        desktop.shell.catch_up().unwrap();
+
+        let seat = desktop.shell.state.seat.as_ref().unwrap();
+        let new_pointer = seat.pointer.as_ref().unwrap().id().protocol_id();
+        let new_keyboard = seat.keyboard.as_ref().unwrap().id().protocol_id();
+        let new_pinch = seat.pinch.as_ref().unwrap().id().protocol_id();
+        assert_ne!(new_pointer, old_pointer);
+        assert_ne!(new_keyboard, old_keyboard);
+        assert_ne!(new_pinch, old_pinch);
+        assert!(seat.pointed.is_none());
+        assert!(seat.focused.is_none());
+        assert!(desktop.shell.state.press.is_none());
+        assert!(desktop.shell.state.inhibitor.is_none());
+        assert!(desktop.shell.state.turns.gestures.is_empty());
+
+        (desktop.pointer, desktop.keyboard, desktop.pinch) = (new_pointer, new_keyboard, new_pinch);
+        desktop.enter();
+        desktop.click(71, ButtonState::Pressed);
+        assert_eq!(desktop.shell.token().as_deref(), Some("token-1"));
+        assert_eq!(desktop.asked()[0][0], 71);
+        desktop.begin();
+        desktop.turn(8);
+        desktop.sync();
+        assert_eq!(desktop.takes(TouchPhase::Started), None);
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -8.)));
     }
 }

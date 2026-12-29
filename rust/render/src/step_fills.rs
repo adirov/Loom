@@ -325,7 +325,7 @@ impl StepFills {
         for i in track.marks() {
             drawing.pill(
                 place(track.dot(i)),
-                if i as f64 <= position + 0.001 {
+                if Geometry::passed(i, position) {
                     accent
                 } else {
                     gray

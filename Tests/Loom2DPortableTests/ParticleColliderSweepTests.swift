@@ -102,7 +102,7 @@ final class ParticleColliderSweepTests: XCTestCase {
         var rope = ParticleBody(kind: .rope, center: SIMD3(0, -1, 0), size: SIMD3(1, 0.1, 0), count: 4,
                                 damping: 0, velocity: SIMD3(24, 2400, 0))
         for step in 1...3 {
-            rope.step(gravity: SIMD3(0, 10, 0), project: floor.project)
+            rope.stepBatch(substeps: 1, gravity: SIMD3(0, 10, 0), obstacles: [floor], surfaces: [])
             XCTAssertEqual(rope.center.x, Float(step) * 0.1, accuracy: 1e-5)
             for p in rope.positions { XCTAssertEqual(p.y, -0.01 - rope.radius, accuracy: 1e-5) }
         }

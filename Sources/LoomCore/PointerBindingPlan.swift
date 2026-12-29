@@ -5,20 +5,6 @@ public enum LoomPointerBindingPlan<Layer: AnyObject> {
     case update(Binding, LoomPointerTransformControls, restoreBackground: Bool)
     case replace(Binding, LoomPointerTransformControls, restoreBackground: Bool)
 
-    public static func backgroundRestore(for element: Element, hasShader: Bool, shaderBackground: LoomColor? = nil,
-                                         binding: Binding? = nil) -> (reference: ColorRef?, defaultToken: String?)? {
-        let lastAppliedBackground = binding?.lastAppliedBackgroundColor
-        binding?.lastAppliedBackgroundColor = nil
-        guard !hasShader || (lastAppliedBackground != nil && shaderBackground == lastAppliedBackground) else { return nil }
-        let style = element.style
-        switch element.kind {
-        case .rect, .circle: return (style.background ?? style.foreground, nil)
-        case .divider: return (style.foreground ?? style.background, "separator")
-        case .textField: return (style.background, "surface")
-        default: return (style.background, nil)
-        }
-    }
-
     public static func make(for element: Element, layer: Layer, previous: Binding?, paletteGeneration: Int, resolveColor: (ColorRef) -> LoomColor?) -> Self {
         let (specification, controls) = LoomPointerTransformControls.split(element.style.pointerTransform)
         guard let reference = LoomPointerTransformSpec.reference(in: specification, from: element) else {
@@ -33,10 +19,6 @@ public enum LoomPointerBindingPlan<Layer: AnyObject> {
         }
         let binding = Binding(layer: layer, reference: reference, specification: specification)
         binding.replacePalette(resolveColors(in: specification, resolveColor: resolveColor), generation: paletteGeneration)
-        if binding.hasColors, let previous {
-            binding.lastAppliedBackgroundColor = previous.lastAppliedBackgroundColor
-            previous.lastAppliedBackgroundColor = nil
-        }
         let restoreBackground = LoomPointerTransformsPlan.shouldClearBackground(hadColors: previous?.hasColors == true, hasColors: binding.hasColors)
         return .replace(binding, controls, restoreBackground: restoreBackground)
     }

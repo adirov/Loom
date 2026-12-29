@@ -405,6 +405,7 @@ pub(super) struct Strip {
     state: Segments,
     glass: std::sync::OnceLock<Vec<Frame>>,
     track: Option<Track<f64>>,
+    previous_destination: Option<(f64, Frame)>,
     position: Option<f64>,
     icons: Vec<Icons>,
     widths: Vec<f64>,
@@ -413,7 +414,15 @@ pub(super) struct Strip {
 
 impl Strip {
     pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
-        self.state.layout.set(titles.style(frame, rtl), widths);
+        let style = titles.style(frame, rtl);
+        if self.state.layout.style == style && self.widths == widths {
+            return;
+        }
+        self.previous_destination = self.track.as_ref().filter(|track| track.runs()).and_then(|track| {
+            let position = *track.target();
+            self.state.layout.pill(self.state.scroll_offset, position).map(|frame| (position, frame))
+        });
+        self.state.layout.set(style, widths);
         self.widths.clear();
         self.widths.extend_from_slice(widths);
     }
@@ -474,6 +483,12 @@ impl Strip {
         );
         self.perform(change, time.filter(|_| !resets));
         self.state.fit_viewport();
+        if let Some((position, before)) = self.previous_destination.take()
+            && self.track.as_ref().is_some_and(|track| track.runs() && *track.target() == position)
+            && self.state.layout.pill(self.state.scroll_offset, position) != Some(before)
+        {
+            self.track = Some(Track::new(position));
+        }
         self.position = self
             .track
             .as_mut()
@@ -689,6 +704,56 @@ fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediatel
     titles.value = -1.;
     assert!(!strip.update(&titles, Some(0.1)));
     assert_eq!(strip.position, None);
+}
+
+#[test]
+fn the_slide_uses_the_destination_after_scroll_clamping() {
+    let frame = Frame { width: 150., height: 40., ..Default::default() };
+    for (shorter, keeps_sliding) in [(0, true), (3, false)] {
+        let mut titles = SegmentTitles { labels: vec!["Tab".into(); 4], value: 3., ..Default::default() };
+        let mut strip = Strip::default();
+        let mut widths = [36.; 4];
+        strip.place(&titles, frame, false, &widths);
+        strip.update(&titles, Some(0.));
+        let point = Point { x: 45., y: 20. };
+        strip.touch(Touch::Press(point), Some(1.));
+        strip.touch(Touch::Release(point), Some(1.));
+        titles.value = 2.;
+        assert!(strip.update(&titles, Some(1.05)));
+        let target = strip.state.layout.pill(strip.state.scroll_offset, 2.).unwrap();
+        widths[shorter] = 24.;
+        strip.place(&titles, frame, false, &widths);
+        let moving = strip.update(&titles, Some(1.1));
+        let expected = if keeps_sliding { target } else { Frame { x: target.x + 12., ..target } };
+        assert_eq!(strip.state.layout.pill(strip.state.scroll_offset, 2.), Some(expected));
+        assert_eq!(moving, keeps_sliding);
+    }
+}
+
+#[test]
+fn the_clicked_pill_keeps_its_spring_only_until_its_target_frame_changes() {
+    let mut titles = SegmentTitles {
+        labels: vec!["All".into(), "New".into()],
+        ..Default::default()
+    };
+    let frame = Frame { width: 206., height: 40., ..Default::default() };
+    let mut strip = Strip::default();
+    strip.place(&titles, frame, false, &[24., 24.]);
+    strip.update(&titles, Some(0.));
+    let point = Point { x: 150., y: 20. };
+    strip.touch(Touch::Press(point), Some(1.));
+    strip.touch(Touch::Release(point), Some(1.));
+    let spring = strip.interval().unwrap();
+    titles.value = 1.;
+    strip.place(&titles, frame, false, &[30., 24.]);
+    assert!(strip.update(&titles, Some(1.1)));
+    assert_eq!(strip.interval(), Some(spring));
+    assert!(strip.position.is_some_and(|p| p > 0. && p < 1.));
+    titles.labels[1] = "New messages".into();
+    strip.place(&titles, frame, false, &[30., 106.]);
+    assert!(!strip.update(&titles, Some(1.1)));
+    assert_eq!(strip.position, Some(1.));
+    assert_eq!(strip.interval(), None);
 }
 
 #[test]

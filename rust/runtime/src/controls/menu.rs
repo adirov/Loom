@@ -239,10 +239,13 @@ impl MenuKeyboard {
             return Ok(MenuAction::Close);
         }
         if key.name == "return" {
-            return Ok(key
-                .return_flags
-                .and_then(|f| return_selection(entries, selected, f, key.repeat))
-                .map_or(MenuAction::Consume, MenuAction::Activate));
+            let Some(row) = key.return_flags.and_then(|f| return_selection(entries, selected, f, key.repeat)) else {
+                return Ok(MenuAction::Consume);
+            };
+            if self.submenus && entries[row].submenu {
+                self.query.clear();
+            }
+            return Ok(MenuAction::Activate(row));
         }
         if let Some(shortcut) = key.shortcut {
             return Ok(MenuAction::Shortcut(shortcut));
@@ -401,6 +404,46 @@ mod visibility_tests {
         assert_eq!(title(&long, false, &Latin).unwrap(), long);
         assert_ne!((&name, true), (&name, false));
         assert_eq!(Equivalent::CmdC.label(), "⌘C");
+    }
+
+    fn item(searchable: &str, submenu: bool) -> MenuEntry<'_> {
+        MenuEntry { searchable, equivalent: "", enabled: true, separator: false, inert: false, submenu }
+    }
+
+    #[test]
+    fn opening_a_submenu_starts_a_fresh_search_before_the_parent_prefix_expires() {
+        let parent = [item("Info", false), item("Mute", true)];
+        let child = [item("For 1 Hour", false), item("Sound", true)];
+        for (rtl, name) in [(false, "right"), (true, "left"), (false, "return"), (true, "return")] {
+            let mut kb = MenuKeyboard::new(true);
+            let MenuAction::Search(Some(row)) = kb.type_text(&AsciiMenuText, "M", 1., &parent, None).unwrap() else { panic!() };
+            assert_eq!(row, 1);
+            let key = MenuKey { name, return_flags: (name == "return").then_some(0), ..Default::default() };
+            assert_eq!(kb.press(&AsciiMenuText, key, &parent, Some(row), None, None, rtl).unwrap(), MenuAction::Activate(row));
+            // A missed search leaves the first action selected for the next Return.
+            let MenuAction::Search(sound) = kb.type_text(&AsciiMenuText, "S", 1.1, &child, Some(0)).unwrap() else { panic!() };
+            assert_eq!(sound, Some(1), "{name}, rtl={rtl}");
+            let enter = MenuKey { name: "return", return_flags: Some(0), ..Default::default() };
+            assert_eq!(kb.press(&AsciiMenuText, enter, &child, sound, None, Some(row), rtl).unwrap(), MenuAction::Activate(1));
+        }
+    }
+
+    #[test]
+    fn return_keeps_the_prefix_when_it_does_not_enter_a_submenu() {
+        for (submenus, submenu, flags, equivalent, expected) in [
+            (true, true, None, "", MenuAction::Consume),
+            (true, true, Some(COMMAND), "", MenuAction::Consume),
+            (true, false, Some(0), "", MenuAction::Activate(0)),
+            (true, true, Some(0), "↩", MenuAction::Activate(2)),
+            (false, true, Some(0), "", MenuAction::Activate(0)),
+        ] {
+            let mut kb = MenuKeyboard::new(submenus);
+            let rows = [item("Mute", submenu), item("More", false), MenuEntry { equivalent, ..item("Open", false) }];
+            assert_eq!(kb.type_text(&AsciiMenuText, "M", 1., &rows, None).unwrap(), MenuAction::Search(Some(0)));
+            let key = MenuKey { name: "return", return_flags: flags, ..Default::default() };
+            assert_eq!(kb.press(&AsciiMenuText, key, &rows, Some(0), None, None, false).unwrap(), expected);
+            assert_eq!(kb.type_text(&AsciiMenuText, "O", 1.1, &rows, Some(0)).unwrap(), MenuAction::Search(Some(1)));
+        }
     }
 
     #[test]

@@ -321,6 +321,18 @@ fn a_moving_platform_carries() {
     let mut state = PlatformerState::new([0.0, 9.49]);
     Run::new(&world).go(&mut state, 120, |_| REST, |_| {});
     assert!(near(state.position[0], 2.0, 0.05));
+
+    let script = |step: usize| {
+        let walk = if step % 90 < 50 { 1.0 } else { -0.5 };
+        PlatformerInput { walk, jump: step % 70 < 20, down: false }
+    };
+    let world = level();
+    let replay = || {
+        let mut state = PlatformerState::new([-5.0, 3.0]);
+        Run::new(&world).go(&mut state, 600, script, |_| {});
+        state
+    };
+    assert_eq!(replay(), replay());
 }
 
 fn fly(velocity: Point, world: &impl PlatformerWorld, drop: f32, skin: f32) -> PlatformerState {

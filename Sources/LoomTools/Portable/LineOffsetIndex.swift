@@ -1,5 +1,5 @@
 import Foundation
-import LoomGeometry
+import CLoomBridge
 
 struct LineOffsetIndex {
     private(set) var starts: [Int] = [0]
@@ -9,42 +9,33 @@ struct LineOffsetIndex {
     var lineCount: Int { starts.count }
 
     mutating func rebuild(_ text: String) {
-        let utf16 = text.utf16
-        totalLength = utf16.count
-        starts.removeAll(keepingCapacity: true)
-        starts.append(0)
-        mayContainNonASCII = false
-        var offset = 0
-        for codeUnit in utf16 {
-            offset += 1
-            if codeUnit == 10 {
-                starts.append(offset)
-            } else if codeUnit > 127 {
-                mayContainNonASCII = true
+        let length = text.utf8.count
+        while true {
+            let count = starts.count
+            let info = loom_code_lines(text, length, &starts, count)
+            if info.count > count {
+                starts = Array(repeating: 0, count: info.count)
+                continue
             }
+            starts.removeLast(count - max(1, info.count))
+            totalLength = info.length
+            mayContainNonASCII = info.nonASCII
+            return
         }
     }
 
     mutating func applyEdit(range: NSRange, replacement: String, newLength: Int) -> Bool {
-        let replacementUnits = replacement.utf16
-        guard !replacementUnits.contains(10) else { return false }
-        let replacementLength = replacementUnits.count
-        guard totalLength - range.length + replacementLength == newLength else { return false }
-        let lineIndex = line(forOffset: range.location) - 1
-        let nextStart = lineIndex + 1 < starts.count ? starts[lineIndex + 1] : totalLength + 1
-        guard NSMaxRange(range) < nextStart else { return false }
-        let delta = replacementLength - range.length
-        totalLength = newLength
-        if !mayContainNonASCII { mayContainNonASCII = replacementUnits.contains { $0 > 127 } }
-        if delta != 0 {
-            for i in (lineIndex + 1)..<starts.count { starts[i] += delta }
-        }
+        let count = starts.count
+        let span = LoomCodeSpan(location: range.location, length: range.length)
+        let info = loom_code_lines_edit(&starts, count, totalLength, span, replacement, replacement.utf8.count, newLength)
+        guard info.count == count else { return false }
+        totalLength = info.length
+        mayContainNonASCII = mayContainNonASCII || info.nonASCII
         return true
     }
 
     func line(forOffset offset: Int) -> Int {
-        let clamped = max(0, min(offset, totalLength))
-        return max(1, starts.prefixEnd { $0 <= clamped })
+        loom_code_lines_locate(starts, starts.count, totalLength, max(0, offset))
     }
 
     func lineAndColumn(forOffset offset: Int) -> (line: Int, column: Int) {

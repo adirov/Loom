@@ -1,52 +1,54 @@
+import CLoomBridge
 @testable import LoomCore
 import XCTest
 
 final class ScrollerTests: XCTestCase {
-    private let scroller = LoomScroller(start: 10, track: 200, visible: 300, content: 1200)
-
-    private func press(_ point: CGFloat, jumps: Bool) -> LoomScrollerPress {
-        LoomScrollerPress(at: point, knob: 85, length: 50, jumps: jumps, page: 276)
-    }
+    private let scroller = LoomScrollBar(start: 10, track: 200, visible: 300, content: 1200)
 
     func testTheKnobTakesTheVisibleShareOfTheTrack() {
-        XCTAssertEqual(scroller.length(at: 0), 50)
-        XCTAssertEqual(scroller.length(at: 900), 50)
-        XCTAssertEqual(LoomScroller(start: 0, track: 200, visible: 200, content: 100_000).length(at: 0), 24)
-        XCTAssertEqual(LoomScroller(start: 0, track: 6, visible: 200, content: 1000).length(at: 0), 6)
+        XCTAssertEqual(loom_bar_length(scroller, 0), 50)
+        XCTAssertEqual(loom_bar_length(scroller, 900), 50)
+        XCTAssertEqual(loom_bar_length(LoomScrollBar(start: 0, track: 200, visible: 200, content: 100_000), 0), 24)
+        XCTAssertEqual(loom_bar_length(LoomScrollBar(start: 0, track: 6, visible: 200, content: 1000), 0), 6)
     }
 
     func testTheKnobShrinksWhileTheContentIsPastAnEnd() {
-        XCTAssertEqual(scroller.length(at: -10), 40)
-        XCTAssertEqual(scroller.length(at: 915), 35)
-        XCTAssertEqual(scroller.length(at: -500), 8)
-        XCTAssertEqual(LoomScroller(start: 0, track: 6, visible: 200, content: 1000).length(at: -500), 6)
+        XCTAssertEqual(loom_bar_length(scroller, -10), 40)
+        XCTAssertEqual(loom_bar_length(scroller, 915), 35)
+        XCTAssertEqual(loom_bar_length(scroller, -500), 8)
+        XCTAssertEqual(loom_bar_length(LoomScrollBar(start: 0, track: 6, visible: 200, content: 1000), -500), 6)
     }
 
     func testTheKnobStaysInTheTrack() {
-        XCTAssertEqual(scroller.position(at: -30, length: 50), 10)
-        XCTAssertEqual(scroller.position(at: 450, length: 50), 85)
-        XCTAssertEqual(scroller.position(at: 2000, length: 50), 160)
+        XCTAssertEqual(loom_bar_position(scroller, -30, 50), 10)
+        XCTAssertEqual(loom_bar_position(scroller, 450, 50), 85)
+        XCTAssertEqual(loom_bar_position(scroller, 2000, 50), 160)
     }
 
     func testADragKeepsTheGrabbedPointUnderThePointer() {
-        XCTAssertEqual(scroller.offset(dragging: 110, grab: 0.5, length: 50), 450)
-        XCTAssertEqual(scroller.offset(dragging: 0, grab: 0.5, length: 50), 0)
-        XCTAssertEqual(scroller.offset(dragging: 500, grab: 0.5, length: 50), 900)
-        XCTAssertEqual(LoomScroller(start: 0, track: 24.5, visible: 30, content: 90).offset(dragging: 0.5, grab: 0, length: 24), 30)
+        XCTAssertEqual(loom_bar_offset(scroller, 110, 0.5, 50), 450)
+        XCTAssertEqual(loom_bar_offset(scroller, 0, 0.5, 50), 0)
+        XCTAssertEqual(loom_bar_offset(scroller, 500, 0.5, 50), 900)
+        XCTAssertEqual(loom_bar_offset(LoomScrollBar(start: 0, track: 24.5, visible: 30, content: 90), 0.5, 0, 24), 30)
     }
 
     func testAPressHoldsTheKnobJumpsOrPages() {
-        XCTAssertEqual(press(85, jumps: false), .holds(grab: 0, moves: false))
-        XCTAssertEqual(press(95, jumps: true), .holds(grab: 0.2, moves: false))
-        XCTAssertEqual(press(135, jumps: false), .holds(grab: 1, moves: false))
-        XCTAssertEqual(press(40, jumps: true), .holds(grab: 0.5, moves: true))
-        XCTAssertEqual(press(40, jumps: false), .pages(-276))
-        XCTAssertEqual(press(136, jumps: false), .pages(276))
+        for (point, jumps, grab, moves) in [(85.0, false, 0.0, false), (95, true, 0.2, false), (135, false, 1, false), (40, true, 0.5, true)] {
+            let press = loom_bar_press(point, 85, 50, jumps, 276)
+            XCTAssertTrue(press.holds)
+            XCTAssertEqual(press.amount, grab)
+            XCTAssertEqual(press.moves, moves)
+        }
+        for (point, distance) in [(40.0, -276.0), (136, 276)] {
+            let press = loom_bar_press(point, 85, 50, false, 276)
+            XCTAssertFalse(press.holds)
+            XCTAssertEqual(press.amount, distance)
+        }
     }
 
     func testTheBarIsNeededForMoreThanAPointOfOverflow() {
-        XCTAssertFalse(LoomScroller(start: 0, track: 200, visible: 200, content: 201).isNeeded)
-        XCTAssertTrue(LoomScroller(start: 0, track: 200, visible: 200, content: 202).isNeeded)
+        XCTAssertFalse(loom_bar_needed(LoomScrollBar(start: 0, track: 200, visible: 200, content: 201)))
+        XCTAssertTrue(loom_bar_needed(LoomScrollBar(start: 0, track: 200, visible: 200, content: 202)))
     }
 
     func testTheSizesOfTheBar() {

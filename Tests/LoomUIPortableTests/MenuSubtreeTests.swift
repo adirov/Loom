@@ -1,9 +1,10 @@
 @testable import LoomCore
 @testable import LoomUI
+import LoomCompiler
 import XCTest
 
 final class MenuSubtreeTests: XCTestCase {
-    func testSizingAndPointerInsets() {
+    func testSizingAndPointerInsets() throws {
         var item = LoomMenuEntry(title: "Item")
         item.menuHeightLimit = 80
         var uncapped = item
@@ -19,8 +20,10 @@ final class MenuSubtreeTests: XCTestCase {
         XCTAssertNil(LoomMenuSizing.widthLimit(screenWidth: .infinity, minWidth: 100))
         XCTAssertNil(LoomMenuSizing.widthLimit(screenWidth: 0, minWidth: 100))
         XCTAssertEqual(LoomMenuSizing.widthLimit(screenWidth: 350, minWidth: 100), 150)
-        let rows = LoomMenuSubtree.pointerRows(rects: { _ in CGRect(origin: .zero, size: natural) },
-            entries: [item], at: CGPoint(x: 4, y: 10), includingHighlight: true)
+        let document = try LoomCompiler.compile(#"Rect().fillWidth().fillHeight().id("menu.0")"#)
+        let view = LoomView(document: document, frame: CGRect(origin: .zero, size: natural), trust: .app)
+        view.updateNow()
+        let rows = LoomMenuPresenter.pointerRows(in: view, entries: [item], at: CGPoint(x: 4, y: 10), includingHighlight: true)
         XCTAssertEqual(rows.hovered, 0)
         XCTAssertNil(rows.highlighted)
     }

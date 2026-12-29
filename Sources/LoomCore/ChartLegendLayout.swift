@@ -6,8 +6,6 @@ public enum ChartLegendLayout {
     public static let itemHeight: CGFloat = 30
     public static let itemSpacing: CGFloat = 8
     public static let itemTextPadding: CGFloat = 40
-    public static let chartPlotHeight: CGFloat = 250
-    public static let previewHeight: CGFloat = 48
     public static let baseCardContentHeight: CGFloat = 308
 
     public static func approxTextWidth(_ text: String) -> CGFloat {

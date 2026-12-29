@@ -3188,6 +3188,19 @@ impl Controls {
     pub(crate) fn rebind(&mut self, captured: CapturedInstances, session: &mut crate::session::Session<'_>) {
         let hovered = self.hover.is_some();
         self.rebind_instances(captured, session.instances());
+        if let Some(Press { instance, tracking: Tracking::Titles(titles), .. }) = &mut self.press {
+            let steps = session.instances().get(*instance as usize)
+                .and_then(|i| i.properties.slice(session.properties()))
+                .and_then(|props| props.iter().rev().find(|p| p.key == crate::layout::page::STEPS && p.action.is_none()));
+            let count = match steps.map(|p| p.value) {
+                Some(crate::model::Value::List(items)) => items.count as usize,
+                _ => 0,
+            };
+            titles.follow_title_count(count);
+            if !titles.tracking() {
+                self.press = None;
+            }
+        }
         if let Some(Press { instance, tracking: Tracking::Color, .. }) = self.press
             && !crate::access::can_adjust(session, instance).unwrap_or(false)
         {

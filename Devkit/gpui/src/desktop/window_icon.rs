@@ -46,7 +46,10 @@ fn fit(width: u32, height: u32, side: u32) -> Option<(u32, u32, u32, u32)> {
 }
 
 fn straight([red, green, blue, alpha]: [u8; 4]) -> u32 {
-    let full = alpha.max(1) as u32;
+    if alpha == 0 {
+        return 0;
+    }
+    let full = alpha as u32;
     let channel = |value: u8| ((value as u32 * 255 + full / 2) / full).min(255);
     (alpha as u32) << 24 | channel(red) << 16 | channel(green) << 8 | channel(blue)
 }
@@ -140,5 +143,7 @@ mod tests {
         assert_eq!(straight([10, 20, 40, 40]), 0x2840_80ff);
         assert_eq!(straight([200, 0, 0, 100]), 0x64ff_0000);
         assert_eq!(straight([0; 4]), 0);
+        assert_eq!(straight([1, 0, 0, 0]), 0);
+        assert_eq!(straight([200, 100, 50, 0]), 0);
     }
 }

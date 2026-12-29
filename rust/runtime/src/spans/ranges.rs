@@ -17,6 +17,31 @@ pub(crate) struct Region {
     pub(crate) value: Value,
 }
 
+#[derive(Default, Copy, Clone)]
+#[repr(C)]
+pub struct SpanPart {
+    pub start: isize,
+    pub length: isize,
+}
+
+impl SpanPart {
+    pub fn clipped(self, location: isize, length: isize) -> Self {
+        let lo = self.start.max(location);
+        let hi = self.start.saturating_add(self.length).min(location.saturating_add(length));
+        if location < 0 || self.start < 0 || hi <= lo {
+            return Self::default();
+        }
+        Self { start: lo - self.start, length: hi - lo }
+    }
+
+    pub fn action(self, end: isize, limit: isize) -> u8 {
+        if limit >= 0 && (self.start < 0 || self.length <= 0 || self.length > limit - self.start) {
+            return 0;
+        }
+        if end == self.start { 2 } else { 1 }
+    }
+}
+
 pub(crate) fn regions(v: Values<'_>, id: u32, attr: Attribute) -> Result<Vec<Region>> {
     let p = v.spans(id)?;
     let name = match attr {
@@ -36,7 +61,8 @@ pub(crate) fn regions(v: Values<'_>, id: u32, attr: Attribute) -> Result<Vec<Reg
             .location
             .checked_add(run.length)
             .ok_or(Error::InvalidReference)?;
-        if let Some(last) = result.last_mut().filter(|r| r.units.end == run.location) {
+        let part = SpanPart { start: run.location as isize, length: run.length as isize };
+        if let Some(last) = result.last_mut().filter(|r| part.action(r.units.end as isize, -1) == 2) {
             let merge = match (attr, last.value, val) {
                 (Attribute::Link, String(a), String(b)) => v.string(a)? == v.string(b)?,
                 (Attribute::Quote, a, b) => v.equal(a, b)?,
@@ -138,15 +164,15 @@ pub(crate) fn slice(
     if first == 0 && last == source.len() {
         return Ok(Value::Spans(id));
     }
+    let clip = SpanPart { start: start as isize, length: length as isize };
     let runs: Vec<_> = p
         .runs
         .iter()
         .filter_map(|&run| {
-            let lo = start.max(run.location);
-            let hi = end.min(run.location + run.length);
-            (hi > lo).then(|| SpanRun {
-                location: lo - start,
-                length: hi - lo,
+            let piece = clip.clipped(run.location as isize, run.length as isize);
+            (piece.length != 0).then(|| SpanRun {
+                location: piece.start as u32,
+                length: piece.length as u32,
                 ..run
             })
         })
