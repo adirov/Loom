@@ -474,6 +474,14 @@ impl NamedPictures {
         self.arrivals
     }
 
+    pub fn forget_checks(&mut self) {
+        self.is_asked = false;
+        self.checked_answers.retain(|_, answer| answer.registration.is_some());
+        for request in self.asked.values() {
+            request.checked.set(None);
+        }
+    }
+
     pub fn has_arrived(&mut self) -> bool {
         self.checked_answers.retain(|_, answer| answer.registration.is_some());
         if self.changes.values().any(|change| change.start.is_some() && change.time != self.time)
