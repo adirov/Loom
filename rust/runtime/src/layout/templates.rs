@@ -1,4 +1,4 @@
-use super::box_model::Size;
+use super::box_model::{Insets, Size};
 use super::page::{
     BINDING, CONTENT_INSETS, GLASS_WAVE, ID, LINEAR, LINE_WIDTH, STEPS, TEXT, VALUE,
     VERTICAL, affects_layout, hash_value, input, insets, label, steps, writes_text,
@@ -620,8 +620,8 @@ fn build_template(
     pose.flips |=
         matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
     paint.insets = match kind {
+        Kind::Image => style.padding != Insets::default(),
         Kind::Divider
-        | Kind::Image
         | Kind::Spinner
         | Kind::Svg
         | Kind::Media

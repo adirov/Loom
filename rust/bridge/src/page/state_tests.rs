@@ -3836,3 +3836,43 @@ fn projecting_one_of_two_lists_from_the_same_node_leaves_the_other_alone() {
     assert_eq!(after[1], (node, id, 1..3));
     assert!(crate::free(page));
 }
+
+#[test]
+fn a_name_keeps_its_place_until_the_page_is_laid_out_with_the_new_state() {
+    use loom_runtime::session::Input::{Bool, Double, Null, Text};
+    let page = motion_tests::test_page(r##"state actions = ["edit"]
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) { for a in actions key a { Rect().frame(width: 40, height: 40) } }.opacity(0)
+            HStack(spacing: 0) {
+                Rect().fill("#ff0000").frame(width: 40, height: 40).id("back")
+                Spacer()
+                HStack(spacing: 10) { for a in actions key a { Rect().fill("#ff0000").frame(width: 40, height: 40).id(a) } }
+            }.frame(width: 400, height: 40)
+        }"##);
+    let surface = list(&[400, 40, 1, 1, 1, 0, 0, 0].map(int));
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let left = |bytes: Vec<u8>, at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let places = |name: &str| {
+        let rect = super::queries::query(page, &[Text("rect"), Text(name), Bool(true), Null, Double(0.)]);
+        let anchor = super::queries::query(page, &[Text("popoverAnchor"), Text(name), Null, Double(0.), Null]);
+        let frame = super::queries::query(page, &[Text("frame"), Text(name)]);
+        (rect.map(|bytes| left(bytes, 0)), anchor.map(|bytes| left(bytes, 16)), frame.map(|bytes| left(bytes, 0)))
+    };
+    let show = || {
+        let revision = super::with_page_snapshot(page, |s| s.revision).unwrap();
+        assert!(super::page_presented(page, revision));
+    };
+    let at = |left| (Some(left), Some(left), Some(left));
+    let none = (None, None, None);
+    ask(page, &[text("render"), surface.clone(), list(&[])]).unwrap();
+    show();
+    assert_eq!((places("back"), places("edit"), places("more")), (at(0.), at(360.), none));
+    ask(page, &[text("send"), int(1), list(&[int(0), int(0), list(&[text("search"), text("more")])])]).unwrap();
+    assert_eq!((places("back"), places("edit"), places("more")), (at(0.), none, none));
+    ask(page, &[text("place"), surface.clone(), options, list(&[]), list(&[]), vec![1], int(0), int(0)]).unwrap();
+    assert_eq!((places("back"), places("search"), places("more")), (at(0.), at(310.), at(360.)));
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+    show();
+    assert_eq!((places("back"), places("search"), places("more")), (at(0.), at(310.), at(360.)));
+    assert!(crate::free(page));
+}

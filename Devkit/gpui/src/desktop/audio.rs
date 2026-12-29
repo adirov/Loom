@@ -213,7 +213,7 @@ fn feed(output: &Output, stream: &impl StreamTrait, fill: Fill, moved: impl Fn()
             let patience = if queue.running { LOST } else { Duration::MAX };
             let (next, wait) = output.changed.wait_timeout(queue, patience).unwrap_or_else(PoisonError::into_inner);
             queue = next;
-            queue.failed |= wait.timed_out() && queue.consumed.is_some_and(|at| at.elapsed() >= LOST);
+            queue.failed |= queue.running && wait.timed_out() && queue.consumed.is_none_or(|at| at.elapsed() >= LOST);
         }
         let (failed, running, full) = (queue.failed, queue.running, queue.is_full());
         drop(queue);
@@ -407,6 +407,45 @@ mod tests {
         });
         feed(&output, &Speaker, silence, || false);
         assert!(lock(&output.queue).failed);
+    }
+
+    #[test]
+    fn a_device_that_never_asks_is_given_up() {
+        let output = Output::running();
+        output.change(|queue| queue.samples.extend([0.; QUEUED * 2]));
+        let (done, finished) = mpsc::channel();
+        let watched = output.clone();
+        thread::spawn(move || {
+            feed(&watched, &Speaker, silence, || false);
+            let _ = done.send(());
+        });
+        assert_eq!(finished.recv_timeout(LOST + Duration::from_secs(2)), Ok(()));
+        assert!(lock(&output.queue).failed);
+    }
+
+    #[test]
+    fn a_paused_device_that_never_asks_is_not_failed() {
+        let output = Arc::new(Output {
+            queue: Mutex::new(Queue { samples: [0.; QUEUED * 2].into(), ..Default::default() }),
+            changed: Condvar::new(),
+        });
+        let (done, finished) = mpsc::channel();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (watched, stopping) = (output.clone(), stop.clone());
+        thread::spawn(move || {
+            feed(&watched, &Speaker, silence, || stopping.load(Ordering::Relaxed));
+            let _ = done.send(());
+        });
+        thread::sleep(LOST + Duration::from_millis(250));
+        assert!(!lock(&output.queue).failed);
+        assert_eq!(finished.try_recv(), Err(mpsc::TryRecvError::Empty));
+        stop.store(true, Ordering::Relaxed);
+        output.change(|queue| {
+            queue.samples.clear();
+            queue.running = true;
+        });
+        assert_eq!(finished.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert!(!lock(&output.queue).failed);
     }
 
     fn asked_slowly(output: &Arc<Output>, times: u32) -> thread::JoinHandle<()> {

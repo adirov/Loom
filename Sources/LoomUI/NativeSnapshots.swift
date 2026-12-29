@@ -88,8 +88,9 @@ extension LoomView {
         var active = false
         var playing = false
         for id in request.ids {
-            guard let element = element(id: id), let layer = attachmentLayer(id: id),
-                  LoomSnapshotRequest.allows(element, for: media) else { continue }
+            guard let element = element(id: id), LoomSnapshotRequest.allows(element, for: media),
+                  runtime.pageSession?.handle?.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true,
+                  let layer = attachmentLayer(id: id) else { continue }
             let frame = rect(of: element)
             guard frame.width > 0, frame.height > 0 else { continue }
             LoomShaderTextures.hash(layer, into: &signature, active: &active, playing: &playing)

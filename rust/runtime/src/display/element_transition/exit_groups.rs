@@ -638,7 +638,7 @@ impl PageLayout {
         (delta, arrival.is_some())
     }
 
-    fn content_origin(&self, mut element: u32, include_offsets: bool) -> [f64; 2] {
+    pub(in crate::display) fn content_origin(&self, mut element: u32, include_offsets: bool) -> [f64; 2] {
         let tree = &self.layout.tree;
         let mut origin = [0., 0.];
         while element != NIL {

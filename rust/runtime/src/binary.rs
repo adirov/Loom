@@ -19,6 +19,13 @@ impl std::error::Error for DecodeError {}
 
 pub type Result<T> = std::result::Result<T, DecodeError>;
 
+pub fn valid_name(name: &str, limit: usize, dotted: bool) -> bool {
+    !name.is_empty()
+        && name.len() <= limit
+        && (!dotted || name.contains('.'))
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || dotted && b == b'.')
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum DecodeProfile {
     Standard,
@@ -417,13 +424,7 @@ impl<'a> Reader<'a> {
         if !name.is_ascii() {
             return Err(self.error("unsupported Unicode identifier"));
         }
-        if name.is_empty()
-            || name.len() > limit
-            || dotted && !name.contains('.')
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || dotted && b == b'.')
-        {
+        if !valid_name(name, limit, dotted) {
             return Err(self.error(if dotted {
                 "bad function name"
             } else {

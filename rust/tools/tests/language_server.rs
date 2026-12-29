@@ -593,6 +593,196 @@ fn cross_file_definitions_references_and_open_module_changes() {
     );
 }
 
+const HOST_VIEWS: &str = "component GlassTile(text) { Text(text) }";
+
+fn with_prelude(source: &str) -> (Folder, Client) {
+    let dir = Folder::new(&[("host views.loom", source)]);
+    let host = loom_tools::lsp::server::Host {
+        prelude: Some(source.into()),
+        prelude_path: Some(dir.0.join("host views.loom")),
+        ..Default::default()
+    };
+    let mut c = Client(Server::new(Default::default(), host));
+    c.ask("initialize", "{}");
+    (dir, c)
+}
+
+#[test]
+fn navigation_and_editor_help_follow_the_open_prelude() {
+    let (dir, mut c) = with_prelude(HOST_VIEWS);
+    let prelude = dir.uri("host views.loom");
+    let page = "untitled:page";
+    c.open(page, "GlassTile(\"Tea\")");
+    let position = at(page, 0, 5);
+    let check = |c: &mut Client, line, signature: &str| {
+        let reply = c.ask("textDocument/definition", &position);
+        assert_eq!(reply.field("result").string("uri"), Some(prelude.as_str()));
+        assert_eq!(
+            span(reply.field("result").field("range")),
+            [line, 10, line, 19]
+        );
+        let refs = c.ask("textDocument/references", &position);
+        let locations = refs.field("result").as_list().unwrap();
+        assert!(locations.contains(reply.field("result")));
+        assert!(locations.iter().any(|r| r.string("uri") == Some(page)));
+        assert_eq!(
+            hover_signature(&c.ask("textDocument/hover", &position)),
+            signature
+        );
+        let reply = c.ask("textDocument/completion", &position);
+        let items = reply.field("result").field("items").as_list().unwrap();
+        let item = items
+            .iter()
+            .find(|i| i.string("label") == Some("GlassTile"))
+            .unwrap();
+        let item = loom_tools::protocol::encode(item);
+        let docs = c.ask("completionItem/resolve", &item);
+        assert!(
+            docs.field("result")
+                .field("documentation")
+                .string("value")
+                .unwrap()
+                .contains(signature)
+        );
+        item
+    };
+    let original = check(&mut c, 0, "GlassTile(text)");
+    c.open(
+        &prelude,
+        "// 🙂\r\ncomponent GlassTile(title) { Text(title) }",
+    );
+    let delayed = c.ask("completionItem/resolve", &original);
+    assert_eq!(delayed.field("result"), &value(&original));
+    check(&mut c, 1, "GlassTile(title)");
+    let delayed = c.ask("completionItem/resolve", &original);
+    assert_eq!(delayed.field("result"), &value(&original));
+    c.change(&prelude, r#"{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":5}},"text":"\n"}"#);
+    check(&mut c, 2, "GlassTile(title)");
+    c.tell("textDocument/didClose", &at(&prelude, 0, 0));
+    check(&mut c, 0, "GlassTile(text)");
+}
+
+#[test]
+fn a_prelude_edit_rechecks_pages_without_an_import() {
+    let (dir, mut c) = with_prelude(HOST_VIEWS);
+    let prelude = dir.uri("host views.loom");
+    let page = dir.uri("page.loom");
+    let other = "untitled:other";
+    c.open(&page, "GlassChip(\"Tea\")");
+    c.open(other, "Text(\"Coffee\")");
+    c.open("untitled:broken", "Text( }");
+    assert_eq!(
+        c.issues()[&page][0].string("message"),
+        Some("unknown view GlassChip")
+    );
+    let source = "func badge() = 1\ncomponent GlassChip(text) { Text(text) }";
+    c.open(&prelude, source);
+    let issues = c.issues();
+    assert!(issues[&page].is_empty());
+    assert!(issues[&prelude].is_empty());
+    c.change(
+        &prelude,
+        r#"{"text":"component GlassChip(text) { Text( }"}"#,
+    );
+    let issues = c.issues();
+    assert_eq!(
+        issues[&prelude][0].string("message"),
+        Some("expected an expression")
+    );
+    assert!(issues[&page].is_empty());
+    assert!(issues[other].is_empty());
+    assert_eq!(
+        issues["untitled:broken"][0].string("message"),
+        Some("expected an expression")
+    );
+    assert_eq!(
+        c.ask("textDocument/definition", &at(&page, 0, 3))
+            .field("result"),
+        &Value::Null
+    );
+    c.change(&prelude, &format!(r#"{{"text":{}}}"#, quote(source)));
+    let issues = c.issues();
+    assert!(issues[&prelude].is_empty());
+    assert!(issues[&page].is_empty());
+    c.tell("textDocument/didClose", &at(&prelude, 0, 0));
+    assert_eq!(
+        c.issues()[&page][0].string("message"),
+        Some("unknown view GlassChip")
+    );
+}
+
+#[test]
+fn a_broken_prelude_on_disk_reports_its_own_location() {
+    let broken = "\ncomponent GlassTile(text) { Text( }";
+    let (dir, mut c) = with_prelude(broken);
+    let prelude = dir.uri("host views.loom");
+    let file = dir.0.join("host views.loom");
+    let page = "untitled:page";
+    let watch = format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quote(&prelude));
+    let check = |c: &mut Client| {
+        let issues = c.issues();
+        assert!(issues[page].is_empty());
+        let error = &issues[&prelude][0];
+        assert_eq!(error.string("message"), Some("expected an expression"));
+        assert_eq!(span(error.field("range"))[0], 1);
+    };
+    c.open(page, "GlassTile(\"Tea\")");
+    check(&mut c);
+    fs::write(&file, HOST_VIEWS).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    let issues = c.issues();
+    assert!(issues[&prelude].is_empty());
+    assert!(issues[page].is_empty());
+    fs::write(&file, broken).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    check(&mut c);
+    c.open(&prelude, HOST_VIEWS);
+    assert!(c.issues()[&prelude].is_empty());
+    c.tell("textDocument/didClose", &at(&prelude, 0, 0));
+    check(&mut c);
+}
+
+#[test]
+fn closing_a_saved_prelude_keeps_the_file_and_watches_it_until_reopened() {
+    let (dir, mut c) = with_prelude(HOST_VIEWS);
+    let prelude = dir.uri("host views.loom");
+    let file = dir.0.join("host views.loom");
+    let page = "untitled:page";
+    let pos = at(page, 0, 3);
+    let signature = |c: &mut Client| hover_signature(&c.ask("textDocument/hover", &pos)).to_owned();
+    let current = "component GlassTile(title) { Text(title) }";
+    let next = "component GlassTile(label) { Text(label) }";
+    let watch = format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quote(&prelude));
+    c.open(page, "GlassTile(\"Tea\")");
+    c.open(&prelude, current);
+    fs::write(&file, current).unwrap();
+    c.tell("textDocument/didSave", &at(&prelude, 0, 0));
+    c.tell("textDocument/didClose", &at(&prelude, 0, 0));
+    assert_eq!(signature(&mut c), "GlassTile(title)");
+    fs::write(&file, next).unwrap();
+    c.tell(
+        "workspace/didChangeWatchedFiles",
+        r#"{"changes":[{"uri":"file:///unrelated.loom","type":2}]}"#,
+    );
+    assert_eq!(signature(&mut c), "GlassTile(title)");
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    assert_eq!(signature(&mut c), "GlassTile(label)");
+    c.open(&prelude, current);
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    assert_eq!(signature(&mut c), "GlassTile(title)");
+    c.tell("textDocument/didClose", &at(&prelude, 0, 0));
+    assert_eq!(signature(&mut c), "GlassTile(label)");
+    fs::remove_file(&file).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    assert_eq!(
+        c.ask("textDocument/hover", &pos).field("result"),
+        &Value::Null
+    );
+    fs::write(&file, current).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    assert_eq!(signature(&mut c), "GlassTile(title)");
+}
+
 fn profile_module() -> (Folder, Client) {
     let profile = Folder::new(&[
         (

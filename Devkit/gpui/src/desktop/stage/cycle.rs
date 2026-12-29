@@ -103,7 +103,11 @@ impl Stage {
         if self.plays() {
             return None;
         }
-        let next = next_turn(&self.frame.cycles, staged_at());
+        let cycles = self.frame.cycles.iter().filter(|cycle| {
+            cycle.item >= self.frame.hidden
+                || !matches!(self.frame.items.get(cycle.item), Some(Item { shape: Shape::Path(path, _), .. }) if path.key == cycle.key)
+        });
+        let next = next_turn(cycles, staged_at());
         self.frame.cycles.clear();
         self.frame.arcs.clear();
         next
@@ -118,8 +122,8 @@ pub(super) fn depth_after(items: &[Item], depth: usize) -> usize {
     })
 }
 
-fn next_turn(cycles: &[Cycling], time: f64) -> Option<f64> {
-    cycles.iter().map(|Cycling { cycle, .. }| (cycle.turn(time) + 1.) * cycle.every - cycle.ahead).reduce(f64::min)
+fn next_turn<'a>(cycles: impl IntoIterator<Item = &'a Cycling>, time: f64) -> Option<f64> {
+    cycles.into_iter().map(|Cycling { cycle, .. }| (cycle.turn(time) + 1.) * cycle.every - cycle.ahead).reduce(f64::min)
 }
 
 impl Frame {

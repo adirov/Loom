@@ -118,6 +118,9 @@ impl Marks {
             shift_wholes(batch, start, None);
             batch.marks.drop_layer(from);
         }
+        if let Some(region) = batch.marks.cuts.get_mut(from[1]) {
+            region.ends(count());
+        }
         closed
     }
 

@@ -44,6 +44,7 @@ pub struct Expr {
     fields: Vec<SlotField>,
     uses_locals: bool,
     calls: bool,
+    refinable: bool,
 }
 
 fn insert(set: &mut Vec<usize>, slot: usize) {
@@ -86,7 +87,12 @@ impl Expr {
                 _ => {}
             }
         }
-        Expr { code, deps, whole, fields, uses_locals, calls }
+        let refinable = calls && !whole.is_empty() && code.iter().any(|i| matches!(i, Instr::Apply(..)));
+        Expr { code, deps, whole, fields, uses_locals, calls, refinable }
+    }
+
+    pub fn refinable(&self) -> bool {
+        self.refinable
     }
 
     pub fn deps(&self) -> &[usize] {
@@ -133,7 +139,7 @@ impl Expr {
         low
     }
 
-    fn callees(&self) -> Vec<(usize, Option<usize>)> {
+    pub fn callees(&self) -> Vec<(usize, Option<usize>)> {
         let mut out = Vec::new();
         for i in &self.code {
             match i {
@@ -146,6 +152,14 @@ impl Expr {
     }
 
     pub fn link(exprs: &mut [Expr]) {
+        Self::link_passes(exprs, CALL_DEPTH_LIMIT + 1)
+    }
+
+    pub fn link_for_execution(exprs: &mut [Expr]) {
+        Self::link_passes(exprs, CALL_DEPTH_LIMIT + crate::vm::TAIL_DEPTH_LIMIT)
+    }
+
+    fn link_passes(exprs: &mut [Expr], passes: usize) {
         let callers: Vec<usize> = (0..exprs.len()).filter(|&i| exprs[i].calls).collect();
         if callers.is_empty() {
             return;
@@ -156,14 +170,16 @@ impl Expr {
         let mut low: Vec<Option<usize>> = vec![None; count];
         let lowest =
             |exprs: &[Expr], low: &[Option<usize>], i: usize| low[i].unwrap_or_else(|| exprs[i].lowest_local());
-        for _ in 0..=CALL_DEPTH_LIMIT {
+        for _ in 0..passes {
             let mut changed = false;
             for (n, &i) in callers.iter().enumerate() {
                 let mut deps = exprs[i].deps.clone();
                 let mut whole = exprs[i].whole.clone();
                 let mut fields = exprs[i].fields.clone();
+                let mut refinable = exprs[i].refinable;
                 let mut l = lowest(exprs, &low, i);
                 for &(f, base) in &edges[n] {
+                    refinable |= exprs[f].refinable;
                     union(&mut deps, &exprs[f].deps);
                     union(&mut whole, &exprs[f].whole);
                     for field in &exprs[f].fields {
@@ -178,11 +194,13 @@ impl Expr {
                         l = l.min(callee);
                     }
                 }
-                if deps != exprs[i].deps
+                if refinable != exprs[i].refinable
+                    || deps != exprs[i].deps
                     || whole != exprs[i].whole
                     || fields.len() != exprs[i].fields.len()
                     || l != lowest(exprs, &low, i)
                 {
+                    exprs[i].refinable = refinable;
                     exprs[i].deps = deps;
                     exprs[i].whole = whole;
                     exprs[i].fields = fields;

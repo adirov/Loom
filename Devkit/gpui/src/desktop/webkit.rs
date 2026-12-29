@@ -20,6 +20,7 @@ use std::{
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 1 << 29;
+const COMMAND_LIMIT: usize = 64 << 20;
 const TEXT: u8 = 1;
 const PIXELS: u8 = 2;
 const HEAD: usize = 28;
@@ -134,10 +135,21 @@ fn stop(child: &mut Child) {
     let _ = child.wait();
 }
 
+fn command_length(len: usize) -> Option<u32> {
+    (len <= COMMAND_LIMIT).then_some(len).and_then(|len| u32::try_from(len).ok())
+}
+
+fn write_command<W: Write>(writer: &mut W, command: &str) -> io::Result<()> {
+    let length = command_length(command.len()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "command too large"))?;
+    writer.write_all(&length.to_le_bytes()).and_then(|()| writer.write_all(command.as_bytes()))
+}
+
 fn write_commands<W: Write>(mut writer: W, commands: Receiver<String>) {
     for command in commands {
-        let length = (command.len() as u32).to_le_bytes();
-        if writer.write_all(&length).and_then(|()| writer.write_all(command.as_bytes())).is_err() {
+        if command_length(command.len()).is_none() {
+            continue;
+        }
+        if write_command(&mut writer, &command).is_err() {
             break;
         }
     }
@@ -240,7 +252,8 @@ pub fn loom_webkit_start(path: char_p::Ref<'_>, event: extern "C" fn(u32, u32, c
 
 #[ffi_export]
 pub fn loom_webkit_send(command: char_p::Ref<'_>) -> bool {
-    lock(&ENGINE).as_ref().is_some_and(|engine| engine.send(command.to_str().to_owned()).is_ok())
+    let command = command.to_str();
+    command_length(command.len()).is_some() && lock(&ENGINE).as_ref().is_some_and(|engine| engine.send(command.to_owned()).is_ok())
 }
 
 #[ffi_export]
@@ -513,5 +526,98 @@ mod tests {
         lock(&TEST_ENGINE).take();
         lock(&TEST_SHEETS).take();
         assert_eq!(writer_done_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
+
+    #[derive(Default)]
+    struct CaptureWriter {
+        head: Vec<u8>,
+        written: usize,
+    }
+
+    impl Write for CaptureWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let room = 8usize.saturating_sub(self.head.len());
+            self.head.extend_from_slice(&buf[..buf.len().min(room)]);
+            self.written += buf.len();
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn command_length_accepts_up_to_limit_and_rejects_overflow() {
+        assert_eq!(command_length(0), Some(0));
+        assert_eq!(command_length(13), Some(13));
+        assert_eq!(command_length(COMMAND_LIMIT), Some(64 << 20));
+        assert_eq!(command_length(COMMAND_LIMIT + 1), None);
+        assert_eq!(command_length(u32::MAX as usize), None);
+        if let Some(over_u32) = (u32::MAX as usize).checked_add(1) {
+            assert_eq!(command_length(over_u32), None);
+        }
+        assert_eq!(command_length(usize::MAX), None);
+    }
+
+    #[test]
+    fn write_command_encodes_normal_and_limit_commands() {
+        let mut small = Vec::new();
+        write_command(&mut small, "ok").unwrap();
+        assert_eq!(small, [2, 0, 0, 0, b'o', b'k']);
+
+        let at_limit = "a".repeat(COMMAND_LIMIT);
+        let mut captured = CaptureWriter::default();
+        write_command(&mut captured, &at_limit).unwrap();
+        assert_eq!(captured.written, 4 + COMMAND_LIMIT);
+        assert_eq!(&captured.head[..4], &(COMMAND_LIMIT as u32).to_le_bytes());
+        assert_eq!(&captured.head[4..], b"aaaa");
+    }
+
+    #[test]
+    fn write_command_rejects_oversized_without_writing_bytes() {
+        let oversized = "x".repeat(COMMAND_LIMIT + 1);
+        let mut captured = CaptureWriter::default();
+        let error = write_command(&mut captured, &oversized).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(captured.written, 0);
+        assert!(captured.head.is_empty());
+    }
+
+    #[test]
+    fn write_commands_skips_oversized_and_continues() {
+        let mut out = Vec::new();
+        let (tx, rx) = channel();
+        tx.send("x".repeat(COMMAND_LIMIT + 1)).unwrap();
+        tx.send("ok".to_owned()).unwrap();
+        drop(tx);
+        write_commands(&mut out, rx);
+        assert_eq!(out, [2, 0, 0, 0, b'o', b'k']);
+    }
+
+    #[test]
+    fn write_commands_stops_on_writer_invalid_data() {
+        struct FailInvalidData {
+            calls: usize,
+        }
+
+        impl Write for FailInvalidData {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                self.calls += 1;
+                Err(io::Error::new(io::ErrorKind::InvalidData, "sink rejected"))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut writer = FailInvalidData { calls: 0 };
+        let (tx, rx) = channel();
+        tx.send("one".to_owned()).unwrap();
+        tx.send("two".to_owned()).unwrap();
+        drop(tx);
+        write_commands(&mut writer, rx);
+        assert_eq!(writer.calls, 1);
     }
 }

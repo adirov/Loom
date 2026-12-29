@@ -1321,7 +1321,7 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let initial_effects = if hidden || transparent {
+        let initial_effects = if hidden || transparent || self.effects.is_empty() {
             None
         } else {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
@@ -1329,8 +1329,16 @@ impl PageLayout {
         let draws_empty = kind == Kind::InfiniteProgress || kind == Kind::Media && frame.width > 0. || initial_effects
             .and_then(|fx| fx.slider())
             .is_some_and(super::slider::Slider::is_linear);
-        let swaps_words = || matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream");
-        let changes_letters = || !self.native_loops && (self.text_morphs.holds(e) || self.counters.holds(e));
+        let swaps_words = || {
+            kind == Kind::Text
+                && !self.watched.is_empty()
+                && matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if style.as_ref() != "stream")
+        };
+        let changes_letters = || {
+            !self.native_loops
+                && (kind == Kind::Text && self.text_morphs.holds(e)
+                    || matches!(kind, Kind::Text | Kind::PieChart) && self.counters.holds(e))
+        };
         let mut sides = if hidden || transparent || empty(frame) && !draws_empty && !swaps_words() && !changes_letters() && !self.holds_ring(e) {
             NOWHERE
         } else if draws_empty && empty(frame) || empty(frame) && self.holds_ring(e) {
@@ -1346,32 +1354,63 @@ impl PageLayout {
         let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
         let mut far = false;
         let layered = count > MANY && self.is_layered(e);
-        if !hidden
+        let effects = if !hidden
             && !scrolls
             && kind != Kind::Scene3D
             && !(self.paints[e as usize].clips && self.clips_children_with(e, kind, initial_effects))
+            && count > 0
         {
+            let had_effects = initial_effects.is_some();
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
-            for at in 0..count {
-                let child = self.layout.tree.children(e)[at];
-                let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
-                masked = if rows { masked && cut } else { masked || cut };
-                roams |= self.layout.tree.n(child).has(bit::ROAMS);
-                sides = joined(sides, moved(inner, by));
-                drawn = joined(drawn, moved(seen, by));
-                far |= rest == EVERYWHERE;
-                if inner != NOWHERE && rest != EVERYWHERE {
-                    still = joined(still, moved(rest, by));
+            if by == [0.0; 2] {
+                for at in 0..count {
+                    let child = self.layout.tree.children(e)[at];
+                    let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
+                    masked = if rows { masked && cut } else { masked || cut };
+                    roams |= self.layout.tree.n(child).has(bit::ROAMS);
+                    sides = joined(sides, inner);
+                    drawn = joined(drawn, seen);
+                    far |= rest == EVERYWHERE;
+                    if inner != NOWHERE && rest != EVERYWHERE {
+                        still = joined(still, rest);
+                    }
+                }
+            } else {
+                for at in 0..count {
+                    let child = self.layout.tree.children(e)[at];
+                    let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
+                    masked = if rows { masked && cut } else { masked || cut };
+                    roams |= self.layout.tree.n(child).has(bit::ROAMS);
+                    let moved_sides = moved(inner, by);
+                    let moved_drawn = if seen == inner { moved_sides } else { moved(seen, by) };
+                    sides = joined(sides, moved_sides);
+                    drawn = joined(drawn, moved_drawn);
+                    far |= rest == EVERYWHERE;
+                    if inner != NOWHERE && rest != EVERYWHERE {
+                        let moved_still = if rest == inner {
+                            moved_sides
+                        } else if rest == seen {
+                            moved_drawn
+                        } else {
+                            moved(rest, by)
+                        };
+                        still = joined(still, moved_still);
+                    }
                 }
             }
             ordered = count > MANY && self.is_ordered(e);
-        }
-        let effects = if hidden {
-            None
-        } else {
+            if (had_effects || transparent) && !self.effects.is_empty() {
+                self.effects.get(&e).map(std::sync::Arc::as_ref)
+            } else {
+                None
+            }
+        } else if transparent && !hidden && !self.effects.is_empty() {
             self.effects.get(&e).map(std::sync::Arc::as_ref)
+        } else {
+            initial_effects
         };
-        roams |= !hidden && (self.movers.covers(e) || effects.is_some_and(|effects| effects.roams()));
+        let covers = !hidden && self.movers.covers(e);
+        roams |= !hidden && (covers || effects.is_some_and(|effects| effects.roams()));
         if !roams && !transparent && sides != NOWHERE {
             if let Some(effects) = effects {
                 let spread = effects.spread();
@@ -1385,12 +1424,12 @@ impl PageLayout {
         let still = match (roams, far) {
             (false, _) => sides,
             (true, true) => EVERYWHERE,
-            (true, false) => self.still(e, sides, still),
+            (true, false) => self.still_with(e, sides, still, effects, covers),
         };
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
+        let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.has_motion(e);
         let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
         self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, masked, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }

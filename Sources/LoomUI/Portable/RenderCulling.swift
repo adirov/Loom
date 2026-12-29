@@ -1,22 +1,6 @@
 import Foundation
 import LoomCore
 
-extension LoomDrawnRows {
-    enum Place {
-        case kept, gone, entering, waiting
-    }
-
-    @inline(__always) func place(of frame: CGRect, drawn: Bool, in visible: CGRect) -> Place {
-        guard frame.intersects(visible.insetBy(dx: -keepMargin, dy: -keepMargin)) else { return .gone }
-        if drawn { return .kept }
-        return frame.intersects(visible.insetBy(dx: -createMargin, dy: -createMargin)) ? .entering : .waiting
-    }
-
-    @inline(__always) func projects(_ waiting: CGRect, in visible: CGRect) -> Bool {
-        createMargin < keepMargin && waiting.intersects(visible.insetBy(dx: prefetchSlack - keepMargin, dy: prefetchSlack - keepMargin))
-    }
-}
-
 enum LoomCulling {
     @inline(__always) static func isCandidate(_ e: Element) -> Bool {
         let parent = e.layoutParentKind

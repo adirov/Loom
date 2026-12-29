@@ -1638,7 +1638,7 @@ fn fading_in_advances_scene_panels_when_the_update_lends_motion() {
         page.layout.tree.set_children(root, &[panel]);
         page.entrances.inserted(panel, "fade", false);
         if lending {
-            page.movers.updates.left.insert(mesh, frame);
+            page.movers.note_left(mesh, frame);
             page.movers.lending = true;
         }
         page.scene_at(Stage::at(0.1), size, Grid::default(), &mut Scene::default());
@@ -1689,7 +1689,7 @@ fn a_loop_in_an_entering_view_starts_when_the_view_is_first_seen() {
         page.layout.tree.set_children(outer, &[panel]);
         page.entrances.inserted(panel, "fade/0.2", false);
         if lends {
-            page.movers.updates.left.insert(outer, page.layout.n(outer).frame);
+            page.movers.note_left(outer, page.layout.n(outer).frame);
             page.movers.lending = true;
         }
         let mut scene = Scene::default();

@@ -468,7 +468,7 @@ mod tests {
         let inset = desktop_rows::Inset::Quotes(quotes);
         let clips = cut == desktop_rows::Cut::Clip;
         let (rows, _, _, _, end) =
-            desktop_rows::rows(&mut cache, &text, &spans, FACE, width, inset, limit, cut).unwrap();
+            desktop_rows::rows(&mut cache, &text, &spans, FACE, width, inset, limit, cut, desktop_rows::Flow::Drawn).unwrap();
         let block = ShapedText::prepare(&text, FACE, &spans, &rows).unwrap();
         let ends = rows[1..].iter().map(|row| row.bytes.start).chain([end]);
         quotes.layout(&block, FACE, ends, [16., 2.], limit, clips).unwrap()

@@ -297,6 +297,99 @@ impl ExtraEffects {
             || self.toggle.is_some()
             || matches!(self.mask.as_deref(), Some(MaskOperand::Sweep { .. } | MaskOperand::Shimmer))
     }
+
+    fn is_only_sides(&self) -> bool {
+        let Self {
+            pie,
+            wave,
+            voice,
+            timer,
+            radial,
+            picker,
+            emitter,
+            dust,
+            sprite,
+            game_art,
+            camera,
+            physics,
+            body,
+            body_id,
+            letter_body,
+            soft,
+            links,
+            segments,
+            implicit_segment_panel,
+            ring,
+            toggle,
+            slider,
+            code_field,
+            wallpaper,
+            spaced,
+            shader,
+            shimmer,
+            mask,
+            line,
+            sides,
+            path,
+            backdrop,
+            replicas,
+            morphology,
+            matrix,
+            depth,
+            tilt,
+            glass_group,
+            glass,
+            text_path,
+            text_roll,
+            cube,
+            scroll_path,
+            timing,
+        } = self;
+        sides.is_some()
+            && pie.is_none()
+            && wave.is_none()
+            && voice.is_none()
+            && timer.is_none()
+            && radial.is_none()
+            && picker.is_none()
+            && emitter.is_none()
+            && dust.is_none()
+            && sprite.is_none()
+            && game_art.is_none()
+            && camera.is_none()
+            && physics.is_none()
+            && body.is_none()
+            && body_id.is_none()
+            && letter_body.is_none()
+            && soft.is_none()
+            && links.is_none()
+            && segments.is_none()
+            && !implicit_segment_panel
+            && ring.is_none()
+            && toggle.is_none()
+            && slider.is_none()
+            && code_field.is_none()
+            && wallpaper.is_none()
+            && spaced.is_none()
+            && shader.is_none()
+            && shimmer.is_none()
+            && mask.is_none()
+            && line.is_none()
+            && path.is_none()
+            && backdrop.is_none()
+            && replicas.is_none()
+            && morphology.is_none()
+            && matrix.is_none()
+            && depth.is_none()
+            && tilt.is_none()
+            && glass_group.is_none()
+            && glass.is_none()
+            && text_path.is_none()
+            && text_roll.is_none()
+            && cube.is_none()
+            && scroll_path.is_none()
+            && timing.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1784,11 +1877,30 @@ impl Effects {
             })
     }
 
+    #[cfg(test)]
     #[inline(always)]
     pub(super) fn is_plain_static(&self) -> bool {
         self.extra.is_none()
             && self.shadow.is_none()
             && self.gradient.is_none()
+            && self.mixing.is_none()
+            && self.blur == 0.0
+            && !self.is_attached
+            && !self.guarded
+            && !self.bends_below
+            && !self.bends_bottom
+            && !self.one_sided
+            && self.loading_chart.is_none()
+            && self.checkmark.is_none()
+            && self.missing == 0
+            && !self.loses_particles
+            && self.plain_shadow == 0.0
+    }
+
+    #[inline(always)]
+    pub(super) fn is_hint_static(&self) -> bool {
+        self.extra.as_deref().is_none_or(ExtraEffects::is_only_sides)
+            && self.shadow.is_none()
             && self.mixing.is_none()
             && self.blur == 0.0
             && !self.is_attached

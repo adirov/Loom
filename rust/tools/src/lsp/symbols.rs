@@ -2,7 +2,7 @@ use super::{
     entries::{Entry, Parameter},
     units::{self, Tokens, Units, end, length, name_range, start, trim},
 };
-use loom_compiler::{Parser, Token, TokenKind};
+use crate::{Parser, Token, TokenKind};
 use loom_strings::equal;
 use std::{
     cell::RefCell,
@@ -23,12 +23,14 @@ pub enum Scope {
 }
 
 pub struct State {
+    pub range: Range<usize>,
     pub name: String,
     pub ty: Option<String>,
     pub call: Option<String>,
 }
 
 pub struct Function {
+    pub range: Range<usize>,
     pub name: String,
     pub parameters: Vec<Parameter>,
     pub returns: Option<String>,
@@ -36,11 +38,13 @@ pub struct Function {
 }
 
 pub struct Component {
+    pub range: Range<usize>,
     pub name: String,
     pub parameters: Vec<Parameter>,
 }
 
 pub struct Handler {
+    pub range: Range<usize>,
     pub name: String,
     pub parameters: Vec<String>,
 }
@@ -50,7 +54,7 @@ pub struct Local {
     pub name: String,
     pub ty: Option<String>,
     pub range: Range<usize>,
-    scope: Range<usize>,
+    pub scope: Range<usize>,
     declaration: Option<(usize, bool)>,
 }
 
@@ -69,6 +73,8 @@ pub struct Symbols {
     pub functions: Vec<Function>,
     pub components: Vec<Component>,
     pub handlers: Vec<Handler>,
+    pub type_ranges: BTreeMap<String, Range<usize>>,
+    pub enum_ranges: BTreeMap<String, Range<usize>>,
     pub types: BTreeMap<String, Vec<(String, String)>>,
     pub enums: BTreeMap<String, Vec<String>>,
     pub locals: Vec<Local>,
@@ -554,6 +560,7 @@ impl Symbols {
             return tokens.string(i + 1).map(|_| i + 2);
         }
         let name = next?.to_owned();
+        let range = name_range(&tokens[i + 1]);
         match word {
             "type" if tokens.is_symbol(i + 2, "{") => {
                 let mut fields = Vec::new();
@@ -571,6 +578,7 @@ impl Symbols {
                         at += 1
                     }
                 }
+                self.type_ranges.insert(name.clone(), range);
                 self.types.insert(name, fields);
                 Some((at + 1).min(tokens.len()))
             }
@@ -587,6 +595,7 @@ impl Symbols {
                     }
                     at += 1
                 }
+                self.enum_ranges.insert(name.clone(), range);
                 self.enums.insert(name, cases);
                 Some((at + 1).min(tokens.len()))
             }
@@ -613,7 +622,7 @@ impl Symbols {
                     }
                     (!parts.is_empty()).then(|| parts.join("."))
                 });
-                self.states.push(State { name, ty, call });
+                self.states.push(State { name, ty, call, range });
                 Some(at)
             }
             "func" => {
@@ -658,6 +667,7 @@ impl Symbols {
                 }
                 self.functions.push(Function {
                     name,
+                    range,
                     parameters: found.into_iter().map(|(p, _)| p).collect(),
                     returns,
                     is_async,
@@ -668,6 +678,7 @@ impl Symbols {
                 let (found, after) = read_parameters(tokens, i + 2, source, true);
                 self.components.push(Component {
                     name,
+                    range,
                     parameters: found.into_iter().map(|(p, _)| p).collect(),
                 });
                 Some(after)
@@ -680,7 +691,7 @@ impl Symbols {
                         .filter_map(|j| tokens.ident(j).map(str::to_owned))
                         .collect()
                 }
-                self.handlers.push(Handler { name, parameters });
+                self.handlers.push(Handler { name, parameters, range });
                 Some(i + 2)
             }
             _ => None,
@@ -870,7 +881,7 @@ impl Symbols {
             if is_action {
                 let is_timer = matches!(
                     parser.statement(),
-                    Ok(loom_compiler::syntax::Stmt::Timer { .. })
+                    Ok(crate::syntax::Stmt::Timer { .. })
                 );
                 if is_timer
                     && self.frames.iter().any(|f| {

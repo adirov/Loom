@@ -150,6 +150,7 @@ struct Shown {
     scale: f32,
     scene: stage::Scene,
     private_page: Option<u64>,
+    private_scene: bool,
     steps: Option<Rc<stage::Steps>>,
     is_marked: bool,
     waits: bool,
@@ -194,6 +195,27 @@ impl Kept {
 #[cfg(all(test, feature = "capture"))]
 pub fn is_title_asked() -> bool {
     PENDING.with_borrow(|p| p.title.is_some())
+}
+
+#[cfg(test)]
+pub(super) fn wake_is_asked() -> bool {
+    PENDING.with_borrow(|p| p.wake.is_some())
+}
+
+fn protected_surface() -> bool {
+    #[cfg(feature = "capture")]
+    if CAPTURING.get() { return false; }
+    shield::secured()
+}
+
+fn private_scene() -> bool {
+    PENDING.with_borrow(|p| p.rust_guarded) && protected_surface()
+}
+
+fn raise_shield(window: &mut Window, cx: &mut App) {
+    let covered = shield::secured();
+    shield::settle(window, cx, panes::shield(true));
+    if !covered && shield::secured() { loom_host_redraw(); }
 }
 
 #[cfg(feature = "capture")]
@@ -342,7 +364,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     let frame = RUST_PAGE.with_borrow_mut(|pages| pages.finish_frame(scene, |key| {
         SHOWN.with_borrow(|shown| {
             let shown = shown.as_ref()?;
-            (shown.source == Some(key) && shown.private_page.is_none() && shown.window == window.window_handle() && shown.bounds == bounds
+            (shown.source == Some(key) && !shown.private_scene && shown.private_page.is_none() && shown.window == window.window_handle() && shown.bounds == bounds
                 && shown.viewport == page_size(window) && shown.scale == window.scale_factor()
                 && shown.scene.is_still()).then(|| shown.scene.clone())
         })
@@ -580,6 +602,7 @@ fn show_rust_page(
     });
     let mut page = RUST_PAGE.take();
     let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
+    page.confirm_shield(protected_surface());
     let shown = draw(&mut page).map_err(|error| page.failed(handle, error)).ok().map(|is_seen| {
         (page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY })
     });
@@ -964,6 +987,11 @@ fn restage(window: &mut Window, cx: &mut App) {
         return window.refresh();
     };
     let Some((scene, source)) = stage_frame(shown.bounds, window, cx) else { return };
+    let private_scene = private_scene();
+    if private_scene != shown.private_scene {
+        NEXT.set(Some(Shown { scene, source, private_scene, steps: None, waits: false, ..shown }));
+        return window.refresh();
+    }
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
         if scene != shown.scene {
             refresh_cursor(window, cx);
@@ -1223,7 +1251,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         cx.open_url(&url);
     }
     if pending.rust_guarded {
-        shield::settle(window, cx, panes::shield(true));
+        raise_shield(window, cx);
     } else if let Some(wanted) = pending.shield {
         shield::settle(window, cx, panes::shield(wanted));
     }
@@ -1427,7 +1455,7 @@ impl Render for Page {
                 let handle = window.window_handle();
                 let scale = window.scale_factor();
                 let viewport = page_size(window);
-                let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.viewport == viewport && s.scale == scale;
+                let matches = |s: &Shown| (!s.private_scene || protected_surface()) && s.window == handle && s.bounds == bounds && s.viewport == viewport && s.scale == scale;
                 let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
                 let staged = next.or_else(|| {
                     stage::expect_single_frame();
@@ -1438,7 +1466,7 @@ impl Render for Page {
                     let private_page = private_page.filter(|_| !CAPTURING.get());
                     let is_still = private_page.is_none() && scene.is_still();
                     let steps = is_still.then(|| Rc::new(stage::Steps::new(&scene, scale, cx)));
-                    Some(Shown { source, window: handle, view: window.current_view(), bounds, viewport, scale, scene, private_page, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
+                    Some(Shown { source, private_scene: private_scene(), window: handle, view: window.current_view(), bounds, viewport, scale, scene, private_page, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
                 });
                 let Some(shown) = staged else {
                     if !window.is_visible() {
@@ -1462,14 +1490,19 @@ impl Render for Page {
                     }
                     shielded || guarded
                 }) {
-                    shield::settle(window, cx, panes::shield(true));
+                    raise_shield(window, cx);
                 }
                 frame::fill_below(bounds, window);
+                if !protected_surface() && SHOWN.with_borrow(|s| s.as_ref().is_some_and(|s| s.private_scene)) {
+                    SHOWN.set(None);
+                    loom_host_redraw();
+                    return;
+                }
                 match stills {
                     Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                     None => scene.paint(window, cx),
                 }
-                if shield::secured() && let Some(page) = SHOWN.with_borrow(|s| {
+                if protected_surface() && let Some(page) = SHOWN.with_borrow(|s| {
                     s.as_ref().filter(|s| s.window == window.window_handle() && s.view == window.current_view())?.private_page
                 }) {
                     text::private::paint(page, window, cx);

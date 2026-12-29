@@ -378,8 +378,8 @@ pub fn reveal_delta(
     };
     if start < low {
         Some(start - low - 8.)
-    } else if end > high {
-        Some(end - high + 8.)
+    } else if start > low && end > high {
+        Some(super::swift_min(end - high + 8., start - low))
     } else {
         None
     }

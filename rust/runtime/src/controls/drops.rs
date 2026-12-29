@@ -42,6 +42,26 @@ impl DropKinds {
             .map(|(name, _)| name)
     }
 
+    fn separated(text: &str) -> Self {
+        text.split([',', ' ']).fold(Self::NONE, |mask, name| mask | Self::named(name))
+    }
+
+    pub fn parse(value: Input<'_>) -> Self {
+        let kinds = match value {
+            Input::Text(text) => Self::separated(text),
+            Input::List(items) => items.iter().fold(Self::NONE, |mask, item| match item {
+                Input::Text(name) => mask | Self::named(name),
+                _ => mask,
+            }),
+            _ => Self::NONE,
+        };
+        kinds.or_all()
+    }
+
+    fn or_all(self) -> Self {
+        if self.is_empty() { Self::ALL } else { self }
+    }
+
     fn named(name: &str) -> Self {
         match name {
             "files" | "file" => Self::FILES,
@@ -61,14 +81,10 @@ impl DropKinds {
                     }
                 }
             }
-            Value::String(id) => {
-                for name in values.string(id)?.split([',', ' ']) {
-                    kinds |= Self::named(name);
-                }
-            }
+            Value::String(id) => kinds = Self::separated(values.string(id)?),
             _ => (),
         }
-        Ok(if kinds.is_empty() { Self::ALL } else { kinds })
+        Ok(kinds.or_all())
     }
 }
 

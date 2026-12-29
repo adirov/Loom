@@ -293,8 +293,8 @@ final class DecodeOptimizationTests: XCTestCase {
             for (place, instruction) in expression.code.enumerated() {
                 guard case let .slot(slot) = instruction else { continue }
                 deps.insert(Int(slot))
-                if place + 1 < expression.code.count, case let .field(site) = expression.code[place + 1] {
-                    let field = SlotField(slot: Int(slot), name: site.name)
+                if place + 1 < expression.code.count, case let .field(name) = expression.code[place + 1] {
+                    let field = SlotField(slot: Int(slot), name: name)
                     if !fields.contains(field) { fields.append(field) }
                 } else {
                     whole.insert(Int(slot))

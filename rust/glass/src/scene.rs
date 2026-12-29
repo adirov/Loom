@@ -424,13 +424,17 @@ impl Scene {
     }
 
     pub fn union_frame(&self) -> Rect {
+        Self::union(self.elements.iter().map(|e| e.frame))
+    }
+
+    pub fn union(frames: impl Iterator<Item = Rect>) -> Rect {
         let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
         let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for e in &self.elements {
-            x0 = swift_min(x0, e.frame.x);
-            y0 = swift_min(y0, e.frame.y);
-            x1 = swift_max(x1, e.frame.max_x());
-            y1 = swift_max(y1, e.frame.max_y());
+        for frame in frames {
+            x0 = swift_min(x0, frame.x);
+            y0 = swift_min(y0, frame.y);
+            x1 = swift_max(x1, frame.max_x());
+            y1 = swift_max(y1, frame.max_y());
         }
         Rect::new(x0, y0, x1 - x0, y1 - y0)
     }

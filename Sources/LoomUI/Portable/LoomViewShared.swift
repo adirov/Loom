@@ -202,14 +202,14 @@ public extension LoomView {
     private func autoscroll(_ element: Element, with event: LoomInputEvent, atMost step: CGFloat) {
         LoomDragScroll.timer = nil
         let visible = isRendered(element)
-        guard window != nil, visible, loomRustControls || element.maxScrollOffset > 0 else { return }
+        guard window != nil, visible else { return }
         let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
         let top = frame.minY + max(element.contentInsetTop, bars.top), bottom = frame.maxY - max(element.contentInsetBottom, bars.bottom)
-        let past = loomRustControls ? CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, y, top, bottom - top)) : y < top ? y - top : max(0, y - bottom)
+        let past = CGFloat(loom_wheel_autoscroll(visible, element.maxScrollOffset, y, top, bottom - top))
         guard past != 0 else { return }
-        let before = loomRustControls ? element.scrollPosition : element.scrollOffset.y
+        let before = element.scrollPosition
         scrollByUser(element, by: min(step, max(-step, past)))
-        if (loomRustControls ? element.scrollPosition : element.scrollOffset.y) != before { didAutoscroll(element) }
+        if element.scrollPosition != before { didAutoscroll(element) }
         LoomDragScroll.keep { [weak self, weak element] in element.map { self?.autoscroll($0, with: event, atMost: 24) } }
     }
 

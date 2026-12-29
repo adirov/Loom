@@ -37,9 +37,6 @@ final class FlatLayer: LoomLayer {
     var generation = 0
     var bareTextCell = false
     var nativeBackground = false
-    var appliedBackground: CGColor?
-    var usesContentsRect = false
-    var appliedContentsRect = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     private(set) var displayedGeneration: Int?
     weak var renderer: LoomEffectHost?
@@ -52,9 +49,6 @@ final class FlatLayer: LoomLayer {
             displayedGeneration = newValue == nil ? nil : generation
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         }
-    }
-    func keepDisplayedContents() {
-        displayedGeneration = isPainted ? generation : nil
     }
 
     #if (DEBUG || LOOM_BENCH) && os(macOS)
@@ -72,18 +66,6 @@ final class FlatLayer: LoomLayer {
         scene = GPUIFlatScene(ops, size: size, scale: scale, space: rasterSpace)
         displayedGeneration = generation
         (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        return true
-    }
-
-    func showScene(_ cached: GPUIFlatScene) -> Bool {
-        guard GPUIFlatScene.enabled, shader == nil else { return false }
-        generation += 1
-        if super.contents != nil { super.contents = nil }
-        if scene !== cached {
-            scene = cached
-            (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        }
-        displayedGeneration = generation
         return true
     }
 

@@ -64,18 +64,6 @@ final class ScrollPauseTests: XCTestCase {
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }
 
-    func testAScrollIsCaughtWhereItIsSeen() throws {
-        let scroll = try Page().scroll
-        scroll.scrollOffset.y = 100
-        for (residual, offset, overshoot) in [(0, 100, nil), (-40, 60, nil), (90, 190, nil), (150, 200, -50), (-120, 0, 20), (100.01, 200, nil), (100.02, 200, -0.02)] as [(CGFloat, CGFloat, CGFloat?)] {
-            let caught = LoomCaughtScroll(scroll, residual: residual)
-            XCTAssertEqual(caught.offset, offset, "\(residual)")
-            XCTAssertEqual(caught.overshoot == nil, overshoot == nil, "\(residual)")
-            XCTAssertEqual(caught.overshoot ?? 0, overshoot ?? 0, accuracy: 1e-9, "\(residual)")
-        }
-        XCTAssertEqual(scroll.scrollOffset.y, 100)
-    }
-
     private func flight(_ scroll: Element, to: CGFloat, endsAtBottom: Bool = false) -> LoomScrollFlight {
         .init(to: to, shown: scroll.scrollOffset.y, endsAtBottom: endsAtBottom, parts: [(way: scroll.scrollOffset.y - to, curve: LoomCurve(kind: .timing("linear"), duration: 2, delay: 0), start: 8)])
     }

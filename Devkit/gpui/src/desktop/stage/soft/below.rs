@@ -954,6 +954,17 @@ mod tests {
                 assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_some(), is_held, "view {view} at {place}");
             }
         }
+        for (opacity, wakes) in [(0xff, false), (0x80, true)] {
+            crate::desktop::window::forget();
+            start();
+            quad(0., 0., 200., 200., 0xffffffff);
+            wheel();
+            assert!(drop(0., 0., 60., 60.));
+            quad(0., 0., 200., 200., 0x20304000 | opacity);
+            crate::desktop::stage::end();
+            assert_eq!(crate::desktop::window::wake_is_asked(), wakes, "cover opacity {opacity}");
+        }
+        crate::desktop::window::forget();
     }
 
     #[test]

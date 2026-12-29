@@ -663,47 +663,8 @@ public enum LoomCompletion {
     }
 
     static func receiverCallName(_ ns: NSString, closingAt index: Int) -> String? {
-        var i = index
-        while i >= 0, ns.character(at: i) == 32 || ns.character(at: i) == 9 { i -= 1 }
-        guard i >= 0 else { return nil }
-        let closeChar = ns.character(at: i)
-        if closeChar == 125 {
-            var depth = 0
-            while i >= 0 {
-                let c = ns.character(at: i)
-                if c == 125 { depth += 1 }
-                else if c == 123 {
-                    depth -= 1
-                    if depth == 0 {
-                        i -= 1
-                        break
-                    }
-                }
-                i -= 1
-            }
-            while i >= 0, ns.character(at: i) == 32 || ns.character(at: i) == 9 || ns.character(at: i) == 10 { i -= 1 }
-            if i >= 0 && ns.character(at: i) == 41 { return receiverCallName(ns, closingAt: i) }
-            let line = lineBefore(ns, i + 1).trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("for ") || line.hasPrefix("ForEach ") { return "for" }
-            let word = wordBefore(ns, i + 1)
-            return word.isEmpty ? nil : word
-        }
-        if closeChar == 41 {
-            var depth = 0
-            while i >= 0 {
-                let c = ns.character(at: i)
-                if c == 41 { depth += 1 }
-                else if c == 40 {
-                    depth -= 1
-                    if depth == 0 {
-                        let word = wordBefore(ns, i)
-                        return word.isEmpty ? nil : word
-                    }
-                }
-                i -= 1
-            }
-        }
-        return nil
+        var result = symbolQuery("receiver", [.string(ns as String), .int(index)])
+        return result.text()
     }
 
     static func lineBefore(_ ns: NSString, _ index: Int) -> String {
@@ -722,120 +683,20 @@ public enum LoomCompletion {
         return nil
     }
 
-    private enum ScanRegion {
-        case code
-        case interpolation(Int)
-        case quotedString
-        case rawString
-        case lineComment
-        case blockComment
-
-        var endsAtLineBreak: Bool {
-            switch self {
-            case .rawString, .blockComment: return false
-            case .code, .interpolation, .quotedString, .lineComment: return true
-            }
-        }
-    }
-
-    private enum CursorContext {
+    private enum CursorContext: UInt8 {
         case code
         case string
         case comment
     }
 
     private static func cursorContext(_ source: String, _ cursor: Int) -> CursorContext {
-        var source = source
-        source.makeContiguousUTF8()
-        let limit = source.utf8.distance(from: source.startIndex, to: String.Index(utf16Offset: cursor, in: source))
-        let bytes = Array(source.utf8.prefix(limit))
-        var stack: [ScanRegion] = [.code]
-        var i = 0
-        while i < limit {
-            let c = bytes[i]
-            switch c {
-            case 10, 34, 40, 41, 42, 47, 92: break
-            default:
-                i += 1
-                continue
-            }
-            let next = i + 1 < limit ? bytes[i + 1] : 0
-            if c == 10, stack[stack.count - 1].endsAtLineBreak {
-                stack = [.code]
-                i += 1
-                continue
-            }
-            switch stack[stack.count - 1] {
-            case .code, .interpolation:
-                if c == 47 && next == 47 {
-                    stack.append(.lineComment)
-                    i += 2
-                    continue
-                }
-                if c == 47 && next == 42 {
-                    stack.append(.blockComment)
-                    i += 2
-                    continue
-                }
-                if c == 34 {
-                    if i + 2 < limit && next == 34 && bytes[i + 2] == 34 {
-                        stack.append(.rawString)
-                        i += 3
-                        continue
-                    }
-                    stack.append(.quotedString)
-                } else if case let .interpolation(depth) = stack[stack.count - 1], c == 40 || c == 41 {
-                    if c == 40 || depth > 1 {
-                        stack[stack.count - 1] = .interpolation(c == 40 ? depth + 1 : depth - 1)
-                    } else {
-                        stack.removeLast()
-                    }
-                }
-            case .quotedString:
-                if c == 92 {
-                    if i + 1 < limit {
-                        if next == 40 { stack.append(.interpolation(1)) }
-                        i += next == 10 ? 1 : 2
-                        continue
-                    }
-                } else if c == 34 {
-                    stack.removeLast()
-                }
-            case .rawString:
-                if c == 34 && i + 2 < limit && next == 34 && bytes[i + 2] == 34 {
-                    stack.removeLast()
-                    i += 3
-                    continue
-                }
-            case .lineComment: break
-            case .blockComment:
-                if c == 42 && next == 47 {
-                    stack.removeLast()
-                    i += 2
-                    continue
-                }
-            }
-            i += 1
-        }
-        switch stack[stack.count - 1] {
-        case .quotedString, .rawString: return .string
-        case .lineComment, .blockComment: return .comment
-        case .code, .interpolation: return .code
-        }
+        var result = symbolQuery("context", [.string(source), .int(cursor)])
+        return result.byte().flatMap(CursorContext.init(rawValue:)) ?? .code
     }
 
     static func stringStartBefore(_ ns: NSString, _ cursor: Int) -> Int {
-        var i = cursor - 1
-        while i >= 0 {
-            if ns.character(at: i) == 34 {
-                var backslashes = 0
-                var j = i - 1
-                while j >= 0 && ns.character(at: j) == 92 { backslashes += 1; j -= 1 }
-                if backslashes % 2 == 0 { return i }
-            }
-            i -= 1
-        }
-        return 0
+        var result = symbolQuery("string", [.string(ns as String), .int(cursor)])
+        return result.count() ?? 0
     }
 
     struct CallContext {
@@ -853,58 +714,14 @@ public enum LoomCompletion {
     }
 
     static func enclosingCallInfo(_ ns: NSString, _ cursor: Int, throughList: Bool = false) -> CallContext? {
-        var parenDepth = 0
-        var bracketDepth = 0
-        var braceDepth = 0
-        var commas = 0
-        var lastSepPos = cursor
-        var inStr = false
-        let limit = max(0, cursor - 4096)
-        var i = cursor - 1
-        while i >= limit {
-            let c = ns.character(at: i)
-            if c == 34 {
-                var backslashes = 0
-                var j = i - 1
-                while j >= 0 && ns.character(at: j) == 92 { backslashes += 1; j -= 1 }
-                if backslashes % 2 == 0 { inStr.toggle() }
-                i -= 1
-                continue
-            }
-            if inStr { i -= 1; continue }
-            if c == 41 { parenDepth += 1 }
-            else if c == 93 { bracketDepth += 1 }
-            else if c == 125 { braceDepth += 1 }
-            else if c == 91 { if bracketDepth > 0 { bracketDepth -= 1 } else if !throughList { return nil } }
-            else if c == 123 { if braceDepth > 0 { braceDepth -= 1 } else { return nil } }
-            else if c == 44 && parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 {
-                if commas == 0 { lastSepPos = i + 1 }
-                commas += 1
-            } else if c == 40 {
-                if parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 {
-                    if commas == 0 { lastSepPos = i + 1 }
-                    var end = i
-                    while end > 0 && ns.character(at: end - 1) == 32 { end -= 1 }
-                    let chain = dottedChainBefore(ns, end)
-                    guard !chain.isEmpty else { return nil }
-                    let calleeStart = end - chain.joined(separator: ".").utf16.count
-                    let isModifier = chain.count == 1 && calleeStart > 0 && ns.character(at: calleeStart - 1) == 46
-                    let activeSegment = ns.substring(with: NSRange(location: lastSepPos, length: max(0, cursor - lastSepPos))).trimmingCharacters(in: .whitespacesAndNewlines)
-                    var activeLabel: String?
-                    if let colon = activeSegment.firstIndex(of: ":") {
-                        let candidate = activeSegment[..<colon].trimmingCharacters(in: .whitespaces)
-                        if !candidate.isEmpty && candidate.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
-                            activeLabel = candidate
-                        }
-                    }
-                    let callee = chain.joined(separator: ".")
-                    return CallContext(callee: callee, calleeStart: calleeStart, isModifier: isModifier, argIndex: commas, activeLabel: activeLabel)
-                }
-                if parenDepth > 0 { parenDepth -= 1 }
-            }
-            i -= 1
-        }
-        return nil
+        call(ns as String, cursor, throughList ? "outer" : "call")
+    }
+
+    private static func call(_ source: String, _ cursor: Int, _ command: String) -> CallContext? {
+        var result = symbolQuery(command, [.string(source), .int(cursor)])
+        guard let name = result.text(), let start = result.count(), let modifier = result.byte(),
+              let index = result.count() else { return nil }
+        return CallContext(callee: name, calleeStart: start, isModifier: modifier != 0, argIndex: index, activeLabel: result.optionalText())
     }
 }
 
@@ -912,10 +729,7 @@ extension LoomCompletion {
     public static func signature(_ source: String, cursor: Int, data: LoomCompletionData) -> String? {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        let context = cursorContext(source, cursor)
-        guard context != .comment else { return nil }
-        let start = context == .string ? stringStartBefore(ns, cursor) : cursor
-        guard let ctx = enclosingCallInfo(ns, start) else { return nil }
+        guard let ctx = call(source, cursor, "signature") else { return nil }
         let components = LoomSyntax.components(source) + (data.prelude.map { LoomSyntax.components($0) } ?? [])
         if let c = components.first(where: { $0.name == ctx.callee }) {
             return "\(c.name)(" + c.parameters.map { "\($0):" }.joined(separator: " ") + ")"
@@ -927,10 +741,7 @@ extension LoomCompletion {
     public static func signatureHelp(_ source: String, cursor: Int, data: LoomCompletionData) -> LoomSignatureHelp? {
         let ns = source as NSString
         let cursor = max(0, min(cursor, ns.length))
-        let context = cursorContext(source, cursor)
-        guard context != .comment else { return nil }
-        let probe = context == .string ? stringStartBefore(ns, cursor) : cursor
-        guard let ctx = enclosingCallInfo(ns, probe) else { return nil }
+        guard let ctx = call(source, cursor, "signature") else { return nil }
 
         let index = LoomCompletionIndex.shared(for: data)
         let dotted = ctx.callee.contains(".")

@@ -42,7 +42,7 @@ pub fn stem(w: &str) -> String {
     s
 }
 
-fn scan(text: &str, mut found: impl FnMut(&str)) {
+pub fn scan(text: &str, mut found: impl FnMut(&str)) {
     let mut word = String::new();
     let mut chain = String::new();
     let mut prev_lower = false;
@@ -102,12 +102,12 @@ pub fn symbols(query: &str) -> Vec<String> {
         .collect()
 }
 
-struct Term {
-    text: String,
-    weight: f64,
-    phrase: bool,
+pub struct Term {
+    pub text: String,
+    pub weight: f64,
+    pub phrase: bool,
 }
-fn terms(query: &str) -> Vec<Term> {
+pub fn terms(query: &str) -> Vec<Term> {
     let mut terms: Vec<Term> = Vec::new();
     let mut add = |word: String, weight: f64, phrase: bool| {
         if let Some(old) = terms.iter_mut().find(|t| t.text == word) {
@@ -182,6 +182,7 @@ pub struct Index {
 }
 
 pub struct Hit<'a> {
+    pub position: usize,
     pub section: &'a Section,
     pub score: f64,
     pub parts: Vec<f64>,
@@ -217,6 +218,8 @@ impl Index {
                     head.push(usize::MAX)
                 }
                 scan(text, |raw| {
+                    let raw = loom_strings::canonical(raw);
+                    let raw = raw.as_ref();
                     let (word, in_body) = spellings.entry(raw.into()).or_insert_with(|| {
                         let stem = stem(raw);
                         let word = *lookup.entry(stem.clone()).or_insert_with(|| {
@@ -292,6 +295,26 @@ impl Index {
         }
     }
 
+    pub fn expansions(&self, term: &str) -> impl Iterator<Item = (&str, f64)> {
+        self.expand(term).into_iter().map(|(i, weight)| (self.words[i].text.as_str(), weight))
+    }
+
+    pub fn headings(&self) -> impl Iterator<Item = impl Iterator<Item = &str>> {
+        self.heads.iter().map(|row| row.iter().map(|&i| self.words.get(i).map_or("", |w| &w.text)))
+    }
+
+    pub fn postings(&self) -> impl Iterator<Item = (&str, f64, &[(usize, f32)])> {
+        self.words.iter().map(|w| (w.text.as_str(), w.rarity, w.postings.as_slice()))
+    }
+
+    pub fn vocabulary(&self) -> impl Iterator<Item = &str> {
+        self.vocabulary.values().flatten().map(|&i| self.words[i].text.as_str())
+    }
+
+    pub fn spellings(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.forms.values().flatten().map(|(form, i)| (form.as_str(), self.words[*i].text.as_str()))
+    }
+
     fn expand(&self, term: &str) -> Vec<(usize, f64)> {
         let mut out = Vec::new();
         let mut typos = Vec::new();
@@ -354,6 +377,12 @@ impl Index {
     }
 
     pub fn rank(&self, query: &str, kind: Option<&str>, limit: usize) -> Vec<Hit<'_>> {
+        self.rank_where(query, limit, |k| kind.is_none_or(|wanted| wanted == k))
+    }
+
+    pub fn rank_where(&self, query: &str, limit: usize, include: impl Fn(&str) -> bool) -> Vec<Hit<'_>> {
+        let query = loom_strings::canonical(query);
+        let query = query.as_ref();
         let terms = terms(query);
         let wanted: HashSet<_> = symbols(query).into_iter().collect();
         let mut rows: HashMap<usize, Vec<f64>> = HashMap::new();
@@ -377,7 +406,7 @@ impl Index {
                         word.rarity.min(exact.unwrap_or(word.rarity))
                     };
                 for &(s, weight) in &word.postings {
-                    if kind.is_some_and(|k| self.sections[s].kind != k) {
+                    if !include(&self.sections[s].kind) {
                         continue;
                     }
                     let row = rows.entry(s).or_insert_with(|| vec![0.; terms.len()]);
@@ -435,6 +464,7 @@ impl Index {
                     })
                     .collect();
                 Hit {
+                    position: i,
                     section: &self.sections[i],
                     score,
                     parts,

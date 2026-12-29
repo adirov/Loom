@@ -68,8 +68,7 @@ extension TextBox {
 
     func selectedRange(start: CGPoint, current: CGPoint, byWord: Bool) -> NSRange {
         geometry.selectedRange(start: start, current: current, dragX: selectionGeometry?.dragX, word: byWord ? {
-            if loomRustControls { return LoomShownTextSelection.word(in: self.string, atUTF16: $0) ?? NSRange(location: $0, length: 0) }
-            return LoomCoreTextBackend.wordRange(self.string as String, at: $0)
+            LoomShownTextSelection.word(in: self.string, atUTF16: $0) ?? NSRange(location: $0, length: 0)
         } : nil)
     }
 

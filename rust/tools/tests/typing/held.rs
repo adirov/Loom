@@ -212,6 +212,7 @@ recorded! {
     right_to_left "typing-right-to-left" Windows Linux;
     composition "typing-composition" Windows Linux;
     focus "typing-focus" Windows Linux;
+    search "typing-search" Windows Linux;
     page "typing-page" Windows Linux;
     rows_around_the_field "typing-rows" Windows Linux;
     rows_of_a_list "typing-list" Windows Linux;

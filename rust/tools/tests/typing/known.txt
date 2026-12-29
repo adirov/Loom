@@ -26,15 +26,3 @@
 > {"at": 2.9, "kind": "mark", "text": "6"}
   - reads.digits "124536"
   + reads.digits "12453"
-
-# A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
-== typing-search: a search field
-> {"at": 0.4, "kind": "type", "text": " "}
-  - reads.find "one "
-  + reads.find "one"
-
-# A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
-== typing-search: a search is left and opened again
-> {"at": 1.4, "kind": "type", "text": "one "}
-  - reads.find "one "
-  + reads.find "one"

@@ -37,6 +37,37 @@ final class RustPageKeptLayersTests: RustPageTestCase {
 
     private func shown(_ hand: Hand) -> [ImageLayer] { layers(ImageLayer.self, in: page(hand)) }
 
+    func testTextAlongAPathTurnsAndMovesOnWhenItsColorAndSizeChange() throws {
+        TextLayer.reducesMotion = { false }
+        defer { TextLayer.reducesMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } }
+        let ring = """
+        state ink = "#ff0000"
+        state side = 200
+        ZStack(alignment: .topLeading) { Text("UQAR EBVW ERER ERER").font(size: 13).color(ink).lineLimit(1).frame(width: side, height: 200).alongPath(rect: [10, 10, 180, 180], radius: 34, speed: 60, repeat: 2) }
+        """
+        _ = try playPage(ring, size: CGSize(width: 240, height: 220)) { hand in
+            let layer = try XCTUnwrap(layers(TextLayer.self, in: page(hand)).first), letters = try XCTUnwrap(layer.pathLetters)
+            XCTAssertGreaterThan(Set(letters.clusters.map { atan2($0.layer.transform.m12, $0.layer.transform.m11).rounded() }).count, 2)
+            XCTAssertGreaterThan(Set(letters.clusters.map { $0.layer.position.y.rounded() }).count, 8)
+            var before = letters
+            for (name, value) in [("ink", Value.string("#00ff00")), ("side", .int(210))] {
+                hand.showFrame()
+                let travelled = try XCTUnwrap(before.travelled(XCTUnwrap(before.placed)))
+                set(name, value, in: hand)
+                let now = try XCTUnwrap(layers(TextLayer.self, in: page(hand)).first?.pathLetters)
+                XCTAssertFalse(now === before, name)
+                XCTAssertGreaterThanOrEqual(now.carried, travelled, name)
+                XCTAssertLessThan(now.carried, travelled + 60, name)
+                XCTAssertNotNil(now.clusters.first?.layer.animation(forKey: TextPathLetters.animationKey), name)
+                before = now
+            }
+            XCTAssertEqual(layers(TextLayer.self, in: page(hand)).map(ObjectIdentifier.init), [ObjectIdentifier(layer)])
+            TextLayer.reducesMotion = { true }
+            hand.view.rustPage?.reducesMotion.toggle()
+            XCTAssertNil(layer.pathLetters?.clusters.first?.layer.animation(forKey: TextPathLetters.animationKey))
+        }
+    }
+
     func testAPictureStaysWhileItsNewSizeLoads() throws {
         let source = FakeImageSource(), larger = FakeImageSource.image("peer:a larger one")
         try play(source) { hand, layer in

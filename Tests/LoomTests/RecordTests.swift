@@ -283,8 +283,7 @@ final class RecordTests: XCTestCase {
         XCTAssertEqual(Set([first, second, changed]).count, 2)
         XCTAssertNil(LoomListMerge.diffUpdateOp(key: 0, old: .record(first), new: .record(second), at: 0))
         XCTAssertEqual(LoomListMerge.diffUpdateOp(key: 0, old: .record(first), new: .record(changed), at: 0), .patch(key: 0, fields: ["id5": 7], at: 0))
-        let site = LoomFieldSite.make("id5")
-        XCTAssertEqual([first, changed, second].map(site.read), [0, 7, 0])
+        XCTAssertEqual([first, changed, second].map { $0["id5"] }, [0, 7, 0])
         var fewer = first
         fewer["id5"] = nil
         XCTAssertNotEqual(first, fewer)
@@ -313,13 +312,13 @@ final class RecordTests: XCTestCase {
         XCTAssertNil(r["zz"])
     }
 
-    func testFieldSiteDoesNotReuseIndicesBetweenDetachedShapes() {
-        let site = LoomFieldSite.make("name")
+    func testFieldReadsAcrossDetachedShapes() {
+        let site = "name"
         let left = LoomRecord(shape: .detached(sorted: ["name"]), values: ["left"])
         let right = LoomRecord(shape: .detached(sorted: ["id", "name"]), values: [1, "right"])
-        XCTAssertEqual(site.read(left), "left")
-        XCTAssertEqual(site.read(right), "right")
-        XCTAssertEqual(site.read(left), "left")
+        XCTAssertEqual(left[site] ?? .null, "left")
+        XCTAssertEqual(right[site] ?? .null, "right")
+        XCTAssertEqual(left[site] ?? .null, "left")
     }
 
     func testEqualityRejectsDistinctDetachedShapes() {
@@ -344,34 +343,43 @@ final class RecordTests: XCTestCase {
         XCTAssertFalse(LazyEdit.identical(.list(items), .list(copy)))
     }
 
-    func testFieldSiteCacheFollowsShapeChanges() {
-        let site = LoomFieldSite.make("name")
-        XCTAssertEqual(String(reflecting: site), "\"name\"")
+    func testFieldReadsFollowShapeChanges() {
+        let field = Instr.field("name")
+        XCTAssertTrue(String(reflecting: field).hasSuffix("field(\"name\")"))
+        let program = RustExpressions([Expr(code: [.slot(0), field])], slots: 1)
+        func read(_ record: LoomRecord) -> Value {
+            var work = 0
+            return program.evaluate(0, slots: [.record(record)], locals: [], env: nil, work: &work)
+        }
         let p = LoomRecord(["name": "p", "id": 1])
         let q = LoomRecord(["name": "q", "title": "t", "id": 2])
         let none = LoomRecord(["id": 3])
         for _ in 0..<3 {
-            XCTAssertEqual(site.read(p), "p")
-            XCTAssertEqual(site.read(q), "q")
-            XCTAssertEqual(site.read(none), .null)
-            XCTAssertEqual(site.read(p), "p")
+            XCTAssertEqual(read(p), "p")
+            XCTAssertEqual(read(q), "q")
+            XCTAssertEqual(read(none), .null)
+            XCTAssertEqual(read(p), "p")
         }
     }
 
-    func testFieldSiteIsSharedAcrossThreads() {
-        let site = LoomFieldSite.make("name")
+    func testFieldReadsAreSharedAcrossThreads() {
+        let site = "name"
         let shapes = [LoomRecord(["name": "p", "id": 1]), LoomRecord(["name": "q", "title": "t", "id": 2]), LoomRecord(["id": 3]), LoomRecord(["a": 0, "name": "r"])]
         let expected: [Value] = ["p", "q", .null, "r"]
-        let wrong = UnsafeMutablePointer<Int>.allocate(capacity: 8)
-        wrong.initialize(repeating: 0, count: 8)
-        defer { wrong.deallocate() }
         DispatchQueue.concurrentPerform(iterations: 8) { t in
             for i in 0..<20_000 {
                 let k = (i + t) & 3
-                if site.read(shapes[k]) != expected[k] { wrong[t] += 1 }
+                XCTAssertEqual(shapes[k][site] ?? .null, expected[k])
             }
         }
-        XCTAssertEqual((0..<8).reduce(0) { $0 + wrong[$1] }, 0)
+    }
+
+    func testPlaybackReadsTheRecordAfterFieldOrderChanges() {
+        XCTAssertNil(LoomLinearOptions.playback(.record(["begin": 4])))
+        let first = LoomLinearOptions.playback(.record(["duration": 8, "speed": 2, "offset": 3, "seek": 2.9]))
+        XCTAssertEqual(first, .init(duration: 8, begin: nil, offset: 3, speed: 2, seek: 2))
+        let second = LoomLinearOptions.playback(.record(["duration": 5, "begin": 4, "seek": .double(1e300)]))
+        XCTAssertEqual(second, .init(duration: 5, begin: 4, offset: 0, speed: 1, seek: nil))
     }
 
     func testSlotsByNameInLargeAndSmallDocuments() throws {

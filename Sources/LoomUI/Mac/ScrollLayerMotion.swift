@@ -34,7 +34,6 @@ extension LoomRowPins {
                frames: (LoomGlidePath) -> (times: [TimeInterval], values: [CGFloat])) {
         let pin = view.rustPage?.pinnedLayer(of: step.element)
         if !view.rustDeferredLayout, step.moved { pin?.placePin(step.shift) }
-        if direct, follower.isEmpty, let row = step.element.parent, view.renderer.restingRows.rests(row), pin?.animationKeys() == nil { return }
         let track = glide.map(frames), hopKey = "loom.rowPin.hop"
         for layer in view.rowPinLayers(step.element) {
             if direct {

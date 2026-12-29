@@ -858,6 +858,17 @@ impl Playing {
         self.source.colors.iter().any(|colors| !colors.is_foreground || is_shape)
     }
 
+    pub fn moves(&self) -> bool {
+        let source = &self.source;
+        !source.is_sampled && !source.turns() && !self.is_still() && (self.moves_line() || self.has(|channel| matches!(channel,
+            Channel::Scale | Channel::ScaleX | Channel::ScaleY | Channel::Rotation | Channel::X | Channel::Y | Channel::Width | Channel::Height
+                | Channel::CornerRadius | Channel::ShadowOpacity)))
+    }
+
+    pub fn moves_line(&self) -> bool {
+        self.has(|channel| self.plays(channel) && matches!(channel, Channel::StrokeStart | Channel::StrokeEnd | Channel::DashPhase))
+    }
+
     pub fn is_still(&self) -> bool {
         self.source.is_constant() && self.clock.end().is_infinite()
     }

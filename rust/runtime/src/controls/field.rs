@@ -202,6 +202,9 @@ impl TextEdit {
     pub fn marked(&self) -> Option<Range<usize>> {
         self.marked.clone()
     }
+    pub(super) fn preedit_replaces_selection(&self) -> bool {
+        self.origin.as_ref().is_some_and(|old| old.anchor != old.caret && self.source == Some(old.selection()))
+    }
     pub fn committed_text(&self) -> &str {
         self.origin.as_ref().map_or(self.text(), |s| &s.text)
     }

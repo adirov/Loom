@@ -1,124 +1,6 @@
 import Foundation
 import LoomCore
 
-enum LoomTokenScan {
-    struct ScannedParameter {
-        let doc: LoomParameterDoc, range: NSRange
-    }
-
-    static func tokenRange(_ token: Token) -> NSRange {
-        NSRange(location: token.loc.offset, length: max(1, token.end - token.loc.offset))
-    }
-
-    static func trimmedSlice(in ns: NSString, start: Int, end: Int) -> String? {
-        guard end > start, end <= ns.length else { return nil }
-        let trimmed = ns.substring(with: NSRange(location: start, length: end - start)).trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    static func readType(in tokens: [Token], from startIndex: Int, source ns: NSString) -> (type: String?, nextIndex: Int) {
-        var idx = startIndex
-        guard idx < tokens.count else { return (nil, idx) }
-        let startOff = tokens[idx].loc.offset
-        var bracketDepth = 0
-        var endOff = startOff
-        while idx < tokens.count {
-            switch tokens[idx].kind {
-            case .symbol("["):
-                bracketDepth += 1
-                endOff = tokens[idx].end
-                idx += 1
-            case .symbol("]") where bracketDepth > 0:
-                bracketDepth -= 1
-                endOff = tokens[idx].end
-                idx += 1
-                if bracketDepth == 0 {
-                    if idx < tokens.count, tokens[idx].kind == .symbol("?") {
-                        endOff = tokens[idx].end
-                        idx += 1
-                    }
-                    return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
-                }
-            case .symbol("?") where bracketDepth > 0, .symbol(":") where bracketDepth > 0:
-                endOff = tokens[idx].end
-                idx += 1
-            case .ident:
-                endOff = tokens[idx].end
-                idx += 1
-                if idx + 1 < tokens.count, tokens[idx].kind == .symbol("."), case .ident = tokens[idx + 1].kind {
-                    endOff = tokens[idx + 1].end
-                    idx += 2
-                }
-                if bracketDepth == 0 {
-                    if idx < tokens.count, tokens[idx].kind == .symbol("?") {
-                        endOff = tokens[idx].end
-                        idx += 1
-                    }
-                    return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
-                }
-            default: return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
-            }
-        }
-        return (trimmedSlice(in: ns, start: startOff, end: endOff), idx)
-    }
-
-    static func readDefaultValue(in tokens: [Token], from index: Int, source ns: NSString) -> (value: String?, nextIndex: Int) {
-        var j = index
-        let start = j < tokens.count ? tokens[j].loc.offset : 0
-        var depth = 0
-        var end = start
-        while j < tokens.count {
-            let kind = tokens[j].kind
-            if kind == .symbol("(") || kind == .symbol("[") || kind == .symbol("{") {
-                depth += 1
-            } else if kind == .symbol(")") || kind == .symbol("]") || kind == .symbol("}") {
-                if depth == 0 { break }
-                depth -= 1
-            } else if depth == 0 && kind == .symbol(",") {
-                break
-            }
-            end = tokens[j].end
-            j += 1
-        }
-        return (trimmedSlice(in: ns, start: start, end: end), j)
-    }
-
-    static func readParameters(in tokens: [Token], from index: Int, source ns: NSString, allowsDefaults: Bool) -> (parameters: [ScannedParameter], nextIndex: Int) {
-        guard index < tokens.count, tokens[index].kind == .symbol("(") else { return ([], index) }
-        var j = index + 1
-        var parameters: [ScannedParameter] = []
-        while j < tokens.count, tokens[j].kind != .symbol(")") {
-            if case let .ident(name) = tokens[j].kind {
-                let range = tokenRange(tokens[j])
-                j += 1
-                var type: String?
-                if j < tokens.count, tokens[j].kind == .symbol(":") {
-                    let (parsed, nextJ) = readType(in: tokens, from: j + 1, source: ns)
-                    type = parsed
-                    j = nextJ
-                }
-                var defaultValue: String?
-                if allowsDefaults, j < tokens.count, tokens[j].kind == .symbol("=") {
-                    let (parsed, nextJ) = readDefaultValue(in: tokens, from: j + 1, source: ns)
-                    defaultValue = parsed
-                    j = nextJ
-                }
-                let doc = LoomParameterDoc(name: name, type: type, defaultValue: defaultValue, optional: defaultValue != nil)
-                parameters.append(ScannedParameter(doc: doc, range: range))
-                if j < tokens.count, tokens[j].kind == .symbol(",") {
-                    j += 1
-                }
-            } else {
-                j += 1
-            }
-        }
-        if j < tokens.count, tokens[j].kind == .symbol(")") {
-            j += 1
-        }
-        return (parameters, j)
-    }
-}
-
 public enum LoomDocCatalog {
     struct PageDocs {
         var views: [String: String] = [:]
@@ -129,18 +11,6 @@ public enum LoomDocCatalog {
     static let pageDocs: PageDocs = parsePages(LoomDocs.symbolPages.map { ($0, LoomDocs.page($0) ?? "") })
     static var languageViewDocs: [String: String] { pageDocs.views }
     static var languageModifierDocs: [String: String] { pageDocs.modifiers }
-    private static let preludeDocsLock = NSLock()
-    private static var preludeDocsCache: (source: String, table: [String: String])?
-
-    private static func preludeDocs(_ source: String) -> [String: String] {
-        preludeDocsLock.lock()
-        defer { preludeDocsLock.unlock() }
-        if let cache = preludeDocsCache, LoomCompiler.identicalSource(cache.source, source) { return cache.table }
-        let table = parsePreludeTable(source)
-        preludeDocsCache = (source, table)
-        return table
-    }
-
     public static func oneLineSummary(_ text: String, maxLength: Int = 140) -> String {
         let cleaned = text
             .replacingOccurrences(of: "\n", with: " ")
@@ -292,59 +162,16 @@ public enum LoomDocCatalog {
     }
 
     static func preludeEntries(_ input: Prelude) -> [LoomDocEntry] {
-        let prelude = input.source
-        let docs = preludeDocs(input.docs)
-        var lexer = Lexer(prelude)
-        let tokens = (try? lexer.tokens()) ?? lexer.produced
-        let ns = prelude as NSString
-        var out: [LoomDocEntry] = []
-        var i = 0
-        while i + 1 < tokens.count {
-            if tokens[i].kind == .ident("component"), case let .ident(name) = tokens[i + 1].kind {
-                let startOffset = tokens[i].loc.offset
-                let (scanned, afterParams) = LoomTokenScan.readParameters(in: tokens, from: i + 2, source: ns, allowsDefaults: true)
-                let params = scanned.map(\.doc)
-                var j = afterParams
-                var bodyEnd = j < tokens.count ? tokens[j].end : startOffset
-                if j < tokens.count, tokens[j].kind == .symbol("{") {
-                    var braceDepth = 1
-                    j += 1
-                    while j < tokens.count && braceDepth > 0 {
-                        if tokens[j].kind == .symbol("{") { braceDepth += 1 }
-                        else if tokens[j].kind == .symbol("}") { braceDepth -= 1; bodyEnd = tokens[j].end }
-                        j += 1
-                    }
-                }
-                let declRange = NSRange(location: startOffset, length: max(1, min(bodyEnd, ns.length) - startOffset))
-                let rawSnippet = declRange.location + declRange.length <= ns.length ? ns.substring(with: declRange) : ""
-                let snippetLines = Array(LoomDocText.markdownLines(rawSnippet))
-                let snippet = snippetLines.count > 12 ? snippetLines.prefix(12).joined(separator: "\n") + "\n    …" : rawSnippet
-                let docBody = docs[name] ?? "\(input.host) prelude component."
-                let paramSig = params.map(\.displayLabel).joined(separator: ", ")
-                let signature = "\(name)(\(paramSig))"
-                let insertArgs = params.map { "\($0.name): " }.joined(separator: ", ")
-                let insert = params.isEmpty ? "\(name)()" : "\(name)(\(insertArgs))"
-                let requiredArgs = params.filter { !$0.optional }.map { "\($0.name): …" }.joined(separator: ", ")
-                let example = "\(name)(\(requiredArgs))"
-                out.append(LoomDocEntry(
-                    name: name,
-                    qualifiedName: name,
-                    category: "Prelude",
-                    kind: .component,
-                    signature: signature,
-                    parameters: params,
-                    summary: oneLineSummary(docBody),
-                    detail: docBody,
-                    example: example,
-                    insertTemplate: insert,
-                    sourceLocation: .prelude(symbol: name, range: declRange, snippet: snippet)
-                ))
-                i = max(i + 1, j)
-                continue
-            }
-            i += 1
-        }
-        return out
+        var data = symbolQuery("prelude", [.string(input.source), .string(input.host), .string(input.docs)])
+        return data.items { input -> LoomDocEntry? in
+            guard let name = input.text(), let signature = input.text(), let params = input.parameterDocs(),
+                  let summary = input.text(), let detail = input.text() else { return nil }
+            let example = input.optionalText(), insert = input.optionalText()
+            guard let range = input.symbolRange(), let snippet = input.text() else { return nil }
+            return LoomDocEntry(name: name, qualifiedName: name, category: "Prelude", kind: .component, signature: signature,
+                                parameters: params, summary: summary, detail: detail, example: example, insertTemplate: insert,
+                                sourceLocation: .prelude(symbol: name, range: range, snippet: snippet))
+        } ?? []
     }
 
     private struct Entry: Decodable {
@@ -478,77 +305,13 @@ public enum LoomDocCatalog {
     }
 
     static func parsePreludeTable(_ markdown: String) -> [String: String] {
-        var result: [String: String] = [:]
-        for line in LoomDocText.markdownLines(markdown) where line.hasPrefix("| `") {
-            let cols = splitTableRow(line)
-            guard cols.count >= 3 else { continue }
-            let names = scanBacktickNames(cols[1][...])
-            let desc = cols[2].replacingOccurrences(of: "<br>", with: "\n")
-            for name in names where result[name] == nil {
-                result[name] = desc
-            }
-        }
-        return result
+        var result = symbolQuery("table", [.string(markdown)])
+        return Dictionary(result.pairs() ?? [], uniquingKeysWith: { first, _ in first })
     }
 
     static func splitTableRow(_ line: String) -> [String] {
-        var cells: [String] = []
-        var current = ""
-        var i = line.startIndex
-        var codeTicks = 0
-        while i < line.endIndex {
-            let ch = line[i]
-            if ch == "`" {
-                var j = i
-                var ticks = 0
-                while j < line.endIndex && line[j] == "`" {
-                    ticks += 1
-                    j = line.index(after: j)
-                }
-                if codeTicks == 0 {
-                    var scan = j
-                    var hasClose = false
-                    while scan < line.endIndex {
-                        if line[scan] == "`" {
-                            var end = scan
-                            var count = 0
-                            while end < line.endIndex && line[end] == "`" {
-                                count += 1
-                                end = line.index(after: end)
-                            }
-                            if count == ticks { hasClose = true; break }
-                            scan = end
-                        } else {
-                            scan = line.index(after: scan)
-                        }
-                    }
-                    if hasClose { codeTicks = ticks }
-                } else if ticks == codeTicks {
-                    codeTicks = 0
-                }
-                current.append(contentsOf: line[i..<j])
-                i = j
-                continue
-            }
-            if codeTicks == 0 && ch == "\\" {
-                let next = line.index(after: i)
-                if next < line.endIndex && line[next] == "|" {
-                    current.append("|")
-                    i = line.index(after: next)
-                    continue
-                }
-            }
-            if codeTicks == 0 && ch == "|" {
-                cells.append(current.trimmingCharacters(in: .whitespaces))
-                current.removeAll(keepingCapacity: true)
-                i = line.index(after: i)
-                continue
-            }
-            current.append(ch)
-            i = line.index(after: i)
-        }
-        cells.append(current.trimmingCharacters(in: .whitespaces))
-        return cells
+        var result = symbolQuery("cells", [.string(line)])
+        return result.items { $0.text() } ?? []
     }
 
     private static func scanBacktickNames(_ text: Substring, stripDot: Bool = false, stopAtColon: Bool = false, limit: Int = .max) -> [String] {

@@ -46,6 +46,16 @@ const BASE: [(Number, f64); 39] = [
     (Number::ShadowVibrancyContribution, 0.0),
 ];
 
+const BASE_NUMBERS: Numbers = {
+    let mut numbers = Numbers::EMPTY;
+    let mut i = 0;
+    while i < BASE.len() {
+        numbers.put(BASE[i].0, BASE[i].1);
+        i += 1;
+    }
+    numbers
+};
+
 const CLEARED: [Number; 16] = [
     Number::BleedAmount,
     Number::BleedHeight,
@@ -171,10 +181,7 @@ impl Recipe {
     }
 
     pub fn inputs(&self, m: f64, scale: f64) -> Inputs {
-        let mut n = Numbers::default();
-        for (number, value) in BASE {
-            n.set(number, value);
-        }
+        let mut n = BASE_NUMBERS;
         let mut colors = Colors::default();
         colors.set("ShadowColorMatrixFillColor", Rgba::new(0.0, 0.0, 0.0, 0.3));
         let t = clamp01((m - 64.0) / 96.0);
@@ -342,20 +349,37 @@ impl Recipe {
         layer_scale: f64,
         mut elements: Vec<Element>,
     ) -> Scene {
-        let smallest = frames
-            .iter()
-            .map(|(frame, _)| swift_min(frame.width, frame.height))
+        let sizes = frames.iter().map(|(frame, _)| Size::new(frame.width, frame.height));
+        let (mut scene, ovalization) = self.prepare(scale, layer_scale, sizes);
+        elements.clear();
+        elements.extend(frames.iter().map(|&(frame, radius)| Element {
+            gradient_ovalization: ovalization,
+            ..Element::new(frame, radius)
+        }));
+        scene.name = name.into();
+        scene.canvas = canvas;
+        scene.elements = elements;
+        scene
+    }
+
+    pub fn fill_offset(value: f64, scale: f64) -> f64 {
+        if value < 0.0 { -Self::edge_highlight(scale) } else { value }
+    }
+
+    pub fn prepare(
+        &self,
+        scale: f64,
+        layer_scale: f64,
+        sizes: impl Iterator<Item = Size>,
+    ) -> (Scene, f64) {
+        let smallest = sizes
+            .map(|size| swift_min(size.width, size.height))
             .reduce(|low, v| if v < low { v } else { low });
         let m = smallest.unwrap_or(100.0 * layer_scale) / layer_scale;
         let i = self.inputs(m, scale);
         let clear = self.style == Style::Clear;
         let flat = clear || !self.key_window || self.subdued;
         let ovalization = if flat || m <= 64.0 { 0.0 } else { 0.5 };
-        elements.clear();
-        elements.extend(frames.iter().map(|&(frame, radius)| Element {
-            gradient_ovalization: ovalization,
-            ..Element::new(frame, radius)
-        }));
         let margin = if self.subdued && self.style == Style::Regular {
             16.0
         } else if flat {
@@ -397,19 +421,18 @@ impl Recipe {
             scale,
         );
         let mut s = Scene {
-            canvas,
             scale,
             backdrop_scale,
             smoothness: self.smoothness,
             rim: Some(rim),
             tint: self.tint.clone(),
-            ..Scene::new(name, margin, elements, i)
+            ..Scene::new("", margin, Vec::new(), i)
         };
-        if let Some(tint) = s.tint.as_mut().filter(|t| t.fill_offset < 0.0) {
-            tint.fill_offset = -Self::edge_highlight(scale);
+        if let Some(tint) = s.tint.as_mut() {
+            tint.fill_offset = Self::fill_offset(tint.fill_offset, scale);
         }
         s.content_fill = self.interacting.then_some(fill);
         s.margin_width = swift_max(s.margin_width, s.shadow_reach());
-        s
+        (s, ovalization)
     }
 }

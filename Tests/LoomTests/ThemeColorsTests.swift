@@ -4,6 +4,11 @@ import XCTest
 
 final class ThemeColorsTests: XCTestCase {
     func testColorTransformsKeepPrecisionAndLiteralTokens() {
+        XCTAssertEqual(ColorRef(string: "accent@1"), .token("accent"))
+        XCTAssertEqual(ColorRef(string: "a+b~0"), .token("a"))
+        XCTAssertEqual(ColorRef(string: "a+b~1"), .token("b"))
+        XCTAssertEqual(ColorRef(string: "🌿@1"), .token("🌿"))
+        XCTAssertEqual(ColorRef.rgba(0x0011220a).string, "#0011220a")
         let fraction = 0.123456789012345
         let base = ColorRef.token("a+b")
         let pair = ColorRef.themed(base, .token("none"))

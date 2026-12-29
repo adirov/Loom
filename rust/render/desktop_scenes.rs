@@ -376,7 +376,7 @@ impl ElementTextures {
         capture: bool,
         stands_in: Option<StandIns>,
     ) -> Result<Option<ShownTexture>, (String, Error)> {
-        let Some(element) = snapshot.layout.texture_source(asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
+        let Some(element) = loom_render::runtime::texture_source(snapshot, asked.consumer, asked.id).filter(|_| self.depth < MOST_NESTED_TEXTURES)
         else {
             return Ok(None);
         };

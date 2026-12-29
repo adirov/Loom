@@ -92,6 +92,7 @@ fn styled_lines<'a>(
                 desktop_rows::Inset::First(0.),
                 1,
                 desktop_rows::Cut::End,
+                desktop_rows::Flow::Drawn,
             )?;
             rows.into_iter().next().ok_or(Error::Index)?
         } else {

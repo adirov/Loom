@@ -67,7 +67,7 @@ pub(crate) fn size(
 
 pub(crate) enum ChartStep {
     Change(Change),
-    Page([f64; 2]),
+    Page,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -446,21 +446,6 @@ impl PageLayout {
         Ok(commands)
     }
 
-    pub(crate) fn spoken_chart_step(
-        &mut self, session: &Session<'_>, instance: u32, index: usize,
-    ) -> Result<Option<crate::access::SpokenChartChange>> {
-        use crate::access::SpokenChartChange;
-        let change = self.chart_step(session, instance, index)?;
-        Ok(match change {
-            Some(ChartStep::Page(range) | ChartStep::Change(Change::ChartRange { range, .. })) => Some(SpokenChartChange::Range(range)),
-            Some(ChartStep::Change(Change::ChartSeries { .. })) => {
-                let ids = self.element(instance as usize).and_then(|element| self.charts.picked(element));
-                ids.map(|ids| SpokenChartChange::Series(ids.to_vec()))
-            }
-            _ => None,
-        })
-    }
-
     pub(crate) fn chart_step(&mut self, session: &Session<'_>, instance: u32, index: usize) -> Result<Option<ChartStep>> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let mut changes = Vec::new();
@@ -476,7 +461,7 @@ impl PageLayout {
                 let next = next.map(|page| PieZoom::paged_range(page, count)).filter(|&next| next != shown);
                 let Some(next) = next else { return Ok(None) };
                 let _ = self.choose_range(session, instance, next, &mut changes)?;
-                return Ok(Some(ChartStep::Page([next.lower, next.upper])));
+                return Ok(Some(ChartStep::Page));
             }
             Element::ChartPreview => {
                 let (source, _) = self.chart_source(session, element)?;

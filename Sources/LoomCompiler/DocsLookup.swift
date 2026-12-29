@@ -21,29 +21,16 @@ extension LoomDocs {
 
     public static func sections(_ topic: String, markdown: String? = nil) -> [Section] {
         guard let source = markdown ?? page(topic) else { return [] }
-        var out: [Section] = []
-        var fence = false
-        for line in LoomDocText.markdownLines(source) {
-            if line.hasPrefix("```") { fence.toggle() }
-            if !fence, let level = headingLevel(line), level >= 2 {
-                let heading = String(line.dropFirst(level + 1)).trimmingCharacters(in: .whitespaces)
-                out.append(Section(topic: topic, level: level, heading: heading, names: headingNames(heading), lines: []))
-                continue
-            }
-            if !out.isEmpty { out[out.count - 1].lines.append(line) }
-        }
-        return out
+        var result = Documentation.request("sections", [.string(source)])
+        return result.items(minimum: 16) { input -> Section? in
+            guard let level = input.count(), let heading = input.text(),
+                  let names = input.items(minimum: 4, { $0.text() }),
+                  let lines = input.items(minimum: 4, { $0.text() }) else { return nil }
+            return Section(topic: topic, level: level, heading: heading, names: names, lines: lines)
+        } ?? []
     }
 
-    public static func headingNames(_ heading: String) -> [String] {
-        heading.components(separatedBy: ", ").compactMap { part in
-            let name = LoomDocText.trimmed(part, marks: LoomDocText.headingMarks)
-            let ident = String(name.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." })
-            let rest = name.dropFirst(ident.count)
-            guard !ident.isEmpty, rest.isEmpty || rest.hasPrefix(" (") else { return nil }
-            return ident
-        }
-    }
+    public static func headingNames(_ heading: String) -> [String] { Documentation.strings("names", heading) }
 
     public static let topicLimit = 12000
 

@@ -213,10 +213,14 @@ fn printable(value: &Value) -> Cow<'_, str> {
 }
 
 fn is_component(row: &Value, name: &str) -> bool {
-    let components = row.field("components").as_list().unwrap_or_default();
+    let Some(components) = row.field("components").as_list() else {
+        return false;
+    };
+    let name = canonical(name);
     components.iter().filter_map(Value::as_str).any(|call| {
-        let place = call.strip_prefix(name);
-        equal(call, name) || place.is_some_and(|place| place.starts_with('@'))
+        canonical(call)
+            .strip_prefix(name.as_ref())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('@'))
     })
 }
 

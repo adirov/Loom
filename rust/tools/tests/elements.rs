@@ -95,6 +95,38 @@ fn duplicate_keys_and_truncated_results() {
 }
 
 #[test]
+fn literal_suffixes_do_not_match_generated_occurrence_labels() {
+    let rows = json::parse(
+        r#"[{"id":"row","text":"A"},{"id":"row","text":"B"},{"id":"row[1]","text":"C"}]"#,
+    )
+    .unwrap();
+    let rows = rows.as_list().unwrap();
+    let reordered = [rows[2].clone(), rows[0].clone(), rows[1].clone()];
+    for other in [rows, &reordered] {
+        assert!(
+            compare(rows, other, 0., 0, 80)
+                .as_list()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let replacement =
+        json::parse(r#"[{"id":"row","text":"A"},{"id":"row[1]","text":"B"}]"#).unwrap();
+    let replacement = replacement.as_list().unwrap();
+    assert_eq!(
+        compare(&rows[..2], replacement, 0., 0, 80),
+        json::parse(r#"[{"element":"row[1]","added":[]},{"element":"row[1]","removed":[]}]"#)
+            .unwrap()
+    );
+    assert_eq!(
+        compare(rows, replacement, 0., 0, 80),
+        json::parse(r#"[{"element":"row[1]","text":["C","B"]},{"element":"row[1]","removed":[]}]"#)
+            .unwrap()
+    );
+}
+
+#[test]
 fn equivalent_element_keys_keep_the_reported_spelling_and_occurrence() {
     let before = json::parse(
         r#"[{"id":"Caf\u00e9","text":"Old"},{"id":"Cafe\u0301","text":"Second"},{"kind":"Text","path":"Caf\u00e9"},{"id":"K"}]"#,

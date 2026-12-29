@@ -16,6 +16,7 @@ final class TextPathLetters {
     private let size: CGSize
     private let scale: CGFloat
     private var state = LoomTextPathLayout.State()
+    private(set) var moves = false
     var placed: LoomTextPathSpec? { state.placed }
     var carried: CGFloat { state.carried }
     private let layout: LoomTextPathSpec
@@ -98,6 +99,7 @@ final class TextPathLetters {
 
     func place(_ spec: LoomTextPathSpec, bounds: CGRect, animate: Bool, carried: CGFloat = 0) {
         let clusterSpecs = clusters.map { LoomTextPathLayout.ClusterSpec(distance: $0.distance, copy: $0.copy) }
+        moves = animate
         guard let plan = state.place(
             spec: spec,
             bounds: bounds,

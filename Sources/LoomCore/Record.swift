@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 public final class LoomShape {
     public let id: UInt32
@@ -259,56 +258,6 @@ public final class LoomRecordLiteral: Hashable {
 
     public static func == (a: LoomRecordLiteral, b: LoomRecordLiteral) -> Bool { a.keys == b.keys }
     public func hash(into h: inout Hasher) { h.combine(keys) }
-}
-
-public class LoomFieldSite: Hashable, CustomDebugStringConvertible {
-    public let name: String
-
-    fileprivate init(_ name: String) { self.name = name }
-    public var debugDescription: String { String(reflecting: name) }
-
-    public static func make(_ name: String) -> LoomFieldSite {
-        if #available(macOS 15, *) { return CachedFieldSite(name) }
-        return LoomFieldSite(name)
-    }
-
-    fileprivate var cache: UInt64 {
-        get { 0 }
-        set {}
-    }
-
-    @inline(__always)
-    public func read(_ r: LoomRecord) -> Value {
-        let c = cache
-        if UInt32(truncatingIfNeeded: c >> 32) == r.shape.id {
-            let i = Int(UInt32(truncatingIfNeeded: c))
-            return i < r.values.count ? r.values[i] : .null
-        }
-        return miss(r)
-    }
-
-    private func miss(_ r: LoomRecord) -> Value {
-        let shape = r.shape
-        let index = shape.index(of: name)
-        if shape.id != UInt32.max {
-            cache = UInt64(shape.id) << 32 | UInt64(index.map(UInt32.init) ?? UInt32.max)
-        }
-        guard let index else { return .null }
-        return r.values[index]
-    }
-
-    public static func == (a: LoomFieldSite, b: LoomFieldSite) -> Bool { a.name == b.name }
-    public func hash(into h: inout Hasher) { h.combine(name) }
-}
-
-@available(macOS 15, *)
-private final class CachedFieldSite: LoomFieldSite {
-    private let word = Atomic<UInt64>(0)
-
-    override var cache: UInt64 {
-        get { word.load(ordering: .relaxed) }
-        set { word.store(newValue, ordering: .relaxed) }
-    }
 }
 
 public struct LoomRecord: Hashable, Sequence {

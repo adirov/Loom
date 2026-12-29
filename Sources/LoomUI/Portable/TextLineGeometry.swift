@@ -55,7 +55,7 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
     }
 
     func selectedRange(start: CGPoint, current: CGPoint, dragX: ((Int) -> CGFloat)? = nil, word: ((Int) -> NSRange)? = nil) -> NSRange {
-        var selected = NSRange(location: NSNotFound, length: 0)
+        let selected = NSRange(location: NSNotFound, length: 0)
         guard !lines.isEmpty else { return selected }
         let anchor = (line: line(near: start), point: start)
         let cursor = (line: line(near: current), point: current)
@@ -63,43 +63,20 @@ struct TextLineGeometry<Line: LoomLineGeometry> {
             let words = [anchor, cursor].map { end -> NSRange in
                 let range = lines[end.line].characterRange
                 let index = character(under: end.point.x - (dragX?(end.line) ?? origins[end.line].x), in: lines[end.line])
-                if loomRustControls { return word(loom_selection_word(index, range.location, NSMaxRange(range), string.length)) }
-                return word(min(max(range.location, min(index, NSMaxRange(range) - 1)), string.length - 1))
+                return word(loom_selection_word(index, range.location, NSMaxRange(range), string.length))
             }
-            if loomRustControls {
-                let r = loom_selection_union(words[0].location, NSMaxRange(words[0]), words[1].location, NSMaxRange(words[1]))
-                return NSRange(location: r.start, length: r.end - r.start)
-            }
-            return NSUnionRange(words[0], words[1])
+            let r = loom_selection_union(words[0].location, NSMaxRange(words[0]), words[1].location, NSMaxRange(words[1]))
+            return NSRange(location: r.start, length: r.end - r.start)
         }
-        if loomRustControls {
-            func hit(_ i: Int, _ point: CGPoint) -> Int { lines[i].character(at: CGPoint(x: point.x - (dragX?(i) ?? origins[i].x), y: point.y)) }
-            let a = hit(anchor.line, start), b = hit(cursor.line, current)
-            var part = LoomShownRange(start: NSNotFound, end: NSNotFound)
-            for i in min(anchor.line, cursor.line)...max(anchor.line, cursor.line) {
-                let range = lines[i].characterRange
-                part = loom_selection_piece(part, i, range.location, NSMaxRange(range), anchor.line, a, cursor.line, b)
-                guard part.start >= 0 else { return selected }
-            }
-            return NSRange(location: part.start, length: part.end - part.start)
+        func hit(_ i: Int, _ point: CGPoint) -> Int { lines[i].character(at: CGPoint(x: point.x - (dragX?(i) ?? origins[i].x), y: point.y)) }
+        let a = hit(anchor.line, start), b = hit(cursor.line, current)
+        var part = LoomShownRange(start: NSNotFound, end: NSNotFound)
+        for i in min(anchor.line, cursor.line)...max(anchor.line, cursor.line) {
+            let range = lines[i].characterRange
+            part = loom_selection_piece(part, i, range.location, NSMaxRange(range), anchor.line, a, cursor.line, b)
+            guard part.start >= 0 else { return selected }
         }
-        let reversed = cursor.line < anchor.line
-        let first = reversed ? cursor : anchor, last = reversed ? anchor : cursor
-        for i in stride(from: anchor.line, through: cursor.line, by: reversed ? -1 : 1) {
-            let line = lines[i]
-            let range = line.characterRange
-            let dx = dragX?(i) ?? origins[i].x
-            var startIndex = range.location
-            var endIndex = NSMaxRange(range)
-            if i == first.line { startIndex = line.character(at: CGPoint(x: first.point.x - dx, y: first.point.y)) }
-            if i == last.line { endIndex = line.character(at: CGPoint(x: last.point.x - dx, y: last.point.y)) }
-            if startIndex > endIndex { swap(&startIndex, &endIndex) }
-            if endIndex - startIndex > 0 && (selected.location == NSNotFound || selected.location > startIndex) {
-                selected.location = startIndex
-            }
-            selected.length += endIndex - startIndex
-        }
-        return selected
+        return NSRange(location: part.start, length: part.end - part.start)
     }
 
     func selectionRects(_ selection: NSRange, maxY: CGFloat? = nil, overTiles: Bool = false, stopsAfterSelection: Bool = true,

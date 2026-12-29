@@ -81,6 +81,19 @@ struct Mover<'a, 's, H> {
     strips: Vec<InstanceId>,
 }
 
+fn is_named(session: &Session<'_>, at: usize, id: &str) -> Result<bool> {
+    let values = session.values();
+    let item = &session.instances()[at];
+    let props = item.properties.slice(session.properties()).unwrap_or_default();
+    let Some(prop) = props.iter().rev().find(|p| p.key == ID) else { return Ok(id.is_empty()) };
+    let owned;
+    let text = match prop.value {
+        crate::model::Value::String(index) => values.string(index).unwrap_or_default(),
+        other => { owned = values.text(other).unwrap_or_default(); &owned }
+    };
+    Ok(text == id || ((!text.is_ascii() || !id.is_ascii()) && values.canonical(text)? == values.canonical(id)?))
+}
+
 impl PageLayout {
     pub fn holds_row(&self, scroll: u32) -> bool {
         let id = self.identity(scroll);
@@ -328,16 +341,7 @@ impl PageLayout {
     }
 
     pub(crate) fn carries(&self, session: &Session<'_>, e: u32, id: &str) -> Result<bool> {
-        let values = session.values();
-        let item = &session.instances()[self.instance_of(e) as usize];
-        let props = item.properties.slice(session.properties()).unwrap_or_default();
-        let Some(prop) = props.iter().rev().find(|p| p.key == ID) else { return Ok(id.is_empty()) };
-        let owned;
-        let text = match prop.value {
-            crate::model::Value::String(index) => values.string(index).unwrap_or_default(),
-            other => { owned = values.text(other).unwrap_or_default(); &owned }
-        };
-        Ok(text == id || ((!text.is_ascii() || !id.is_ascii()) && values.canonical(text)? == values.canonical(id)?))
+        is_named(session, self.instance_of(e) as usize, id)
     }
 
     pub fn id(&self, session: &Session<'_>, e: u32) -> String {
@@ -356,7 +360,19 @@ impl PageLayout {
     }
 
     pub(crate) fn find_in(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<Option<u32>> {
-        self.matches_in(session, id, root, |_| true)
+        Ok(self.matches_in(session, id, root, |_| true)?.map(|found| found.1))
+    }
+
+    pub(crate) fn find_instance(&self, session: &Session<'_>, id: &str, root: Option<u32>) -> Result<Option<u32>> {
+        Ok(self.matches_in(session, id, root, |_| true)?.map(|found| found.0))
+    }
+
+    pub fn laid_instance(&self, session: &Session<'_>, at: u32) -> Option<u32> {
+        self.instance(self.laid_element(at as usize, session.instances().get(at as usize)?.identity)?)
+    }
+
+    fn laid_element(&self, index: usize, identity: InstanceId) -> Option<u32> {
+        self.element(index).filter(|&e| self.identity(e) == identity).or_else(|| self.live(identity))
     }
 
     pub fn mounted_instance(&self, identity: InstanceId) -> Option<u32> {
@@ -374,22 +390,23 @@ impl PageLayout {
             None => None,
         };
         let mut first = None;
-        let second = self.matches_in(session, id, root, |e| {
+        let second = self.matches_in(session, id, root, |at| {
             if first.is_some() { return true }
-            first = self.instance(e);
+            first = Some(at);
             false
         })?;
-        Ok([first, second.and_then(|e| self.instance(e))])
+        Ok([first, second.map(|found| found.0)])
     }
 
-    fn matches_in(&self, session: &Session<'_>, id: &str, root: Option<u32>, mut accept: impl FnMut(u32) -> bool) -> Result<Option<u32>> {
+    fn matches_in(&self, session: &Session<'_>, id: &str, root: Option<u32>, mut accept: impl FnMut(u32) -> bool) -> Result<Option<(u32, u32)>> {
         let start = root.and_then(|e| self.instance(e)).unwrap_or(0);
         for (index, item) in session.instances().iter().enumerate().skip(start as usize) {
             if index != start as usize && item.parent.is_none_or(|p| p < start) && root.is_some() { break }
-            let Some(e) = self.element(index) else { break };
+            if !is_named(session, index, id)? { continue }
+            let Some(e) = self.laid_element(index, item.identity) else { continue };
             let transparent = self.layout.tree.n(e).kind.transparent();
-            if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) && accept(e) {
-                return Ok(Some(e));
+            if !transparent && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) && accept(index as u32) {
+                return Ok(Some((index as u32, e)));
             }
         }
         Ok(None)

@@ -12,6 +12,14 @@ final class KeyTests: ScreenTestCase {
 
     override func tearDown() { (Desktop.screen, Desktop.leave) = (nil, nil) }
 
+    private var field: Field?
+
+    private func track(_ screen: Screen) -> Screen {
+        field = nil
+        screen.onFieldSync = { [weak self] field, _ in self?.field = field }
+        return screen
+    }
+
     private func show(_ screen: Screen, embedding children: [String: Screen]) -> Screen {
         screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
@@ -130,11 +138,9 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testAShortcutLeavesMarkedTextAlone() throws {
-        let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
-        var field: Field?
-        screen.onFieldSync = { current, _ in field = current }
+        let screen = try track(openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)"))
         XCTAssertTrue(screen.focus(on: "first"))
-        screen.edit(1, session: UInt32(try XCTUnwrap(field).editor.sessionID), range: nil, text: "に", selected: nil)
+        screen.edit(1, session: try XCTUnwrap(field).session, range: nil, text: "に", selected: nil)
         XCTAssertEqual(try press("f", modifiers: 18), [])
         XCTAssertNotNil(field?.edit.marked)
     }
@@ -173,14 +179,12 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testMarkedTextOrAnOpenMenuInAnEmbeddedScreenKeepsShortcuts() throws {
-        let child = try open("TextField(\"Name\").id(\"name\").frame(width: 200, height: 100)")
+        let child = try track(open("TextField(\"Name\").id(\"name\").frame(width: 200, height: 100)"))
         let window = try open("on key(name) { emit(\"window\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()", embedding: ["screen:child": child])
-        var session: UInt32 = 0
-        child.onFieldSync = { field, _ in session = UInt32(field?.editor.sessionID ?? 0) }
         XCTAssertTrue(child.focus(on: "name"))
-        child.edit(1, session: session, range: nil, text: "に", selected: nil)
+        child.edit(1, session: try XCTUnwrap(field).session, range: nil, text: "に", selected: nil)
         XCTAssertEqual(try press("f", modifiers: 18), [])
-        child.edit(2, session: session, range: nil, text: "", selected: nil)
+        child.edit(2, session: try XCTUnwrap(field).session, range: nil, text: "", selected: nil)
         XCTAssertEqual(try press("f", modifiers: 18), ["window search"])
         window.move(CGPoint(x: 100, y: 50), held: false)
         window.click(CGPoint(x: 100, y: 50), button: 1)
@@ -498,7 +502,7 @@ final class KeyTests: ScreenTestCase {
             ("paste", { $0.paste("pasted") }),
         ]
         for (name, act) in actions {
-            let screen = try openWithPass("""
+            let screen = try track(openWithPass("""
             state draft = "Important"
             state tag = ""
             on fieldKey(name) { ui.focus("draft", true); ui.pass() }
@@ -507,9 +511,7 @@ final class KeyTests: ScreenTestCase {
                 TextField("Draft", text: $draft).id("draft").onTap { emit("sent") }
                 TextField("Tag", text: $tag).id("tag")
             }
-            """)
-            var field: Field?
-            screen.onFieldSync = { current, _ in field = current }
+            """))
             XCTAssertTrue(screen.focus(on: "tag"))
             events = []
             try act(screen)
@@ -522,22 +524,18 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testMarkedTextKeepsItsKeys() throws {
-        let screen = try openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)")
-        var session: UInt32 = 0
-        screen.onFieldSync = { field, _ in session = UInt32(field?.editor.sessionID ?? 0) }
+        let screen = try track(openWithPass("on fieldKey(name) { emit(\"field\", name) }\n\(form)"))
         XCTAssertTrue(screen.focus(on: "first"))
-        screen.edit(1, session: session, range: nil, text: "に", selected: nil)
+        screen.edit(1, session: try XCTUnwrap(field).session, range: nil, text: "に", selected: nil)
         XCTAssertEqual(try press("backspace"), [])
         XCTAssertEqual(try press("backspace"), ["field delete"])
     }
 
     func testAFieldKeyCanMoveTheFocusAndSelect() throws {
-        let screen = try openWithPass("""
+        let screen = try track(openWithPass("""
         on fieldKey(name, id) { if name == "tab" { ui.focus(id == "first" ? "last" : "first", true) } else if name == "escape" { ui.unfocus() } else { ui.pass() } }
         \(form)
-        """)
-        var field: Field?
-        screen.onFieldSync = { current, _ in field = current }
+        """))
         XCTAssertTrue(screen.focus(on: "first"))
         screen.type("ab")
         screen.frame(size, scale: 1, time: 1)
@@ -552,16 +550,14 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testAFieldThatLosesTheFocusCanMoveOrEndIt() throws {
-        let screen = try openWithPass("""
+        let screen = try track(openWithPass("""
         on key(name) { if name == "end" { ui.focus("search") } else { ui.pass() } }
         VStack(spacing: 0) {
             SearchField("Search").id("search").onFocus { emit("search", focused); if !focused { ui.unfocus() } }
             TextField("A").id("a").onFocus { emit("a", focused); if !focused { ui.focus("b") } }
             TextField("B").id("b")
         }
-        """)
-        var field: Field?
-        screen.onFieldSync = { current, _ in field = current }
+        """))
         XCTAssertTrue(screen.focus(on: "search"))
         XCTAssertEqual(try press("escape"), ["search false"])
         XCTAssertFalse(screen.editing)
@@ -573,14 +569,12 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testAPassedKeyOrPasteSeesWhatTheHandlerChanged() throws {
-        let screen = try openWithPass("""
+        let screen = try track(openWithPass("""
         state code = ""
         on fieldKey(name) { if name == "delete" { code = "" }; ui.pass() }
         on paste(id, text) { code = ""; ui.pass() }
         TextField("Code", text: $code).id("code")
-        """)
-        var session: UInt32 = 0
-        screen.onFieldSync = { field, _ in session = UInt32(field?.editor.sessionID ?? 0) }
+        """))
         func code() -> String? { screen.runtime.value(of: "code")?.asString }
         XCTAssertTrue(screen.focus(on: "code"))
         screen.type("1234")
@@ -591,7 +585,7 @@ final class KeyTests: ScreenTestCase {
         screen.type("old")
         screen.paste("new")
         XCTAssertEqual(code(), "new")
-        screen.edit(4, session: session, range: nil, text: "newer", selected: nil)
+        screen.edit(4, session: try XCTUnwrap(field).session, range: nil, text: "newer", selected: nil)
         XCTAssertEqual(code(), "newer")
     }
 
@@ -620,7 +614,7 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testFocusFindsWhatTheSameActionShows() throws {
-        let screen = try openWithPass("""
+        let screen = try track(openWithPass("""
         state step = 1
         state first = "old"
         on next() { step = 2; ui.focus("name") }
@@ -629,9 +623,7 @@ final class KeyTests: ScreenTestCase {
             if step == 1 { VStack { TextField("One") }.id("name") } else { HStack { TextField("Two").id("two") }.id("name") }
             TextField("First", text: $first).id("first")
         }
-        """)
-        var field: Field?
-        screen.onFieldSync = { current, _ in field = current }
+        """))
         screen.send("next")
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(field?.element?.style.id, "two")
@@ -719,27 +711,29 @@ final class KeyTests: ScreenTestCase {
     }
 
     func testAPasteReachesTheDocumentFirst() throws {
-        let screen = try openWithPass("""
-        on paste(id, text) { emit("paste", id, text); if text != "take" { ui.pass() } }
-        state first = ""
-        VStack { TextField("First", text: $first).id("first"); TextField("Code").secretField("code").id("code") }
-        """)
-        var session: UInt32 = 0
-        screen.onFieldSync = { field, _ in session = UInt32(field?.editor.sessionID ?? 0) }
-        XCTAssertTrue(screen.focus(on: "first"))
-        events = []
-        screen.edit(4, session: session, range: nil, text: "take", selected: nil)
-        screen.edit(4, session: session, range: nil, text: "a", selected: nil)
-        screen.edit(0, session: session, range: nil, text: "b", selected: nil)
-        screen.paste("take")
-        screen.paste("c")
-        XCTAssertEqual(events, ["paste first take", "paste first a", "paste first take", "paste first c"])
-        XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "abc")
-        XCTAssertTrue(screen.focus(on: "code"))
-        events = []
-        screen.edit(4, session: session, range: nil, text: "take", selected: nil)
-        XCTAssertEqual(events, ["paste code "])
-        XCTAssertEqual(screen.text("code"), "take")
+        for focus in ["explicit", "tab", "click"] {
+            let screen = try track(openWithPass("""
+            on paste(id, text) { emit("paste", id, text); if text != "take" && text != "one\\ntwo" { ui.pass() } }
+            state first = ""
+            VStack { TextField("First", text: $first).id("first"); TextField("Code").secretField("code").id("code") }
+            """))
+            if focus == "tab" { _ = try press("tab") }
+            else if focus == "click" { screen.click(CGPoint(x: 100, y: 35)) }
+            else { XCTAssertTrue(screen.focus(on: "first")) }
+            let editor = try XCTUnwrap(focus == "explicit" ? field?.session : screen.editorSession)
+            screen.edit(4, session: editor, range: nil, text: "take", selected: nil)
+            screen.edit(4, session: editor, range: nil, text: "a", selected: nil)
+            screen.edit(0, session: editor, range: nil, text: "b", selected: nil)
+            screen.paste("one\ntwo")
+            screen.paste("take")
+            screen.paste("c")
+            XCTAssertEqual(take(), ["paste first take", "paste first a", "paste first one\ntwo", "paste first take", "paste first c"])
+            XCTAssertEqual(screen.runtime.value(of: "first")?.asString, "abc")
+            XCTAssertTrue(screen.focus(on: "code"))
+            screen.edit(4, session: try XCTUnwrap(field).session, range: nil, text: "take", selected: nil)
+            XCTAssertEqual(take(), ["paste code "])
+            XCTAssertEqual(screen.text("code"), "take")
+        }
     }
 
     func testAnEmbeddedFieldKeepsNavigationAndReturnWithoutAWindowHandler() throws {

@@ -11,25 +11,8 @@ public struct LoomRevealGeometry: Equatable {
     }
 
     public func centeredOffset(rowY: CGFloat, rowHeight: CGFloat) -> CGFloat? {
-        if loomRustControls {
-            let target = loom_reveal_center(viewport, insetTop, insetBottom, contentHeight, scale, rowY, rowHeight)
-            return target.isNaN ? nil : target
-        }
-        let height = max(0, viewport - insetBottom)
-        let document = contentHeight - insetTop - insetBottom
-        guard document >= height else { return nil }
-        let rowMinY = rowY - insetTop
-        var y: CGFloat
-        if rowHeight > height {
-            y = rowMinY
-        } else if rowMinY + rowHeight > height / 2 {
-            y = rowMinY - floor((height - rowHeight) / 2 * scale) / scale
-        } else {
-            y = 0
-        }
-        y = (min(max(y, -insetTop), document - height)).rounded()
-        y = min(y, document - viewport + insetBottom)
-        return min(max(0, y + insetTop), max(0, contentHeight - viewport))
+        let target = loom_reveal_center(viewport, insetTop, insetBottom, contentHeight, scale, rowY, rowHeight)
+        return target.isNaN ? nil : target
     }
 }
 

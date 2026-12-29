@@ -91,9 +91,15 @@ impl PageLayout {
         naps.skipped = 0;
     }
 
-    pub(super) fn still(&self, e: u32, sides: [f32; 4], mut still: [f32; 4]) -> [f32; 4] {
+    pub(super) fn still_with(
+        &self,
+        e: u32,
+        sides: [f32; 4],
+        mut still: [f32; 4],
+        effects: Option<&super::Effects>,
+        covers: bool,
+    ) -> [f32; 4] {
         let node = self.layout.tree.n(e);
-        let effects = self.effects.get(&e);
         let transparent = node.kind.transparent();
         let unbounded = effects.is_some_and(|fx| {
             fx.physics().is_some() || fx.scroll_path().is_some() || fx.matrix().is_some() || fx.cube().is_some() || fx.replicas().is_some_and(|copies| copies.count > 1)
@@ -101,10 +107,10 @@ impl PageLayout {
                     keys.turns() || fx.original_size && keys.path.is_some()
                 })
         });
-        let strays = self.poses.get(&e).is_some_and(|pose| {
+        let strays = !self.poses.is_empty() && self.poses.get(&e).is_some_and(|pose| {
             pose.rotation % 180.0 != 0.0 || self.layout.right_to_left && pose.offset[0] != 0.0
         });
-        if unbounded || strays || self.movers.covers(e) {
+        if unbounded || strays || covers {
             return EVERYWHERE;
         }
         if !transparent {

@@ -162,7 +162,24 @@ pub enum Align {
     Stretch = 3,
 }
 
+pub fn direction(name: &str) -> u8 {
+    match name {
+        "leftToRight" | "ltr" => 1,
+        "rightToLeft" | "rtl" => 2,
+        _ => 0,
+    }
+}
+
 impl Align {
+    pub fn text(name: &str) -> Self {
+        match name {
+            "center" | "middle" => Self::Center,
+            "trailing" | "bottom" | "end" => Self::End,
+            "stretch" | "fill" => Self::Stretch,
+            _ => Self::Start,
+        }
+    }
+
     fn from_bits(bits: u8) -> Self {
         match bits & 3 {
             0 => Align::Start,
@@ -179,6 +196,8 @@ pub struct AlignCode(u8);
 impl AlignCode {
     pub const NONE: AlignCode = AlignCode(0);
     const BASELINE: u8 = 0x10;
+
+    pub fn bits(self) -> u8 { self.0 }
 
     pub fn new(input: Input) -> Self {
         let mut code = 0x80;
@@ -572,9 +591,9 @@ impl LayoutStyle {
             key::FIRST_LINE_INDENT => self.first_line_indent = max(0.0, v.or_zero()),
             key::PIXEL_SNAP => self.set(flag::FRACTIONAL, v == Input::Bool(false)),
             key::LAYOUT_DIRECTION => {
-                let t = v.text().unwrap_or("");
-                self.set(flag::LTR, matches!(t, "leftToRight" | "ltr"));
-                self.set(flag::RTL, matches!(t, "rightToLeft" | "rtl"));
+                let direction = direction(v.text().unwrap_or(""));
+                self.set(flag::LTR, direction == 1);
+                self.set(flag::RTL, direction == 2);
             }
             key::ALIGNS_OVERFLOW => self.set(flag::OVERFLOW, v.truthy()),
             _ => return false,

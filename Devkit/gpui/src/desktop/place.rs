@@ -114,7 +114,14 @@ impl LoomWindowPlace {
 }
 
 pub fn extent(width: f32, height: f32) -> Size<Pixels> {
-    size(px(width.clamp(LEAST, MOST)), px(height.clamp(LEAST, MOST)))
+    let side = |value: f32| {
+        if value.is_finite() {
+            value.clamp(LEAST, MOST)
+        } else {
+            LEAST
+        }
+    };
+    size(px(side(width)), px(side(height)))
 }
 
 fn reachable(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
@@ -998,6 +1005,36 @@ mod tests {
         CHANGED.set(None);
         LAST.set(None);
         assert_eq!(GOT.take(), [0, 2, 0]);
+    }
+
+    #[test]
+    fn non_finite_extents_fall_back_to_the_least_size() {
+        for (width, height, expected) in [
+            (f32::NAN, f32::NAN, (LEAST, LEAST)),
+            (f32::NAN, 400., (LEAST, 400.)),
+            (500., f32::NAN, (500., LEAST)),
+            (f32::INFINITY, f32::NEG_INFINITY, (LEAST, LEAST)),
+            (f32::NEG_INFINITY, 400., (LEAST, 400.)),
+            (500., f32::INFINITY, (500., LEAST)),
+            (-10., 0., (LEAST, LEAST)),
+            (LEAST, MOST, (LEAST, MOST)),
+            (500., 400., (500., 400.)),
+            (MOST + 100., MOST + 200., (MOST, MOST)),
+        ] {
+            assert_eq!(extent(width, height), size(px(expected.0), px(expected.1)));
+        }
+        closed(96);
+        assert_eq!(asked_extent(96, f32::NAN, 400.), size(px(LEAST), px(400.)));
+        loom_host_scale_window(96, 1.5);
+        assert_eq!(
+            asked_extent(96, f32::NAN, f32::INFINITY),
+            size(px(LEAST * 1.5), px(LEAST * 1.5))
+        );
+        assert_eq!(
+            asked_extent(96, f32::NEG_INFINITY, 400.),
+            size(px(LEAST * 1.5), px(600.))
+        );
+        closed(96);
     }
 
     #[test]

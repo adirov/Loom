@@ -1599,7 +1599,7 @@ impl PageLayout {
             into.exits.clear();
         }
         self.finish_partings(track_exits, into.exits.is_leaving(), viewport);
-        self.movers.updates.end();
+        self.movers.end_updates();
         self.movers.naps.close();
         if into.last.commands.capacity() / 4 > into.commands.len().max(256) {
             into.last = keep::WrittenScene::default();
@@ -2084,12 +2084,7 @@ impl PageLayout {
     }
 
     fn needs_layer(&self, e: u32, kind: Kind, frame: Frame) -> bool {
-        match kind {
-            Kind::Spacer | Kind::Conditional | Kind::ForEach | Kind::Group | Kind::Bind => false,
-            Kind::VStack | Kind::HStack | Kind::ZStack | Kind::List | Kind::HList | Kind::Grid
-            | Kind::Wrap | Kind::Fits => self.paints_layer(e, kind, frame),
-            _ => true,
-        }
+        kind.needs_layer(|| self.paints_layer(e, kind, frame))
     }
 
     /// How far the painter moves what lies inside scrolling views to put their offsets on whole pixels.
@@ -2351,6 +2346,11 @@ impl PageLayout {
 enum Traversal<'a> {
     Layout(&'a mut PageLayout),
     Displayed(&'a PageLayout),
+}
+
+enum PreMoved {
+    Unchecked,
+    Known(Option<Shown>),
 }
 
 impl std::ops::Deref for Traversal<'_> {
@@ -2863,31 +2863,19 @@ impl Traversal<'_> {
     }
 
     fn compose_layer_hint(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, has_effects: bool, into: &mut Scene) {
-        let grid = scope.grid();
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
-        let mut clip = scope.clip;
-        let mut unshadowed = scope.unshadowed().copied();
         let transparent = kind.transparent();
-        let mut paint = self.paints[e as usize];
-        let mut owned_effects: Option<Arc<Effects>> = None;
-        let layer = if paint.insets { self.layer(e, own) } else { own };
-        let mut shown = if transparent || matches!(self, Self::Layout(_)) && !has_effects && !self.movers.follows(e) {
-            None
-        } else {
-            self.moved(e, kind, layer, scope, &mut into.wake)
-        };
+        let mut pre_moved = PreMoved::Unchecked;
         if !is_alone
-            && shown.is_none()
             && scope.rare.is_none()
             && matches!(self, Self::Layout(_))
-            && !paint.insets
-            && paint.border == 0.0
-            && paint.opacity > UNSEEN
-            && !(into.native_loops && paint.groups_transform)
+            && {
+                let paint = &self.paints[e as usize];
+                !paint.insets && paint.opacity > UNSEEN && !(into.native_loops && paint.groups_transform)
+            }
             && (transparent || matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Spacer | Kind::Rect | Kind::Circle)
                 || leaf && matches!(kind, Kind::Text | Kind::Image))
-            && (!has_effects || self.effects.get(&e).is_some_and(|fx| fx.is_plain_static()))
             && !self.effects.has_scroll_paths()
             && !self.is_fractional(e)
             && (!scope.answers().includes(e) || self.answers.look(e).is_none())
@@ -2908,22 +2896,45 @@ impl Traversal<'_> {
             && (leaf || transparent || !self.groups_moving_row(e))
             && (leaf || self.lists_children(e) && (transparent || !self.groups_depth(e)))
         {
+            let effects = if has_effects {
+                match self.effects.get(&e) {
+                    Some(fx) if fx.is_hint_static() => Some(Arc::as_ref(fx)),
+                    _ => {
+                        self.compose_layer_slow(e, scope, is_alone, has_effects, pre_moved, into);
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            let has_motions = effects.is_some_and(|fx| fx.motions.is_some());
+            let effects = if !transparent && (has_motions || self.movers.follows(e)) {
+                let found = self.moved(e, kind, own, scope, &mut into.wake);
+                if found.is_some() {
+                    self.compose_layer_slow(e, scope, is_alone, has_effects, PreMoved::Known(found), into);
+                    return;
+                }
+                if has_effects { self.effects.get(&e).map(Arc::as_ref) } else { None }
+            } else {
+                effects
+            };
             into.listed += usize::from(!leaf && !transparent);
+            let paint = &self.paints[e as usize];
+            let grid = scope.grid();
+            let clip = scope.clip;
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             let next = if paint.clips { self.seen_through(e, clip, frame) } else { clip };
             if leaf || !empty(next) || scope.stage().is_none() || !touches_margin(frame, clip, CULL_MARGIN) {
-                let effects = if has_effects { self.effects.get(&e).map(Arc::as_ref) } else { None };
                 let spread = if has_effects { 60.0 } else { 0.0 };
                 let wide = widened_clip(frame, spread);
                 let reached = if spread > 0.0 { touches_margin(frame, clip, spread) } else { overlaps(frame, clip) };
                 let seen = !transparent && !empty(wide)
                     && (reached || scope.presenting() && self.layout.tree.ink_in_range(e, frame, clip));
                 let shows_blank = self.shows_blank(e, kind, frame, clip);
-                let roams = effects.is_some_and(|fx| fx.motions.is_some());
                 let outside_ink = if spread == 0.0 { !reached } else { !overlaps(frame, clip) };
                 let unseen = outside_ink && !shows_blank
                     && !(scope.presenting() && self.layout.tree.ink_in_range(e, frame, clip))
-                    && !roams;
+                    && !has_motions;
                 let above = into.open.len();
                 let mut pen = Pen { element: e, instance: self.instance_of(e), unseen, into };
                 if !transparent && paint.opacity != 1.0 {
@@ -2934,29 +2945,43 @@ impl Traversal<'_> {
                     if self.active_field(pen.instance).is_some() && !empty(frame) && !empty(crossing(frame, clip)) {
                         pen.into.focused_field_seen = true;
                     }
-                    if let Some(color) = self.fill_ink(kind, &paint).1.filter(|color| color[3] > 0.0) {
-                        let s = *shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, &paint, effects, None, frame)));
+                    if let Some(shades) = effects.and_then(|fx| fx.gradient.as_ref()) {
+                        let s = *shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, paint, effects, None, frame)));
+                        let gradient = pen.into.gradients.len() as u32;
+                        let found = self.gradient(e, shades, s.frame, &mut pen.into.stops);
+                        pen.into.gradients.push(found);
+                        pen.put(Step::Shade { shell: s, gradient });
+                    } else if let Some(color) = self.fill_ink(kind, paint).1.filter(|color| color[3] > 0.0) {
+                        let s = *shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, paint, effects, None, frame)));
                         pen.put(Step::Fill { shell: s, color });
                     }
                     if self.native_loops
+                        && has_motions
                         && let Some(keys) = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref())
                         && (keys.shades() || keys.reveals())
                     {
                         pen.into.missing.push((e, key::KEYFRAMES));
                     }
                 }
+                let body = pen.into.open.len();
                 let ink = paint.foreground.or(scope.ink);
                 let shows = seen && !is_plain(kind) && !empty(frame) || shows_blank;
                 if shows && clips_itself(kind) {
-                    self.put_content(e, kind, &paint, effects, frame, ink, grid, clip, scope, &mut pen);
+                    self.put_content(e, kind, paint, effects, frame, ink, grid, clip, scope, &mut pen);
                 }
                 if paint.clips && !(leaf && is_plain(kind)) {
-                    let s = *shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, &paint, effects, None, frame)));
+                    let s = *shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, paint, effects, None, frame)));
                     pen.open(Effect::Clip(s));
                 }
                 if shows && !clips_itself(kind) {
-                    self.put_content(e, kind, &paint, effects, frame, ink, grid, clip, scope, &mut pen);
+                    self.put_content(e, kind, paint, effects, frame, ink, grid, clip, scope, &mut pen);
                 }
+                let has_sides = effects.is_some_and(|fx| fx.sides().is_some());
+                let edge_shell = if seen && (has_sides || paint.border > 0.0) {
+                    Some(*shell.get_or_insert_with(|| Shell::new(kind, frame, self.shell_radii(e, kind, paint, effects, None, frame))))
+                } else {
+                    None
+                };
                 if has_effects && (!seen || pen.unseen) {
                     self.leave_shader(e);
                 }
@@ -2972,10 +2997,54 @@ impl Traversal<'_> {
                     self.show_children(e, kind, &inner, pen.into);
                     pen.into.depth -= 1;
                 }
+                if let Some(s) = edge_shell {
+                    pen.close(body);
+                    let paint = &self.paints[e as usize];
+                    if has_sides || self.movers.has_motion(e) {
+                        let effects = if has_effects { self.effects.get(&e).map(Arc::as_ref) } else { None };
+                        self.edge(e, kind, paint, effects, s, None, grid, &mut pen);
+                    } else {
+                        let stroke = Stroke {
+                            width: paint.border,
+                            color: self.color(paint.border_ink, Named::Separator),
+                            dash: TableRange::default(),
+                            phase: 0.0,
+                            trim: None,
+                            cap: Cap::default(),
+                            join: Join::default(),
+                        };
+                        pen.put(Step::Border { shell: s, stroke });
+                    }
+                }
                 pen.close(above);
                 return;
             }
+            pre_moved = PreMoved::Known(None);
         }
+        self.compose_layer_slow(e, scope, is_alone, has_effects, pre_moved, into);
+    }
+
+    #[inline(never)]
+    fn compose_layer_slow(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, has_effects: bool, pre_moved: PreMoved, into: &mut Scene) {
+        let grid = scope.grid();
+        let node = self.layout.tree.n(e);
+        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
+        let mut clip = scope.clip;
+        let mut unshadowed = scope.unshadowed().copied();
+        let transparent = kind.transparent();
+        let mut paint = self.paints[e as usize];
+        let mut owned_effects: Option<Arc<Effects>> = None;
+        let layer = if paint.insets { self.layer(e, own) } else { own };
+        let mut shown = match pre_moved {
+            PreMoved::Known(shown) => shown,
+            PreMoved::Unchecked => {
+                if transparent || matches!(self, Self::Layout(_)) && !has_effects && !self.movers.follows(e) {
+                    None
+                } else {
+                    self.moved(e, kind, layer, scope, &mut into.wake)
+                }
+            }
+        };
         if let Some(shown) = shown.as_mut().filter(|_| is_alone) {
             (shown.frame, shown.opacity, shown.turn) = (layer, 1., Turn::STILL);
         }
@@ -5754,3 +5823,169 @@ fn static_plain_layer_fast_path_matches_full_compose_and_effect_predicates() {
     assert_eq!(staged_fast.commands, staged_rare.commands);
 }
 
+#[test]
+fn plain_border_fast_path_matches_slow_compose() {
+    let hex = include_str!("../../tests/fixtures/scene-moves.txt").trim();
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect();
+    let doc = crate::document::decode(&bytes, crate::binary::DecodeProfile::Bundled).unwrap();
+    let mut session = crate::session::Session::open_with_state(doc, crate::model::Trust::App, &[]).unwrap();
+    struct FixedText;
+    impl crate::layout::page::TextHost for FixedText {
+        fn text(&mut self, item: crate::layout::page::TextItem<'_>, _: f64) -> crate::layout::engine::TextAnswer {
+            crate::layout::engine::TextAnswer {
+                size: Size { width: item.text.len() as f64 * 8.0, height: 16.0 },
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size { Size { width: 16.0, height: 16.0 } }
+    }
+    let viewport = Size { width: 320.0, height: 480.0 };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut FixedText, viewport).unwrap();
+    page.refresh_defaults();
+    page.reaches.resize(page.paints.len(), Reach::UNKNOWN);
+    let border_ink = page.theme.ink("#ccbb99", false);
+    let mut fx = Effects::default();
+    fx.corners = Some(Corners { radii: [8., 8., 8., 8.], smooth: true, proportional: false, is_stroked: false });
+    let fx = Arc::new(fx);
+    for e in 0..page.paints.len() as u32 {
+        let kind = page.layout.tree.n(e).kind;
+        if matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Rect) {
+            page.paints[e as usize].border = 1.5;
+            page.paints[e as usize].border_ink = border_ink;
+            if e % 2 == 0 {
+                page.paints[e as usize].clips = true;
+                page.paints[e as usize].opacity = 0.75;
+                if page.effects.get(&e).is_none() {
+                    page.effects.insert(e, Arc::clone(&fx));
+                }
+            }
+        }
+    }
+    let clip = Frame { x: 0., y: 0., width: viewport.width, height: viewport.height };
+    let root = page.root();
+    let pass = Pass {
+        stage: None,
+        answers: page.answers.targets(),
+        grid: Grid::default(),
+        presenting: false,
+        transforms: false,
+        signs: false,
+    };
+    let mut fast = Scene::default();
+    Traversal::Layout(&mut page).compose(root, &Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE }, &mut fast);
+    let mut slow = Scene::default();
+    Traversal::Layout(&mut page).compose(root, &Scope { pass: &pass, rare: Some(&ScopeRare::EMPTY), clip, origin: [0.; 2], ink: Ink::NONE }, &mut slow);
+    let mut displayed = Scene::default();
+    Traversal::Displayed(&page).compose(root, &Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE }, &mut displayed);
+    assert!(fast.commands.iter().any(|cmd| matches!(cmd.step, Step::Border { .. })));
+    assert_eq!(fast.commands, slow.commands);
+    assert_eq!(fast.commands, displayed.commands);
+}
+
+#[test]
+fn hint_static_gradient_sides_and_image_match_slow_compose() {
+    let hex = include_str!("../../tests/fixtures/display-effects.txt").trim();
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect();
+    let doc = crate::document::decode(&bytes, crate::binary::DecodeProfile::Bundled).unwrap();
+    let mut session = crate::session::Session::open_with_state(doc, crate::model::Trust::App, &[]).unwrap();
+    struct FixedText;
+    impl crate::layout::page::TextHost for FixedText {
+        fn text(&mut self, item: crate::layout::page::TextItem<'_>, _: f64) -> crate::layout::engine::TextAnswer {
+            crate::layout::engine::TextAnswer {
+                size: Size { width: item.text.len() as f64 * 8.0, height: 16.0 },
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size { Size { width: 16.0, height: 16.0 } }
+    }
+    let viewport = Size { width: 320.0, height: 200.0 };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut FixedText, Size { width: 320.0, height: 10000.0 }).unwrap();
+    let root = page.root();
+    let mut pool: Vec<u32> = (0..session.instances().len())
+        .filter_map(|i| page.element(i))
+        .filter(|&e| e != root)
+        .collect();
+    let row = pool.remove(0);
+    let avatar = pool.remove(0);
+    let icon = pool.remove(0);
+    let clipped_icon = pool.remove(0);
+    page.effects = Default::default();
+    page.layout.tree.m(root).kind = Kind::VStack;
+    page.layout.tree.m(row).kind = Kind::HStack;
+    page.layout.tree.m(avatar).kind = Kind::Circle;
+    page.layout.tree.m(icon).kind = Kind::Image;
+    page.layout.tree.m(clipped_icon).kind = Kind::Image;
+    for e in [root, row, avatar, icon, clipped_icon] {
+        page.paints[e as usize] = Paint::default();
+    }
+    page.layout.tree.set_children(root, &[row]);
+    page.layout.tree.set_children(row, &[avatar, icon, clipped_icon]);
+    page.layout.tree.set_children(avatar, &[]);
+    page.layout.tree.set_children(icon, &[]);
+    page.layout.tree.set_children(clipped_icon, &[]);
+    page.layout.tree.put(root, Frame { x: 0., y: 0., width: 320., height: 200. });
+    page.layout.tree.put(row, Frame { x: 0., y: 0., width: 320., height: 76. });
+    page.layout.tree.put(avatar, Frame { x: 10., y: 13., width: 50., height: 50. });
+    page.layout.tree.put(icon, Frame { x: 70., y: 20., width: 14., height: 14. });
+    page.layout.tree.put(clipped_icon, Frame { x: 90., y: 20., width: 14., height: 14. });
+    page.paints[clipped_icon as usize].clips = true;
+    page.paints[clipped_icon as usize].radius = 4.0;
+    page.paints[row as usize].border_ink = page.theme.ink("#cccccc", false);
+    page.paints[row as usize].background = page.theme.ink("#ffffff", false);
+    page.paints[row as usize].radius = 10.0;
+    page.paints[row as usize].clips = true;
+
+    let mut fx_sides = Effects::default();
+    fx_sides.extra_mut().sides = Some(Box::new([0.0, 0.0, 1.0, 0.0]));
+    assert!(fx_sides.is_hint_static());
+    assert!(!fx_sides.is_plain_static());
+    page.effects.insert(row, Arc::new(fx_sides));
+
+    let ink_a = page.theme.ink("#44aaff", true);
+    let ink_b = page.theme.ink("#2266dd", true);
+    let mut fx_grad = Effects::default();
+    fx_grad.gradient = Some(Shades {
+        shape: Shape::Axial { start: [0.5, 0.0], end: [0.5, 1.0] },
+        stops: vec![(0.0, ink_a), (1.0, ink_b)],
+        given: None,
+    });
+    assert!(fx_grad.is_hint_static());
+    assert!(!fx_grad.is_plain_static());
+    page.effects.insert(avatar, Arc::new(fx_grad));
+
+    page.refresh_defaults();
+    page.reaches.resize(page.paints.len(), Reach::UNKNOWN);
+    let clip = Frame { x: 0., y: 0., width: viewport.width, height: viewport.height };
+    for grid in [Grid::default(), Grid { factor: 1.0, backing: 1.5 }] {
+        let pass = Pass {
+            stage: None,
+            answers: page.answers.targets(),
+            grid,
+            presenting: false,
+            transforms: false,
+            signs: false,
+        };
+        let mut fast = Scene::default();
+        Traversal::Layout(&mut page).compose(root, &Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE }, &mut fast);
+        let mut slow = Scene::default();
+        Traversal::Layout(&mut page).compose(root, &Scope { pass: &pass, rare: Some(&ScopeRare::EMPTY), clip, origin: [0.; 2], ink: Ink::NONE }, &mut slow);
+        let mut displayed = Scene::default();
+        Traversal::Displayed(&page).compose(root, &Scope { pass: &pass, rare: None, clip, origin: [0.; 2], ink: Ink::NONE }, &mut displayed);
+        assert!(fast.commands.iter().any(|cmd| matches!(cmd.step, Step::Shade { .. })));
+        assert!(fast.commands.iter().any(|cmd| matches!(cmd.step, Step::Content(Op::Picture { .. }))));
+        assert_eq!(fast.commands, slow.commands);
+        assert_eq!(fast.gradients, slow.gradients);
+        assert_eq!(fast.stops, slow.stops);
+        assert_eq!(fast.commands, displayed.commands);
+        assert_eq!(fast.gradients, displayed.gradients);
+        assert_eq!(fast.stops, displayed.stops);
+    }
+}

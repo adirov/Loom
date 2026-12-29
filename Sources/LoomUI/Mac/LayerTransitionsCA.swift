@@ -31,10 +31,6 @@ final class LoomCardFlip {
 
     static func finish(on layer: CALayer) { running(on: layer)?.finish() }
 
-    func containsHost(in parent: CALayer, frame: CGRect) -> Bool {
-        container.superlayer === parent && savedFrame == frame
-    }
-
     @discardableResult
     static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat) -> LoomCardFlip? {
         finish(on: host)

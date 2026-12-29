@@ -84,11 +84,13 @@ extension Screen {
             let index = Int(loom_access_index(value, offers.count))
             let given = action == .named && offers.indices.contains(index) ? offers[index] : .string(value.isFinite && input && action == .edit ? String(value) : text)
             let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, given,
-                                 .double(area.minX), .double(area.minY), .double(area.width), .double(area.height)]
-            if owner.performAccess(page, revision, part, args, open: open(link:)) {
-                if input { takeRustKeys(except: self); Self.rustTypingScreen = self }
-                publishRustField(); redraw()
-            }
+                                 .double(area.minX), .double(area.minY), .double(area.width), .double(area.height), .double(owner.now)]
+            var link: String?
+            guard runtime.pageSession?.access(page, revision: revision, part: part, command: 14, arguments: args, reply: { link = $0.text() }) == true else { return }
+            _ = owner.readMotion(turnedAt: owner.now)
+            if let link, !link.isEmpty { open(link: link) }
+            if input { takeRustKeys(except: self); Self.rustTypingScreen = self }
+            publishRustField(); redraw()
         }
         return node
     }

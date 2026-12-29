@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, path::Path, rc::Rc};
 
 pub(super) type Found = BTreeMap<String, Vec<Value>>;
 
-fn issue(text: &Text, error: &CompileError, is_error: bool) -> Value {
+pub(super) fn issue(text: &Text, error: &CompileError, is_error: bool) -> Value {
     let mut units = 0;
     let mut place = 0..1;
     for (i, whole) in text.as_str().split_inclusive('\n').enumerate() {
@@ -114,6 +114,11 @@ pub(super) fn check(
                     .map(|(row, s)| (true, CompileError::new(s, row, 1))),
             ),
             _ => {}
+        }
+    } else if prelude_error.is_some() && host.prelude_path.is_some() {
+        if let Err(error) = loom_compiler::parse(source) {
+            stops = true;
+            errors.push((true, error))
         }
     } else {
         let resolve =

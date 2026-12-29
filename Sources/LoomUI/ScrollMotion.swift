@@ -61,7 +61,7 @@ extension LoomView {
         guard let layer = e.renderObject as? ScrollLayer, let flight = layer.activeNavigation else { return nil }
         return (LoomScrollMotionPlan.resolvedVisibleOffsetY(scrollOffsetY: e.scrollPosition, hasActiveNavigation: true, residualOffsetY: layer.residualOffsetY()), LoomScrollNavigationPlan.flightRemaining(end: flight.end, now: layer.localTime))
     }
-    public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollPosition - (rustPage?.scrollShift(e) ?? 0) }
+    public func restingScrollOffset(of e: Element) -> CGFloat { e.scrollPosition }
     func catchNavigation(_ e: Element) {
         if rustScrollSurface {
             if let flight = rustPage?.jump(e, stop: true) { moveScroll(e, by: CGFloat(flight.value) - e.scrollPosition) }

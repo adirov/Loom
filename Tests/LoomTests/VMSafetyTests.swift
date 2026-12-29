@@ -156,7 +156,7 @@ final class VMSafetyTests: XCTestCase {
 
     func testRandomBytecodeNeverEscapesTheStack() {
         var rng = SystemRandomNumberGenerator()
-        let sites = [LoomFieldSite.make("a"), LoomFieldSite.make("b")]
+        let sites = ["a", "b"]
         func instr() -> Instr {
             let n = Int32.random(in: -4...8, using: &rng)
             switch Int.random(in: 0..<19, using: &rng) {

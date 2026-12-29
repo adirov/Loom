@@ -6,37 +6,24 @@ struct LoomSnapshotRequest {
     let padding: CGFloat
 
     init?(_ value: Value) {
-        switch value {
-        case let .record(r):
-            switch r["ids"] {
-            case let .list(items)?: ids = items.compactMap(\.asString)
-            case let .string(id)?: ids = [id]
-            default: return nil
-            }
-            padding = CGFloat(max(0, r["padding"]?.asDouble ?? 0))
-        case let .list(items):
-            ids = items.compactMap(\.asString)
+        let source: Value
+        if case let .record(record) = value {
+            source = record["ids"] ?? .null
+            padding = CGFloat(max(0, record["padding"]?.asDouble ?? 0))
+        } else {
+            source = value
             padding = 0
-        case let .string(id):
-            ids = [id]
-            padding = 0
-        default:
-            return nil
+        }
+        switch source {
+        case let .list(items): ids = items.compactMap(\.asString)
+        case let .string(id): ids = [id]
+        default: return nil
         }
         if ids.isEmpty { return nil }
     }
 
     static func allows(_ element: Element, for media: Element) -> Bool {
-        isCapturable(element, media: media) && isShown(element)
-    }
-
-    private static func isCapturable(_ element: Element, media: Element) -> Bool {
-        if element === media || element.style.preventsCapture { return false }
-        return element.children.allSatisfy { isCapturable($0, media: media) }
-    }
-
-    private static func isShown(_ element: Element) -> Bool {
-        sequence(first: element, next: \.parent).allSatisfy { !$0.style.hidden && !$0.style.preventsCapture }
+        LoomElementTexture.permits(element, for: media)
     }
 
     func area(covering frames: [CGRect]) -> CGRect {

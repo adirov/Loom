@@ -223,15 +223,19 @@ fn read_scroll(tree: &Tree, e: u32, node: &mut HitNode, target: &mut Target) {
     target.scroll = Some(position);
 }
 
+pub fn elastic_edges(name: &str) -> (bool, bool) {
+    match name {
+        "none" | "off" | "false" => (false, false),
+        "top" | "leading" => (true, false),
+        "bottom" | "trailing" => (false, true),
+        _ => (true, true),
+    }
+}
+
 fn elastic_policy(values: Values<'_>, value: Value) -> Result<(bool, bool)> {
     Ok(match value {
         Value::Bool(yes) => (yes, yes),
-        Value::String(id) => match values.string(id)? {
-            "none" | "off" | "false" => (false, false),
-            "top" | "leading" => (true, false),
-            "bottom" | "trailing" => (false, true),
-            _ => (true, true),
-        },
+        Value::String(id) => elastic_edges(values.string(id)?),
         _ => (true, true),
     })
 }

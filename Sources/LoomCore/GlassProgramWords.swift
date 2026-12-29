@@ -101,9 +101,9 @@ struct GlassProgramWords {
             words[at + n.rawValue / 64] |= 1 << UInt64(n.rawValue % 64)
             number(v)
         }
-        vector(i.colors["ShadowColorMatrixFillColor"], 4)
-        vector(i.colors["FaceColorMatrixFillColor"], 4)
-        vector(i.colors["BleedColorMatrixFillColor"], 4)
+        vector(i.color("ShadowColorMatrixFillColor"), 4)
+        vector(i.color("FaceColorMatrixFillColor"), 4)
+        vector(i.color("BleedColorMatrixFillColor"), 4)
         vector(i.shadowOffset, 2)
     }
 

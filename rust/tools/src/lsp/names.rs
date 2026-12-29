@@ -213,17 +213,27 @@ impl Scan {
             }
         }
         let last = self.pieces.len() - 1;
-        let mut stops = vec![last];
+        let mut stops = vec![(last, last)];
         for i in (0..=last).rev() {
             let d = self.depth[i];
-            stops.resize(d + 1, (i + 1).min(last));
-            self.ends[i] = stops[d];
-            let newline =
-                i > 0 && self.pieces[i].line > self.pieces[i - 1].line && self.word(i).is_some();
-            if matches!(self.symbol(i), Some("," | ";"))
-                || newline && matches!(self.symbol(i.wrapping_sub(1)), None | Some(")" | "]" | "}"))
+            let close = (i + 1).min(last);
+            stops.resize(d + 1, (close, close));
+            let (statement, expression) = &mut stops[d];
+            let symbol = self.symbol(i);
+            self.ends[i] = match symbol {
+                Some("=>" | "=") => *expression,
+                _ => *statement,
+            };
+            let next_word = i > 0
+                && self.word(i).is_some()
+                && matches!(self.symbol(i - 1), None | Some(")" | "]" | "}"));
+            if matches!(symbol, Some("," | ";"))
+                || next_word && self.pieces[i].line > self.pieces[i - 1].line
             {
-                stops[d] = i
+                *statement = i;
+                *expression = i
+            } else if next_word && !self.is_awaited(i) {
+                *expression = i
             }
         }
     }
@@ -237,7 +247,7 @@ impl Scan {
                 self.pieces[last.max(first).min(self.pieces.len() - 1)]
                     .range
                     .end,
-            ) + 1
+            )
     }
     fn declare(&mut self, i: usize, kind: Kind, extent: Range<usize>, scope: Option<Range<usize>>) {
         let Some(word) = self.word(i) else { return };

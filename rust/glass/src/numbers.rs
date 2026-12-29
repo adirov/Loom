@@ -105,21 +105,55 @@ numbers! {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Numbers([Option<f64>; Number::ALL.len()]);
+pub struct Numbers {
+    values: [f64; Number::ALL.len()],
+    mask: [u64; 2],
+}
 
 impl Default for Numbers {
     fn default() -> Self {
-        Self([None; Number::ALL.len()])
+        Self::EMPTY
     }
 }
 
 impl Numbers {
+    pub const EMPTY: Self = Self {
+        values: [0.; Number::ALL.len()],
+        mask: [0; 2],
+    };
+
+    pub fn packed(&self) -> (&[f64], [u64; 2]) {
+        (&self.values, self.mask)
+    }
+
+    pub fn from_packed(values: &[f64], mask: [u64; 2]) -> Option<Self> {
+        let mut numbers = Self::default();
+        numbers
+            .values
+            .copy_from_slice(values.get(..Number::ALL.len())?);
+        numbers.mask = mask;
+        Some(numbers)
+    }
+
     pub fn get(&self, number: Number) -> Option<f64> {
-        self.0[number as usize]
+        let i = number as usize;
+        (self.mask[i / 64] & (1 << (i % 64)) != 0).then_some(self.values[i])
+    }
+
+    pub const fn put(&mut self, number: Number, value: f64) {
+        let i = number as usize;
+        self.mask[i / 64] |= 1 << (i % 64);
+        self.values[i] = value;
     }
 
     pub fn set(&mut self, number: Number, value: impl Into<Option<f64>>) {
-        self.0[number as usize] = value.into();
+        if let Some(value) = value.into() {
+            self.put(number, value);
+        } else {
+            let i = number as usize;
+            self.mask[i / 64] &= !(1 << (i % 64));
+            self.values[i] = 0.;
+        }
     }
 
     pub fn set_named(&mut self, name: &str, value: impl Into<Option<f64>>) {

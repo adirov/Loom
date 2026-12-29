@@ -165,6 +165,17 @@ final class UsedModifiersTests: XCTestCase {
         XCTAssertEqual(document.tooltipNodes, [0, 1, 2])
     }
 
+    func testSharedAndDetachedBranchesFollowTheRoot() {
+        let leaf = Node(kind: .text, props: [Prop(.tooltip, .constant("help")), Prop(.onDisappear, .action(0))])
+        var doc = Document(nodes: [leaf, Node(kind: .list, children: [0]), Node(kind: .group, children: [0]), Node(kind: .vstack, children: [1, 2])], root: 3)
+        XCTAssertEqual(doc.tooltipNodes, [0, 1, 2, 3])
+        XCTAssertFalse(doc.handlesAppearance(under: 0))
+        doc.root = 1
+        XCTAssertEqual(doc.tooltipNodes, [0, 1])
+        XCTAssertTrue(doc.handlesAppearance(under: 2))
+        XCTAssertFalse(doc.handlesAppearance(under: -1))
+    }
+
     func testNoAnswerWaitsForAnother() throws {
         let questions: [(Document) -> Void] = [{ _ = $0.tooltipNodes }, { _ = $0.hasAppearanceHandlers }, { _ = $0.uses(.tooltip) }, { _ = $0.handlesAppearance(under: 0) }]
         for question in questions {

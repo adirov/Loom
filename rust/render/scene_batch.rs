@@ -361,6 +361,16 @@ fn parsed(data: drawing::Outline<'_>, offset: [f64; 2]) -> Option<std::rc::Rc<Tr
     build_trace(data, offset)
 }
 
+pub(super) fn trimmed(verbs: &[u8], points: &[f32], [start, end]: [f64; 2], (dash, phase): (&[f64], f64), inner: f64) -> Result<Outline, Error> {
+    let mut traced = Outline::default();
+    let trim = Trim { start, end, dash: &dash[..dash.len().min(32)], phase, scale: if inner > 0. { 1. / inner } else { 1. } };
+    StrokeOutlines::with_cached(|outlines| outlines.trace(verbs, points, trim, &mut traced))?;
+    for dash in &mut traced.dashes {
+        *dash = (f64::from(*dash) * inner) as f32;
+    }
+    Ok(traced)
+}
+
 fn with_path<R>(
     data: drawing::Outline<'_>,
     offset: [f64; 2],
@@ -480,7 +490,7 @@ fn unclipped<T>(batch: &mut Batch<'_>, body: impl FnOnce(&mut Batch<'_>) -> T) -
 }
 
 fn grouped(batch: &mut Batch<'_>, area: Frame, clears: bool) -> Option<()> {
-    let _ = batch;
+    super::exit_groups::open(batch, Affine::IDENTITY, Shell { frame: area, radii: [0.; 4], smooth: false }, true);
     let scale = stage(|s| f64::from(s.scale));
     let area = Edges::frame(area).device(scale, false);
     host::loom_group_begin(
@@ -1969,7 +1979,7 @@ impl Painter<'_> {
                 if matches!(effect, Effect::Viewport(_)) {
                     descend(batch)?;
                 } else {
-                    let cut = super::exit_groups::open(batch, canvas.t, shell);
+                    let cut = super::exit_groups::open(batch, canvas.t, shell, false);
                     batch.marks.round = None;
                     clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), descend)?;
                     super::exit_groups::close(batch, cut);
@@ -3303,6 +3313,11 @@ impl Painter<'_> {
         let dash = stroke.dash.slice(&self.scene.dashes).ok_or(Error::Index)?;
         let [start, end] = stroke.trim.unwrap_or([0., 1.]);
         let inner = place.magnitude();
+        let first = self.scene.exits.slides.has_lines().then(|| stage(|s| s.frame.items.len()));
+        let keep = |batch: &mut Batch<'_>| if let Some(first) = first {
+            let (whole, scale) = if canvas.t != Affine::IDENTITY { (place.then(canvas.t), canvas.t.magnitude() as f32) } else { (place, 1.) };
+            super::exit_groups::keep_line(batch, first, (verbs, points, dash), (inner, scale), whole);
+        };
         if dash.is_empty()
             && start <= 0.
             && end >= 1.
@@ -3313,7 +3328,7 @@ impl Painter<'_> {
             if verbs.is_empty() {
                 return Ok(());
             }
-            return paint(
+            paint(
                 verbs,
                 points,
                 &[],
@@ -3325,24 +3340,13 @@ impl Painter<'_> {
                     dash: TableRange::default(),
                 },
                 packed(stroke.color, canvas.alpha),
-            );
-        }
-        let mut traced = Outline::default();
-        let trim = Trim {
-            start,
-            end,
-            dash: &dash[..dash.len().min(32)],
-            phase: stroke.phase,
-            scale: if inner > 0. { 1. / inner } else { 1. },
-        };
-        StrokeOutlines::with_cached(|outlines| {
-            outlines.trace(verbs, points, trim, &mut traced)
-        })?;
-        if traced.verbs.is_empty() {
+            )?;
+            keep(batch);
             return Ok(());
         }
-        for dash in &mut traced.dashes {
-            *dash = (f64::from(*dash) * inner) as f32;
+        let traced = trimmed(verbs, points, [start, end], (dash, stroke.phase), inner)?;
+        if traced.verbs.is_empty() {
+            return Ok(());
         }
         let range = TableRange {
             start: 0,
@@ -3360,7 +3364,9 @@ impl Painter<'_> {
                 dash: range,
             },
             packed(stroke.color, canvas.alpha),
-        )
+        )?;
+        keep(batch);
+        Ok(())
     }
 
     fn glass(

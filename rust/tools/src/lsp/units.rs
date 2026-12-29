@@ -1,4 +1,4 @@
-use loom_compiler::{Lexer, Token, TokenKind};
+use crate::{Lexer, Token, TokenKind};
 use std::{borrow::Cow, ops::Range};
 
 pub struct Units(Vec<u16>);
@@ -136,7 +136,7 @@ impl Units {
 pub fn is_name(c: char) -> bool {
     c.is_alphanumeric()
         || c == '_'
-        || loom_compiler::is_mark(c) && !matches!(c, '\u{200c}' | '\u{200d}')
+        || crate::is_mark(c) && !matches!(c, '\u{200c}' | '\u{200d}')
 }
 
 pub fn is_blank(c: char) -> bool {

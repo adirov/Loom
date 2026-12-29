@@ -1,5 +1,5 @@
 import Foundation
-import LoomGeometry
+import CLoomBridge
 
 public enum LoomListOps {
     public static var enabled: Bool = ProcessInfo.processInfo.environment["TG_LOOM_LIST_OPS"] != "0"
@@ -27,60 +27,6 @@ public struct LoomKeyedListSlot: Hashable {
     public let field: String?
     public let keyPath: [String]?
     public let isLazy: Bool
-}
-
-private struct MovePlanner {
-    private let oldIndices: [Int]
-    private var pending: [Int]
-    private var shifts: [Int]
-
-    init(removed: [Int], moved: Set<Int>) {
-        var indices: [Int] = []
-        indices.reserveCapacity(moved.count)
-        for index in removed where moved.contains(index) { indices.append(index) }
-        oldIndices = indices
-        pending = (0...indices.count).map { $0 & -$0 }
-        shifts = [Int](repeating: 0, count: pending.count)
-    }
-
-    private static func prefix(_ tree: [Int], _ end: Int) -> Int {
-        var index = end
-        var total = 0
-        while index > 0 {
-            total += tree[index]
-            index -= index & -index
-        }
-        return total
-    }
-
-    private static func add(_ delta: Int, to tree: inout [Int], at position: Int) {
-        var index = position + 1
-        while index < tree.count {
-            tree[index] += delta
-            index += index & -index
-        }
-    }
-
-    mutating func place(oldIndex: Int?, newIndex: Int, alreadyPlaced: Int, removed: [Int]) -> (from: Int?, to: Int) {
-        var from: Int?
-        if let oldIndex {
-            let mover = oldIndices.indices.prefixEnd { oldIndices[$0] < oldIndex }
-            if mover < oldIndices.count, oldIndices[mover] == oldIndex {
-                let excluded = removed.indices.prefixEnd { removed[$0] < oldIndex }
-                from = oldIndex - excluded + mover + Self.prefix(shifts, mover + 1)
-                Self.add(-1, to: &pending, at: mover)
-                Self.add(-1, to: &shifts, at: mover + 1)
-            }
-        }
-
-        let keptRank = newIndex - alreadyPlaced - 1
-        let deletedBefore = removed.indices.prefixEnd { index in removed[index] - index <= keptRank }
-        let predecessor = keptRank + deletedBefore
-        let cutoff = oldIndices.indices.prefixEnd { oldIndices[$0] <= predecessor }
-        let target = newIndex + Self.prefix(pending, cutoff)
-        Self.add(1, to: &shifts, at: cutoff)
-        return (from, target)
-    }
 }
 
 public enum LoomListMerge {
@@ -285,54 +231,10 @@ public enum LoomListMerge {
 
     @usableFromInline
     static func longestIncreasingSubsequence(_ values: [Int]) -> [Int] {
-        let n = values.count
-        guard n > 0 else { return [] }
-        guard let split = (1..<n).first(where: { values[$0 - 1] >= values[$0] }) else { return values }
-        let dropEarlier = split == 1 || values[split - 2] < values[split]
-        var last = values[dropEarlier ? split : split - 1]
-        var next = split + 1
-        while next < n && last < values[next] {
-            last = values[next]
-            next += 1
-        }
-        if next == n {
-            var kept = values
-            kept.remove(at: dropEarlier ? split - 1 : split)
-            return kept
-        }
-
-        var tails: [Int] = []
-        var tailIndices: [Int] = []
-        var prev = [Int](repeating: -1, count: n)
-        tails.reserveCapacity(n)
-        tailIndices.reserveCapacity(n)
-        for i in 0..<n {
-            let v = values[i]
-            let count = tails.count
-            if count == 0 || tails[count - 1] < v {
-                if count > 0 { prev[i] = tailIndices[count - 1] }
-                tails.append(v)
-                tailIndices.append(i)
-                continue
-            }
-            var hi = count - 1
-            var lo = 0
-            while lo < hi {
-                let mid = (lo + hi) >> 1
-                if tails[mid] < v { lo = mid + 1 } else { hi = mid }
-            }
-            if lo > 0 { prev[i] = tailIndices[lo - 1] }
-            tails[lo] = v
-            tailIndices[lo] = i
-        }
-        guard var k = tailIndices.last else { return [] }
-        var pos = tails.count - 1
-        while pos >= 0 {
-            tails[pos] = values[k]
-            k = prev[k]
-            pos -= 1
-        }
-        return tails
+        guard values.count > 1 else { return values }
+        var out = [Int](repeating: 0, count: values.count + 1)
+        guard loom_list_subsequence(values, values.count, &out, out.count) == LOOM_BRIDGE_DONE, out[0] > 0, out[0] < values.count else { return values }
+        return Array(out[1...out[0]])
     }
 
     public static func ops<T>(
@@ -355,43 +257,30 @@ public enum LoomListMerge {
     ) -> [LoomListOp] {
         if result.removed.isEmpty && result.inserted.isEmpty && result.updated.isEmpty { return [] }
         return left.withBuffer { lp in
-            var removedSet = Set<Int>(minimumCapacity: result.removed.count)
-            for r in result.removed { removedSet.insert(r) }
-
-            var movedOld = Set<Int>()
-            for (_, _, oldIdx) in result.inserted {
-                if let oldIdx, removedSet.contains(oldIdx) { movedOld.insert(oldIdx) }
-            }
-
-            var pureDeletes: [Int] = []
-            pureDeletes.reserveCapacity(result.removed.count - movedOld.count)
-            for r in result.removed where !movedOld.contains(r) {
-                pureDeletes.append(r)
-            }
-
             var ops: [LoomListOp] = []
-            ops.reserveCapacity(pureDeletes.count + result.inserted.count + result.updated.count)
-
-            for r in pureDeletes.reversed() {
-                ops.append(.remove(key: key(lp[r]), at: r + indexOffset))
-            }
-
-            var planner = movedOld.isEmpty ? nil : MovePlanner(removed: result.removed, moved: movedOld)
+            ops.reserveCapacity(result.removed.count + result.inserted.count + result.updated.count)
             var movedUpdates: [(newIndex: Int, item: T, oldIdx: Int)] = []
-
-            for (placed, insertion) in result.inserted.enumerated() {
-                let (newIdx, item, previousIndex) = insertion
-                let oldIdx = previousIndex.flatMap { movedOld.remove($0) }
-                let (from, target) = planner?.place(
-                    oldIndex: oldIdx, newIndex: newIdx, alreadyPlaced: placed, removed: result.removed
-                ) ?? (nil, newIdx)
-                if let oldIdx, let from {
-                    if from != target {
-                        ops.append(.move(key: key(lp[oldIdx]), to: target + indexOffset, from: from + indexOffset))
+            if !result.removed.isEmpty || !result.inserted.isEmpty {
+                var pairs: [Int] = []
+                pairs.reserveCapacity(result.inserted.count * 2)
+                for (index, _, old) in result.inserted {
+                    pairs.append(index)
+                    pairs.append(old ?? -1)
+                }
+                let deleted = result.removed.count
+                var plan = [Int](repeating: 0, count: deleted + pairs.count)
+                guard loom_list_placements(result.removed, deleted, pairs, pairs.count, &plan, plan.count) == LOOM_BRIDGE_DONE else { return [] }
+                for r in plan.prefix(deleted).reversed() where r >= 0 {
+                    ops.append(.remove(key: key(lp[r]), at: r + indexOffset))
+                }
+                for (position, insertion) in result.inserted.enumerated() {
+                    let target = plan[deleted + position * 2], from = plan[deleted + position * 2 + 1]
+                    if from >= 0, let old = insertion.oldIndex {
+                        if from != target { ops.append(.move(key: key(lp[old]), to: target + indexOffset, from: from + indexOffset)) }
+                        movedUpdates.append((insertion.newIndex, insertion.item, old))
+                    } else {
+                        ops.append(.insert(at: target + indexOffset, record: record(insertion.item)))
                     }
-                    movedUpdates.append((newIndex: newIdx, item: item, oldIdx: oldIdx))
-                } else {
-                    ops.append(.insert(at: target + indexOffset, record: record(item)))
                 }
             }
 

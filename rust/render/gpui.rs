@@ -362,7 +362,7 @@ impl Presenter {
         self.rows.swap(0, 1);
         let committed = compiled.map(|()| {
             let next = super::end();
-            self.turns = !is_refused && (!turns || !next.is_still());
+            self.turns = !is_refused && (!turns || next.frame.as_ref().is_some_and(|f| !f.arcs.is_empty() || !f.cycles.is_empty()));
             self.exits.commit(list, &next, sources);
             self.swaps.commit(next.frame.clone(), swapped);
             let same_environment = compare.is_some() && self.last.is_some_and(|(previous, stamp)| {

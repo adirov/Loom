@@ -23,7 +23,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
     var fractionalLayerFrameIDs: Set<String> = []
     var fractionalFrames = false
-    var segmentsCount = 0, colorPickersCount = 0, timePickersCount = 0, codeFieldsCount = 0, keyEntriesCount = 0
+    var colorPickersCount = 0, timePickersCount = 0, codeFieldsCount = 0, keyEntriesCount = 0
     var hasVerticalSlider = false
     var space = LoomRasterSpace.of(nil)
     var createMargin: CGFloat = 200, keepMargin: CGFloat = 520
@@ -97,7 +97,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     }
     private(set) var plainViews = LoomPlainViews(hosting: LoomPageLayers.defaultNativeKinds)
 
-    @inline(__always) func hostsNative(_ kind: NodeKind) -> Bool { plainViews.hosts(kind) }
     var composer: LoomTransformComposer?
     var pluginsMoveGlass = false {
         didSet {
@@ -108,13 +107,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     }
     var navigating = false
     var quietAppears = false
-    var restingRows = LoomRestingRows()
     var scrolls: [ObjectIdentifier: Element] = [:]
     var textSystem: TextSystem?
     var pointerTransforms: LoomPointerTransforms?
     var scrollerInsets = NSEdgeInsets()
-    weak var hoverTarget: Element?, pressTarget: Element?, hoverBackground: Element?
-    private(set) lazy var statefulTargets = NSHashTable<Element>.weakObjects()
+    weak var pressTarget: Element?
     var onPagerSettled: ((Element) -> Void)?, holdsInput: ((Element) -> Bool)?
     var pagers = false
     var touchedPanels: [Element] = []

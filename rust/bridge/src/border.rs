@@ -343,10 +343,16 @@ crate::border! {
     answer loom_page_fill = crate::page::fill;
     answer loom_compiler_highlight = crate::compiler::highlight;
     answer loom_compiler_format = crate::compiler::format;
+    answer loom_compiler_symbols = crate::compiler::symbols::scan;
+    answer loom_symbol_query = crate::compiler::symbols::query;
+    answer loom_doc_index = crate::compiler::documentation::index;
+    answer loom_doc_query = crate::compiler::documentation::query;
     answer loom_shader_source = crate::shader::metal_source;
     answer loom_shader_diagnostic = crate::shader::metal_diagnostic;
     answer loom_page_compile_plan = crate::page::compile_plan;
     answer loom_color_transform = crate::page::color::transform;
+    answer loom_expression_reads = crate::page::dependencies::inspect;
+    answer loom_property_aliases = crate::page::style::aliases;
     answer loom_document_lists = crate::page::document::lists;
     answer loom_document_function_uses = crate::page::document::function_uses;
     answer loom_expression_prepare = crate::page::expression::prepare;
@@ -5925,6 +5931,60 @@ mod page_tests {
     }
 
     #[test]
+    fn accessibility_rejects_held_rows_after_a_sibling_reorders_or_removes_them() {
+        use loom_runtime::session::{Input, packet::page};
+        let doc = crate::page::motion_tests::test_document(r#"
+            state rows = [1,2]
+            state count = 0
+            VStack(spacing: 0) {
+                for row in rows key row {
+                    Text("Same").frame(width: 100, height: 40).accessibilityAction(["Swap", "Hide", "Choose"]) {
+                        if action == 0 { rows = [2,1] } else if action == 1 { rows = [1] } else { count += row }
+                    }
+                }
+                Text("private").accessibility(role: "sensitive")
+                Spacer()
+            }"#);
+        let id = crate::page::host::tests::hosted_document(&doc, 1);
+        let exposes = |sensitive| read(loom_page_told(id, sensitive, 0., 0., 200., 100.)).windows(7).any(|s| s == b"private");
+        assert!(exposes(true));
+        assert!(!exposes(false));
+        let rows = || {
+            let data = read(loom_page_told(id, false, 0., 0., 200., 54.));
+            let revision = u64::from_le_bytes(data[..8].try_into().unwrap());
+            let items = page(&data[12..], |packet| {
+                let Input::List(rows) = packet else { panic!() };
+                rows.iter().filter_map(|&row| {
+                    let Input::List(fields) = row else { panic!() };
+                    let (Input::Int(id), Input::Int(0), Input::Double(height), Input::Text("Same")) =
+                        (fields[0], fields[1], fields[10], fields[12]) else { return None };
+                    Some((id, height))
+                }).collect::<Vec<_>>()
+            }).unwrap();
+            (revision, items)
+        };
+        let press = |revision, identity, command| {
+            let query = packed(&[int(identity), vec![1], int(command)]);
+            loom_page_accessibility_action(id, revision, 0, 15, query.as_ptr(), query.len())
+        };
+        let (first, original) = rows();
+        let [(a, 40.), (b, 14.)] = original[..] else { panic!("{original:?}") };
+        assert_ne!(a, b);
+        read(press(first, a, 0));
+        let stale = press(first, b, 2);
+        assert_eq!((stale.state, stale.reason), (REFUSED, 3));
+        let (next, swapped) = rows();
+        assert_eq!(swapped, [(b, 40.), (a, 14.)]);
+        read(press(next, a, 1));
+        assert_eq!(press(next, b, 2).reason, 3);
+        let (last, remaining) = rows();
+        assert_eq!(remaining, [(a, 40.)]);
+        read(press(last, a, 2));
+        assert_eq!(crate::with_page_snapshot(id, |s| s.session.state()[1]), Some(loom_runtime::model::Value::Int(1)));
+        assert!(loom_bridge_free(id));
+    }
+
+    #[test]
     fn native_pointer_key_and_accessibility_share_the_live_page() {
         let doc = [
             76, 79, 79, 77, 4, 0, 4, 0, 4, 116, 97, 112, 115, 8, 80, 114, 101, 115, 115, 32, 109,
@@ -7843,6 +7903,26 @@ control_calls! {
         lend_mut(ranges, count, |ranges| code::ranges(id, ranges.unwrap_or_default()));
 }
 
+control_calls! {
+    fn loom_document_valid_name(name:*const u8,count:usize,limit:usize,dotted:bool) -> bool = false, code_text(name,count,false,|name|loom_runtime::binary::valid_name(name,limit,dotted));
+    fn loom_document_validate(input:*const i32,count:usize,root:i32,limit:usize) -> i64 = 1, lend(input,count,|data| data.map_or(1,|d|crate::page::document::validate(d,root,limit)));
+    fn loom_document_branches(input:*const i32,count:usize,output:*mut u8,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::document::branches);
+    fn loom_list_subsequence(input:*const isize,count:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill(input,count,output,capacity,crate::page::merge::subsequence);
+    fn loom_list_placements(removed:*const isize,count:usize,pairs:*const isize,length:usize,output:*mut isize,capacity:usize) -> u32 = FAILED, fill_from_two((removed,count),(pairs,length),(output,capacity),crate::page::merge::placements);
+    fn loom_color_leaf(mode:u64,text:*const u8,len:usize) -> u64 = u64::MAX, code_text(text,len,u64::MAX,|s|crate::page::color::leaf(mode,s));
+    fn loom_color_hex(value:u32) -> crate::page::color::Hex = Default::default(), crate::page::color::hex(value);
+    fn loom_style_direction(name:*const u8,len:usize) -> u8 = 0, code_text(name,len,0,loom_runtime::layout::style::direction);
+    fn loom_style_text_alignment(name:*const u8,len:usize) -> u8 = 0, code_text(name,len,0,crate::page::style::text_alignment);
+    fn loom_style_elastic(name:*const u8,len:usize) -> u8 = 0, code_text(name,len,0,crate::page::style::elastic);
+    fn loom_style_drop_kinds(input:*const u8,len:usize) -> u8 = 7, lend(input,len,|b| b.map_or(7,crate::page::style::drop_kinds));
+    fn loom_style_node(name:*const u8,len:usize) -> u8 = u8::MAX, code_text(name,len,u8::MAX,crate::page::style::node);
+    fn loom_style_property(name:*const u8,len:usize) -> u16 = u16::MAX, code_text(name,len,u16::MAX,crate::page::style::property);
+    fn loom_style_kind_flags(id:u8) -> u16 = 0, crate::page::style::kind_flags(id);
+    fn loom_style_property_flags(id:u16) -> u8 = 0, crate::page::style::property_flags(id);
+    fn loom_style_alignment(name:*const u8,len:usize) -> u8 = 0, code_text(name,len,0,crate::page::style::alignment);
+    fn loom_style_anchor(name:*const u8,len:usize,rtl:bool) -> u8 = 5, code_text(name,len,5,|s|crate::page::style::anchor(s,rtl));
+}
+
 mod inline_media;
 use loom_render::text::letters;
 use crate::clock::ParsedCurve;
@@ -9374,6 +9454,32 @@ control_calls! {
             fill(words, count, values, length, |input, out| glass::uniforms::pack(kind, input, out))
         }
     };
+    fn loom_glass_union(frames:*const f64,count:usize) -> loom_glass::Rect = loom_glass::Rect::default(),
+        lend(frames, count, |input| glass::plan::union(input.unwrap_or_default()));
+    fn loom_glass_capture(frame:loom_glass::Rect,margin:f64,scale:f64,snap:*const u8,length:usize) -> loom_glass::Capture = loom_glass::Capture::default(),
+        lend(snap, length, |text| loom_glass::Capture::for_frame(frame, margin, scale, loom_glass::Snap::parse(text.and_then(|t| str::from_utf8(t).ok()).unwrap_or_default())));
+    fn loom_glass_pyramid(request:glass::plan::Request,format:*const u8,length:usize,numbers:*const f64,count:usize,low:u64,high:u64)
+        -> loom_glass::PyramidPlan = loom_glass::PyramidPlan::default(),
+        lend(format, length, |text| lend(numbers, count, |v|
+            request.plan(glass::plan::inputs(v.unwrap_or_default(), low, high), text.and_then(|t| str::from_utf8(t).ok()).unwrap_or_default())));
+    fn loom_glass_max_blur(numbers:*const f64,count:usize,low:u64,high:u64) -> f64 = 0.,
+        lend(numbers, count, |v| loom_glass::PyramidPlan::max_blur_radius_points(&glass::plan::inputs(v.unwrap_or_default(), low, high)));
+    fn loom_glass_pyramid_equal(a:loom_glass::PyramidPlan,b:loom_glass::PyramidPlan) -> bool = false, a == b;
+    fn loom_glass_lossy(w:i64,h:i64) -> bool = false, loom_glass::PyramidPlan::lossy_bounds([w,h]);
+    fn loom_glass_geometry(plan:loom_glass::PyramidPlan) -> loom_glass::Capture = loom_glass::Capture::default(), plan.geometry();
+    fn loom_glass_skips_pyramid(plan:loom_glass::PyramidPlan) -> bool = false, plan.skips_pyramid();
+    fn loom_glass_pyramid_bounds(plan:loom_glass::PyramidPlan) -> glass::plan::Pixels = glass::plan::Pixels::default(), glass::plan::Pixels::from(plan.pyramid_bounds());
+    fn loom_glass_capture_lossy_by_rule(plan:loom_glass::PyramidPlan) -> bool = false, plan.capture_lossy_by_rule();
+    fn loom_glass_pyramid_lossy_by_rule(plan:loom_glass::PyramidPlan) -> bool = false, plan.pyramid_lossy_by_rule();
+    fn loom_glass_tex_coord_base(plan:loom_glass::PyramidPlan) -> glass::plan::Pixels = glass::plan::Pixels::default(), glass::plan::Pixels::from(plan.tex_coord_base());
+    fn loom_glass_cap_origin_canvas(plan:loom_glass::PyramidPlan) -> glass::plan::Pixels = glass::plan::Pixels::default(), glass::plan::Pixels::from(plan.cap_origin_canvas());
+    fn loom_glass_l0_origin_canvas(plan:loom_glass::PyramidPlan) -> glass::plan::Pixels = glass::plan::Pixels::default(), glass::plan::Pixels::from(plan.l0_origin_canvas());
+    fn loom_glass_stored_size(plan:loom_glass::PyramidPlan) -> glass::plan::Pixels = glass::plan::Pixels::default(), glass::plan::Pixels::from(plan.stored_size());
+    fn loom_glass_recipe(input:*const f64,count:usize,values:*mut f64,length:usize) -> u32 = FAILED, {
+        if length > glass::recipe::SCENE { REFUSED }
+        else { fill(input, count, values, length, glass::recipe::write) }
+    };
+    fn loom_glass_edge_highlight(scale:f64) -> f64 = 0., loom_glass::Recipe::edge_highlight(scale);
     fn loom_glass_composite(input:*const f64,count:usize,rows:*mut f64,length:usize) -> u32 = FAILED, {
         if !matches!(count, 3 | 7) || length != 24 {
             REFUSED
@@ -9504,7 +9610,6 @@ control_calls! {
 
 control_calls! {
     fn loom_access_tree(id:u64,sensitive:bool,surface:crate::page::SpokenSurface,x:f64,y:f64) -> LoomBridgeAnswer = FAILED_ANSWER, crate::page::spoken_tree(id,sensitive,surface,x,y);
-    fn loom_access_chart(item:crate::page::SpokenItem,index:u32) -> LoomBridgeAnswer = FAILED_ANSWER, crate::bytes(|| crate::page::spoken_chart(item,index));
     fn loom_access_commands(item:crate::page::SpokenItem) -> LoomBridgeAnswer = FAILED_ANSWER, crate::bytes(|| crate::page::spoken_commands(item));
     fn loom_access_bounds(item:crate::page::SpokenItem,surface:crate::page::SpokenSurface,clipped:bool) -> ControlRect = ControlRect::default(), crate::page::spoken_bounds(item,surface,clipped).unwrap_or_default();
 }

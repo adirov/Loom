@@ -1,0 +1,16 @@
+state pinned = map(range(5), i => ["id": i, "text": "p\(i)", "unread": i % 2])
+state rest = map(range(60), i => ["id": 100 + i, "text": "r\(i)", "unread": i % 3])
+state title = "Chats"
+
+VStack(spacing: 0) {
+    if count(title) > 9 { Text(title).padding(7) }
+    HStack { Rect().fill("accent").frame(width: count(title), height: 8); for i in range(3) { Text("\(i)") } }
+    ScrollView { List(spacing: 0) {
+        for row in pinned key row.id {
+            HStack { Text(row.text); if row.unread > 0 { Text("\(row.unread)").background("accent") } }
+        }
+        for row in rest key row.id {
+            HStack { Circle().fill("accent").frame(width: 9, height: 9).rotation(7); Text(row.text); if row.unread > 0 { Text("\(row.unread)") } }
+        }
+    } }
+}

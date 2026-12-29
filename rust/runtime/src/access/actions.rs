@@ -161,7 +161,7 @@ pub fn offered_actions(
     Ok(identified_actions(session, layout, instance)?.into_iter().map(|(action, _)| action).collect())
 }
 
-pub(super) fn identified_actions(
+pub fn identified_actions(
     session: &Session<'_>,
     layout: &PageLayout,
     instance: u32,

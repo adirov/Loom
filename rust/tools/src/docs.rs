@@ -63,142 +63,8 @@ pub fn page(id: &str) -> Option<&'static str> {
         .map(|i| PAGES[i].1)
 }
 
-pub(crate) fn lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut lines = text.split('\n').peekable();
-    std::iter::from_fn(move || {
-        let line = lines.next()?;
-        Some(if lines.peek().is_some() {
-            line.strip_suffix('\r').unwrap_or(line)
-        } else {
-            line
-        })
-    })
-}
-
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let level = line.bytes().take_while(|&b| b == b'#').count();
-    if !(1..=4).contains(&level) {
-        return None;
-    }
-    Some((level, line[level..].strip_prefix(' ')?))
-}
-
-fn cluster_prefix(text: &str, bytes: usize, at_least_one: bool) -> &str {
-    if text.len() <= bytes {
-        return text;
-    }
-    if text.is_ascii() {
-        return &text[..bytes.max(usize::from(at_least_one))];
-    }
-    let mut byte = bytes;
-    while !text.is_char_boundary(byte) {
-        byte -= 1
-    }
-    let units = text[..byte].encode_utf16().count();
-    let mut low = 0;
-    let mut high = units + 1;
-    while low < high {
-        let mid = low + (high - low).div_ceil(2);
-        if loom_compiler::utf16_column(text, (mid + 1) as u32) <= units {
-            low = mid
-        } else {
-            high = mid - 1
-        }
-    }
-    let count = loom_compiler::utf16_column(text, (low.max(usize::from(at_least_one)) + 1) as u32);
-    let mut remaining = count;
-    let end = text
-        .char_indices()
-        .find_map(|(index, c)| {
-            if remaining == 0 {
-                Some(index)
-            } else {
-                remaining -= c.len_utf16();
-                None
-            }
-        })
-        .unwrap_or(text.len());
-    &text[..end]
-}
-
-fn page_prefix(line: &str, bytes: usize) -> &str {
-    let prefix = cluster_prefix(line, bytes, true);
-    let piece = prefix.rfind(char::is_whitespace).map_or(prefix, |i| {
-        &prefix[..i + prefix[i..].chars().next().unwrap().len_utf8()]
-    });
-    if line[piece.len()..].starts_with("```") && piece.chars().count() > 1 {
-        cluster_prefix(piece, piece.len() - 1, true)
-    } else {
-        piece
-    }
-}
-
-pub fn pages(text: &str, limit: usize) -> Vec<String> {
-    if limit == 0 {
-        return vec![String::new()];
-    }
-    let mut pages = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    let mut used = 0;
-    let mut fence = false;
-    let mut opener = None;
-    fn finish<'a>(
-        pages: &mut Vec<String>,
-        current: &mut Vec<&'a str>,
-        opener: Option<&'a str>,
-    ) -> usize {
-        if opener.is_some() {
-            current.push("```")
-        }
-        pages.push(current.join("\n"));
-        current.clear();
-        if let Some(line) = opener {
-            current.push(line);
-            line.len() + 1
-        } else {
-            0
-        }
-    }
-    for line in lines(text) {
-        let marker = line.starts_with("```");
-        let repeat = marker && !fence && line.len() <= limit / 2 && line.len() + 5 < limit;
-        let mut closing = if (marker && repeat) || (!marker && opener.is_some()) {
-            4
-        } else {
-            0
-        };
-        if current.len() > usize::from(opener.is_some()) && used + line.len() + closing > limit {
-            used = finish(&mut pages, &mut current, opener);
-        }
-        let mut rest = line;
-        while rest.len() > limit.saturating_sub(used + closing) {
-            let available = limit.saturating_sub(used + closing);
-            let piece = page_prefix(rest, available);
-            if piece.len() > available && opener.is_some() {
-                opener = None;
-                closing = 0;
-                used = finish(&mut pages, &mut current, opener);
-                continue;
-            }
-            if piece.len() == rest.len() {
-                break;
-            }
-            current.push(piece);
-            used = finish(&mut pages, &mut current, opener);
-            rest = &rest[piece.len()..];
-        }
-        current.push(rest);
-        used += rest.len() + 1;
-        if marker {
-            fence = !fence;
-            opener = repeat.then_some(line);
-        }
-    }
-    if !current.is_empty() {
-        pages.push(current.join("\n"))
-    }
-    pages
-}
+pub use loom_compiler::documentation::{index_sources, pages, search};
+pub(crate) use loom_compiler::documentation::{heading, lines};
 
 pub fn bounded<'a>(topic: &str, markdown: &'a str, part: usize) -> Cow<'a, str> {
     const LIMIT: usize = 12000;
@@ -366,11 +232,8 @@ pub(crate) fn lookup_with_host(
 }
 pub mod catalog;
 mod descriptions;
-pub mod index_sources;
 pub mod reference;
-pub mod search;
 mod sections;
-mod vocabulary;
 
 mod command;
 pub(crate) use command::run;

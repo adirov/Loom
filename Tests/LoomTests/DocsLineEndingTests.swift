@@ -1,11 +1,42 @@
 import XCTest
+import LoomCore
 @testable import LoomCompiler
 
 final class DocsLineEndingTests: XCTestCase {
     private func narrow(_ text: String) -> String { text.replacingOccurrences(of: "\r\n", with: "\n") }
     private func wide(_ text: String) -> String { narrow(text).replacingOccurrences(of: "\n", with: "\r\n") }
 
-    func testTheSearchIndexHasTheWeightOfEveryWordInEverySection() {
+    private struct Inspection {
+        struct Posting {
+            let section: Int32, weight: Float
+        }
+        let heads: [[String]]
+        var postings = [String: [Posting]]()
+        var inverse = [String: Double]()
+        let vocabulary: [String]
+        let surface: [(String, String)]
+
+        init(_ index: LoomDocIndex) throws {
+            var data = index.inspection()
+            heads = try XCTUnwrap(data.items { $0.items { $0.text() } })
+            for _ in 0 ..< (try XCTUnwrap(data.count())) {
+                let word = try XCTUnwrap(data.text())
+                inverse[word] = try XCTUnwrap(data.double())
+                postings[word] = try XCTUnwrap(data.items(minimum: 8) { input -> Posting? in
+                    guard let section = input.count(), let bits = input.count() else { return nil }
+                    return Posting(section: Int32(section), weight: Float(bitPattern: UInt32(bits)))
+                })
+            }
+            vocabulary = try XCTUnwrap(data.items { $0.text() })
+            surface = try XCTUnwrap(data.items { input -> (String, String)? in
+                guard let raw = input.text(), let stem = input.text() else { return nil }
+                return (raw, stem)
+            })
+            XCTAssertTrue(data.isAtEnd)
+        }
+    }
+
+    func testTheSearchIndexHasTheWeightOfEveryWordInEverySection() throws {
         var state: UInt64 = 1747
         func next(_ limit: Int) -> Int {
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -19,12 +50,13 @@ final class DocsLineEndingTests: XCTestCase {
             var seen: Set<String> = [], unique: [LoomDocSection] = []
             for section in input where seen.insert(section.id).inserted { unique.append(section) }
             XCTAssertEqual(index.sections, unique)
+            let snapshot = try Inspection(index)
             let bodies: [[String]] = unique.map { LoomDocText.words($0.text) }
             let average = bodies.map { Double(max(8, $0.count)) }.reduce(0, +) / Double(max(1, bodies.count))
             var weights: [String: [Int32: Float]] = [:], forms: Set<String> = []
             for (position, section) in unique.enumerated() {
                 let names = LoomDocText.words(section.names + " " + section.id), title = LoomDocText.words(section.title), keywords = LoomDocText.words(section.keywords)
-                XCTAssertEqual(index.heads[position], names + [""] + title)
+                XCTAssertEqual(snapshot.heads[position], names + [""] + title)
                 let norm = 1.2 * (0.25 + 0.75 * Double(max(8, bodies[position].count)) / max(1, average))
                 let counts = [String: Int](bodies[position].map { ($0, 1) }, uniquingKeysWith: +)
                 for word in Set(bodies[position] + names + title + keywords) {
@@ -37,15 +69,15 @@ final class DocsLineEndingTests: XCTestCase {
                 }
                 for token in LoomDocText.tokens(section.text) where token.raw.utf8.count >= 5 && token.raw != token.stem { forms.insert(token.raw + " " + token.stem) }
             }
-            let postings = index.postings.mapValues { list in [Int32: Float](uniqueKeysWithValues: list.map { ($0.section, $0.weight) }) }
+            let postings = snapshot.postings.mapValues { list in [Int32: Float](uniqueKeysWithValues: list.map { ($0.section, $0.weight) }) }
             XCTAssertEqual(postings, weights)
-            XCTAssertTrue(index.postings.values.allSatisfy { list in zip(list, list.dropFirst()).allSatisfy { $0.section < $1.section } })
+            XCTAssertTrue(snapshot.postings.values.allSatisfy { list in zip(list, list.dropFirst()).allSatisfy { $0.section < $1.section } })
             for (word, list) in weights {
                 let count = Double(list.count)
-                XCTAssertEqual(index.inverse[word], log(1 + (Double(unique.count) - count + 0.5) / (count + 0.5)))
+                XCTAssertEqual(snapshot.inverse[word], log(1 + (Double(unique.count) - count + 0.5) / (count + 0.5)))
             }
-            XCTAssertEqual(Set(index.vocabulary.values.flatMap { $0 }.map { String(decoding: $0, as: UTF8.self) }), Set(weights.keys))
-            XCTAssertEqual(Set(index.surface.values.flatMap { $0 }.map { String(decoding: $0.0, as: UTF8.self) + " " + $0.1 }), forms)
+            XCTAssertEqual(Set(snapshot.vocabulary), Set(weights.keys))
+            XCTAssertEqual(Set(snapshot.surface.map { $0.0 + " " + $0.1 }), forms)
         }
     }
 

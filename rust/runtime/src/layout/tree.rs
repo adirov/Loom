@@ -33,6 +33,16 @@ kinds! {
 
 impl Kind {
     #[inline(always)]
+    pub fn needs_layer(self, paints: impl FnOnce() -> bool) -> bool {
+        match self {
+            Kind::Spacer | Kind::Conditional | Kind::ForEach | Kind::Group | Kind::Bind => false,
+            Kind::VStack | Kind::HStack | Kind::ZStack | Kind::List | Kind::HList | Kind::Grid
+            | Kind::Wrap | Kind::Fits => paints(),
+            _ => true,
+        }
+    }
+
+    #[inline(always)]
     pub fn transparent(self) -> bool {
         matches!(self, Kind::Conditional | Kind::ForEach | Kind::Group | Kind::Bind)
     }

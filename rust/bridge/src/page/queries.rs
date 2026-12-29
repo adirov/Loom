@@ -498,7 +498,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("nextWake")] | [Input::Text("nextWake" | "frameWake"), Input::Double(_)] => {
             let scene = page.snapshot().ok()?.display.drawing()?;
-            let wake = if matches!(request[0], Input::Text("frameWake")) { scene.frame_wake() } else { scene.next_wake() };
+            let wake = match request[0] {
+                Input::Text("frameWake") if live.surface.renders_frames => scene.wake,
+                Input::Text("frameWake") => scene.frame_wake(),
+                _ => scene.next_wake(),
+            };
             if let Some(wake) = wake {
                 let elapsed = match (request.get(1), scene.frame_time()) {
                     (Some(Input::Double(now)), Some(at)) => (now - at).max(0.),
@@ -1004,10 +1008,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text("textureSource"), Input::Text(name), Input::Text(consumer)] => {
-            let layout = page.snapshot().ok()?.layout;
+            let snapshot = page.snapshot().ok()?;
+            let layout = snapshot.layout;
             let element = |id| layout.element(page.named_instance(id)? as usize);
             let reader = if consumer.is_empty() { u32::MAX } else { element(consumer)? };
-            let source = layout.texture_source(reader, name)?;
+            let source = loom_runtime::controls::field_capture::texture_source(&snapshot, reader, name)?;
             w.byte(u8::from(source != element(name)? || !layout.layout.tree.is_live(source)))?;
         }
         [Input::Text("headerAt"), Input::Int(id), offset] => {
@@ -1084,7 +1089,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let session = snapshot.session;
             let items = session.instances();
             let item = items.get(at as usize)?;
-            if layout.texture_source(u32::MAX, name)? != layout.element(at as usize)? { return None; }
+            if loom_runtime::controls::field_capture::texture_source(&snapshot, u32::MAX, name)? != layout.element(at as usize)? { return None; }
             let row = std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p as usize))).find(|i| {
                 Kind::from_code(i.kind) == Some(Kind::Group) && i.parent.and_then(|p| items.get(p as usize)).is_some_and(|parent| {
                     Kind::from_code(parent.kind) == Some(Kind::ForEach) &&
@@ -2109,19 +2114,23 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 *reason = Reason::Pending;
                 return None;
             }
-            let at = match args {
-                [] | [Input::Null] => unique(&snapshot, name, None, reason)?,
+            let mut named = || {
+                let at = unique(&snapshot, name, None, reason)?;
+                Some((at, snapshot.layout.laid_instance(snapshot.session, at)?))
+            };
+            let (at, placed) = match args {
+                [] | [Input::Null] => named()?,
                 [Input::Text("opening")] => match activation {
-                    Some(at) => at,
-                    None => unique(&snapshot, name, None, reason)?,
+                    Some(at) => (at, at),
+                    None => named()?,
                 },
-                [Input::Bool(true)] => { *reason = Reason::Stale; activation? }
+                [Input::Bool(true)] => { *reason = Reason::Stale; let at = activation?; (at, at) }
                 [Input::List([generation, Input::Int(identity)])] => {
                     *reason = Reason::Stale;
                     if integer::<u64>(*generation)? != id { return None }
                     let at = snapshot.layout.mounted_instance(loom_runtime::identity::InstanceId(*identity as u64))?;
                     if !snapshot.layout.instance_has_id(snapshot.session, at, name).ok()? { return None }
-                    at
+                    (at, at)
                 }
                 _ => return None,
             };
@@ -2130,7 +2139,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
             }
             *reason = Reason::Absent;
-            let f = page.visible_frame(at, slide(scroll, distance)?, 0.).ok()??;
+            let f = page.visible_frame(placed, slide(scroll, distance)?, 0.).ok()??;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("highlighted")] => {
@@ -2786,7 +2795,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name)] if !name.is_empty() => {
             *reason = Reason::Unavailable;
-            let at = unique(&page.snapshot().ok()?, name, None, reason)?;
+            let snapshot = page.snapshot().ok()?;
+            let at = snapshot.layout.laid_instance(snapshot.session, unique(&snapshot, name, None, reason)?)?;
             let f = if op == "frame" {
                 page.control_frame(at).ok()?
             } else {
@@ -2822,10 +2832,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             if let Some(known) = known { live.shown_rects.remove(known); }
             let at = if slide.is_none() { page.named_instance(name)? } else { unique(&page.snapshot().ok()?, name, None, reason)? };
-            if skip_hidden && is_hidden(page, at)? { return None; }
+            let snapshot = page.snapshot().ok()?;
+            let laid = snapshot.layout.laid_instance(snapshot.session, at)?;
+            if skip_hidden && is_hidden(page, laid)? { return None; }
             let f = match slide {
-                None => page.inspected_frame(at).ok()?,
-                Some(slide) => page.scroll_frame(at, slide).ok()??,
+                None => page.inspected_frame(laid).ok()?,
+                Some(slide) => page.scroll_frame(laid, slide).ok()??,
             };
             if stays {
                 let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
@@ -3843,6 +3855,7 @@ ScrollView {
             Rect().frame(width: 8, height: 8).id("art")
             ZStack { Rect().id("hidden") }.hidden(true)
             ZStack { Rect().preventsCapture() }.id("protected")
+            ZStack { TextField("Password").secretField("pin") }.id("secret")
             ZStack { Rect().id("reader") }.id("around")
         }"#);
         let allowed = |source, consumer| {
@@ -3850,7 +3863,7 @@ ScrollView {
         };
         assert!(allowed("art", "reader"));
         assert!(allowed("art", ""));
-        for source in ["missing", "hidden", "protected", "reader", "around"] {
+        for source in ["missing", "hidden", "protected", "secret", "reader", "around"] {
             assert!(!allowed(source, "reader"), "{source}");
         }
         assert!(!allowed("reader", "around"));

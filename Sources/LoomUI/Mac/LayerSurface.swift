@@ -60,14 +60,6 @@ extension LoomSurfaceValues {
         if layer.magnificationFilter != magnify { layer.magnificationFilter = magnify }
     }
 
-    private static let groupBlendingKey = "allowsGroupBlending"
-    private static let hasGroupBlending = CALayer.instancesRespond(to: NSSelectorFromString("setAllowsGroupBlending:"))
-
-    static func blendThrough(_ host: CALayer) {
-        guard hasGroupBlending, (host.value(forKey: groupBlendingKey) as? Bool) != false else { return }
-        host.setValue(false, forKey: groupBlendingKey)
-    }
-
     static func lineCap(_ s: String) -> CAShapeLayerLineCap { LoomStrokeCap(named: s).layerCap }
     static func lineJoin(_ s: String) -> CAShapeLayerLineJoin { LoomStrokeJoin(named: s).layerJoin }
 

@@ -123,8 +123,7 @@ public extension Document {
     var contentTransitionNodes: [Bool] {
         guard uses(.contentTransition, .counter, .crossfade) else { return [] }
         return memoized("contentTransitionNodes") {
-            let keys: Set<PropKey> = [.contentTransition, .counter, .crossfade]
-            let found = nodes.map { node in (node.kind == .text || node.kind == .image) && node.props.contains { keys.contains($0.key) } }
+            let found = branchFlags.map { $0 & 4 != 0 }
             return found.contains(true) ? found : []
         }
     }
@@ -132,8 +131,7 @@ public extension Document {
     var containerTransitionNodes: [Bool] {
         guard uses(.contentTransition) else { return [] }
         return memoized("containerTransitionNodes") {
-            let without: Set<NodeKind> = [.text, .image, .scroll, .hscroll, .list, .hlist]
-            let found = nodes.map { node in !node.kind.isTransparent && !without.contains(node.kind) && node.props.contains { $0.key == .contentTransition } }
+            let found = branchFlags.map { $0 & 8 != 0 }
             return found.contains(true) ? found : []
         }
     }

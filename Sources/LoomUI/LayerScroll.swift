@@ -308,21 +308,17 @@ final class LoomLayerScrollMotion {
         if trackpadElement === e { (trackpad, trackpadDirty) = (nil, false) }
     }
 
-    private func scroller(_ e: Element, in view: LoomView) -> (ScrollLayer?, LoomScrollTrack)? {
-        if view.rustScrollSurface {
-            guard loom_wheel_track(e.kind == .hscroll, e.style.scrollIndicators) else { return nil }
-            return LoomScrollTrack(width: e.frame.width, height: e.frame.height, contentHeight: e.contentSize.height, scrollerInsets: e.styleScrollerInsets ?? (view.scrollerInsets.top, view.scrollerInsets.bottom),
-                chromeInsets: (e.contentInsetTop, e.contentInsetBottom), style: LoomScrollIndicator.style, minimumTrack: LoomScroller.shortest).map { (nil, $0) }
-        }
-        guard let layer = e.renderObject as? ScrollLayer, !layer.horizontal, layer.showsIndicator else { return nil }
-        return layer.scrollTrack(contentSize: e.contentSize).map { (layer, $0) }
+    private func scroller(_ e: Element, in view: LoomView) -> LoomScrollTrack? {
+        guard view.rustScrollSurface, loom_wheel_track(e.kind == .hscroll, e.style.scrollIndicators) else { return nil }
+        return LoomScrollTrack(width: e.frame.width, height: e.frame.height, contentHeight: e.contentSize.height, scrollerInsets: e.styleScrollerInsets ?? (view.scrollerInsets.top, view.scrollerInsets.bottom),
+            chromeInsets: (e.contentInsetTop, e.contentInsetBottom), style: LoomScrollIndicator.style, minimumTrack: LoomScroller.shortest)
     }
 
     private func scrollerTarget(at p: CGPoint) -> (Element, ScrollLayer?, LoomScrollTrack, CGRect)? {
-        guard let view, let e = view.layerScrollTarget(at: p), let (l, track) = scroller(e, in: view) else { return nil }
+        guard let view, let e = view.layerScrollTarget(at: p), let track = scroller(e, in: view) else { return nil }
         let r = view.rect(of: e)
         guard track.contains(CGPoint(x: p.x - r.minX, y: p.y - r.minY), at: e.scrollPosition) else { return nil }
-        return (e, l ?? view.scrollBar(of: e), track, r)
+        return (e, view.scrollBar(of: e), track, r)
     }
 
     func hover(at p: CGPoint?) {
@@ -343,8 +339,8 @@ final class LoomLayerScrollMotion {
 
     func scrollerMouseDown(at p: CGPoint) -> Bool {
         guard let view, let hit = scrollerTarget(at: p) else { return false }
+        let (e, l, track, r) = hit
         view.restSwiftScrolls()
-        let (e, l, track, r) = scrollerTarget(at: p) ?? hit
         if hovered !== l { hovered?.setIndicatorExpanded(false); hovered = l }
         l?.setIndicatorExpanded(true)
         let step = loom_bar_down(track.indicator(e.scrollPosition), p.y, r.minY, max(1, l?.contentsScale ?? view.renderer.scale), LoomView.input.modifiers.contains(.option), e.pageDistance)
@@ -357,10 +353,10 @@ final class LoomLayerScrollMotion {
         guard let view, let drag = knobDrag else { return false }
         let e = drag.element, top = view.rect(of: e).minY
         view.restSwiftScrolls()
-        guard let (l, track) = scroller(e, in: view) else { knobDrag = nil; return false }
-        let offset = CGFloat(loom_bar_drag(track.indicator(e.scrollPosition), p.y, top, max(1, l?.contentsScale ?? view.renderer.scale), drag.grabFraction))
+        guard let track = scroller(e, in: view) else { knobDrag = nil; return false }
+        let offset = CGFloat(loom_bar_drag(track.indicator(e.scrollPosition), p.y, top, max(1, view.renderer.scale), drag.grabFraction))
         view.scroll(e, toOffset: offset, animated: false)
-        (l ?? view.scrollBar(of: e))?.showIndicator()
+        view.scrollBar(of: e)?.showIndicator()
         return true
     }
 
@@ -397,10 +393,7 @@ extension LoomView {
 
     func layerScrollTarget(at p: CGPoint?, bouncing: Bool = false) -> Element? {
         if let page = rustPage, page.isLive { return page.wheelHit(p, horizontal: false, bouncing: bouncing) }
-        if let p {
-            if let e = hit(runtime.root, p, { loom_wheel_target($0.kind == .scroll, $0.frame.height, $0.contentSize.height, false, false) })?.0 { return e }
-            return bouncing ? hit(runtime.root, p, { loom_wheel_target($0.kind == .scroll, 0, 0, true, $0.style.elastic != .none) })?.0 : nil
-        }
+        guard p == nil else { return nil }
         return LoomFocusTraversal.firstScroll(in: runtime.root) { !$0.style.hidden } matches: { $0.kind == .scroll && $0.rendered && $0.maxScrollOffset > 0 }
     }
 

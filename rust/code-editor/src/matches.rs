@@ -14,7 +14,11 @@ impl PreparedQuery {
         let query_units = units(query);
         Self {
             wanted: key(&query_units),
-            inside: query_units.first().is_some_and(|&first| composed(&[97, first], 1).start == 0),
+            inside: match query_units.as_slice() {
+                &[lead @ 0xD800..=0xDBFF, trail, ..] => composed(&[97, lead, trail], 1).start == 0,
+                &[first, ..] => composed(&[97, first], 1).start == 0,
+                [] => false,
+            },
             multiline: query_units.contains(&10),
         }
     }

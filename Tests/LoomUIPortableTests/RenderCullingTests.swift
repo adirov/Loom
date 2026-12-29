@@ -5,7 +5,6 @@ import XCTest
 
 final class RenderCullingTests: XCTestCase {
     private var session: LoomLayoutSession!
-    private let window = LoomDrawnRows(createMargin: 100, keepMargin: 300, prefetchSlack: 50, deferredDetach: 2)
     private let screen = CGRect(x: 0, y: 1000, width: 200, height: 400)
 
     private func load(_ source: String) throws {
@@ -47,43 +46,6 @@ final class RenderCullingTests: XCTestCase {
             XCTAssertEqual(Flattener.hasFlatKinds(row), !on)
             session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 400), realizedRowsOnly: true)
         }
-    }
-
-    func testAViewIsDrawnNearTheScreenAndDroppedFarFromIt() {
-        func check(_ frame: CGRect, new: LoomDrawnRows.Place, drawn: LoomDrawnRows.Place, line: UInt = #line) {
-            XCTAssertEqual(window.place(of: frame, drawn: false, in: screen), new, "new", line: line)
-            XCTAssertEqual(window.place(of: frame, drawn: true, in: screen), drawn, "drawn", line: line)
-        }
-        func row(_ y: CGFloat) -> CGRect { CGRect(x: 0, y: y, width: 200, height: 20) }
-        func column(_ x: CGFloat) -> CGRect { CGRect(x: x, y: 1100, width: 50, height: 20) }
-        check(row(1200), new: .entering, drawn: .kept)
-        check(row(1499), new: .entering, drawn: .kept)
-        check(row(1501), new: .waiting, drawn: .kept)
-        check(row(1699), new: .waiting, drawn: .kept)
-        check(row(1701), new: .gone, drawn: .gone)
-        check(row(881), new: .entering, drawn: .kept)
-        check(row(879), new: .waiting, drawn: .kept)
-        check(row(681), new: .waiting, drawn: .kept)
-        check(row(679), new: .gone, drawn: .gone)
-        check(column(299), new: .entering, drawn: .kept)
-        check(column(301), new: .waiting, drawn: .kept)
-        check(column(501), new: .gone, drawn: .gone)
-        check(column(-149), new: .entering, drawn: .kept)
-        check(column(-151), new: .waiting, drawn: .kept)
-        check(column(-351), new: .gone, drawn: .gone)
-    }
-
-    func testAWaitingViewAsksForLayersAheadOnlyWhereTheyAreKeptForLong() {
-        func asks(_ x: CGFloat, _ y: CGFloat, by window: LoomDrawnRows? = nil) -> Bool {
-            (window ?? self.window).projects(CGRect(x: x, y: y, width: 200, height: 20), in: screen)
-        }
-        XCTAssertTrue(asks(0, 1649))
-        XCTAssertFalse(asks(0, 1651))
-        XCTAssertTrue(asks(0, 731))
-        XCTAssertFalse(asks(0, 729))
-        XCTAssertTrue(asks(449, 1100))
-        XCTAssertFalse(asks(451, 1100))
-        XCTAssertFalse(asks(0, 1410, by: LoomDrawnRows(createMargin: 300, keepMargin: 300, prefetchSlack: 50, deferredDetach: 2)), "everything that is kept is created at once")
     }
 
     func testRowsOfListsAndContentOfScrollsAreAskedForTheirPlace() throws {
@@ -235,11 +197,8 @@ final class RenderCullingTests: XCTestCase {
         func drop(_ e: Element) { e.forEachInSubtree { $0.rendered = false } }
         func walk(_ e: Element, in visible: CGRect, culls: Bool) {
             if LoomCulling.isCandidate(e) || (culls && !LoomCulling.touches(e.frame, visible) && views.isPlain(e)) {
-                switch window.place(of: e.frame, drawn: e.rendered, in: visible) {
-                case .kept, .entering: break
-                case .gone: return drop(e)
-                case .waiting: return
-                }
+                guard e.frame.intersects(visible.insetBy(dx: -300, dy: -300)) else { return drop(e) }
+                if !e.rendered && !e.frame.intersects(visible.insetBy(dx: -100, dy: -100)) { return }
             }
             visits += 1
             e.rendered = true

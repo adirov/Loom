@@ -53,60 +53,20 @@ public enum NodeKind: UInt8, CaseIterable {
     case glassWave = 48
 
     public static func named(_ name: String) -> NodeKind? {
-        switch name {
-        case "VStack": return .vstack
-        case "HStack": return .hstack
-        case "ZStack", "Physics": return .zstack
-        case "Text": return .text
-        case "Image": return .image
-        case "Spacer": return .spacer
-        case "Divider": return .divider
-        case "Button": return .button
-        case "Toggle": return .toggle
-        case "TextField": return .textField
-        case "Slider": return .slider
-        case "Progress", "ProgressBar": return .progress
-        case "ScrollView", "Scroll": return .scroll
-        case "Pager": return .hscroll
-        case "List", "LazyVStack", "LazyGrid", "LazyVGrid": return .list
-        case "HList", "LazyHStack": return .hlist
-        case "Grid": return .grid
-        case "Rect", "Rectangle", "Path", "MetalView", "Tilemap", "Sprite": return .rect
-        case "Circle": return .circle
-        case "Group": return .group
-        case "Wrap", "Flow": return .wrap
-        case "Spinner": return .spinner
-        case "StepSlider": return .stepSlider
-        case "Media": return .media
-        case "Scene3D": return .scene3D
-        case "Particles": return .particles
-        case "Segments", "SegmentedControl": return .segments
-        case "ViewThatFits": return .fits
-        case "Svg", "SVG": return .svg
-        case "RadialProgress": return .radialProgress
-        case "InfiniteProgress", "ArcProgress": return .infiniteProgress
-        case "VoiceBlob": return .voiceBlob
-        case "PieChart": return .pieChart
-        case "SearchField": return .searchField
-        case "TokenField": return .tokenField
-        case "FireTimer": return .fireTimer
-        case "TimePicker": return .timePicker
-        case "ColorPicker": return .colorPicker
-        case "CodeField": return .codeField
-        case "Chart": return .chart
-        case "ChartPreview": return .chartPreview
-        case "ChartLegend": return .chartLegend
-        case "GlassWave": return .glassWave
-        case "KeyEntry": return .keyEntry
-        default: return nil
-        }
+        NodeKind(rawValue: loom_style_node(name, name.utf8.count))
     }
 
-    public var isFieldInput: Bool { self == .searchField || self == .tokenField || self == .timePicker || self == .codeField || self == .keyEntry }
-
-    public var isTransparent: Bool { self == .conditional || self == .forEach || self == .group || self == .bind }
-
-    public var isScroll: Bool { self == .scroll || self == .hscroll }
+    private static let kinds = (UInt8.min...UInt8.max).map(loom_style_kind_flags)
+    private var traits: UInt16 { Self.kinds[Int(rawValue)] }
+    var isKeyField: Bool { traits & 256 != 0 }
+    var alwaysLayers: Bool { traits & 8 != 0 }
+    var canLayer: Bool { traits & 16 != 0 }
+    var insetsLayer: Bool { traits & 32 != 0 }
+    var roundsLayer: Bool { traits & 64 != 0 }
+    var mirrorsControl: Bool { traits & 128 != 0 }
+    public var isTransparent: Bool { traits & 1 != 0 }
+    public var isFieldInput: Bool { traits & 2 != 0 }
+    public var isScroll: Bool { traits & 4 != 0 }
 }
 
 public enum PropKey: UInt16, CaseIterable {
@@ -420,81 +380,28 @@ public enum PropKey: UInt16, CaseIterable {
     case rowPin = 292
     case scrollPath = 293
 
-    static let byName: [String: PropKey] = {
-        var r: [String: PropKey] = [:]
-        for k in PropKey.allCases where !k.isSlotTarget && k != .menuPoint && k != .tapPoint && k != .hoverPoint && k != .rowHeight && k != .changeOf && k != .onChangeOf && k != .greyTint && k != .secretFormat { r[String(describing: k)] = k }
-        r["alignment"] = .align
-        r["color"] = .foreground
-        r["fill"] = .background
-        r["radius"] = .cornerRadius
-        r["corner"] = .cornerRadius
-        r["action"] = .onTap
-        r["isOn"] = .binding
-        r["lines"] = .lineLimit
-        r["lineBreak"] = .truncation
-        r["weight"] = .fontWeight
-        r["size"] = .fontSize
-        r["design"] = .fontDesign
-        r["features"] = .fontFeatures
-        r["direction"] = .layoutDirection
-        r["label"] = .accessibilityLabel
-        r["matched"] = .matchedGeometry
-        r["min"] = .minValue
-        r["max"] = .maxValue
-        r["titles"] = .steps
-        r["selected"] = .value
-        r["level"] = .value
-        r["frameWidth"] = .width
-        r["frameHeight"] = .height
-        r["help"] = .tooltip
-        return r
-    }()
-
-    public static func named(_ name: String) -> PropKey? { byName[name] }
+    public static func named(_ name: String) -> PropKey? {
+        PropKey(rawValue: loom_style_property(name, name.utf8.count))
+    }
 
     static let valueTagBits: UInt8 = 2
     static let valueTagMask: UInt8 = (1 << valueTagBits) - 1
     static let encodableCount = 1 << (16 - Int(valueTagBits))
 
-    public static var aliases: [String: PropKey] { byName.filter { $0.key != String(describing: $0.value) } }
+    public static let aliases: [String: PropKey] = {
+        guard let bytes = try? loom_property_aliases(0, [0], 0).bytes() else { return [:] }
+        var reader = LoomRustReader(bytes)
+        guard let pairs: [(String, PropKey)] = reader.items(minimum: 8, { r in
+            guard let name = r.text(), let id = r.count(), let raw = UInt16(exactly: id), let key = PropKey(rawValue: raw) else { return nil }
+            return (name, key)
+        }), reader.isAtEnd else { return [:] }
+        return Dictionary(pairs, uniquingKeysWith: { _, last in last })
+    }()
 
-    public var isInternal: Bool { self == .changeOf || self == .onChangeOf || self == .binding || self == .condition || self == .items || self == .key || isSlotTarget || self == .menuPoint || self == .tapPoint || self == .hoverPoint }
-
-    public var isSlotTarget: Bool { self == .scrollBinding || self == .geometryBinding }
-
-    var overlapping: [PropKey] {
-        switch self {
-        case .padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing:
-            return [.padding, .paddingH, .paddingV, .paddingTop, .paddingBottom, .paddingLeading, .paddingTrailing]
-        case .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing:
-            return [.margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing]
-        default:
-            return []
-        }
-    }
-
-    public var affectsLayout: Bool {
-        switch self {
-        case .sampling, .alphaMorphology, .elastic, .hitThrough, .stripWheel, .secretField, .blocksPaging, .swallowsScroll, .controlled, .scrollBinding, .geometryBinding, .menuPoint, .tapPoint, .accessibilityUnclippedFrame, .accessibilitySelected, .reveal, .onReveal, .sticky, .contentMode, .crossfade, .step, .accessibilityAction, .onAccessibilityAction, .corners, .borderSides, .particles, .replicate, .transform, .anchor, .blend, .backdrop, .stroke, .dash, .lineCap, .lineJoin, .fillRule, .speed, .timeOffset, .beginTime, .scrub, .shader, .disabled, .gradient, .shadowStyle, .blur, .rotation3D, .mask, .pathData, .rasterize, .pressColor, .pressScale, .hoverColor, .ripple, .pressOpacity, .onLongPress, .onMenu, .tapOnPress, .onLink, .onTextAction, .limit, .hold, .background, .foreground, .borderColor, .borderWidth, .opacity, .shadow, .cornerRadius, .onTap, .onChange, .binding, .clip, .animation, .offsetX, .offsetY, .scale, .rotation, .id, .accessibilityLabel, .accessibilityRole, .accessibilityValue, .accessibilityHelp, .keyframes, .matchedGeometry, .onDrag, .onMove, .tint, .transition, .strikethrough, .underline, .selectable, .value, .minValue, .maxValue, .scaleX, .scaleY, .colorAnimation, .contentTransition, .physics, .body, .onSwipe, .blobs, .joint, .onHover, .allow, .scene3d, .node3d, .preventsCapture, .panel3d, .onRemove, .linear, .playback, .onScrub, .roll, .zIndex, .moveDisabled, .hoverImage, .pressImage, .hoverTint, .pressTint, .cursor, .backface, .cube, .onDrop, .onDropHover, .dropKinds, .tooltip, .position, .onPage, .section, .glassGroup, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .scrollIndicators, .belowNatives, .yieldsToControls, .takesFocus, .dragThreshold, .focusable, .onAccessibilityAdjust, .aboveNatives, .knob, .origin, .onFocus, .loading, .chartType, .axisX, .chartRange, .chartVisible, .onZoom, .onZoomOut, .loadMore, .game, .sound, .audio, .flipsForRightToLeft, .busy, .snapshotSource, .hoverPoint:
-            return false
-        case .longPressDelay:
-            return false
-        case .onAppear, .onDisappear:
-            return false
-        case .flightSource, .flightTarget, .onFlight, .rowPin, .scrollPath:
-            return false
-        case .symbol:
-            return false
-        case .changeOf, .onChangeOf:
-            return false
-        case .hitShape, .holdsFirst, .grayscale, .renderingMode, .greyTint, .windowPointerPress, .caretColor, .morphRadius:
-            return false
-        case .secretFormat:
-            return true
-        default:
-            return true
-        }
-    }
+    private static let flags = (0...(PropKey.allCases.map(\.rawValue).max() ?? 0)).map(loom_style_property_flags)
+    public var isInternal: Bool { Self.flags[Int(rawValue)] & 1 != 0 }
+    public var isSlotTarget: Bool { Self.flags[Int(rawValue)] & 2 != 0 }
+    public var affectsLayout: Bool { Self.flags[Int(rawValue)] & 4 != 0 }
 }
 
 public enum PropValue: Hashable {
@@ -798,44 +705,28 @@ struct LoomSlotIndex: Hashable {
 
 final class LoomDocumentFacts {
     private let lock = NSLock()
-    private var tooltips: Set<Int32>?
-    private var tooltipsKnown = false
-    private var scans = 0
+    private struct Cached<T> {
+        private var value: T?
+        private(set) var scans = 0
 
-    func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? {
-        lock.lock()
-        defer { lock.unlock() }
-        if tooltipsKnown { return tooltips }
-        scans += 1
-        tooltips = find()
-        tooltipsKnown = true
-        return tooltips
+        mutating func get(_ find: () -> T) -> T {
+            if let value { return value }
+            scans += 1
+            let found = find()
+            value = .some(found)
+            return found
+        }
     }
 
-    var tooltipScans: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return scans
-    }
+    private var tooltips = Cached<Set<Int32>?>()
+    private var used = Cached<[Bool]>()
+    private var flags = Cached<[UInt8]>()
 
-    private var used: [Bool]?
-    private var usedPropScanCount = 0
-
-    func usedProps(_ find: () -> [Bool]) -> [Bool] {
-        lock.lock()
-        defer { lock.unlock() }
-        if let used { return used }
-        usedPropScanCount += 1
-        let found = find()
-        used = found
-        return found
-    }
-
-    var usedPropScans: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return usedPropScanCount
-    }
+    func tooltipNodes(_ find: () -> Set<Int32>?) -> Set<Int32>? { lock.withLock { tooltips.get(find) } }
+    func usedProps(_ find: () -> [Bool]) -> [Bool] { lock.withLock { used.get(find) } }
+    func branches(_ find: () -> [UInt8]) -> [UInt8] { lock.withLock { flags.get(find) } }
+    var tooltipScans: Int { lock.withLock { tooltips.scans } }
+    var usedPropScans: Int { lock.withLock { used.scans } }
 
     private var memos: [String: Any] = [:]
 
@@ -919,7 +810,7 @@ public struct Document: Hashable {
 
     public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
         var linked = exprs
-        Expr.link(&linked)
+        Expr.link(&linked, execution: false)
         self.init(title: title, state: state, linked: linked, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 
@@ -963,8 +854,11 @@ public struct Document: Hashable {
     }
 
     package var tooltipNodes: Set<Int32>? {
-        let used = uses(.tooltip)
-        return facts.facts.tooltipNodes { used ? findTooltipNodes() : nil }
+        let flags = uses(.tooltip) ? branchFlags : []
+        return facts.facts.tooltipNodes {
+            let found = Set(flags.indices.lazy.filter { flags[$0] & 1 != 0 }.map(Int32.init))
+            return found.isEmpty ? nil : found
+        }
     }
 
     package var tooltipNodeScans: Int { facts.facts.tooltipScans }
@@ -979,34 +873,26 @@ public struct Document: Hashable {
 
     public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 
-    private func findTooltipNodes() -> Set<Int32>? {
-        var visited = [Bool](repeating: false, count: nodes.count)
-        var found = Set<Int32>()
-        func visit(_ index: Int32) {
-            guard nodes.indices.contains(Int(index)), !visited[Int(index)] else { return }
-            visited[Int(index)] = true
-            var holds = nodes[Int(index)].props.contains { $0.key == .tooltip }
-            for child in nodes[Int(index)].children {
-                visit(child)
-                holds = holds || found.contains(child)
+    var branchFlags: [UInt8] {
+        facts.facts.branches {
+            var input = [root]
+            input.reserveCapacity(1 + nodes.count * 6)
+            for node in nodes {
+                input.append(Int32(node.kind.rawValue))
+                input.append(Int32(node.props.count))
+                for p in node.props { input.append(Int32(p.key.rawValue)) }
+                input.append(Int32(node.children.count))
+                input.append(contentsOf: node.children)
             }
-            if holds { found.insert(index) }
+            var output = [UInt8](repeating: 0, count: nodes.count)
+            guard !output.isEmpty, loom_document_branches(input, input.count, &output, output.count) == LOOM_BRIDGE_DONE else { return [] }
+            return output
         }
-        visit(root)
-        return found.isEmpty ? nil : found
     }
 
     package func handlesAppearance(under list: Int32) -> Bool {
-        memoized("onAppear.\(list)") {
-            var visited = [Bool](repeating: false, count: nodes.count)
-            func visit(_ index: Int32) -> Bool {
-                guard nodes.indices.contains(Int(index)), !visited[Int(index)] else { return false }
-                visited[Int(index)] = true
-                return nodes[Int(index)].props.contains { $0.key == .onAppear || $0.key == .onDisappear }
-                    || nodes[Int(index)].children.contains(where: visit)
-            }
-            return nodes[Int(list)].children.contains(where: visit)
-        }
+        let flags = branchFlags
+        return flags.indices.contains(Int(list)) && flags[Int(list)] & 2 != 0
     }
 
     public func slot(named name: String) -> Int? {
@@ -1034,7 +920,7 @@ public struct Document: Hashable {
 }
 
 extension Document {
-    public var hasKeyFields: Bool { nodes.contains { $0.kind == .timePicker || $0.kind == .codeField || $0.kind == .keyEntry } }
+    public var hasKeyFields: Bool { nodes.contains { $0.kind.isKeyField } }
 
     var functionUses: [(String, LoomFunction.Kind?)]? {
         memoized("functionUses") {

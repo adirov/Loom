@@ -19,7 +19,11 @@ final class RestingRowsTests: XCTestCase {
     }
 
     private func drawn(_ view: LoomView) -> Int {
-        view.elements { $0.kind == .text && LoomRestingRows.row(of: $0).map { row in row.children.contains { $0.renderObject != nil } } == true }.count
+        view.elements { element in
+            guard element.kind == .text, let anchor = LoomLazyAnchor.capture(for: element, in: view.runtime),
+                  let row = anchor.list?.children.first(where: { view.runtime.rowKey(of: $0) == anchor.key }) else { return false }
+            return row.children.contains { $0.renderObject != nil }
+        }.count
     }
 
     func testRestingRowsHaveNoLayersAndComeBack() throws {
@@ -66,7 +70,9 @@ final class RestingRowsTests: XCTestCase {
 
         let list = try makeList("for part in [1] key part { Text(item.name).id(item.name) }")
         let nested = try XCTUnwrap(list.element(id: "row 1"))
-        XCTAssertEqual(LoomRestingRows.row(of: nested)?.parent?.isLazy, true)
+        let anchor = try XCTUnwrap(LoomLazyAnchor.capture(for: nested, in: list.runtime))
+        XCTAssertEqual(anchor.list?.isLazy, true)
+        XCTAssertEqual(anchor.key, .string("row 1"))
     }
 
     func testRepeatedPicturesBesideMediaRestUntilRequested() throws {

@@ -9259,6 +9259,123 @@ ZStack {
     }
 }
 
+fn leaving(view: &str, surface: loom_runtime::page::Surface, check: impl FnOnce(&loom_runtime::display::Scene)) {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(&r##"
+ZStack {
+    if true {
+        VIEW.transition("fade|fade")
+    }
+}.frame(width: 100, height: 60)
+"##.replace("VIEW", view));
+    let surface = Surface { viewport: Size { width: 100., height: 60. }, ..surface };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let moving = page.step(&[], &[], Surface { now: 1.25, ..surface }, &mut Room).unwrap();
+    check(moving.display.drawing().unwrap());
+}
+
+#[test]
+fn keyframes_of_a_part_go_on_while_its_view_leaves() {
+    use loom_runtime::display::{Affine, Step};
+    let around = |x: f64, y: f64, t: Affine| Affine::moved(-x, -y).then(t).then(Affine::moved(x, y));
+    let (larger, turned) = (Affine::scaled(1.2, 1.2), Affine::turned(20f64.to_radians()));
+    for (keys, look, expected, growth) in [
+        ("x: [0, 40]", "", Affine::moved(5., 0.), [0.; 2]),
+        ("y: [0, -40]", "", Affine::moved(0., -5.), [0.; 2]),
+        ("x: [0, 40]", ".rotation(90)", Affine::moved(0., 5.), [0.; 2]),
+        ("x: [0, 40]", ".scale(0.5)", Affine::moved(2.5, 0.), [0.; 2]),
+        ("scale: [0, 1]", "", around(50., 30., larger), [0.; 2]),
+        ("scale: [0, 1]", ".rotation(90)", around(50., 30., larger), [0.; 2]),
+        ("scale: [1, 1, 0], times: [0, 0.625, 1]", ".offset(y: 10)", around(50., 40., Affine::scaled(2. / 3., 2. / 3.)), [0.; 2]),
+        ("scaleX: [0, 1]", "", around(50., 30., Affine::scaled(1.2, 1.)), [0.; 2]),
+        ("scaleY: [0, 1]", ".rotation(90)", around(50., 30., Affine::scaled(1.2, 1.)), [0.; 2]),
+        ("rotation: [0, 160]", "", around(50., 30., turned), [0.; 2]),
+        ("rotation: [0, 160]", ".scale(0.5)", around(50., 30., turned), [0.; 2]),
+        ("rotation: [0, 160], x: [0, 40]", "", around(75., 30., turned).then(Affine::moved(5., 0.)), [0.; 2]),
+        ("width: [0, 20]", "", Affine::moved(0., 0.), [2.5, 0.]),
+        ("height: [0, 20]", ".scale(0.5)", Affine::moved(0., 0.), [0., 1.25]),
+        ("x: [0, 40], delay: 0.5", "", Affine::moved(5., 0.), [0.; 2]),
+        ("x: [0, 40], delay: 1.3", "", Affine::moved(4., 0.), [0.; 2]),
+        ("x: [0, 40], repeat: false, duration: 1.4", "", Affine::moved(-50. / 1.4, 0.), [0.; 2]),
+    ] {
+        let looped = if keys.contains("repeat") { "" } else { ", duration: 2, repeat: true" };
+        let part = format!("Rect().fill(\"#0000ff\").frame(width: 10, height: 10).keyframes({keys}{looped}, curve: \"linear\")");
+        leaving(&format!("ZStack {{ ZStack {{ {part} }}.frame(width: 20, height: 20){look} }}.frame(width: 100, height: 60)"), Default::default(), |scene| {
+            let slides = &scene.exits.slides;
+            let is_box = |at: usize| matches!(scene.commands[at].step, Step::Fill { color, .. } if color[2] == 1.);
+            let (part, _) = slides.places(scene.exits.sources[0].slides.clone()).find(|(_, at)| is_box(*at)).unwrap_or_else(|| panic!("{keys} {look}"));
+            let slid = slides.at(part, scene.exits.time, 1.5);
+            let whole = Affine::moved(slid.by[0], slid.by[1]).then(slid.turn.unwrap_or(Affine::moved(0., 0.)));
+            let sides = |t: Affine| [t.a, t.b, t.c, t.d, t.tx, t.ty];
+            assert!(sides(whole).iter().zip(sides(expected)).all(|(side, goal)| (side - goal).abs() < 1e-6), "{keys} {look}: {whole:?} {expected:?}");
+            assert!(slid.growth.iter().zip(growth).all(|(side, goal)| (side - goal).abs() < 1e-6), "{keys} {look}: {:?}", slid.growth);
+        });
+    }
+}
+
+#[test]
+fn keyframes_of_a_corner_a_line_and_a_shadow_go_on_while_their_view_leaves() {
+    let line = "Path(\"M0 0H20\").contentMode(\"original\").border(\"#0000ff\", 2, dash: [4, 4]).stroke(start: 0.1, end: 0.5).frame(width: 20, height: 10)";
+    let card = "Rect().fill(\"#0000ff\").frame(width: 20, height: 20).shadow(radius: 3, color: \"#ff0000\")";
+    for (part, radius, trim, shade) in [
+        (format!("{card}.keyframes(cornerRadius: [0, 8], "), Some([5., 6.]), None, None),
+        (format!("{card}.keyframes(shadowOpacity: [0, 1], "), None, None, Some(1.2)),
+        (format!("{line}.keyframes(strokeEnd: [0, 1], "), None, Some(([0.1, 0.75], 0.)), None),
+        (format!("{line}.keyframes(strokeStart: [0, 0.5], strokeEnd: [0.5, 1], "), None, Some(([0.375, 0.875], 0.)), None),
+        (format!("{line}.keyframes(lineDashPhase: [0, 8], "), None, Some(([0.1, 0.5], 6.)), None),
+    ] {
+        leaving(&format!("ZStack {{ {part}duration: 2, repeat: true, curve: \"linear\") }}.frame(width: 100, height: 60)"), Default::default(), |scene| {
+            let (slides, since) = (&scene.exits.slides, scene.exits.time);
+            let (at, _) = slides.places(scene.exits.sources[0].slides.clone()).next().unwrap();
+            let slid = slides.at(at, since, 1.5);
+            assert_eq!(slid.radii.map(|radii| radii.map(|corners| corners[0])), Some(radius.unwrap_or([0.; 2])), "{part}");
+            assert_eq!((slides.line(at, 1.5), slides.shade(at, since, 1.5), slides.has_lines()), (trim, shade, trim.is_some()), "{part}");
+        });
+    }
+}
+
+#[test]
+fn a_view_that_leaves_carries_its_own_keyframes_into_its_exit() {
+    let place = Frame { x: 40., y: 20., width: 20., height: 20. };
+    for (keys, scales, expected) in [
+        ("x: [0, 40]", false, Frame { x: 45., ..place }),
+        ("width: [0, 20]", false, Frame { width: 22.5, ..place }),
+        ("scale: [0, 1]", true, place),
+        ("scaleX: [0, 1]", false, place),
+    ] {
+        leaving(&format!("Rect().fill(\"#0000ff\").frame(width: 20, height: 20).keyframes({keys}, duration: 2, repeat: true, curve: \"linear\")"), Default::default(), |scene| {
+            let slides = &scene.exits.slides;
+            let part = scene.exits.sources[0].slides.start;
+            assert_eq!((slides.owner_scales(part), slides.scales(part)), (scales, scales), "{keys}");
+            assert_eq!(slides.owner_frame(part, place, scene.exits.time, 1.5), expected, "{keys}");
+        });
+    }
+}
+
+#[test]
+fn only_keyframes_that_run_go_on_while_their_view_leaves() {
+    use loom_runtime::page::Surface;
+    let part = "Rect().fill(\"#0000ff\").frame(width: 10, height: 10)";
+    let keys = "keyframes(x: [0, 40], duration: 2, repeat: true, curve: \"linear\")";
+    for (inner, reduces_motion, goes_on) in [
+        (format!("{part}.{keys}"), false, true),
+        (format!("{part}.{keys}"), true, false),
+        (part.into(), false, false),
+        (format!("{part}.keyframes(x: [0, 40], duration: 1, curve: \"linear\")"), false, false),
+        (format!("{part}.keyframes(x: [7, 7], duration: 2, repeat: true)"), false, false),
+        (format!("{part}.keyframes(opacity: [0, 1], duration: 2, repeat: true)"), false, false),
+        (format!("ZStack {{ {part}.{keys} }}.frame(width: 10, height: 10).speed(0)"), false, false),
+        (format!("ZStack {{ {part}.{keys} }}.frame(width: 10, height: 10).replicate(count: 3, x: 12, delay: 0.1)"), false, false),
+    ] {
+        leaving(&format!("ZStack {{ {inner} }}.frame(width: 100, height: 60)"), Surface { reduces_motion, ..Default::default() }, |scene| {
+            let slides = &scene.exits.slides;
+            let mut parts = scene.exits.sources.iter().flat_map(|source| slides.places(source.slides.clone()));
+            let moves = parts.any(|(part, _)| slides.at(part, scene.exits.time, 1.5).by != [0.; 2]);
+            assert_eq!(moves, goes_on, "{inner} {reduces_motion}");
+        });
+    }
+}
+
 #[test]
 fn the_shadow_of_a_child_keeps_moving_while_its_parent_leaves() {
     use loom_runtime::{

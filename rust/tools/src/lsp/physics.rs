@@ -863,6 +863,10 @@ pub fn kinds(call: &str, label: Option<&str>) -> &'static [&'static str] {
     row(KINDS, if has_material { "material" } else { call })
 }
 
+pub fn game_label(call: &str, label: &str) -> bool {
+    GAME.iter().any(|row| row.0 == call && row.1 == label)
+}
+
 fn info(call: &str, label: &str) -> Option<(&'static str, &'static str)> {
     let game = GAME
         .iter()

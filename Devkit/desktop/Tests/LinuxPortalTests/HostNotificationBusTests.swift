@@ -563,4 +563,79 @@ final class HostNotificationBusTests: XCTestCase {
             XCTAssertTrue(HostNotificationBus.current === second)
         }
     }
+
+    func testReceiveNameAfterDisconnectIsIgnored() {
+        defer { HostNotificationBus.current?.receive(8, id: 0, code: 0, text: "") }
+
+        guard let bus = HostNotificationBus.connect(open: { true }) else {
+            return XCTFail("expected connection")
+        }
+
+        bus.receive(8, id: 0, code: 0, text: "")
+        bus.receive(1, id: 9, code: 0, text: "late")
+        XCTAssertEqual(bus.bufferedNameCount, 0)
+    }
+
+    func testUnknownAndFailedCapabilityIDsDoNotPolluteNames() {
+        defer { HostNotificationBus.current?.receive(8, id: 0, code: 0, text: "") }
+
+        var sentIDs: [UInt32] = []
+        weak var weakBus: HostNotificationBus?
+        guard let bus = HostNotificationBus.connect(open: { true }, make: {
+            HostNotificationBus(askCapabilities: { id in
+                sentIDs.append(id)
+                if sentIDs.count == 1 {
+                    weakBus?.receive(1, id: id, code: 0, text: "partial")
+                    return false
+                }
+                return true
+            })
+        }) else {
+            return XCTFail("expected connection")
+        }
+        weakBus = bus
+
+        bus.receive(1, id: 2, code: 0, text: "orphan")
+        XCTAssertEqual(bus.bufferedNameCount, 0)
+
+        var failedReply: [String]?? = .some(["sentinel"])
+        bus.capabilities { failedReply = .some($0) }
+        XCTAssertTrue(failedReply == .some(nil))
+        XCTAssertEqual(bus.bufferedNameCount, 0)
+
+        var reply: [String]?
+        bus.capabilities { reply = $0 }
+        XCTAssertEqual(sentIDs, [1, 2])
+
+        bus.receive(1, id: 2, code: 0, text: "body")
+        bus.receive(2, id: 2, code: 1, text: "")
+        XCTAssertEqual(reply, ["body"])
+        XCTAssertEqual(bus.bufferedNameCount, 0)
+    }
+
+    func testCapabilitiesReceivesAllNamesForActiveRequest() {
+        defer { HostNotificationBus.current?.receive(8, id: 0, code: 0, text: "") }
+
+        var sentIDs: [UInt32] = []
+        guard let bus = HostNotificationBus.connect(open: { true }, make: {
+            HostNotificationBus(askCapabilities: { id in
+                sentIDs.append(id)
+                return true
+            })
+        }) else {
+            return XCTFail("expected connection")
+        }
+
+        var reply: [String]?
+        bus.capabilities { reply = $0 }
+        XCTAssertEqual(sentIDs.count, 1)
+
+        bus.receive(1, id: sentIDs[0], code: 0, text: "actions")
+        bus.receive(1, id: sentIDs[0], code: 0, text: "body")
+        bus.receive(2, id: sentIDs[0], code: 1, text: "")
+        bus.receive(1, id: sentIDs[0], code: 0, text: "late")
+
+        XCTAssertEqual(reply, ["actions", "body"])
+        XCTAssertEqual(bus.bufferedNameCount, 0)
+    }
 }

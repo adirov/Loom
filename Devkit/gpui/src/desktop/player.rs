@@ -182,7 +182,7 @@ impl Content {
         if replace_str(&mut self.status, status) {
             fields.insert("PlaybackStatus", self.status.clone().into());
         }
-        if self.rate != rate {
+        if rate.is_finite() && rate > 0.0 && self.rate != rate {
             self.rate = rate;
             fields.extend([
                 ("Rate", rate.into()),
@@ -304,17 +304,17 @@ impl Controls {
 
     #[zbus(property)]
     fn rate(&self) -> f64 {
-        shown(|c| c.rate)
+        player(|p| p.shown.rate).unwrap_or(1.0)
     }
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        shown(|c| c.rate.min(1.0))
+        player(|p| p.shown.rate.min(1.0)).unwrap_or(1.0)
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        shown(|c| c.rate.max(1.0))
+        player(|p| p.shown.rate.max(1.0)).unwrap_or(1.0)
     }
 
     #[zbus(property)]
@@ -625,6 +625,19 @@ mod tests {
             assert_eq!(end.header().member().unwrap(), "Close");
             assert_eq!(end.header().path().unwrap().as_str(), format!("{PORTAL_PATH}/request/{sender}/{token}"));
         }
+        lock().take();
+        let controls = Controls {
+            event: ignored,
+            position,
+        };
+        assert_eq!(
+            (
+                controls.rate(),
+                controls.minimum_rate(),
+                controls.maximum_rate()
+            ),
+            (1.0, 1.0, 1.0)
+        );
     }
 
     #[test]
@@ -680,5 +693,44 @@ mod tests {
         assert!(content.apply(playing(track)).is_empty());
         assert!(content.apply(playing("invalid")).contains_key("Metadata"));
         assert_eq!(content.track.as_str(), NO_TRACK);
+    }
+
+    #[test]
+    fn invalid_rates_are_ignored_and_keep_previous_rate() {
+        let mut content = Content::default();
+        assert_eq!(content.rate, 1.0);
+        let publish = |content: &mut Content, rate| {
+            content.apply(Publication {
+                status: "Playing",
+                rate,
+                track: "/org/telegram/desktop/track/1",
+                length: Some(60_000_000),
+                title: "Track",
+                artists: vec!["Artist".into()],
+                artwork: "",
+                next: false,
+                previous: false,
+                seek: false,
+            })
+        };
+        assert!(!publish(&mut content, 1.5).is_empty());
+        assert_eq!(content.rate, 1.5);
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0, -0.0] {
+            assert!(
+                publish(&mut content, invalid).is_empty(),
+                "rate {invalid:?}"
+            );
+            assert_eq!(content.rate, 1.5, "rate {invalid:?}");
+            assert!(
+                publish(&mut content, invalid).is_empty(),
+                "repeat rate {invalid:?}"
+            );
+            assert_eq!(content.rate, 1.5, "repeat rate {invalid:?}");
+        }
+        assert_eq!(
+            names(publish(&mut content, 0.5)),
+            ["MaximumRate", "MinimumRate", "Rate"]
+        );
+        assert_eq!(content.rate, 0.5);
     }
 }

@@ -246,6 +246,7 @@ enum {
 @interface LoomPinnedLayer : LoomDisplayLayer
 @property(nonatomic, weak) LoomPinGroup *group;
 @property(nonatomic) BOOL fixed;
+@property(nonatomic, strong) NSNumber *pinKey;
 @end
 
 @implementation LoomPinnedLayer
@@ -1637,6 +1638,11 @@ static void changeDigit(CALayer *layer, const LayerStyle *s) {
     [CATransaction commit];
 }
 
+static void unbindPin(LoomMacDisplay *display, LoomPinnedLayer *pin) {
+    if (pin.pinKey && [display->_pinned objectForKey:pin.pinKey] == pin)
+        [display->_pinned removeObjectForKey:pin.pinKey];
+}
+
 static void recycleRemovedLayer(LoomMacDisplay *display, CALayer *layer) {
     if (!layer) return;
     if ([layer isKindOfClass:LoomDisplayLayer.class]) {
@@ -2217,6 +2223,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 ((LoomDisplayLayer *)removed)->_poolKind = 0;
                 ((LoomDisplayLayer *)removed)->_dirty |= LoomDirtyUnpoolable;
             }
+            if ([removed isKindOfClass:LoomPinnedLayer.class]) unbindPin(display, (LoomPinnedLayer *)removed);
             recycleRemovedLayer(display, removed);
             return true;
         }
@@ -2385,11 +2392,18 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (!display->_pinScrolls) display->_pinScrolls = [NSHashTable weakObjectsHashTable];
             [display->_pinScrolls addObject:(LoomPinGroup *)layer];
             break;
-        case rowPinned:
+        case rowPinned: {
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;
             if (!display->_pinned) display->_pinned = [NSMapTable strongToWeakObjectsMapTable];
-            [display->_pinned setObject:layer forKey:@((uint64_t)s->args[0] << 32 | (uint64_t)s->args[1])];
+            LoomPinnedLayer *pin = (LoomPinnedLayer *)layer;
+            NSNumber *key = @((uint64_t)s->args[0] << 32 | (uint64_t)s->args[1]);
+            if (![pin.pinKey isEqual:key]) {
+                unbindPin(display, pin);
+                pin.pinKey = key;
+            }
+            [display->_pinned setObject:pin forKey:key];
             break;
+        }
         case 28: case 31: {
             if (dl) playLoops(display, dl, &dl->_loops, bytes, length);
             CAEdgeAntialiasingMask edges = s->flags & 2 ? 0 : kAllEdges;

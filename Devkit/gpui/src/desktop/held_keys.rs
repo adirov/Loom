@@ -27,7 +27,7 @@ thread_local! {
 }
 
 fn is_character(key: &str) -> bool {
-    key.chars().nth(1).is_none()
+    !key.is_empty() && key.chars().nth(1).is_none()
 }
 
 fn take(key: &str) -> Vec<Held> {
@@ -208,6 +208,23 @@ mod tests {
                 assert_eq!(names(), ["left"]);
                 assert_eq!(up(visual, "left"), 1);
             }
+        });
+    }
+
+    #[test]
+    fn an_empty_key_release_leaves_held_characters_alone() {
+        assert!(!is_character(""));
+        with_window(|visual| {
+            down(visual, "w->w", false);
+            down(visual, "a->a", false);
+            down(visual, "left", false);
+            assert!(take("").is_empty());
+            assert_eq!(names(), ["w", "a", "left"]);
+            let renamed: Vec<_> = take("z").into_iter().map(|h| h.name).collect();
+            assert_eq!(renamed, ["w", "a"]);
+            assert_eq!(names(), ["left"]);
+            assert_eq!(up(visual, "left"), 1);
+            assert!(names().is_empty());
         });
     }
 

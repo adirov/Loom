@@ -661,6 +661,7 @@ impl<'doc> Page<'doc> {
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
             self.host_changed = true;
+            self.layout.note(&self.session);
             if let Some(asked) = self.session.pending_animation()
                 && self.host_animation.is_none_or(|kept| asked.curve.duration > kept.curve.duration)
             {
@@ -1308,6 +1309,16 @@ impl<'doc> Page<'doc> {
         self.schedule_without(false)
     }
 
+    pub fn host_motion_schedule(&self) -> (bool, f64) {
+        let (immediate, frame, due) = self.schedule(false);
+        if !immediate && frame && self.display.drawing().is_some_and(|s| {
+            s.wake.into_iter().chain(s.field_wake).all(|delay| delay > crate::display::FRAME)
+        }) {
+            return (false, due.min(self.surface.now));
+        }
+        (immediate || frame, due)
+    }
+
     pub fn set_host_clock(&mut self, clock: f64) {
         if let Some(scene) = self.display.drawing_mut() {
             scene.clock = clock;
@@ -1339,7 +1350,14 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn schedule_without(&self, turns: bool) -> (bool, f64) {
-        let wake = self.display.drawing().and_then(|s| if turns { s.wake } else { s.next_wake() });
+        let (immediate, frame, due) = self.schedule(turns);
+        (immediate || frame, due)
+    }
+
+    fn schedule(&self, turns: bool) -> (bool, bool, f64) {
+        let scene = self.display.drawing();
+        let wake = scene.and_then(|s| if turns { s.wake } else { s.next_wake() });
+        let frame = self.surface.renders_frames && wake.is_some_and(|delay| delay <= crate::display::FRAME);
         let immediate = self.layout.charts.waits()
             || self.layout.content_moving()
             || self.slides.moving()
@@ -1355,11 +1373,11 @@ impl<'doc> Page<'doc> {
                 .as_ref()
                 .is_some_and(|i| i.controls.steps_move(self.surface.now) || i.edit_menus.moves())
             || self.session.scene_moving()
-            || self.display.drawing().is_some_and(|s| s.host_physics_moving())
-            || wake.is_some_and(|delay| delay <= 0.0 || self.surface.renders_frames && delay <= crate::display::FRAME);
+            || scene.is_some_and(|s| s.host_physics_moving())
+            || wake.is_some_and(|delay| delay <= 0.);
         let due = [
             if self.host_timers { None } else { self.session.next_deadline() },
-            self.display.drawing().and_then(|s| s.next(self.surface.now, turns)),
+            scene.and_then(|s| s.next(self.surface.now, turns)),
             self.tips().and_then(|tips| tips.next_due()),
             self.layout.row_drag.as_ref().and_then(|drag| drag.due()),
             self.interaction.as_ref().and_then(|i| i.controls.step_wake(self.surface.now)).map(|wait| self.surface.now + wait),
@@ -1368,7 +1386,7 @@ impl<'doc> Page<'doc> {
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min);
-        (immediate, due)
+        (immediate, frame, due)
     }
 
     pub fn spoken_frame(
@@ -1383,13 +1401,6 @@ impl<'doc> Page<'doc> {
         Ok(self.interaction.as_ref().and_then(|state| {
             state.view.spoken_frame(instance, identity, slide, viewport, clipped)
         }))
-    }
-
-    pub fn spoken_chart_step(&mut self, instance: u32, index: usize) -> Result<Option<access::SpokenChartChange>> {
-        if !access::can_adjust(&self.session, instance)? {
-            return Ok(None);
-        }
-        self.layout.spoken_chart_step(&self.session, instance, index)
     }
 
     pub fn spoken_nodes(&mut self, host: &impl AccessHost) -> Result<Vec<AccessNode>> {
@@ -1699,7 +1710,7 @@ impl<'doc> Page<'doc> {
                 }
                 change = match self.layout.chart_step(&self.session, instance, index as usize)? {
                     Some(crate::controls::charts::ChartStep::Change(change)) => Some(change),
-                    Some(crate::controls::charts::ChartStep::Page(_)) => None,
+                    Some(crate::controls::charts::ChartStep::Page) => None,
                     None => return Ok(false),
                 };
             }
@@ -1994,14 +2005,12 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn named_instance(&self, name: &str) -> Option<u32> {
-        let element = self.layout.find(&self.session, name).ok()??;
-        self.layout.instance(element)
+        self.layout.find_instance(&self.session, name, None).ok()?
     }
 
     pub fn named_descendant(&self, name: &str, ancestor: u32) -> Option<u32> {
         let root = self.layout.element(ancestor as usize)?;
-        let element = self.layout.find_in(&self.session, name, Some(root)).ok()??;
-        self.layout.instance(element)
+        self.layout.find_instance(&self.session, name, Some(root)).ok()?
     }
 
     pub fn pin_scroll(&self) -> Option<&crate::display::PinScroll> {
@@ -4044,6 +4053,16 @@ impl<'doc> Page<'doc> {
             return Some(&self.layout.active_field(state.controls.focus?)?.edit);
         }
         Some(&typing.editor.edit)
+    }
+
+    pub fn paste_target(&self) -> Result<Option<(&str, bool)>> {
+        let Some(at) = self.focus() else { return Ok(None) };
+        let node = self.session.instances().get(at as usize).ok_or(Error::InvalidReference)?;
+        if !matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField)) {
+            return Ok(None);
+        }
+        let Some(id) = crate::controls::focus::field_id(&self.session, at)? else { return Ok(None) };
+        Ok(Some((id, access::is_secret(&self.session, at)?)))
     }
 
     pub fn types_secret(&self) -> bool {

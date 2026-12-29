@@ -348,7 +348,6 @@ public final class Element {
     static let touchedBit: UInt8 = 0x01
     static let renderedBit: UInt8 = 0x02
     static let measuredBit: UInt8 = 0x20
-    static let widenedBit: UInt8 = 0x40
     static let walkStaticBit: UInt8 = 0x80
 
     @inline(__always)
@@ -419,7 +418,7 @@ public final class Element {
                 measuredProposal = p
                 storedBits |= Element.measuredBit
             } else {
-                storedBits &= ~(Element.measuredBit | Element.widenedBit)
+                storedBits &= ~Element.measuredBit
             }
             measuredRange = .exact
             textMeasureWidth = .nan
@@ -674,34 +673,12 @@ public final class Element {
     }
 
     public var insetsLayer: Bool {
-        switch kind {
-        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
-        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
-        default: return false
-        }
+        kind.insetsLayer || kind == .slider && !style.vertical && (style.lineWidth == nil || style.linear == .null)
     }
+    public var roundsLayer: Bool { kind.roundsLayer }
 
-    public var roundsLayer: Bool {
-        switch kind {
-        case .divider, .toggle, .colorPicker, .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend, .glassWave: return false
-        default: return true
-        }
-    }
-
-    @inline(__always)
-    var alignCode: UInt8 {
-        let c = storedStyle.alignCode
-        if c != Style.alignUnparsed { return c }
-        let parsed = Style.alignCode(storedStyle.align)
-        storedStyle.cacheAlignCode(parsed)
-        return parsed
-    }
-
-    @inline(__always)
-    func alignment(axis: Int) -> Align {
-        let c = alignCode
-        return c == 0 ? .center : Align(rawValue: c >> (axis == 0 ? 0 : 2) & 3) ?? .center
-    }
+    var alignCode: UInt8 { Align.code(storedStyle.align) }
+    func alignment(axis: Int) -> Align { Align(storedStyle.align, axis: axis) }
 
     public var layoutParent: Element? {
         var p = parent
@@ -710,16 +687,7 @@ public final class Element {
     }
 
     public var needsLayer: Bool {
-        switch kind {
-        case .text, .image, .button, .toggle, .slider, .stepSlider, .media, .progress, .spinner, .scroll, .hscroll, .rect, .circle, .divider, .textField, .scene3D, .particles, .segments,
-             .svg, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .searchField, .tokenField, .fireTimer, .timePicker, .colorPicker, .codeField, .keyEntry, .chart,
-             .chartPreview, .chartLegend, .glassWave:
-            return true
-        case .vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits:
-            return style.needsLayer
-        case .spacer, .conditional, .forEach, .group, .bind:
-            return false
-        }
+        kind.alwaysLayers || kind.canLayer && style.needsLayer
     }
 
     public var isInBusySubtree: Bool {
@@ -795,7 +763,6 @@ public struct UpdateResult {
     public var animationCurve: LoomCurve?
     package var lazyRowMoves: [LoomLazyRowMove] = []
     package var changesChildren = false
-    package var movedRows: Set<ObjectIdentifier> { Set(lazyRowMoves.compactMap { $0.row.map(ObjectIdentifier.init) }) }
 }
 
 public final class LoomGeometryTarget {

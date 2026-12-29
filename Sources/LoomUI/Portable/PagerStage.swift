@@ -36,8 +36,10 @@ extension LoomView: PagerStage {
         let p = convert(windowPoint, from: nil)
         #if os(macOS) && !LOOM_PORTABLE
         if let owned = rustPage?.ownsHorizontalSwipe(at: p, revealIsOpen: isRevealActive, edgeZone: edgeZone) { return owned }
-        #endif
+        return isRevealActive
+        #else
         return holdsHorizontalSwipe(revealIsOpen: isRevealActive, scrollsTitles: scrollsTitles, edgeZone: edgeZone) { hit(runtime.root, p, $0) }
+        #endif
     }
 
     public func pagerWheel(_ event: LoomInputEvent) -> Bool {
@@ -93,7 +95,7 @@ extension PagerStage {
         guard neighbor >= 0, neighbor < e.pageCount, drawnContains(e, p) else { return false }
         if case let .record(options)? = revealedElement?.style.reveal, options["edge"] != nil { return false }
         if runtime.hasBlocksPaging {
-            if loomRustControls, let page = inputPage {
+            if let page = inputPage {
                 if page.blocksPaging(p) { return false }
             } else if LoomWheelGuard.holdsPages(under: hit(runtime.root, p) { _ in true }?.0) { return false }
         }

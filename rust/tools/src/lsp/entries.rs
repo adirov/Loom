@@ -1,6 +1,6 @@
 use super::units::{Tokens, Units, is_blank, produced, trim};
-use crate::{Value, protocol::Fields};
-use loom_compiler::Trust;
+use crate::{Value, language::Fields};
+use crate::Trust;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -424,6 +424,11 @@ impl Function {
 }
 
 pub fn prelude(source: &str, host: &str, docs: &str) -> Vec<Entry> {
+    prelude_locations(source, host, docs).into_iter().map(|(entry, _)| entry).collect()
+}
+
+pub fn prelude_locations(source: &str, host: &str, docs: &str) -> Vec<(Entry, std::ops::Range<usize>)> {
+    use super::units::{start, end};
     let docs = table(docs);
     let tokens = &produced(source)[..];
     let source = Units::new(source);
@@ -438,13 +443,15 @@ pub fn prelude(source: &str, host: &str, docs: &str) -> Vec<Entry> {
             continue;
         };
         let (found, mut j) = super::symbols::read_parameters(tokens, i + 2, &source, true);
+        let from = start(&tokens[i]);
+        let mut to = tokens.get(j).map(end).unwrap_or(from);
         if tokens.is_symbol(j, "{") {
             let mut depth = 1;
             j += 1;
             while j < tokens.len() && depth > 0 {
                 match tokens.symbol(j) {
                     Some("{") => depth += 1,
-                    Some("}") => depth -= 1,
+                    Some("}") => { depth -= 1; to = end(&tokens[j]); }
                     _ => {}
                 }
                 j += 1
@@ -461,21 +468,21 @@ pub fn prelude(source: &str, host: &str, docs: &str) -> Vec<Entry> {
             .filter(|p| !p.is_optional)
             .map(|p| format!("{}: …", p.name))
             .collect();
-        out.push(Entry {
+        out.push((Entry {
             detail: body.clone(),
             example: Some(format!("{name}({})", needed.join(", "))),
             insert: Some(Parameter::call(name, &parameters)),
             parameters,
             ..Entry::new(name, "component", "Prelude", signature, one_line(&body))
-        });
+        }, from..to.min(source.len()).max(from + 1)));
         i = j.max(i + 1)
     }
     out
 }
 
-fn table(markdown: &str) -> HashMap<String, String> {
+pub fn table(markdown: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    for line in crate::docs::lines(markdown).filter(|l| l.starts_with("| `")) {
+    for line in crate::documentation::lines(markdown).filter(|l| l.starts_with("| `")) {
         let cells = cells(line);
         if cells.len() < 3 {
             continue;
@@ -494,7 +501,7 @@ fn table(markdown: &str) -> HashMap<String, String> {
     out
 }
 
-fn cells(line: &str) -> Vec<String> {
+pub fn cells(line: &str) -> Vec<String> {
     let ticks = |at: usize| line[at..].bytes().take_while(|&b| b == b'`').count();
     let mut out = Vec::new();
     let mut current = String::new();

@@ -3,106 +3,21 @@ import LoomCore
 
 extension LoomDocs {
     public static func slug(_ text: String) -> String {
-        let characters = Array(text.lowercased())
-        var out = ""
-        var dash = false
-        for (offset, character) in characters.enumerated() {
-            let word = character.isLetter || character.isNumber || character == "_"
-            let joined = character == "." && offset + 1 < characters.count && !out.isEmpty && !dash
-                && (characters[offset + 1].isLetter || characters[offset + 1].isNumber)
-            if word || joined {
-                if dash, !out.isEmpty { out.append("-") }
-                out.append(character)
-                dash = false
-            } else {
-                dash = true
-            }
-        }
-        return out.isEmpty ? "section" : out
+        var data = Documentation.request("slug", [.string(text)])
+        return data.text() ?? ""
     }
 
     public static func markdownSections(_ markdown: String, id base: String, topic: String, kind: String, maxBytes: Int = 4000, prior: Double = 1) -> [LoomDocSection] {
-        struct Block {
-            var heading: String
-            var level: Int
-            var parent: String
-            var lines: [String]
-        }
-        var blocks: [Block] = [Block(heading: "", level: 1, parent: "", lines: [])]
-        var fence = false
-        var title = topic
-        var parent = ""
-        for line in LoomDocText.markdownLines(markdown) {
-            if line.hasPrefix("```") { fence.toggle() }
-            if !fence, let level = headingLevel(line) {
-                let heading = LoomDocText.trimmed(String(line.dropFirst(level + 1)))
-                if level == 1 {
-                    title = heading
-                    blocks[0].lines.append(line)
-                    continue
-                }
-                if level <= 3 {
-                    if level == 2 { parent = heading }
-                    blocks.append(Block(heading: heading, level: level, parent: level == 2 ? "" : parent, lines: [line]))
-                    continue
-                }
-            }
-            blocks[blocks.count - 1].lines.append(line)
-        }
-        var out: [LoomDocSection] = []
-        var used: Set<String> = []
-        for block in blocks {
-            let text = LoomDocText.trimmed(block.lines.joined(separator: "\n"), newlines: true)
-            guard text.count > (block.heading.isEmpty ? 0 : block.heading.count + 6) else { continue }
-            let name = block.heading.isEmpty ? base : base + "/" + slug(block.heading.replacingOccurrences(of: "`", with: ""))
-            var id = name
-            var count = 1
-            while !used.insert(id).inserted {
-                count += 1
-                id = "\(name)-\(count)"
-            }
-            let heading = block.heading.isEmpty ? title : block.heading
-            let names = headingNames(block.heading).joined(separator: " ")
-            let label = block.parent.isEmpty ? "\(topic) › \(heading)" : "\(topic) › \(block.parent) › \(heading)"
-            let chunks = chunked(text, maxBytes: maxBytes)
-            for (offset, chunk) in chunks.enumerated() {
-                let chunkID = offset == 0 ? id : id + "#\(offset + 1)"
-                let chunkTitle = offset == 0 ? label : label + " (\(offset + 1))"
-                out.append(LoomDocSection(id: chunkID, title: chunkTitle, kind: kind, names: names, keywords: block.parent, text: chunk, prior: prior))
-            }
-        }
-        return out
+        var data = Documentation.request("markdown", [.string(markdown), .string(base), .string(topic), .string(kind), .int(maxBytes), .double(prior)])
+        return data.items(minimum: 32) { input -> LoomDocSection? in
+            guard let id = input.text(), let title = input.text(), let kind = input.text(), let names = input.text(),
+                  let keywords = input.text(), let text = input.text(), let prior = input.double() else { return nil }
+            return LoomDocSection(id: id, title: title, kind: kind, names: names, keywords: keywords, text: text, prior: prior)
+        } ?? []
     }
 
     static func chunked(_ text: String, maxBytes: Int) -> [String] {
-        guard text.utf8.count > maxBytes else { return [text] }
-        var chunks: [String] = []
-        var current: [String] = []
-        var used = 0
-        var fence = false
-        var paragraph: [String] = []
-        func flushParagraph() {
-            let size = paragraph.reduce(0) { $0 + $1.utf8.count + 1 }
-            if used + size > maxBytes, !current.isEmpty {
-                chunks.append(LoomDocText.trimmed(current.joined(separator: "\n"), newlines: true))
-                current = []
-                used = 0
-            }
-            current.append(contentsOf: paragraph)
-            used += size
-            paragraph = []
-        }
-        for line in LoomDocText.markdownLines(text) {
-            if line.hasPrefix("```") { fence.toggle() }
-            paragraph.append(line)
-            if !fence, LoomDocText.trimmed(line).isEmpty { flushParagraph() }
-        }
-        flushParagraph()
-        if !current.isEmpty { chunks.append(LoomDocText.trimmed(current.joined(separator: "\n"), newlines: true)) }
-        return chunks.flatMap { chunk -> [String] in
-            guard chunk.utf8.count > maxBytes * 2 else { return [chunk] }
-            return LoomDocIndex.pages(chunk, limit: maxBytes)
-        }
+        Documentation.strings("chunks", text, limit: maxBytes)
     }
 
     static var catalogNames: Set<String> {

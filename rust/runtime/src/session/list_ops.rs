@@ -221,7 +221,61 @@ pub(super) fn same_item(values: Values<'_>, a: Value, b: Value) -> Result<bool> 
             && values.equivalent(a, b)?))
 }
 
+const STAGED_ROWS: usize = 64;
+
+fn edit_range(ops: &[ListOp<'_>], count: usize) -> Range<usize> {
+    if ops.is_empty() || ops.len() >= count || count > COLLECTION_LIMIT {
+        return 0..count;
+    }
+    let mut first = count;
+    let mut end = 0;
+    for op in ops {
+        let at = match *op {
+            ListOp::Patch { at: Some(i), .. } | ListOp::Update { at: Some(i), .. } if i < count => {
+                i
+            }
+            _ => return 0..count,
+        };
+        first = first.min(at);
+        end = end.max(at + 1);
+        if end - first > STAGED_ROWS.min(count / 2) {
+            return 0..count;
+        }
+    }
+    first..end
+}
+
 impl Turn<'_, '_> {
+    fn edited_list(
+        &mut self,
+        list: TableRange,
+        range: Range<usize>,
+        rows: &[Value],
+    ) -> Result<Option<Value>> {
+        let original = self.values().list(list)?;
+        if range.len() == original.len() {
+            if original == rows {
+                return Ok(None);
+            }
+            return self.state.arena.list(rows).map(Some);
+        }
+        let edited = original[..range.start]
+            .iter()
+            .chain(rows)
+            .chain(&original[range.end..]);
+        if &original[range.clone()] == rows && original.iter().eq(edited) {
+            return Ok(None);
+        }
+        let (value, start) =
+            self.state
+                .arena
+                .clone_list_with_slack(&self.doc.constants, list, 0)?;
+        for (i, &row) in range.zip(rows) {
+            self.state.arena.set_list_item(start, i, row);
+        }
+        Ok(Some(value))
+    }
+
     pub(super) fn list_ops(
         &mut self,
         slot: SlotId,
@@ -270,17 +324,24 @@ impl Turn<'_, '_> {
             .enumerate()
             .take_while(|(i, op)| matches!(op, ListOp::Insert { at, .. } if *at == *i as i64))
             .count();
+        let mut range = edit_range(ops, old_len);
         let (prefix, ops) = ops.split_at(front);
         if let Some(positions) = &mut self.state.edit_positions { positions.extend(0..front); }
         moved.iter_mut().for_each(|at| *at += front);
-        let mut rows = Vec::with_capacity(old_len + front);
-        for op in prefix {
-            if let ListOp::Insert { record, .. } = op {
-                self.budget.charge(old_len)?;
-                rows.push(record.value(&self.doc.constants, &mut self.state.arena)?);
+        let mut staged = [Value::Null; STAGED_ROWS];
+        let mut rows = Vec::new();
+        if range.len() == old_len {
+            rows.reserve_exact(old_len + front);
+            for op in prefix {
+                if let ListOp::Insert { record, .. } = op {
+                    self.budget.charge(old_len)?;
+                    rows.push(record.value(&self.doc.constants, &mut self.state.arena)?);
+                }
             }
+            rows.extend_from_slice(self.values().list(list)?);
+        } else {
+            staged[..range.len()].copy_from_slice(&self.values().list(list)?[range.clone()]);
         }
-        rows.extend_from_slice(self.values().list(list)?);
         for &op in ops {
             let (key, hint) = match op {
                 ListOp::Insert { at, record } => {
@@ -322,8 +383,25 @@ impl Turn<'_, '_> {
                 ListOp::Move { key, from, .. } => (key, from),
             };
             let key = key.value(&self.doc.constants, &mut self.state.arena)?;
-            let Some(i) = keys.find(self, &rows, key, hint, ops.len() > 1)? else {
+            let found = if range.len() == old_len {
+                keys.find(self, &rows, key, hint, ops.len() > 1)?
+            } else if let Some(i) = hint
+                && keys.matches(self, staged[i - range.start], i, key)?
+            {
+                Some(i)
+            } else {
+                rows.extend_from_slice(self.values().list(list)?);
+                rows[range.clone()].copy_from_slice(&staged[..range.len()]);
+                range = 0..old_len;
+                keys.find(self, &rows, key, None, ops.len() > 1)?
+            };
+            let Some(i) = found else {
                 continue;
+            };
+            let row = if range.len() == old_len {
+                &mut rows[i]
+            } else {
+                &mut staged[i - range.start]
             };
             match op {
                 ListOp::Remove { .. } => {
@@ -333,6 +411,7 @@ impl Turn<'_, '_> {
                     moved.retain(|&at| at != i);
                     moved.iter_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
                     keys.index = None;
+                    continue;
                 }
                 ListOp::Move { to, .. } => {
                     let dest = to.clamp(0, rows.len() as i64 - 1) as usize;
@@ -354,29 +433,28 @@ impl Turn<'_, '_> {
                         }
                         keys.index = None;
                     }
+                    continue;
                 }
                 ListOp::Update { record, .. } => {
-                    rows[i] = record.value(&self.doc.constants, &mut self.state.arena)?
+                    *row = record.value(&self.doc.constants, &mut self.state.arena)?
                 }
                 ListOp::Patch { fields, .. } => {
                     self.budget.charge(fields.len())?;
                     for &(field, value) in fields {
-                        let Value::Record(id) = rows[i] else {
+                        let Value::Record(id) = *row else {
                             break;
                         };
                         let Value::String(name) = self.state.arena.push_text(field)? else {
                             return Err(Error::Limit("input string"));
                         };
                         let value = value.value(&self.doc.constants, &mut self.state.arena)?;
-                        rows[i] = self.write_record(id, name, value)?;
+                        *row = self.write_record(id, name, value)?;
                     }
                 }
                 ListOp::Insert { .. } | ListOp::Splice { .. } => return Err(Error::InvalidReference),
             }
-            if (keys.index.is_some() || self.state.edit_positions.is_some())
-                && matches!(op, ListOp::Update { .. } | ListOp::Patch { .. })
-            {
-                if !keys.matches(self, rows[i], i, key)? {
+            if keys.index.is_some() || self.state.edit_positions.is_some() {
+                if !keys.matches(self, *row, i, key)? {
                     keys.index = None;
                     self.state.edit_positions = None;
                 } else if let Some(positions) = &mut self.state.edit_positions {
@@ -384,10 +462,14 @@ impl Turn<'_, '_> {
                 }
             }
         }
-        if self.values().list(list)? == rows {
+        let edited = if range.len() == old_len {
+            rows.as_slice()
+        } else {
+            &staged[..range.len()]
+        };
+        let Some(mut value) = self.edited_list(list, range, edited)? else {
             return Ok(());
-        }
-        let mut value = self.state.arena.list(&rows)?;
+        };
         if let Some((id, name)) = parent {
             value = self.write_record(id, name, value)?;
         }

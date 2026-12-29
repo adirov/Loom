@@ -131,6 +131,22 @@ fn nested_argument(s: &str) -> Option<(&str, &str)> {
 }
 
 impl<'a> Color<'a> {
+    pub fn hex(value: u32) -> [u8; 9] {
+        let mut bytes = [0; 9];
+        rgba_text(value, &mut bytes);
+        bytes
+    }
+
+    pub fn packed(hex: &str) -> Option<u32> {
+        let v = u32::from_str_radix(hex, 16).ok()?;
+        match hex.len() {
+            3 => Some(((v >> 8) * 17) << 24 | ((v >> 4 & 15) * 17) << 16 | (v & 15) * 17 << 8 | 255),
+            6 => Some(v << 8 | 255),
+            8 => Some(v),
+            _ => None,
+        }
+    }
+
     pub fn parse(s: &'a str) -> Option<Self> {
         if !fits(s) || matches!(s, "" | "clear" | "none") {
             return None;
@@ -196,13 +212,7 @@ impl<'a> Color<'a> {
             return None;
         }
         let mut c = if let Some(hex) = prefix(base, "#") {
-            let v = u32::from_str_radix(hex, 16).ok()?;
-            Self::Rgba(match hex.len() {
-                3 => ((v >> 8) * 17) << 24 | ((v >> 4 & 15) * 17) << 16 | (v & 15) * 17 << 8 | 255,
-                6 => v << 8 | 255,
-                8 => v,
-                _ => return None,
-            })
+            Self::Rgba(Self::packed(hex)?)
         } else {
             Self::Token(base)
         };

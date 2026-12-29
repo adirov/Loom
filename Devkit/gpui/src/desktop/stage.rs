@@ -449,7 +449,9 @@ pub fn expect_single_frame() {
 pub fn end() -> Scene {
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
-        let (next, parts) = (s.end_cycles(), s.end_parts());
+        let parts = s.end_parts();
+        s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
+        let next = s.end_cycles();
         s.end_arcs();
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
@@ -490,7 +492,6 @@ pub fn end() -> Scene {
                 s.low_frames = 0;
             }
         }
-        s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
         s.frame.measure(s.frame.viewport, s.scale);
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         s.layers.forget(0);

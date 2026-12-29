@@ -2,5 +2,10 @@ state groups = [0, 1, 2, 3]
 ZStack(alignment: .topLeading) {
     for g in groups key g { Circle().fill("#ff0000").frame(width: 30, height: 30).rowPin(id: "p\(g)", from: g * 10, to: g * 10 + 9, line: 8, edge: .bottom, bottom: 4).id("p\(g)") }
     for d in range(4) key d { Rect().fill("#aaaaff").frame(height: 20).fillWidth().rowPin(id: "d\(d)", from: d * 10, to: d * 10 + 9, line: 8).id("d\(d)") }
-    Rect().fill("#ffff00").frame(height: 20).fillWidth().rowPin(from: 2, to: 39, line: 8, level: 1).id("topic")
+    for t in groups key t {
+        ZStack(alignment: .topLeading) {
+            if t == 1 { Rect().fill("#ffff00").frame(height: 20).fillWidth() }
+        }.frame(height: 20).fillWidth().rowPin(from: t == 1 ? 2 : t * 10, to: 39, line: 8, level: 1)
+            .id(t == 1 ? "topic" : "empty\(t)")
+    }
 }.fillWidth().fillHeight()

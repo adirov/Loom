@@ -13,7 +13,7 @@ mod tokens;
 mod told;
 
 pub(crate) use actions::{holds, is_movable, list_and_row, moving, perform, turn, waits};
-pub use actions::{OfferedAction, offered_actions, visit_actions};
+pub use actions::{OfferedAction, identified_actions, offered_actions, visit_actions};
 pub use allowed::{Allowed, allowed};
 pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub(crate) use fields::{has_secret_name, is_secret};
@@ -222,11 +222,6 @@ fn as_string(values: Values<'_>, value: Value) -> Result<Option<String>> {
 
 pub(crate) fn can_adjust(session: &Session<'_>, instance: u32) -> Result<bool> {
     Ok(!actions::holds(session, instance, key::DISABLED)? && !actions::waits(session, instance)?)
-}
-
-pub enum SpokenChartChange {
-    Range([f64; 2]),
-    Series(Vec<String>),
 }
 
 pub enum ControlAction {

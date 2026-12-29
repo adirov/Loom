@@ -61,7 +61,8 @@ final class HostSounds: LinuxSoundHost {
         for index in 0..<sound.frames {
             for channel in 0..<sound.channels {
                 let sample = sound.samples[channel * sound.frames + index]
-                let bits = wholeNumbers ? UInt32(truncatingIfNeeded: Int32(exactly: (max(-1, min(1, sample)) * 32767).rounded()) ?? 0) : sample.bitPattern
+                let clamped = sample.isNaN ? 0 : max(-1, min(1, sample))
+                let bits = wholeNumbers ? UInt32(truncatingIfNeeded: Int32(exactly: (clamped * 32767).rounded()) ?? 0) : sample.bitPattern
                 for byte in 0..<width { wave.append(UInt8(truncatingIfNeeded: bits >> (byte * 8))) }
             }
         }

@@ -727,9 +727,9 @@ final class LiveResizeTests: LoomUITestCase {
         let realizedBefore = restFE.children.count
         XCTAssertGreaterThan(realizedBefore, 60)
 
-        let anchorPin = try XCTUnwrap(view.capturePins(limit: 1).first?.rows.first)
-        let anchorIndex = try XCTUnwrap(anchorPin.row.locals.last?.asInt)
-        let anchorScreenY0 = anchorPin.y - scroll.scrollOffset.y
+        let anchor = try XCTUnwrap(view.visibleRows().first { $0.node == restFE.node })
+        let anchorIndex = anchor.index
+        let anchorScreenY0 = anchor.rect.minY
 
         let measures0 = view.layoutEngine.measureCount
         view.viewWillStartLiveResize()

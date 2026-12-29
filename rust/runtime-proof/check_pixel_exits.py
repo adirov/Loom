@@ -465,6 +465,37 @@ ZStack(alignment: .topLeading) {
         replay_exit(swift, native, f"goes on: {name}", "state step = 0\non hide() { step = step + 1 }\n\nZStack {\n"
                     f'if step < 2 {{ {body}.transition("|fade/0.4").animation(0.4) }}\n{hint}.offset(y: 37)\n'
                     '}.frame(width: 160, height: 80).background("#242424")\n', first=[{"handle": {"name": "hide", "args": []}}, {"advance": 100}])
+    loop = 'duration: 1, repeat: true, curve: "linear")'
+    arc = 'Path("M12 2A10 10 0 0 1 22 12").contentMode("original").border("#ffffff", 3).frame(width: 24, height: 24)'
+    pair = f'ZStack {{ {box} {hint.replace("80", "20")} }}.frame(width: 60, height: 34).background("#336699")'
+    spot = 'Circle().fill("#ffffff").frame(width: 20, height: 20)'
+    masked = lambda part: f'Rect().fill("#cc6633").frame(width: 60, height: 34).mask {{ {part} }}'
+    parts = (
+        ("x", f"{box}.keyframes(x: [-30, 30], {loop}"),
+        ("y", f"{box}.keyframes(y: [-10, 10], {loop}"),
+        ("the scale of a group", f"{pair}.keyframes(scale: [0.5, 1.2], {loop}"),
+        ("scaleX", f"{box}.keyframes(scaleX: [0.3, 1], {loop}"),
+        ("scaleY", f"{box}.keyframes(scaleY: [0.3, 1], {loop}"),
+        ("the rotation of an arc", f"{arc}.keyframes(rotation: [0, 360], {loop}"),
+        ("the rotation of a round box", f"{box}.cornerRadius(8).keyframes(rotation: [0, 360], {loop}"),
+        ("x in a rotation", f"ZStack {{ {box}.keyframes(x: [-20, 20], {loop} }}.frame(width: 60, height: 24).background(\"#336699\").keyframes(rotation: [0, 360], {loop}"),
+        ("the width", f"{box}.anchor(.trailing).keyframes(width: [10, 60], {loop}"),
+        ("the height", f"{box}.keyframes(height: [6, 30], {loop}"),
+        ("the corner radius", f"{box}.keyframes(cornerRadius: [0, 12], {loop}"),
+        ("the end of a stroke", f'{arc.replace("0 0 1 22 12", "0 1 1 11 2")}.keyframes(strokeEnd: [0, 1], {loop}'),
+        ("the dashes of a line", f'Path("M2 12H60").contentMode("original").border("#ffffff", 3).dash([6, 4]).frame(width: 62, height: 24).keyframes(lineDashPhase: [0, -20], {loop}'),
+        ("the opacity of a shadow", f'{box}.shadow(radius: 5, y: 3, color: "#ff0000").keyframes(shadowOpacity: [0.1, 1], {loop}'),
+        ("x after a delay", f"{box}.keyframes(x: [0, 60], delay: 0.45, {loop}"),
+        ("x that ends", f'{box}.offset(x: 20).keyframes(x: [-30, 30], duration: 0.5, curve: "linear")'),
+        ("the rotation of late copies", f"ZStack {{ {arc} }}.frame(width: 24, height: 24).replicate(count: 4, rotation: 40, delay: 0.1).keyframes(rotation: [0, 360], {loop}"),
+        ("x in a mask", masked(f"{spot}.keyframes(x: [-20, 20], {loop}")),
+        ("x of a view with a mask", f"{masked(spot)}.keyframes(x: [-30, 30], {loop}"),
+    )
+    with patch.dict(os.environ, LOOM_PROOF_ACTIVE="1", TG_RUST_UI_PAGES="0"):
+        for name, body in parts:
+            replay_exit(swift, native, f"keyframes go on: {name}", stack(f'if visible {{ VStack(spacing: 2) {{ {body}\n{hint} }}.transition("|fade/0.4").animation(0.4) }}\n{hint}.offset(y: 37)'))
+        for name, body in (("x", f"{pair}.keyframes(x: [-30, 30], {loop}"), ("the width", f"{box}.keyframes(width: [10, 60], {loop}")):
+            replay_exit(swift, native, f"keyframes of a view that shrinks go on: {name}", stack(f'if visible {{ {body}.transition("|shrink").animation(0.4) }}\n{hint}.offset(y: 37)'))
     card = f'ZStack {{ {box} {hint.replace("80", "20")} }}.frame(width: 60, height: 40).background("#336699").opacity(0.5)'
     for name, body in (("alone", card), ("round", card.replace(".opacity", ".cornerRadius(12).clip().opacity")), ("part of a view", f"VStack(spacing: 2) {{ {card}\n{hint} }}")):
         replay_exit(swift, native, f"a see-through card slides over a box: {name}", stack(f'{hint.replace("80", "20")}.offset(x: -50)\nif visible {{ {body}.transition("|slideLeft/0.4").animation(0.4) }}'))

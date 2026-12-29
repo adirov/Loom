@@ -14,7 +14,7 @@ use loom_runtime::{
         text_drag::{self, Landing},
     },
     identity::InstanceId,
-    layout::tree::Kind,
+    layout::{drafts, tree::Kind},
     model::SlotId,
     session::{Event, Input},
 };
@@ -251,7 +251,7 @@ impl Keyboard {
             field.save(screen);
         }
         let text = field.editor.edit.text().to_owned();
-        let keeps = field.search && !text.is_empty();
+        let keeps = field.search && !field.actions.secure && !text.is_empty();
         if keeps {
             let binding = search::Binding {
                 text: field.synced.text,
@@ -281,6 +281,20 @@ impl Keyboard {
                 self.drafts.push(draft);
             }
         }
+        let kept = self
+            .drafts
+            .iter()
+            .map(|draft| (draft.identity, draft.text.as_str()));
+        let active = self
+            .field
+            .as_ref()
+            .filter(|field| field.search && !field.actions.secure)
+            .map(|field| (field.identity, field.editor.edit.text()));
+        let drafts = kept.chain(active).map(|(identity, text)| drafts::Draft {
+            field: drafts::DraftField::Nameless(identity),
+            text: text.to_owned(),
+        });
+        screen.page.take_drafts(drafts.collect());
     }
 
     pub fn focus(&mut self, screen: &mut Screen, instance: Option<u32>) {

@@ -272,6 +272,36 @@ final class ListOpsCoreTests: XCTestCase {
         XCTAssertEqual(LoomListMerge.longestIncreasingSubsequence([0, 4, 5, 6, 1, 2]), [0, 4, 5, 6])
     }
 
+    func testMoveIndicesReplayAgainstSectionWithMixedEdits() throws {
+        var seed: UInt64 = 2718
+        func draw(_ count: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int(seed >> 33) % count
+        }
+        for _ in 0..<400 {
+            let left = Array(0..<draw(96))
+            var right = Array(0..<draw(112))
+            for i in right.indices { right.swapAt(i, draw(i + 1)) }
+            let diff = LoomListMerge.mergeKeyed(left: left, right: right, id: { $0 }, isEqual: ==)
+            let ops = LoomListMerge.ops(from: diff, left: left[...], indexOffset: 2, key: Value.int, record: Value.int)
+            var rows = [-2, -1] + left
+            for op in ops {
+                switch op {
+                case let .remove(key, at?):
+                    XCTAssertEqual(Value.int(rows.remove(at: at)), key)
+                case let .move(key, to, from?):
+                    let item = rows.remove(at: from)
+                    XCTAssertEqual(Value.int(item), key)
+                    rows.insert(item, at: to)
+                case let .insert(at, record):
+                    rows.insert(try XCTUnwrap(record.asInt), at: at)
+                default: XCTFail("unexpected list operation")
+                }
+            }
+            XCTAssertEqual(rows, [-2, -1] + right)
+        }
+    }
+
     func testSectionMergesAndOpsUseRelativePositionsForTrimmedSlices() throws {
         let left = [88, 17, 24, 31, 45, 99][1..<5]
         let right = [24, 42, 43, 144, 145, 17][1..<5]

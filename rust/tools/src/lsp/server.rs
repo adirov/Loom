@@ -225,6 +225,7 @@ pub struct Server {
     pub environment: Environment,
     host: Host,
     prelude_error: Option<loom_compiler::CompileError>,
+    prelude_dirty: bool,
     initialized: bool,
     completion_base: i64,
     completions: Vec<super::index::Item>,
@@ -248,17 +249,16 @@ impl Server {
     pub fn new(environment: Environment, host: Host) -> Self {
         let mut server = Self {
             environment,
+            host,
             ..Self::default()
         };
-        match host.prelude.as_deref().map(loom_compiler::Prelude::parse) {
-            Some(Ok(prelude)) => server.environment.prelude = Some(prelude),
-            Some(Err(error)) => server.prelude_error = Some(error),
-            None => {}
+        if let Some(path) = server.host.prelude_path.clone()
+            && let Some(source) = server.host.prelude.take()
+        {
+            server.bind_prelude(source, &path);
+        } else if server.host.prelude.is_some() {
+            server.parse_prelude();
         }
-        if let (Some(source), Some(path)) = (&host.prelude, &host.prelude_path) {
-            server.bind_prelude(source.clone(), path)
-        }
-        server.host = host;
         server
     }
 
@@ -267,6 +267,7 @@ impl Server {
             || !self.dirty.is_empty()
             || !self.closed.is_empty()
             || !self.refused.is_empty()
+            || self.prelude_dirty
     }
 
     fn fits(&self, units: usize) -> bool {
@@ -275,6 +276,7 @@ impl Server {
     }
     fn discard(&mut self, uri: &str) {
         self.docs.remove(uri);
+        self.prelude_dirty |= self.is_prelude(uri);
         self.revisions.remove(uri);
         self.dirty.retain(|s| s != uri);
         self.refused.retain(|(s, _)| s != uri);
@@ -304,7 +306,11 @@ impl Server {
         self.revisions.insert(uri.into(), self.revision);
         self.dirty.retain(|s| s != uri);
         self.dirty.push_front(uri.into());
-        if super::navigation::file(uri).is_some() {
+        if let Some(path) = super::navigation::file(uri) {
+            if self.host.prelude_path.as_ref() == Some(&path) {
+                self.prelude_dirty = true;
+                return;
+            }
             for (other, doc) in &self.docs {
                 if other != uri && !self.dirty.contains(other) && !doc.names().imports.is_empty() {
                     self.dirty.push_back(other.clone())
@@ -314,12 +320,92 @@ impl Server {
     }
 
     pub fn bind_prelude(&mut self, source: String, path: &std::path::Path) {
+        self.host.prelude_path = Some(path.to_owned());
         self.host.prelude = Some(source.clone());
-        self.indexes.clear();
         self.prelude = Some((
             super::navigation::uri(path),
             Rc::new(Open::new(source, None)),
-        ))
+        ));
+        self.parse_prelude();
+    }
+
+    fn parse_prelude(&mut self) {
+        self.indexes.clear();
+        self.completion_base += self.completions.len() as i64;
+        self.completions.clear();
+        self.prelude_error = None;
+        self.environment.prelude = match self
+            .host
+            .prelude
+            .as_deref()
+            .map(loom_compiler::Prelude::parse)
+        {
+            Some(Ok(prelude)) => Some(prelude),
+            Some(Err(error)) => {
+                self.prelude_error = Some(error);
+                if self.host.prelude_path.is_some() {
+                    self.host.prelude = None;
+                }
+                None
+            }
+            None => None,
+        };
+    }
+
+    fn is_prelude(&self, uri: &str) -> bool {
+        self.host
+            .prelude_path
+            .as_ref()
+            .is_some_and(|path| super::navigation::file(uri).as_ref() == Some(path))
+    }
+
+    fn refresh_prelude(&mut self) {
+        if !std::mem::take(&mut self.prelude_dirty) {
+            return;
+        }
+        let Some(path) = self.host.prelude_path.as_deref() else {
+            return;
+        };
+        let open = super::navigation::ByPath::new(&self.docs).find(path);
+        self.prelude = match open {
+            Some((u, doc)) => Some((u.clone(), doc.clone())),
+            None if path.canonicalize().ok().as_deref() == Some(path) => {
+                crate::files::bytes(path, super::frames::MESSAGE_LIMIT, true)
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .map(|text| (super::navigation::uri(path), Rc::new(Open::new(text, None))))
+            }
+            None => None,
+        };
+        let text = self.prelude.as_ref().map(|(_, doc)| doc.text.as_str());
+        let had_error = self.prelude_error.is_some();
+        if !had_error && text == self.host.prelude.as_deref() {
+            return;
+        }
+        let closed = open.is_none().then(|| super::navigation::uri(path));
+        self.host.prelude = text.map(str::to_owned);
+        self.parse_prelude();
+        self.dirty = self.docs.keys().cloned().collect();
+        if (had_error || self.prelude_error.is_some())
+            && let Some(uri) = closed
+            && !self.closed.contains(&uri)
+        {
+            self.closed.push(uri)
+        }
+    }
+
+    fn prelude_report(&self, uri: &str) -> Option<super::diagnostics::Found> {
+        let (target, doc) = self.prelude.as_ref()?;
+        if uri != target {
+            return None;
+        }
+        let issues = self
+            .prelude_error
+            .as_ref()
+            .map(|error| super::diagnostics::issue(&doc.text, error, true))
+            .into_iter()
+            .collect();
+        Some(BTreeMap::from([(target.clone(), issues)]))
     }
 
     fn notify(&mut self, method: &str, params: &Value) {
@@ -334,6 +420,17 @@ impl Server {
             method,
             "textDocument/didSave" | "workspace/didChangeWatchedFiles"
         ) {
+            self.prelude_dirty |= params
+                .field("textDocument")
+                .string("uri")
+                .is_some_and(|uri| self.is_prelude(uri))
+                || params
+                    .field("changes")
+                    .as_list()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|change| change.string("uri"))
+                    .any(|uri| self.is_prelude(uri));
             for (uri, doc) in &mut self.docs {
                 Rc::make_mut(doc).local.take();
                 if !self.dirty.contains(uri) {
@@ -374,6 +471,10 @@ impl Server {
                 let Some(mut doc) = self.docs.remove(uri) else {
                     return;
                 };
+                if self.prelude.as_ref().is_some_and(|(u, _)| u == uri) {
+                    self.prelude = None;
+                    self.prelude_dirty = true;
+                }
                 let editing = Rc::make_mut(&mut doc);
                 editing.names.take();
                 editing.symbols.take();
@@ -448,6 +549,11 @@ impl Server {
         let result = match method {
             "initialize" => {
                 self.initialized = true;
+                if self.prelude_error.is_some()
+                    && let Some((uri, _)) = &self.prelude
+                {
+                    self.closed.push(uri.clone());
+                }
                 object([
                     ("capabilities", capabilities()),
                     ("serverInfo", object([("name", string("loomc"))])),
@@ -457,13 +563,17 @@ impl Server {
                 self.shutdown = true;
                 Value::Null
             }
-            "completionItem/resolve" => resolve(params, self.completion_base, &self.completions),
+            "completionItem/resolve" => {
+                self.refresh_prelude();
+                resolve(params, self.completion_base, &self.completions)
+            }
             "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/hover"
             | "textDocument/documentSymbol"
             | "textDocument/definition"
             | "textDocument/references" => {
+                self.refresh_prelude();
                 let Some(uri) = params.field("textDocument").string("uri") else {
                     return Some(error(id, -32602, "Expected textDocument.uri"));
                 };
@@ -497,7 +607,9 @@ impl Server {
                         _ => {
                             let nav = super::navigation::Navigation::new(
                                 &self.docs,
-                                self.prelude.clone(),
+                                self.prelude
+                                    .clone()
+                                    .filter(|_| self.prelude_error.is_none()),
                                 &self.host.module_paths,
                                 &self.environment.modules,
                             );
@@ -714,9 +826,11 @@ impl Server {
         if let Some(reply) = self.outgoing.pop_front() {
             return Some(reply);
         }
+        self.refresh_prelude();
         if let Some(uri) = self.closed.pop() {
             if !self.docs.contains_key(&uri) && !self.suspended.contains(&uri) {
-                self.publish_report(uri, BTreeMap::new(), false)
+                let found = self.prelude_report(&uri).unwrap_or_default();
+                self.publish_report(uri, found, false)
             }
         } else if let Some((uri, reason)) = self.refused.pop() {
             let zero = pos(Position {
@@ -731,6 +845,10 @@ impl Server {
             self.publish_report(uri.clone(), BTreeMap::from([(uri, vec![issue])]), false)
         } else {
             let uri = self.dirty.pop_front()?;
+            if let Some(found) = self.prelude_report(&uri) {
+                self.publish_report(uri, found, false);
+                return self.outgoing.pop_front();
+            }
             let doc = self.docs.get(&uri)?;
             let (found, stops) = super::diagnostics::check(
                 &uri,

@@ -363,3 +363,119 @@ fn inserting_after_compaction_keeps_the_last_displayed_list() {
     let edit = page.row_edit(id).unwrap().unwrap();
     assert_eq!((edit.start, edit.old_end, edit.new_end), (0, 0, 1));
 }
+
+#[test]
+fn hinted_replacements_keep_their_positions_when_a_later_hint_misses() {
+    let data = fixture(2);
+    let slot = SlotId(0);
+    let records: Vec<_> = (0..8)
+        .map(|i| [("id", Input::Int(i)), ("title", Input::Text("old"))])
+        .collect();
+    let rows: Vec<_> = records.iter().map(|row| Input::Record(row)).collect();
+    let mut page = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(slot, Input::List(&rows))],
+    )
+    .unwrap();
+    let update = ListOp::Update {
+        key: Input::Int(5),
+        at: Some(5),
+        record: Input::Record(&[("id", Input::Int(5)), ("title", Input::Text("new"))]),
+    };
+    let apply = |page: &mut Session<'_>, ops: &[ListOp<'_>]| {
+        page.step_at(
+            1.0,
+            vec![
+                Event::Animate(loom_motion::Curve::named("linear", 0.25, 0.0)),
+                Event::ListOps {
+                    slot,
+                    field: None,
+                    generation: None,
+                    ops,
+                },
+            ],
+            false,
+            false,
+            true,
+        )
+    };
+    let positions = apply(
+        &mut page,
+        &[
+            update,
+            patch(3, &[("title", Input::Text("three"))], Some(3)),
+            patch(5, &[("title", Input::Text("five"))], Some(5)),
+        ],
+    )
+    .unwrap();
+    assert_eq!(positions, [5, 3, 5]);
+    assert_eq!(page.animation_ms(), 250);
+    assert_eq!(
+        labels(&page),
+        ["old", "old", "old", "three", "old", "five", "old", "old"]
+    );
+
+    let positions = apply(
+        &mut page,
+        &[
+            patch(3, &[("id", Input::Int(13))], Some(3)),
+            patch(7, &[("title", Input::Text("seven"))], Some(3)),
+            patch(13, &[("title", Input::Text("third"))], Some(4)),
+        ],
+    )
+    .unwrap();
+    assert!(positions.is_empty());
+    assert_eq!(
+        labels(&page),
+        ["old", "old", "old", "third", "old", "five", "old", "seven"]
+    );
+
+    let revision = page.revision();
+    let long = "x".repeat((1 << 20) + 1);
+    let fields = [("title", Input::Text(&long))];
+    let invalid = ListOp::Patch {
+        key: Input::Int(5),
+        fields: &fields,
+        at: Some(5),
+    };
+    assert_eq!(
+        apply(
+            &mut page,
+            &[
+                patch(4, &[("title", Input::Text("temporary"))], Some(4)),
+                invalid
+            ]
+        ),
+        Err(loom_runtime::values::Error::Limit("input string"))
+    );
+    assert_eq!(page.revision(), revision);
+    assert_eq!(
+        labels(&page),
+        ["old", "old", "old", "third", "old", "five", "old", "seven"]
+    );
+}
+
+#[test]
+fn unchanged_hinted_patch_uses_whole_list_equality() {
+    let data = fixture(2);
+    let slot = SlotId(0);
+    let row = Input::Record(&[("id", Input::Int(1)), ("title", Input::Text("old"))]);
+    for index in [0, 2] {
+        for (outside, changed) in [(Input::Int(4), false), (Input::Double(f64::NAN), true)] {
+            let mut rows = [Input::Int(0), row, Input::Int(2)];
+            rows[index] = outside;
+            let mut page = Session::open_with_state(
+                decode(&data, DecodeProfile::Bundled).unwrap(),
+                Trust::App,
+                &[(slot, Input::List(&rows))],
+            )
+            .unwrap();
+            assert_eq!(
+                page.apply_list_ops(slot, None, &[patch(1, &[], Some(1))])
+                    .unwrap(),
+                changed
+            );
+        }
+    }
+}

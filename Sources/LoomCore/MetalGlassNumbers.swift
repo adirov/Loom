@@ -38,19 +38,41 @@ enum MetalGlassNumber: Int, CaseIterable {
 }
 
 public struct MetalGlassNumbers: Hashable, ExpressibleByDictionaryLiteral {
-    private var values = [Double?](repeating: nil, count: MetalGlassNumber.allCases.count)
+    private(set) var values: [Double]
+    private(set) var low: UInt64 = 0
+    private(set) var high: UInt64 = 0
 
     public init(dictionaryLiteral elements: (String, Double)...) {
+        values = [Double](repeating: 0, count: MetalGlassNumber.names.count)
         for (name, value) in elements { self[name] = value }
     }
 
+    init(recipe: [Double]) {
+        let count = MetalGlassNumber.names.count
+        values = recipe
+        low = recipe[count].bitPattern
+        high = recipe[count + 1].bitPattern
+    }
+
+    private var payload: ArraySlice<Double> { values.prefix(MetalGlassNumber.names.count) }
+    public static func == (a: Self, b: Self) -> Bool { a.low == b.low && a.high == b.high && a.payload == b.payload }
+    public func hash(into hasher: inout Hasher) { hasher.combine(low); hasher.combine(high); hasher.combine(payload) }
+
     public subscript(name: String) -> Double? {
-        get { MetalGlassNumber(name: name).flatMap { values[$0.rawValue] } }
-        set { if let number = MetalGlassNumber(name: name) { values[number.rawValue] = newValue } }
+        get { MetalGlassNumber(name: name).flatMap { self[$0] } }
+        set { if let number = MetalGlassNumber(name: name) { self[number] = newValue } }
     }
 
     subscript(number: MetalGlassNumber) -> Double? {
-        get { values[number.rawValue] }
-        set { values[number.rawValue] = newValue }
+        get {
+            let i = number.rawValue
+            return (i < 64 ? low : high) & (1 &<< i) == 0 ? nil : values[i]
+        }
+        set {
+            let i = number.rawValue, bit = UInt64(1) &<< number.rawValue
+            if i < 64 { low = newValue == nil ? low & ~bit : low | bit }
+            else { high = newValue == nil ? high & ~bit : high | bit }
+            values[i] = newValue ?? 0
+        }
     }
 }

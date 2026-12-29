@@ -4,7 +4,7 @@ use super::super::{
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, scene_batch::Sweep, soft, stage,
 };
-use loom_render::{drawing, geometry::Affine, motion::element_transition::Pose, turns::even};
+use loom_render::{drawing, geometry::{Affine, Edges}, motion::element_transition::Pose, turns::even};
 use std::{ops::Range, rc::Rc};
 
 #[derive(Clone)]
@@ -788,6 +788,7 @@ enum Effects {
 
 enum OutlineSource {
     Vector { verbs: Box<[u8]>, points: Box<[f32]> },
+    Line { verbs: Box<[u8]>, points: Box<[f32]>, dash: Box<[f64]>, inner: f64, scale: f32 },
     Box(super::BoxShape),
 }
 
@@ -836,13 +837,39 @@ pub(super) fn turned_fill(batch: &mut Batch<'_>, start: usize, shape: super::Box
     });
 }
 
+pub(super) fn keep_line(batch: &mut Batch<'_>, start: usize, (verbs, points, dash): (&[u8], &[f32], &[f64]), (inner, scale): (f64, f32), transform: Affine) {
+    stage(|s| {
+        if let Some([Item { shape: Shape::Path(path, _), .. }]) = s.frame.items.get(start..) {
+            batch.exit_paths.insert(start, Rc::new(VectorFill {
+                source: OutlineSource::Line { verbs: verbs.into(), points: points.into(), dash: dash.into(), inner, scale },
+                transform,
+                contours: path.contours.clone(),
+            }));
+        }
+    });
+}
+
 impl VectorFill {
+    fn retraced(&self, s: &mut super::Stage, trim: [f64; 2], phase: f64) -> Option<Outline> {
+        let OutlineSource::Line { verbs, points, dash, inner, scale } = &self.source else { return None };
+        let line = super::scene_batch::trimmed(verbs, points, trim, (dash, phase), *inner).ok()?;
+        let t = self.transform;
+        s.steps.clear();
+        s.trace(&line.verbs, &line.points, LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty });
+        s.dash.clear();
+        s.dash.extend(line.dashes.iter().map(|dash| (dash * scale).max(0.01)));
+        let drawn = outline(s, self.contours.style);
+        s.dash.clear();
+        drawn
+    }
+
     fn placed(&self, s: &mut super::Stage, path: &mut Outline, placement: Affine) {
         let t = self.transform.then(placement);
         s.steps.clear();
         match &self.source {
             OutlineSource::Vector { verbs, points } => s.trace(verbs, points, LoomPathPlace { a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty }),
             OutlineSource::Box(shape) => s.trace_contour(*shape, 0., t),
+            OutlineSource::Line { .. } => return,
         }
         path.bounds = super::super::extent(&s.steps, 0.);
         path.area = path.bounds.dilate(gpui::px(1.));
@@ -1031,6 +1058,7 @@ pub(super) struct Cut {
     frame: Frame,
     radii: [f64; 4],
     outer: gpui::Bounds<gpui::Pixels>,
+    is_layer: bool,
     round: Option<(super::BoxShape, Closing)>,
     opens: bool,
 }
@@ -1106,6 +1134,12 @@ impl Corners<'_> {
 }
 
 impl Cut {
+    pub(super) fn ends(&mut self, at: usize) {
+        if self.is_layer {
+            self.items.end = at;
+        }
+    }
+
     fn corners(&self, items: &Range<usize>, slid: Option<drawing::Slid>, scale: f64, place: Place) -> Option<Corners<'_>> {
         let (mut shape, closing) = self.round.as_ref().map(|(shape, closing)| (*shape, closing))?;
         let is_open = self.opens || matches!(closing, Closing::Open);
@@ -1155,11 +1189,14 @@ impl Cut {
         let mut frame = Frame { x: x + slid.by[0], y: y + slid.by[1], width, height };
         if let Some((factor, [x, y])) = zoomed(slid) {
             frame = Frame { x: frame.x * factor + x, y: frame.y * factor + y, width: width * factor, height: height * factor };
+        } else if let Some(turn) = slid.turn.filter(|_| self.is_layer) {
+            frame = turn.bounds(frame);
         }
-        if radii != [0.; 4] {
-            let (size, Frame { x, y, width, height }) = (size.max(1e-6), frame);
+        if radii != [0.; 4] || self.is_layer {
+            let (size, edge, Frame { x, y, width, height }) = (size.max(1e-6), f64::from(u8::from(self.is_layer)), frame);
             let shown = Frame { x: x * size + by[0], y: y * size + by[1], width: width * size, height: height * size };
-            let Frame { x, y, width, height } = loom_render::geometry::Edges::frame(shown).device(scale, false).points(scale);
+            let Edges { left, top, right, bottom } = Edges::frame(shown).device(scale, false);
+            let Frame { x, y, width, height } = Edges { left: left - edge, top: top - edge, right: right + edge, bottom: bottom + edge }.points(scale);
             frame = Frame { x: (x - by[0]) / size, y: (y - by[1]) / size, width: width / size, height: height / size };
         }
         sides(&gpui::bounds(gpui::point(gpui::px(frame.x as f32), gpui::px(frame.y as f32)), gpui::size(gpui::px(frame.width as f32), gpui::px(frame.height as f32))))
@@ -1307,7 +1344,11 @@ fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
         let mut scales = Vec::new();
         if batch.depth == 0 {
             for (range, track) in &source.scales {
-                scales.push((items(range)?, track.clone()));
+                let motion = &scene.exits.slides;
+                let part = motion.find(source.slides.clone(), range.end - 1);
+                if !part.is_some_and(|part| motion.scales(part)) {
+                    scales.push((items(range)?, track.clone()));
+                }
             }
         }
         let mut fades = Vec::with_capacity(source.fades.len());
@@ -1467,7 +1508,7 @@ fn swings(shape: &Shape, way: drawing::Uneven) -> bool {
     }
 }
 
-pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) -> Option<usize> {
+pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell, is_layer: bool) -> Option<usize> {
     let &(at, ..) = batch.marks.found.last().filter(|_| batch.marks.depth > 0)?;
     let (start, outer) = stage(|s| Some((s.frame.items.len(), *s.clips.last()?)))?;
     let magnitude = space.magnitude();
@@ -1477,6 +1518,7 @@ pub(super) fn open(batch: &mut Batch<'_>, space: Affine, shell: drawing::Shell) 
         frame: space.bounds(shell.frame),
         radii: shell.radii.map(|radius| radius * magnitude),
         outer,
+        is_layer,
         round: None,
         opens: false,
     });
@@ -1961,7 +2003,9 @@ impl Groups {
                 let geometry = sample.geometry.filter(|_| items.iter().all(|item| {
                     matches!(&item.shape, Shape::Image(image) if image.radii == Default::default() && covers(&item.clip, &item.shape))
                 }));
-                let rect = geometry.map_or(sample.frame, |geometry| geometry.frame);
+                let first = source.slides.first().map(|(_, slide)| slide);
+                let shown = || first.map_or(sample.frame, |slide| slide.motion.owner_frame(slide.part, sample.frame, slide.since, sample.time));
+                let rect = geometry.map_or_else(shown, |geometry| geometry.frame);
                 batch.spend(items.len())?;
                 for (_, child) in &source.arrivals {
                     batch.spend(child.record.items.len())?;
@@ -2073,7 +2117,7 @@ impl Groups {
                     soft::loom_blur_begin();
                 }
                 let zoom = sample.zoom.filter(|(factor, _)| {
-                    geometry.is_none() && *factor != 1.
+                    geometry.is_none() && *factor != 1. && !first.is_some_and(|slide| slide.motion.owner_scales(slide.part))
                         && items.iter().all(|i| {
                             matches!(i.shape, Shape::Quad(..) | Shape::Text(..) | Shape::Image(_))
                         })
@@ -2266,6 +2310,12 @@ impl Groups {
                                 let scale = from.magnitude();
                                 shadow.offset = gpui::point(gpui::px((x * scale) as f32), gpui::px((y * scale) as f32));
                             }
+                            if let Shape::Shadow(..) = &shape
+                                && let Some((_, slide)) = movement
+                                && let Some(share) = slide.motion.shade(slide.part, slide.since, sample.time)
+                            {
+                                fade *= share;
+                            }
                             if let Some(closing) = closing && !close_faded(&mut shape, closing) {
                                 fade *= closing;
                             }
@@ -2330,6 +2380,14 @@ impl Groups {
                             {
                                 rescale(&mut shape, factor, from.apply(x, y).into());
                             }
+                            if let Shape::Path(path, _) = &mut shape
+                                && let Some((_, slide)) = movement
+                                && let Some((trim, phase)) = slide.motion.line(slide.part, sample.time)
+                                && let Some(line) = source.paths.get(&Rc::as_ptr(&path.contours)).filter(|line| matches!(line.source, OutlineSource::Line { .. }))
+                            {
+                                let Some(drawn) = line.retraced(s, trim, phase) else { continue };
+                                *path = drawn;
+                            }
                             if let Some(slid) = slid.filter(|_| !is_placed) {
                                 if let Shape::Path(path, _) = &mut shape
                                     && let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn
@@ -2345,6 +2403,9 @@ impl Groups {
                                 if slid.turn.is_some() && let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
                                     *zooms = s.zooms(*scale);
                                 }
+                            }
+                            if let (Some(own), Shape::Group(_, bounds), Shape::Group(_, region)) = (own, &item.shape, &mut shape) && *bounds == item.clip {
+                                *region = own;
                             }
                             if let Some((factor, center)) = zoom {
                                 rescale(&mut shape, factor, center);
@@ -3538,6 +3599,19 @@ mod tests {
         stretch(&mut leaving, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
         assert!(adjust_opacity(&mut leaving, &mut [], 0.5));
         assert!(leaving == pattern(rect(10., 8., 100., 50.), rect(10., 8., 40., 50.), 4., 0.25));
+    }
+
+    #[test]
+    fn the_region_of_a_layer_moves_and_turns_with_its_view_and_covers_whole_pixels() {
+        let bounds = gpui::bounds(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(100.), gpui::px(100.)));
+        let cut = |is_layer| Cut { at: 0, items: 0..1, frame: Frame { x: 10., y: 20., width: 30., height: 10. }, radii: [0.; 4], outer: bounds, is_layer, round: None, opens: false };
+        let moved = drawing::Slid { by: [2.25, 0.], ..Default::default() };
+        let turned = drawing::Slid { turn: Some(drawing::Affine { a: 0., b: 1., c: -1., d: 0., tx: 50., ty: 0. }), ..Default::default() };
+        assert_eq!(cut(true).sides(Default::default(), 2.), [9.5, 19.5, 40.5, 30.5]);
+        assert_eq!(cut(true).sides(moved, 2.), [11.5, 19.5, 42.5, 30.5]);
+        assert_eq!(cut(true).sides(turned, 2.), [19.5, 9.5, 30.5, 40.5]);
+        assert_eq!(cut(false).sides(moved, 2.), [12.25, 20., 42.25, 30.]);
+        assert_eq!(cut(false).sides(turned, 2.), [10., 20., 40., 30.]);
     }
 
     #[test]

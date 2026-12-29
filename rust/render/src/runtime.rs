@@ -3,7 +3,7 @@ use crate::{
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
 use loom_runtime::display::ThumbGlass;
-pub use loom_runtime::controls::field_capture::empty_host_slot;
+pub use loom_runtime::controls::field_capture::{classification, classify_properties, empty_host_slot, texture_source};
 pub use loom_runtime::{
     access::{AccessHost, SpokenField},
     controls::{

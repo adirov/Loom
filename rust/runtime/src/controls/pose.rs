@@ -8,6 +8,21 @@ use crate::{
 };
 use loom_motion::transforms::Matrix;
 
+pub fn named_anchor(edge: &str, rtl: bool) -> Point {
+    let start = if rtl { 1. } else { 0. };
+    let x = match edge {
+        "leading" | "topLeading" | "bottomLeading" => start,
+        "trailing" | "topTrailing" | "bottomTrailing" => 1. - start,
+        _ => 0.5,
+    };
+    let y = match edge {
+        "top" | "topLeading" | "topTrailing" => 0.,
+        "bottom" | "bottomLeading" | "bottomTrailing" => 1.,
+        _ => 0.5,
+    };
+    Point { x, y }
+}
+
 fn anchor(values: Values<'_>, value: Value, rtl: bool) -> Result<Point> {
     let mut p = Point { x: 0.5, y: 0.5 };
     match value {
@@ -25,20 +40,7 @@ fn anchor(values: Values<'_>, value: Value, rtl: bool) -> Result<Point> {
                 }
             }
         }
-        Value::String(id) => {
-            let start = if rtl { 1. } else { 0. };
-            let edge = values.string(id)?;
-            p.x = match edge {
-                "leading" | "topLeading" | "bottomLeading" => start,
-                "trailing" | "topTrailing" | "bottomTrailing" => 1. - start,
-                _ => 0.5,
-            };
-            p.y = match edge {
-                "top" | "topLeading" | "topTrailing" => 0.,
-                "bottom" | "bottomLeading" | "bottomTrailing" => 1.,
-                _ => 0.5,
-            };
-        }
+        Value::String(id) => p = named_anchor(values.string(id)?, rtl),
         _ => (),
     }
     Ok(p)

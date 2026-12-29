@@ -3,7 +3,8 @@ use crate::pack::{blur_fill_opacities, shadow_vibrancy_contribution};
 use crate::scene::{CaptureFormat, Inputs, Scene};
 use crate::{Point, swift_max, swift_min};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Capture {
     pub origin_points: Point,
     pub width: i64,
@@ -13,10 +14,10 @@ pub struct Capture {
 
 impl Capture {
     pub fn new(scene: &Scene) -> Self {
-        let u = scene.union_frame();
-        let m = scene.margin_width;
-        let s = scene.backdrop_scale * scene.scale;
-        let snap = scene.render_options.capture_snap;
+        Self::for_frame(scene.union_frame(), scene.margin_width, scene.backdrop_scale * scene.scale, scene.render_options.capture_snap)
+    }
+
+    pub fn for_frame(u: crate::Rect, m: f64, s: f64, snap: crate::Snap) -> Self {
         let x0 = snap.low((u.x - m) * s);
         let y0 = snap.low((u.y - m) * s);
         let x1 = snap.high((u.max_x() + m) * s);
@@ -30,7 +31,8 @@ impl Capture {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PyramidPlan {
     pub c: f64,
     pub cpx: f64,
@@ -74,6 +76,10 @@ impl PyramidPlan {
     }
 
     pub fn new(scene: &Scene) -> Self {
+        Self::for_frame(scene, scene.union_frame())
+    }
+
+    pub fn for_frame(scene: &Scene, frame: crate::Rect) -> Self {
         let options = &scene.render_options;
         let i = &scene.inputs;
         let c = scene.scale * scene.backdrop_scale;
@@ -81,7 +87,6 @@ impl PyramidPlan {
         let downsample_capture = cpx > 2.0 + 1e-9;
         let eps = 1e-6;
         let y_up = options.pyramid_y_up;
-        let frame = scene.union_frame();
         let mut u = [frame.x, frame.y, frame.width, frame.height];
         if let Some(x) = scene.shape_transform.filter(|x| {
             options.pyramid_covers_stretch && x.scale.width > 0.0 && x.scale.height > 0.0

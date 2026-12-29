@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::document::decode;
-use loom_runtime::model::{Trust, Value};
-use loom_runtime::session::{Event, Input, Session};
+use loom_runtime::layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}};
+use loom_runtime::model::{SlotId, Trust, Value};
+use loom_runtime::page::{Page, Surface};
+use loom_runtime::session::{Event, Input, ListOp, Session};
 
 const PAGE: &str = include_str!("fixtures/kept-rows.txt");
 const TAP: u16 = 35;
@@ -130,4 +132,84 @@ fn rows_kept_by_a_change_read_the_same_as_rows_built_again() {
         .collect();
     let changes: usize = (0..12).map(|seed| play(&data, seed, 160)).sum();
     assert!(changes > 1000);
+}
+
+struct Lines;
+
+impl loom_runtime::access::AccessHost for Lines {}
+
+impl TextHost for Lines {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer { size: Size { width: item.text.len() as f64 * 7., height: 16. }, reusable: true }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+#[test]
+fn steps_before_a_frame_read_only_what_they_changed() {
+    let page = include_str!("fixtures/several-lists.txt").trim();
+    let data: Vec<_> = (0..page.len()).step_by(2).map(|at| u8::from_str_radix(&page[at..at + 2], 16).unwrap()).collect();
+    let mut surface = Surface { viewport: Size { width: 300., height: 400. }, app_active: true, renders_frames: true, ..Default::default() };
+    let [mut apart, mut whole] = [0, 1].map(|_| {
+        let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        page.set_structural_animation(0.2);
+        page
+    });
+    let mut dice = Dice(11);
+    let mut keys: [Vec<i64>; 2] = [(0..5).collect(), (100..160).collect()];
+    let (mut read, mut built) = (0, 0);
+    for frame in 0..400 {
+        let animates = dice.below(6) == 0;
+        let steps: Vec<_> = (0..2 + dice.below(3)).map(|step| {
+            let text = "x".repeat(dice.below(12) as usize) + &format!("{frame}.{step}");
+            let slot = dice.below(3) as usize;
+            let Some(keys) = keys.get_mut(slot) else { return (slot, 0, 0, 0, text) };
+            let at = dice.below(keys.len().min(20) as i64) as usize;
+            let (mut kind, mut key) = (dice.below(10), keys[at]);
+            match kind {
+                0 => {
+                    key = 1000 + frame * 8 + step;
+                    keys.insert(at, key);
+                }
+                1 if keys.len() > 3 => _ = keys.remove(at),
+                2 if at > 0 => keys[..=at].rotate_right(1),
+                _ => kind = 3,
+            }
+            (slot, kind, at, key, text)
+        }).collect();
+        let step = |session: &mut Session<'_>, (slot, kind, at, key, text): &(usize, i64, usize, i64, String)| {
+            let (key, text) = (Input::Int(*key), Input::Text(text));
+            let record = [("id", key), ("text", text), ("unread", Input::Int(*at as i64 % 3))];
+            let op = match kind {
+                0 => ListOp::Insert { at: *at as i64, record: Input::Record(&record) },
+                1 => ListOp::Remove { key, at: Some(*at) },
+                2 => ListOp::Move { key, to: 0, from: Some(*at) },
+                _ => ListOp::Patch { key, at: Some(*at), fields: &record[1..] },
+            };
+            let slot = SlotId(*slot as u32);
+            let edit = if slot.0 == 2 { Event::Set(slot, text) } else { Event::ListOps { slot, field: None, generation: None, ops: &[op] } };
+            let events = [Event::Animate(loom_motion::Curve::named("easeOut", 0.3, 0.)), edit];
+            session.step(&events[usize::from(!animates)..])
+        };
+        for one in &steps {
+            apart.with_session(|session| step(session, one)).unwrap();
+        }
+        whole.with_session(|session| steps.iter().try_for_each(|one| step(session, one))).unwrap();
+        surface.now = frame as f64 / 20.;
+        let [shown, expected] = [&mut apart, &mut whole].map(|page| {
+            let shown = page.step(&[], &[], surface, &mut Lines).unwrap();
+            let revision = shown.session.revision() as u32;
+            let elements: Vec<_> = (0..shown.session.instances().len()).map(|at| shown.layout.element(at).unwrap()).collect();
+            let refreshed = elements.iter().filter(|&&e| shown.layout.described(e).unwrap().1 == revision).count();
+            let frames: Vec<_> = elements.iter().map(|&e| shown.layout.layout.tree.n(e).frame).collect();
+            (tree(shown.session), frames, format!("{:?}", shown.display.drawing().unwrap().commands), refreshed)
+        });
+        assert_eq!((&shown.0, &shown.1, &shown.2), (&expected.0, &expected.1, &expected.2), "frame {frame} {steps:?}");
+        read += shown.3;
+        built += expected.3;
+    }
+    assert!(read * 2 < built, "{read} of {built}");
 }

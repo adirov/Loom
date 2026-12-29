@@ -1,4 +1,5 @@
 import Foundation
+import LoomAudioPayload
 import XCTest
 @testable import LinuxPortal
 
@@ -244,5 +245,15 @@ final class HostSoundsTests: XCTestCase {
             XCTAssertEqual(Set(stopped).count, stopped.count)
             XCTAssertEqual(Set(stopped), Set(opened))
         }
+    }
+
+    func testWaveEncodesNaNAsSilenceInWholeNumberPCM() {
+        let samples: [Float] = [.nan, -.nan, .signalingNaN, -.infinity, -1, 0, 1, .infinity]
+        let sound = LoomAudioPayload(sampleRate: 8000, channels: 1, frames: samples.count, samples: samples)
+        let bytes = HostSounds.wave(sound, wholeNumbers: true)
+        let pcm = stride(from: 44, to: bytes.count, by: 2).map { index in
+            Int16(bitPattern: UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8))
+        }
+        XCTAssertEqual(pcm, [0, 0, 0, -32767, -32767, 0, 32767, 32767])
     }
 }

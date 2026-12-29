@@ -527,7 +527,12 @@ impl Typing {
                 self.editing.reset_selection();
             }
             Typed::Marked { text, start, end } => {
-                self.editor.edit.mark(text, Some(start..end));
+                let edit = &mut self.editor.edit;
+                if text.is_empty() && !secure && edit.preedit_replaces_selection() {
+                    edit.undo();
+                } else {
+                    edit.mark(text, Some(start..end));
+                }
                 self.editing.reset_selection();
             }
             Typed::Replace { range: [from, to], text, marked } => {

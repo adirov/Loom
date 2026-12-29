@@ -1,7 +1,7 @@
 use super::{
     Error, TableRange,
     desktop_measure::place,
-    desktop_rows::{self, Cut, Laid},
+    desktop_rows::{self, Cut, Flow, Laid},
     face, resources,
 };
 use crate::desktop::text::{self, LoomTextGlyph};
@@ -175,6 +175,12 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
             _ => TextFacts::Size([0.; 2], 0),
         });
     }
+    let flow = match query.name {
+        "text.measure" if is_rendered && matches!(spans, Value::List(_)) => Flow::Drawn,
+        "text.measure" | "text.size" => Flow::Measured,
+        "text.containerSize" => Flow::Contained,
+        _ => Flow::Shaped,
+    };
     let mut paragraphs = resources::Paragraphs::default();
     let limit = usize::try_from(query.line_limit).unwrap_or(0);
     if let Value::List(items) = spans
@@ -192,13 +198,13 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
             runs.push(resources::Span { bytes, face, gap: 0., kern, attachment: None });
         }
         let limit = match limit {
-            0 if is_one_line => 1,
+            0 if is_one_line && flow == Flow::Drawn => 1,
             0 => usize::MAX,
             limit => limit,
         };
         let base = runs.first().ok_or(Error::Index)?.face;
-        let laid = desktop_rows::faces(&mut paragraphs, &text, runs, base, query.max_width, limit, cut)?;
-        return Reader { laid: &laid, text: &text, request: None, is_one_line }.facts(query);
+        let laid = desktop_rows::faces(&mut paragraphs, &text, runs, base, query.max_width, limit, cut, flow)?;
+        return Reader { laid: &laid, text: &text, request: None, is_one_line, flow }.facts(query);
     }
     if limit > 0 {
         properties.push(property(LINE_LIMIT, Value::Int(query.line_limit)));
@@ -208,13 +214,14 @@ fn facts(query: &TextQuery<'_>) -> Result<TextFacts, Error> {
         let mut pictures = resources::NamedPictures::default();
         let laid = desktop_rows::lay(
             &mut paragraphs,
+            flow,
             &request,
             &mut Theme::standard(false),
             None,
             |rows| pictures.answer_inline(rows, 1.),
             |_, _| Ok(()),
         )?;
-        Reader { laid: &laid, text: &request.text, request: Some(&request), is_one_line }.facts(query)
+        Reader { laid: &laid, text: &request.text, request: Some(&request), is_one_line, flow }.facts(query)
     })?
     .map(|facts| match facts {
         TextFacts::Size([_, height], lines) if is_empty => TextFacts::Size([0., height], lines),
@@ -234,38 +241,48 @@ struct Reader<'a> {
     text: &'a str,
     request: Option<&'a TextRequest<'a>>,
     is_one_line: bool,
+    flow: Flow,
 }
 
 impl<'a> Reader<'a> {
     fn facts(&self, query: &TextQuery<'_>) -> Result<TextFacts, Error> {
         let count = self.laid.rows.len();
-        let widths = (0..count as u32)
+        let mut widths = (0..count as u32)
             .map(|line| Ok(self.laid.block.measured_line(line, false)?.width))
             .collect::<Result<Vec<_>, Error>>()?;
+        if self.flow == Flow::Drawn {
+            widths.iter_mut().for_each(|width| *width = width.min(query.max_width));
+        } else if let (Some(width), Some(last)) = (self.laid.cut_width, widths.last_mut()) {
+            *last = width;
+        }
         Ok(match query.name {
             "text.lines" => TextFacts::Rows(self.rows(&widths)),
             "text.clusters" => TextFacts::Clusters(self.clusters()?),
             "text.frames" => TextFacts::Frames(self.frames(&widths, query.line_limit)?),
             "text.containerSize" => {
                 let [ascent, descent] = self.extents()?;
-                TextFacts::Size([widths.into_iter().fold(0., f64::max), count as f64 * (ascent + descent).ceil()], count as i64)
+                let count = count + usize::from(self.text.ends_with(['\n', '\r', '\u{2028}', '\u{2029}']));
+                TextFacts::Size([self.widest()?, count as f64 * (ascent + descent).ceil()], count as i64)
             }
             "text.drawingSize" if self.laid.quotes.is_none() => {
-                let widest = self.clusters()?.iter().map(|cluster| cluster.edges[1]).fold(0., f64::max);
                 let count = if self.is_one_line { 1 } else { count };
-                TextFacts::Size([widest, count as f64 * self.laid.grid.advance()], count as i64)
+                TextFacts::Size([self.widest()?, count as f64 * self.laid.grid.advance()], count as i64)
             }
             _ => {
                 let size = match &self.laid.quotes {
                     Some(quotes) => [quotes.size.width, quotes.size.height],
                     None => {
                         let widest = widths.into_iter().fold(0., f64::max);
-                        [widest.min(query.max_width), count as f64 * self.laid.grid.advance()]
+                        [widest, count as f64 * self.laid.grid.advance()]
                     }
                 };
                 TextFacts::Size(size, count as i64)
             }
         })
+    }
+
+    fn widest(&self) -> Result<f64, Error> {
+        Ok(self.clusters()?.iter().map(|cluster| cluster.edges[1]).fold(0., f64::max))
     }
 
     fn extents(&self) -> Result<[f64; 2], Error> {

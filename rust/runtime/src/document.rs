@@ -653,33 +653,49 @@ impl Reader<'_> {
 
 const TAKEN: u8 = u8::MAX;
 
-fn validate_tree(tree: &NodeTable, root: NodeId, limit: usize) -> Result<()> {
-    let mut seen = vec![false; tree.nodes.len()];
+pub enum TreeError {
+    Repeated(usize),
+    Depth(usize),
+}
+
+pub fn validate_links<I: ExactSizeIterator<Item = usize>>(
+    count: usize,
+    root: usize,
+    limit: usize,
+    children: impl Fn(usize) -> I,
+) -> std::result::Result<(), TreeError> {
+    if root >= count {
+        return Err(TreeError::Repeated(root));
+    }
+    let mut seen = vec![false; count];
     let mut stack = vec![(root, 0)];
-    seen[root.0 as usize] = true;
+    seen[root] = true;
     while let Some((node, depth)) = stack.pop() {
-        let range = tree.nodes[node.0 as usize].children;
-        for child in &tree.children[range.start as usize..(range.start + range.count) as usize] {
-            let i = child.0 as usize;
-            if seen[i] {
-                return Err(DecodeError {
-                    offset: i,
-                    message: "node graph is not a tree".into(),
-                });
+        for i in children(node) {
+            if i >= count || seen[i] {
+                return Err(TreeError::Repeated(i));
             }
             if depth >= limit {
-                return Err(DecodeError {
-                    offset: i,
-                    message: "tree too deep".into(),
-                });
+                return Err(TreeError::Depth(i));
             }
             seen[i] = true;
-            if tree.nodes[i].children.count != 0 {
-                stack.push((*child, depth + 1));
+            if children(i).len() != 0 {
+                stack.push((i, depth + 1));
             }
         }
     }
     Ok(())
+}
+
+fn validate_tree(tree: &NodeTable, root: NodeId, limit: usize) -> Result<()> {
+    validate_links(tree.nodes.len(), root.0 as usize, limit, |i| {
+        let range = tree.nodes[i].children;
+        tree.children[range.start as usize..(range.start + range.count) as usize]
+            .iter().map(|id| id.0 as usize)
+    }).map_err(|error| match error {
+        TreeError::Repeated(offset) => DecodeError { offset, message: "node graph is not a tree".into() },
+        TreeError::Depth(offset) => DecodeError { offset, message: "tree too deep".into() },
+    })
 }
 
 impl<'a> Document<'a> {

@@ -185,12 +185,7 @@ impl Paint {
             }
             key::TEXT_ALIGN => {
                 self.natural = value.text() == Some("natural");
-                self.align = match value.text().unwrap_or("") {
-                    "center" | "middle" => Align::Center,
-                    "trailing" | "bottom" | "end" => Align::End,
-                    "stretch" | "fill" => Align::Stretch,
-                    _ => Align::Start,
-                }
+                self.align = Align::text(value.text().unwrap_or(""));
             }
             key::ABOVE_NATIVES | key::BELOW_NATIVES => self.separate_plane = true,
             key::CLIP => self.clips = value.truthy(),

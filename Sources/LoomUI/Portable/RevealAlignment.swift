@@ -75,10 +75,8 @@ public enum LoomMinimalRevealMath {
         presentedOffset: CGFloat?, target: CGFloat, viewportHeight: CGFloat, maxScrollOffset: CGFloat
     ) -> (offset: CGFloat, near: Bool)? {
         guard let presentedOffset else { return nil }
-        if loomRustControls { let p = loom_reveal_launch(presentedOffset, target, viewportHeight, maxScrollOffset); return (CGFloat(p.value), p.possible) }
-        if abs(presentedOffset - target) <= viewportHeight { return (presentedOffset, true) }
-        let from = presentedOffset < target ? target - viewportHeight : target + viewportHeight
-        return (min(max(0, from), maxScrollOffset), false)
+        let start = loom_reveal_launch(presentedOffset, target, viewportHeight, maxScrollOffset)
+        return (CGFloat(start.value), start.possible)
     }
 
     public static func targetOffset(
@@ -86,20 +84,8 @@ public enum LoomMinimalRevealMath {
         scrollOffsetY: CGFloat, contentSizeHeight: CGFloat, insetTop: CGFloat, insetBottom: CGFloat,
         maxScrollOffset: CGFloat, edge: LoomRevealEdge, previousHeight: CGFloat
     ) -> (offset: CGFloat, canAnimate: Bool) {
-        if loomRustControls {
-            let p = loom_reveal_minimal(rowMinY - viewportMinY, rowHeight, viewportHeight, scrollOffsetY, contentSizeHeight, insetTop, insetBottom, maxScrollOffset, edge == .top, previousHeight)
-            return (p.value, p.possible)
-        }
-        let height = max(0, viewportHeight - insetBottom)
-        let documentHeight = max(viewportHeight, contentSizeHeight - insetTop - insetBottom)
-        let adjustedRowMinY = (rowMinY - viewportMinY + scrollOffsetY - insetTop).rounded()
-        let relativeInset = edge == .top ? -previousHeight : previousHeight
-        let edgeY = edge == .top ? adjustedRowMinY : adjustedRowMinY - (height - rowHeight)
-        let roundedY = min(max(edgeY + relativeInset, -insetTop), documentHeight - height).rounded()
-        let clippedY = min(roundedY, documentHeight - viewportHeight + insetBottom)
-        let addition = edge == .top ? -insetTop : 0
-        let offset = clippedY + addition + insetTop
-        return (min(max(0, offset), maxScrollOffset), offset >= 0)
+        let p = loom_reveal_minimal(rowMinY - viewportMinY, rowHeight, viewportHeight, scrollOffsetY, contentSizeHeight, insetTop, insetBottom, maxScrollOffset, edge == .top, previousHeight)
+        return (p.value, p.possible)
     }
 }
 

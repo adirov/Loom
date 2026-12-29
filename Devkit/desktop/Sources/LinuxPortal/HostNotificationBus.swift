@@ -18,6 +18,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
     private let lock = NSLock()
     private let tones = NotificationTones()
     private var names: [UInt32: [String]] = [:]
+    private var pendingQuestions: Set<UInt32> = []
     private var isConnected = true
     private let questions = HostReplies<[String]?>()
     private let inhibitions = HostReplies<Bool?>()
@@ -51,6 +52,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
     }
 
     static var current: HostNotificationBus? { lock.withLock { connected } }
+    var bufferedNameCount: Int { lock.withLock { names.count } }
 
     private var isCurrent: Bool {
         Self.lock.withLock {
@@ -91,8 +93,13 @@ public final class HostNotificationBus: DesktopNotificationBus {
 
     public func capabilities(_ reply: @escaping ([String]?) -> Void) {
         let outcome: CallOutcome = Self.sending.withLock {
-            guard let id = begin(questions, reply) else { return .rejected }
-            return askCapabilities(id) ? .sent : .failed(id)
+            guard let id = begin(questions, reply, onAdded: { self.pendingQuestions.insert($0) }) else { return .rejected }
+            if askCapabilities(id) { return .sent }
+            lock.withLock {
+                pendingQuestions.remove(id)
+                names.removeValue(forKey: id)
+            }
+            return .failed(id)
         }
         switch outcome {
         case .rejected: reply(nil)
@@ -162,12 +169,18 @@ public final class HostNotificationBus: DesktopNotificationBus {
         }
     }
 
-    private func begin<Value>(_ pending: HostReplies<Value>, _ reply: @escaping (Value) -> Void) -> UInt32? {
+    private func begin<Value>(
+        _ pending: HostReplies<Value>,
+        _ reply: @escaping (Value) -> Void,
+        onAdded: ((UInt32) -> Void)? = nil
+    ) -> UInt32? {
         Self.lock.withLock {
             guard Self.connected === self else { return nil }
             return lock.withLock {
                 guard isConnected else { return nil }
-                return pending.add(reply)
+                let id = pending.add(reply)
+                onAdded?(id)
+                return id
             }
         }
     }
@@ -175,9 +188,15 @@ public final class HostNotificationBus: DesktopNotificationBus {
     func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 1:
-            lock.withLock { names[id, default: []].append(text) }
+            lock.withLock {
+                guard isConnected, pendingQuestions.contains(id) else { return }
+                names[id, default: []].append(text)
+            }
         case 2:
-            let names = lock.withLock { self.names.removeValue(forKey: id) ?? [] }
+            let names = lock.withLock {
+                pendingQuestions.remove(id)
+                return self.names.removeValue(forKey: id) ?? []
+            }
             questions.answer(id, code == 1 ? names : nil)
         case 3:
             replies.answer(id, code == 0 ? nil : code)
@@ -196,6 +215,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
                 if Self.connected === self { Self.connected = nil }
                 return lock.withLock {
                     isConnected = false
+                    pendingQuestions.removeAll()
                     names.removeAll()
                     return (self.questions.removeAll(), self.inhibitions.removeAll(), self.replies.removeAll())
                 }

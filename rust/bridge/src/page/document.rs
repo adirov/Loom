@@ -1,11 +1,94 @@
 use super::{LoomBridgeAnswer, bytes, frame::Writer};
-use loom_compiler::Builtin;
+use loom_compiler::{Builtin, PropKey};
+use loom_runtime::layout::tree::Kind;
 use loom_runtime::{
     binary::DecodeProfile,
     document::{Document, Instruction, decode},
     model::{ExprId, PropertyValue},
 };
 use std::collections::HashMap;
+
+fn take<'a>(input: &mut &'a [i32]) -> Option<&'a [i32]> {
+    let (&count, rest) = input.split_first()?;
+    let (values, rest) = rest.split_at_checked(usize::try_from(count).ok()?)?;
+    *input = rest;
+    Some(values)
+}
+
+pub(crate) fn validate(mut input: &[i32], root: i32, limit: usize) -> i64 {
+    use loom_runtime::document::{TreeError, validate_links};
+    let mut edges = Vec::with_capacity(input.len() / 2);
+    while !input.is_empty() {
+        let Some(children) = take(&mut input) else { return 1 };
+        edges.push(children);
+    }
+    match validate_links(edges.len(), root as u32 as usize, limit, |i| {
+        edges[i].iter().map(|&id| id as u32 as usize)
+    }) {
+        Ok(()) => 0,
+        Err(TreeError::Repeated(i)) => i as i64 + 1,
+        Err(TreeError::Depth(i)) => -(i as i64 + 1),
+    }
+}
+
+pub(crate) fn branches(input: &[i32], result: &mut [u8]) -> bool {
+    let Some((&root, mut input)) = input.split_first() else { return false };
+    let mut children = Vec::with_capacity(result.len());
+    let mut parents = vec![Vec::new(); result.len()];
+    let mut tips = Vec::new();
+    let mut appearance = Vec::new();
+    for i in 0..result.len() {
+        let Some((&code, rest)) = input.split_first() else { return false };
+        let Some(kind) = u8::try_from(code).ok().and_then(Kind::from_code) else { return false };
+        input = rest;
+        let Some(props) = take(&mut input) else { return false };
+        let Some(edges) = take(&mut input) else { return false };
+        children.push(edges);
+        for &child in edges {
+            if let Some(to) = parents.get_mut(child as usize) {
+                to.push(i);
+            }
+        }
+        let has = |key: PropKey| props.contains(&(key as i32));
+        if has(PropKey::OnAppear) || has(PropKey::OnDisappear) {
+            appearance.push(i);
+        }
+        if has(PropKey::Tooltip) {
+            tips.push(i);
+        }
+        result[i] = match kind {
+            Kind::Text | Kind::Image if has(PropKey::ContentTransition) || has(PropKey::Counter) || has(PropKey::Crossfade) => 4,
+            Kind::Text | Kind::Image | Kind::Scroll | Kind::HScroll | Kind::List | Kind::HList => 0,
+            _ if !kind.transparent() && has(PropKey::ContentTransition) => 8,
+            _ => 0,
+        }
+    }
+    while let Some(i) = appearance.pop() {
+        for &parent in &parents[i] {
+            if result[parent] & 2 == 0 {
+                result[parent] |= 2;
+                appearance.push(parent);
+            }
+        }
+    }
+    if !tips.is_empty() {
+        let mut reachable = vec![false; result.len()];
+        let mut stack = vec![root];
+        while let Some(i) = stack.pop() {
+            let Some(seen) = reachable.get_mut(i as usize) else { continue };
+            if !std::mem::replace(seen, true) {
+                stack.extend_from_slice(children[i as usize]);
+            }
+        }
+        while let Some(i) = tips.pop() {
+            if reachable[i] && result[i] & 1 == 0 {
+                result[i] |= 1;
+                tips.extend_from_slice(&parents[i]);
+            }
+        }
+    }
+    input.is_empty()
+}
 
 #[derive(PartialEq)]
 enum Key<'a> {

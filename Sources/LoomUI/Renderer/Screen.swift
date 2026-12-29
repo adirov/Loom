@@ -59,13 +59,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return false
     }
 
-    private func reportReadyPictures(on handle: UInt64, owner: UInt64) {
-        hostingView?.media(on: handle) { id, slot in
-            if PictureSlot.generation(slot) != nil { loom_host_page_child_ready(owner, id) }
-        }
-        for child in nested.values { if let handle = child.hostedPage?.handle { child.reportReadyPictures(on: handle, owner: handle) } }
-    }
-
     var emojiOwners: [Int: Element] = [:]
     var emojiItems: [InlineEmoji.Item] = []
 
@@ -107,7 +100,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let frame = part.element.layoutFrameInRoot
             loom_host_page_presented_scene(name, handle, UInt64(truncatingIfNeeded: root.id), part.origin.x, part.origin.y, frame.minX, frame.minY, part.isForeground)
         }
-        if part == 0 { reportReadyPictures(on: page.handle, owner: 0) }
+        if part == 0 {
+            visitPages { child in
+                guard let handle = child === self ? page.handle : child.hostedPage?.handle else { return }
+                child.hostingView?.media(on: handle) { id, slot in
+                    if PictureSlot.generation(slot) != nil { loom_host_page_child_ready(child === self ? 0 : handle, id) }
+                }
+            }
+        }
         guard canvas.clips.allSatisfy({ loom_host_page_clip($0.rect.minX, $0.rect.minY, $0.rect.maxX, $0.rect.maxY, $0.radii.tl, $0.radii.tr, $0.radii.br, $0.radii.bl, $0.radii.isSmooth) }) else { return decline("too many rounded corners") }
         guard loom_host_page_place(page.handle, Float(size.width), Float(size.height), Float(scale), Float(canvas.t.tx), Float(canvas.t.ty),
                                     Float(canvas.t.zoom ?? canvas.t.a), min(1, max(0, canvas.alpha)), canvas.isFlat, paintsBackground && part == 0 ? background.packed : 0) else { return decline("display or native resource unavailable", reported: true) }
@@ -215,6 +215,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
             guard runtime.pageSession?.adoptFrames(runtime) == true else { _ = decline("host frames unavailable"); return nil }
         }
+        hostedPage?.framesCurrent = true
         if document.uses(.steps) {
             runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
         }

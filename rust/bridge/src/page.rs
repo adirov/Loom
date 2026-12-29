@@ -2,7 +2,10 @@
 
 pub(crate) mod audio;
 pub(crate) mod color;
+pub(crate) mod dependencies;
+pub(crate) mod merge;
 pub(crate) mod document;
+pub(crate) mod style;
 pub(crate) mod expression;
 mod frame;
 pub(crate) mod flights;
@@ -70,6 +73,7 @@ struct LivePage {
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
+    spoken_step: Option<interaction::SpokenStep>,
     media: media_slots::Changes,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
@@ -142,6 +146,7 @@ impl LivePage {
             swipe_calls: Vec::new(),
             key_calls: Vec::new(),
             activation: None,
+            spoken_step: None,
             media: Default::default(),
             element_scratch: Vec::new(),
             control_resources: Vec::new(),
@@ -2100,7 +2105,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
         let slides = live.page.slide_targets();
-        let (moving, due) = live.page.motion_schedule();
+        let (moving, due) = live.page.host_motion_schedule();
         let is_busy = live.page.shows_busy().ok()?;
         let rows = u8::from(live.page.is_reordering()) << 5;
         let snapshot = live.page.snapshot().ok()?;
@@ -2613,27 +2618,29 @@ pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRi
     })?
 }
 
-fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32) -> Option<Vec<(u8, String, loom_runtime::page::AccessAction)>> {
+type SpokenCommand = (u8, String, loom_runtime::page::AccessAction, Option<String>);
+
+fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, controls: bool) -> Option<Vec<SpokenCommand>> {
     use loom_runtime::{access::{self, ControlAction}, page::AccessAction};
     let mut commands = Vec::new();
-    let mut controls = Some(access::control_actions(snapshot.session, snapshot.layout, instance).ok()?);
+    let mut controls = controls.then(|| access::control_actions(snapshot.session, snapshot.layout, instance)).transpose().ok()?;
     let mut insert_controls = |commands: &mut Vec<_>| {
         for control in controls.take().unwrap_or_default() {
             commands.push(match control {
-                ControlAction::Slider(true) => (5, String::from("Up"), AccessAction::Increment),
-                ControlAction::Slider(false) => (6, String::from("Down"), AccessAction::Decrement),
-                ControlAction::Segment { index, title, .. } => (7, title, AccessAction::Segment(index)),
+                ControlAction::Slider(true) => (5, String::from("Up"), AccessAction::Increment, None),
+                ControlAction::Slider(false) => (6, String::from("Down"), AccessAction::Decrement, None),
+                ControlAction::Segment { index, title, .. } => (7, title, AccessAction::Segment(index), None),
             });
         }
     };
-    for offered in access::offered_actions(snapshot.session, snapshot.layout, instance).ok()? {
+    for (offered, swipe) in access::identified_actions(snapshot.session, snapshot.layout, instance).ok()? {
         let code = match offered.action {
             AccessAction::MoveBack => 1,
             AccessAction::MoveForward => 2,
             AccessAction::Swipe(_) => 3,
             _ => { insert_controls(&mut commands); 4 }
         };
-        commands.push((code, offered.name, offered.action));
+        commands.push((code, offered.name, offered.action, swipe));
     }
     insert_controls(&mut commands);
     Some(commands)
@@ -2642,37 +2649,15 @@ fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32) 
 pub(crate) fn spoken_commands(item: SpokenItem) -> Option<Vec<u8>> {
     with_page_snapshot(item.page, |snapshot| {
         if snapshot.revision != item.revision || snapshot.session.instances().get(item.instance as usize)?.identity.0 != item.identity { return None; }
-        let commands = command_list(&snapshot, item.instance)?;
+        let commands = command_list(&snapshot, item.instance, true)?;
         let mut out = frame::Writer(Vec::new());
         out.count(commands.len())?;
-        for (code, name, _) in commands {
+        for (code, name, ..) in commands {
             out.byte(code)?;
             out.string(&name)?;
         }
         Some(out.0)
     })?
-}
-
-pub(crate) fn spoken_chart(item: SpokenItem, index: u32) -> Option<Vec<u8>> {
-    use loom_runtime::access::SpokenChartChange;
-    let handle = find::<PageHandle>(item.page)?;
-    let mut guard = handle.try_lock().ok()?;
-    let page = &mut guard.as_mut()?.page;
-    let current = page.snapshot().ok()?.session.instances().get(item.instance as usize)?;
-    if page.revision().ok()? != item.revision || current.identity.0 != item.identity { return None; }
-    let mut out = frame::Writer(Vec::new());
-    match page.spoken_chart_step(item.instance, index as usize).ok()?? {
-        SpokenChartChange::Range([lower, upper]) => {
-            out.byte(0)?;
-            out.put(&lower.to_le_bytes())?;
-            out.put(&upper.to_le_bytes())?;
-        }
-        SpokenChartChange::Series(ids) => {
-            out.byte(1)?;
-            for id in ids { out.string(&id)?; }
-        }
-    }
-    Some(out.0)
 }
 
 pub(crate) fn spoken_bounds(item: SpokenItem, surface: SpokenSurface, clipped: bool) -> Option<crate::scroll::ControlRect> {
@@ -3783,6 +3768,26 @@ VStack {
         let e = step(id, Some(&step_packet(5.0, 0, Some(Input::Bool(false)))), Output::Advance);
         assert_eq!(e.state, crate::DONE);
         assert!(page_wait(id, 5.0, false).unwrap().is_finite());
+        assert!(crate::free(id));
+
+        let shown = open(Some(&bytes), 2, Some(&step_packet(0., 4096, None)));
+        assert_eq!(shown.state, crate::DONE);
+        let id = shown.id;
+        assert_eq!(page_wait(id, 0., true), Some(0.));
+        assert_eq!(step(id, Some(&step_packet(0.1, 4096, None)), Output::Advance).state, crate::DONE);
+        let (moves, due) = motion_tests::schedule(id);
+        assert!(due.is_finite() && due > 0.1);
+        assert_eq!(page_wait(id, 0.1, true), Some(f64::INFINITY));
+        assert_eq!(page_wait(id, 0.1, false), Some(0.));
+        assert!(moves, "the page still needs a turn when the presenter refuses it");
+        let packet = motion(id);
+        let bytes = crate::find::<Vec<u8>>(packet.id).unwrap();
+        assert_eq!(bytes[0] & 1, 0);
+        assert!(crate::free(packet.id));
+        let wake = |key| queries::query(id, &[Input::Text(key), Input::Double(0.1)]).unwrap();
+        assert_eq!(wake("nextWake").len(), 8);
+        assert!(wake("frameWake").is_empty(), "the desktop already schedules the turn");
+        assert_eq!(f64::from_le_bytes(bytes[1..9].try_into().unwrap()), 0.1);
         assert!(crate::free(id));
     }
 

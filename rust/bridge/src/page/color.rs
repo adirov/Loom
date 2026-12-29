@@ -46,26 +46,41 @@ fn encode(out: &mut impl Write, color: &Color<'_>) -> io::Result<()> {
     }
 }
 
-pub(crate) fn parse(mode: u64, input: &[u8], mut output: &mut [u8]) -> bool {
-    let Ok(s) = std::str::from_utf8(input) else {
-        return false;
-    };
-    let Some(color) = (match mode {
-        0 => Color::parse(s),
-        1 => Color::or_clear(s),
-        2 if matches!(s.len(), 7 | 9)
-            && s.starts_with('#')
-            && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit) =>
-        {
-            Color::parse(s)
-        }
-        _ => None,
-    }) else {
-        return false;
-    };
-    if matches!(color, Color::Token(_)) {
-        return output.write_all(&[9]).is_ok();
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct Hex {
+    digits: [u8; 9],
+}
+
+pub(crate) fn hex(value: u32) -> Hex {
+    Hex { digits: Color::hex(value) }
+}
+
+pub(crate) fn leaf(mode: u64, text: &str) -> u64 {
+    const TOKEN: u64 = 1 << 32;
+    const COMPOUND: u64 = 2 << 32;
+    const ABSENT: u64 = 3 << 32;
+    if let Some(hex) = text.strip_prefix('#')
+        && matches!(hex.len(), 3 | 6 | 8)
+        && hex.as_bytes().first().is_some_and(u8::is_ascii_hexdigit)
+        && let Some(value) = Color::packed(hex)
+        && (mode != 2 || hex.len() != 3)
+    {
+        return value as u64;
     }
+    match (mode, text) {
+        (2, _) | (_, "") => ABSENT,
+        (1, "none" | "clear") => 0,
+        (_, "none" | "clear") => ABSENT,
+        _ if text.len() <= 64 && text.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')) => TOKEN,
+        _ => COMPOUND,
+    }
+}
+
+pub(crate) fn parse(_: u64, input: &[u8], mut output: &mut [u8]) -> bool {
+    let Some(color) = std::str::from_utf8(input).ok().and_then(Color::parse) else {
+        return false;
+    };
     encode(&mut output, &color).is_ok()
 }
 

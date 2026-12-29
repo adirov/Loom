@@ -13,6 +13,27 @@ fn a_search_ignores_case_and_the_form_of_an_accent() {
 }
 
 #[test]
+fn a_query_can_start_with_a_mark_outside_the_bmp() {
+    assert_eq!(found("👍🏽 A🏽", "🏽"), [NsRange::new(2, 2), NsRange::new(6, 2)]);
+    assert_eq!(found("葛\u{e0100}!", "\u{e0100}!"), [NsRange::new(1, 3)]);
+    assert_eq!(found("e\u{301}", "\u{301}"), [NsRange::new(1, 1)]);
+    assert!(found("👍🏽", "👍").is_empty());
+}
+
+#[test]
+fn a_mark_at_the_start_of_a_line_matches_before_and_after_an_edit() {
+    let mut code = CodeBuffer::new("x\r\n🏽 medium", Syntax::Plain);
+    let mut matches = CodeMatches::new("🏽", &code);
+    code.insert(".", Some(NsRange::new(code.length(), 0)));
+    matches.replace(code.take_change().unwrap(), &code);
+    assert_eq!(matches.ranges(), CodeMatches::new("🏽", &code).ranges());
+    code.undo();
+    matches.replace(code.take_change().unwrap(), &code);
+    assert_eq!(matches.ranges(), [NsRange::new(3, 2)]);
+    assert_eq!(matches.ranges(), CodeMatches::new("🏽", &code).ranges());
+}
+
+#[test]
 fn a_search_stops_at_the_limit() {
     assert_eq!(found(&"a".repeat(CodeMatches::LIMIT + 10), "a").len(), CodeMatches::LIMIT);
 }

@@ -1,0 +1,157 @@
+pub(crate) fn subsequence(values: &[isize], output: &mut [isize]) -> bool {
+    let Some((count, result)) = output.split_first_mut() else {
+        return false;
+    };
+    if result.len() < values.len() {
+        return false;
+    }
+    let Some(split) = values.windows(2).position(|w| w[0] >= w[1]) else {
+        *count = values.len() as isize;
+        return true;
+    };
+    let (skipped, kept) = if split == 0 || values[split - 1] < values[split + 1] {
+        (split, split + 1)
+    } else {
+        (split + 1, split)
+    };
+    if values[split + 2..]
+        .iter()
+        .try_fold(values[kept], |prev, &v| (prev < v).then_some(v))
+        .is_some()
+    {
+        *count = values.len() as isize - 1;
+        result[..skipped].copy_from_slice(&values[..skipped]);
+        result[skipped..values.len() - 1].copy_from_slice(&values[skipped + 1..]);
+        return true;
+    }
+    let mut previous = vec![0; values.len()];
+    let mut tails = Vec::<usize>::with_capacity(values.len());
+    for (at, &value) in values.iter().enumerate() {
+        let len = tails.len();
+        let pos = if len == 0 || values[tails[len - 1]] < value {
+            len
+        } else {
+            tails.partition_point(|&i| values[i] < value)
+        };
+        if pos > 0 {
+            previous[at] = tails[pos - 1];
+        }
+        if pos == len {
+            tails.push(at);
+        } else {
+            tails[pos] = at;
+        }
+    }
+    *count = tails.len() as isize;
+    if let Some(&last) = tails.last() {
+        let mut at = last;
+        for value in result[..tails.len()].iter_mut().rev() {
+            *value = values[at];
+            at = previous[at];
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy, Default)]
+struct Change {
+    pending: isize,
+    shift: isize,
+}
+
+fn prefix(tree: &[Change], mut end: usize) -> Change {
+    let mut total = Change::default();
+    while end > 0 {
+        total.pending += tree[end].pending;
+        total.shift += tree[end].shift;
+        end &= end - 1;
+    }
+    total
+}
+
+fn adjust(tree: &mut [Change], position: usize, pending: isize, shift: isize) {
+    let mut index = position + 1;
+    while index < tree.len() {
+        tree[index].pending += pending;
+        tree[index].shift += shift;
+        index += index & index.wrapping_neg();
+    }
+}
+
+pub(crate) fn placements(removed: &[isize], inserts: &[isize], output: &mut [isize]) -> bool {
+    if inserts.len() % 2 != 0 || output.len() != removed.len() + inserts.len() {
+        return false;
+    }
+    let (deletes, moves) = output.split_at_mut(removed.len());
+    deletes.copy_from_slice(removed);
+    moves.copy_from_slice(inserts);
+    if inserts.is_empty() || removed.is_empty() {
+        for pair in moves.chunks_exact_mut(2) {
+            pair[1] = -1;
+        }
+        return true;
+    }
+    for pair in moves.chunks_exact_mut(2) {
+        let old = pair[1];
+        if old >= 0
+            && let Ok(i) = removed.binary_search(&old)
+            && deletes[i] >= 0
+        {
+            deletes[i] = -1;
+        } else {
+            pair[1] = -1;
+        }
+    }
+    let moved: Vec<_> = removed
+        .iter()
+        .zip(deletes)
+        .filter_map(|(&old, deleted)| (*deleted < 0).then_some(old))
+        .collect();
+    if moved.is_empty() {
+        return true;
+    }
+    let mut tree: Vec<_> = (0..=moved.len())
+        .map(|i| Change {
+            pending: (i & i.wrapping_neg()) as isize,
+            shift: 0,
+        })
+        .collect();
+    for (placed, pair) in moves.chunks_exact_mut(2).enumerate() {
+        let new = pair[0];
+        let old = pair[1];
+        if old >= 0 {
+            let Ok(i) = moved.binary_search(&old) else {
+                return false;
+            };
+            let excluded = removed.partition_point(|&r| r < old);
+            let offset = i as isize - excluded as isize + prefix(&tree, i + 1).shift;
+            let Some(from) = old.checked_add(offset) else {
+                return false;
+            };
+            pair[1] = from;
+            adjust(&mut tree, i, -1, 0);
+            adjust(&mut tree, i + 1, 0, -1);
+        }
+        let Some(rank) = new.checked_sub(placed as isize + 1) else {
+            return false;
+        };
+        let mut lo = 0;
+        let mut hi = removed.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if removed[mid].saturating_sub(mid as isize) <= rank {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        let predecessor = rank.saturating_add(lo as isize);
+        let cutoff = moved.partition_point(|&old| old <= predecessor);
+        let Some(to) = new.checked_add(prefix(&tree, cutoff).pending) else {
+            return false;
+        };
+        pair[0] = to;
+        adjust(&mut tree, cutoff, 0, 1);
+    }
+    true
+}

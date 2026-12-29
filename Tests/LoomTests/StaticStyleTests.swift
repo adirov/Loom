@@ -68,10 +68,10 @@ final class StaticStyleTests: XCTestCase {
                 let field = "p\(exprs.count)"
                 if g.next(3) == 0 {
                     globalFields.append((field, key))
-                    exprs.append(Expr(code: [.slot(1), .field(.make(field))]))
+                    exprs.append(Expr(code: [.slot(1), .field(field)]))
                 } else {
                     rowFields.append((field, key))
-                    exprs.append(Expr(code: [.local(0), .field(.make(field))]))
+                    exprs.append(Expr(code: [.local(0), .field(field)]))
                 }
                 props.append(Prop(key, .expr(Int32(exprs.count - 1))))
                 for _ in 0..<g.next(3) {
@@ -163,7 +163,7 @@ final class StaticStyleTests: XCTestCase {
             var expressions = [Expr(code: [.slot(0)])]
             var nodes: [Node] = []
             for i in 0..<10 {
-                expressions.append(Expr(code: [.local(0), .field(.make("c\(i)"))]))
+                expressions.append(Expr(code: [.local(0), .field("c\(i)")]))
                 let border: PropValue = unique ? .expr(Int32(i + 1)) : .constant(color(i * 200_000 + 51))
                 nodes.append(Node(kind: .rect, props: [Prop(.borderColor, border), Prop(.borderWidth, .constant(.int(i % 3 + 1))),
                     Prop(.shadow, .constant(.double(0.25))), Prop(.padding, .constant(.int(2))), Prop(.background, .constant(.string("#101010")))]))

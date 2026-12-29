@@ -71,6 +71,7 @@ impl DesktopMeasurer {
         } = self;
         desktop_rows::lay(
             paragraphs,
+            desktop_rows::Flow::Drawn,
             request,
             theme,
             field,

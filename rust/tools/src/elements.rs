@@ -28,7 +28,7 @@ fn read(path: &Path) -> Result<Value, String> {
     }
     Ok(rows)
 }
-fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, &Value)> {
+fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, usize, &Value)> {
     let mut counts = HashMap::with_capacity(rows.len());
     rows.iter().enumerate().map(move |(i, row)| {
         let key = if let Some(id) = row.string("id") {
@@ -46,13 +46,16 @@ fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, &Value)> {
         };
         let seen = counts.entry(identity).or_insert(0usize);
         *seen += 1;
-        let name = if *seen > 1 {
-            Cow::Owned(format!("{key}[{}]", *seen - 1))
-        } else {
-            key
-        };
-        (name, row)
+        (key, *seen - 1, row)
     })
+}
+
+fn label(key: &str, occurrence: usize) -> Value {
+    if occurrence == 0 {
+        Value::string(key)
+    } else {
+        Value::string(&format!("{key}[{occurrence}]"))
+    }
 }
 
 fn rgba(text: &str) -> Option<[u8; 4]> {
@@ -153,9 +156,10 @@ fn change(old: &Value, new: &Value, points: f64, color: i64) -> Record {
 
 pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit: usize) -> Value {
     let old = keyed(before).collect::<Vec<_>>();
-    let mut remaining = HashMap::with_capacity(old.len());
-    for (key, row) in &old {
-        remaining.entry(canonical(key)).or_insert(*row);
+    let mut positions = HashMap::with_capacity(old.len());
+    let mut matched = vec![false; old.len()];
+    for (index, (key, occurrence, _)) in old.iter().enumerate() {
+        positions.insert((canonical(key), *occurrence), index);
     }
     let mut result = vec![];
     let mut add = |v| {
@@ -172,24 +176,25 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
             Value::list(vec![])
         }
     };
-    for (key, row) in keyed(after) {
-        let Some(prior) = remaining.remove(canonical(&key).as_ref()) else {
+    for (key, occurrence, row) in keyed(after) {
+        let Some(&index) = positions.get(&(canonical(&key), occurrence)) else {
             add(object([
-                ("element", Value::string(&key)),
+                ("element", label(&key, occurrence)),
                 ("added", frame(row)),
             ]));
             continue;
         };
-        let mut diff = change(prior, row, points, color);
+        matched[index] = true;
+        let mut diff = change(&before[index], row, points, color);
         if diff.len() > 0 {
-            diff.set("element", Value::string(&key));
+            diff.set("element", label(&key, occurrence));
             add(Value::Record(diff))
         }
     }
-    for (key, row) in &old {
-        if remaining.contains_key(canonical(key).as_ref()) {
+    for ((key, occurrence, row), found) in old.into_iter().zip(matched) {
+        if !found {
             add(object([
-                ("element", Value::string(key)),
+                ("element", label(&key, occurrence)),
                 ("removed", frame(row)),
             ]))
         }

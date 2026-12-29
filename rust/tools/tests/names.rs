@@ -52,6 +52,31 @@ fn names_lead_to_visible_declarations() {
         &["1:14 x", "1:19 x"],
     );
     check(
+        "state x = 9\nVStack { Text(\"🌍\"); let f = x => sum([x], x => x + 1); Text(str(f(2)) + str(x‸)) }",
+        Some("0:6 x"),
+        &["0:6 x", "1:77 x"],
+    );
+    check(
+        "state x = 9\nVStack { let f = x => x > 0\n    ? [x].map(x => x + 1)[0]\n    : -x‸ Text(str(f(2)) + str(x)) }",
+        Some("1:17 x"),
+        &["1:17 x", "1:22 x", "2:7 x", "3:7 x"],
+    );
+    check(
+        "state x = 9\nfunc f(x) = x + 1; Text(str(f(2)) + str(x‸))",
+        Some("0:6 x"),
+        &["0:6 x", "1:40 x"],
+    );
+    check(
+        "state x = 9\non load() { let f = x => sum([x], x => x + 1)x‸ = f(x) }\nText(str(x))",
+        Some("0:6 x"),
+        &["0:6 x", "1:45 x", "1:51 x", "2:9 x"],
+    );
+    check(
+        "state x = 9\nText(str(map([2], x => x + sum([3], x => x‸",
+        Some("1:36 x"),
+        &["1:36 x", "1:41 x"],
+    );
+    check(
         "on size(n) { after(1) { open = }\non color(n) { tone = n‸ }",
         Some("0:8 n"),
         &["0:8 n", "1:9 n", "1:21 n"],

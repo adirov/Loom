@@ -40,7 +40,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     func focusTakes(_ name: String) -> Bool? { page?.focusTakes(name) }
     private(set) var keyTarget: Element?
     func followKeys() { keyTarget = target([.string("keyboardFocus")]) }
-    var isAwake = true
+    var isAwake = true, framesCurrent = false
     private var landing: [ElementLink] = [], skipsEntrances = false, pulsed: [(row: ElementLink, start: Double)] = []
     private var concealed: [ElementLink] = [], hasAirborne = false, concealsAgain = false, holds: [(element: ElementLink?, at: Double)] = []
     private var heldPagers: [ObjectIdentifier: Bool] = [:], pagerStepped = false
@@ -58,7 +58,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private(set) var listsMoved = false, scrollGeneration = 0, scrolls: [LoomRustScroll] = [], surface: Surface?
     private var rowCounts: [ObjectIdentifier: Int] = [:]
     private(set) var raisedScrolls: [ObjectIdentifier] = []
-    private(set) var pulled: [Element] = [], turnedList: LoomRustPlace?
+    private(set) var turnedList: LoomRustPlace?
     var holdsLists: Bool { (hasRow || !isAwake) && !scrolls.isEmpty }
     var isPulled: Bool { scrolls.contains { $0.isPulled } }
     var scrollOffset: CGPoint? { scrolls.first?.offset }
@@ -435,48 +435,23 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func wake(_ layout: () -> Void) {
         defer { takeSwipes() }
-        lastScroll = nil
-        listsMoved = false
+        (lastScroll, listsMoved) = (nil, false)
         runtime?.restoreDeferredFlush()
         let needsPlaces = holdsLists
         isAwake = true
         guard let runtime else { return layout() }
-        if !needsPlaces { layout() }
-        var positions = places(runtime)
-        defer { rowCounts = Dictionary(uniqueKeysWithValues: positions.map { (ObjectIdentifier($0.element), $0.place.count) }) }
-        guard needsPlaces else { return }
-        pulled = []
-        var adopted: Set<Int> = []
-        for pass in 0 ..< 5 {
-            var moved = false
-            for case (let element, var place) in positions {
-                if adopted.insert(place.instance).inserted {
-                    let old = element.scrollOffset, known = element.kind == .scroll ? place.distance(deferred: false).map { element.scrollPosition - $0 }.flatMap { abs($0 - place.offset.y) > 0.01 ? $0 : nil } : nil
-                    (runtime.delegate as? Screen)?.hostingView?.preservePendingScroll(element)
-                    if element.overscroll != 0 { element.settleScroll(at: element.clampedScrollOffset(element.scrollPosition)) }
-                    _ = element.adoptRustScroll(content: known == nil && !runtime.hasGeometryBindings ? place.content : element.contentSize, size: place.size, offset: CGPoint(x: element.isPager && heldPagers[ObjectIdentifier(element)] == true ? element.scrollOffset.x : place.offset.x, y: known ?? place.offset.y))
-                    if element.scrollOffset != old {
-                        element.touchToRoot()
-                        moved = true
-                    }
-                    element.elasticOffsets = element.kind == .scroll ? place.pull != 0 : element.overscroll != 0
-                    if element.elasticOffsets { pulled.append(element) }
-                }
-                guard pass > 0, element.kind == .scroll else { continue }
-                if place.pull != 0 {
-                    let target = place.pull + (place.pull > 0 ? element.furthestScrollOffset : 0)
-                    if abs(element.scrollPosition - target) > 0.01 {
-                        element.settleScroll(at: target)
-                        element.touchToRoot()
-                        moved = true
-                    }
-                } else if place.align(to: runtime.lazyForEaches, shift: 0, settled: {}) { moved = true }
-            }
-            if pass > 0, !moved { break }
-            layout()
-            positions = places(runtime)
+        if needsPlaces, let view = (runtime.delegate as? Screen)?.hostingView, view.followsScroll {
+            for (element, _) in places(runtime) { view.preservePendingScroll(element) }
         }
-        for (element, _) in positions where element.kind == .hscroll { _ = element.takeRevealAnimation() }
+        if !needsPlaces || runtime.hasPendingChanges && runtime.dirty || !framesCurrent && !runtime.adoptFrames(runtime) { layout() }
+        let positions = places(runtime)
+        rowCounts = Dictionary(uniqueKeysWithValues: positions.map { (ObjectIdentifier($0.element), $0.place.count) })
+        guard needsPlaces else { return }
+        for (element, place) in positions {
+            element.rendered = true
+            element.elasticOffsets = element.kind == .scroll ? place.pull != 0 : element.overscroll != 0
+            if element.kind == .hscroll { _ = element.takeRevealAnimation() }
+        }
     }
 
     func settle(_ next: Surface? = nil, restoring: Bool = false) -> Bool {
@@ -850,18 +825,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         settle() && observe([.string("turnScrollBar"), .int(Int(truncatingIfNeeded: id)), target, .double(now)]) != nil && readMotion(turnedAt: now)
     }
 
-    private var spokenStep: (read: UInt64, reached: UInt64) = (0, 0)
-
-    func performAccess(_ page: UInt64, _ revision: UInt64, _ part: UInt32, _ args: [Value], open: (String) -> Void) -> Bool {
-        let current = spokenStep.read == revision ? spokenStep.reached : revision
-        var link: String?
-        guard session?.access(page, revision: current, part: part, command: 14, arguments: args + [.double(now)], reply: { link = $0.text() }) == true else { return false }
-        _ = readMotion(turnedAt: now)
-        if var answer = observe([.string("revision")]), let reached = answer.integer(8) { spokenStep = (revision, reached) }
-        if let link, !link.isEmpty { open(link) }
-        return true
-    }
-
     func observe(_ command: [Value]) -> LoomRustReader? { session?.request(command, observing: true) }
 
     private func turnsItself(_ pager: Element) -> Bool { pager.isPager && (heldPagers[ObjectIdentifier(pager)] == true || pager.pagerOffset == 0 && pager.revealAnimationFrom.isNaN) }
@@ -893,7 +856,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     @discardableResult
     func readMotion(turnedAt time: Double? = nil) -> Bool {
-        (lastScroll, glideOwner) = (nil, nil)
+        (lastScroll, glideOwner, framesCurrent) = (nil, nil, false)
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.readHostMotion(bytes) else { return false }
         pagerStepped = true
         let moved = time == nil ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }
@@ -905,7 +868,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         if runtime?.pageSession != nil, runtime?.document.meta["tabGroup"] != nil, var reply = observe([.string("tabState")]), let tab = reply.byte() {
             (hasTab, holdsTab) = (tab & 1 != 0, tab & 2 != 0)
         }
-        if scrolls.map(\.offset) != motion.scrolls.map(\.offset) { (scrollGeneration, hasTurned, listsMoved, slotsMoved, concealsAgain) = (scrollGeneration &+ 1, true, true, true, true) }
+        if !scrolls.elementsEqual(motion.scrolls, by: { $0.offset == $1.offset }) { (scrollGeneration, hasTurned, listsMoved, slotsMoved, concealsAgain) = (scrollGeneration &+ 1, true, true, true, true) }
         (isMoving, isSwiping, needsHostTexts, deadline, scrolls) = (motion.flags & 1 != 0, motion.flags & 8 != 0, motion.needsHostTexts, motion.deadline, motion.scrolls)
         if let time, let runtime {
             turnedList = moved.flatMap { pair in places(runtime).first { $0.place.instance == pair.1.instance }?.place }
@@ -1044,14 +1007,14 @@ extension Screen {
     func wheelRustPage(_ handle: UInt64, _ size: CGSize, scale: Double, at p: CGPoint, dx: Double, dy: Double, precise: Bool, phase: Int, momentum: Int, velocity: CGPoint = .zero) -> (consumed: Bool, moved: Bool) {
         let line = precise ? 1 : Self.wheelLineHeight
         let wheel: [Value] = [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(momentum), .bool(precise), .int(Int(scrollModifiers)), .bool(painter.swipes.isInverted())]
-        var events: [[Value]] = [[.int(9), .bool(Self.rollsWheel), .bool(parent != nil && hostingView == nil)], wheel]
-        if velocity != .zero { events.insert([.int(22), .double(Double(velocity.x)), .double(Double(velocity.y))], at: 1) }
-        events.insert([.int(23), .bool(hostBounces)], at: 1)
-        events.insert([.int(24), .bool(Self.endsScrollAtRest)], at: 1)
+        var events: [[Value]] = [[.int(9), .bool(Self.rollsWheel), .bool(parent != nil && hostingView == nil)]]
         if hostedPage?.usesSwipes == true {
             let refused = painter.swipes.refusals(dx: dx, dy: dy, precise: precise)
-            events.insert([.int(13), .bool(refused.late), .bool(refused.trailing), .bool(refused.leading)], at: 1)
+            events.append([.int(13), .bool(refused.late), .bool(refused.trailing), .bool(refused.leading)])
         }
+        events += [[.int(24), .bool(Self.endsScrollAtRest)], [.int(23), .bool(hostBounces)]]
+        if velocity != .zero { events.append([.int(22), .double(Double(velocity.x)), .double(Double(velocity.y))]) }
+        events.append(wheel)
         return inputRustPage(handle, size, scale: scale, at: p, events: events)
     }
 }

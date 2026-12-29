@@ -62,15 +62,9 @@ public struct LoomLinearOptions: Equatable {
         }
     }
 
-    private static let durationField = LoomFieldSite.make("duration")
-    private static let beginField = LoomFieldSite.make("begin")
-    private static let offsetField = LoomFieldSite.make("offset")
-    private static let speedField = LoomFieldSite.make("speed")
-    private static let seekField = LoomFieldSite.make("seek")
-
     public static func playback(_ v: Value) -> Playback? {
-        guard case let .record(p) = v, let duration = durationField.read(p).asDouble else { return nil }
-        return Playback(duration: duration, begin: beginField.read(p).asDouble, offset: offsetField.read(p).asDouble ?? 0, speed: Float(speedField.read(p).asDouble ?? 1), seek: seekField.read(p).asDouble.flatMap { Int(exactly: $0.rounded(.towardZero)) })
+        guard case let .record(p) = v, let duration = p["duration"]?.asDouble else { return nil }
+        return Playback(duration: duration, begin: p["begin"]?.asDouble, offset: p["offset"]?.asDouble ?? 0, speed: Float(p["speed"]?.asDouble ?? 1), seek: p["seek"]?.asDouble.flatMap { Int(exactly: $0.rounded(.towardZero)) })
     }
 }
 

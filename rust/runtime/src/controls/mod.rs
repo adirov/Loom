@@ -52,6 +52,7 @@ pub mod pointer;
 pub mod popover;
 pub mod reorder;
 mod pose;
+pub use pose::named_anchor;
 pub mod reveal;
 mod row_press;
 pub mod scroll;

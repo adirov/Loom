@@ -93,6 +93,7 @@ fn answer_of_font(
         arena: a,
     };
     let mut query = query(v, name, args);
+    let mut container = f64::INFINITY;
     if name == "text.font" {
         (query.text, query.font) = (Value::Null, query.text);
     } else {
@@ -105,6 +106,9 @@ fn answer_of_font(
             return Ok(Some(Value::Null));
         }
         if name == "text.containerSize" {
+            let text = text.replace("\r\n", "\n");
+            let has_empty_row = text.split(['\n', '\r', '\u{2028}', '\u{2029}']).any(str::is_empty);
+            container = query.max_width.max(if has_empty_row { CONTAINER_PADDING * 2. } else { 0. });
             query.max_width = (query.max_width - CONTAINER_PADDING * 2.).max(1.);
         } else if text.is_empty() {
             return Ok(host.text_facts(&query).map(|_| a.empty_list()));
@@ -112,7 +116,7 @@ fn answer_of_font(
     }
     match host.text_facts(&query) {
         Some(TextFacts::Size([width, height], _)) if name == "text.containerSize" => {
-            let size = [width + CONTAINER_PADDING * 2., height].map(Value::Double);
+            let size = [(width + CONTAINER_PADDING * 2.).min(container), height].map(Value::Double);
             a.list(&size).map(Some)
         }
         Some(facts) => records(c, a, &facts).map(Some),

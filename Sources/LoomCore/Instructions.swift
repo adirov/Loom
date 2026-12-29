@@ -55,7 +55,7 @@ public enum Instr: Hashable {
     case push(Value)
     case slot(Int32)
     case local(Int32)
-    case field(LoomFieldSite)
+    case field(String)
     case index
     case unary(UnaryOp)
     case binary(BinaryOp)
@@ -72,7 +72,6 @@ public enum Instr: Hashable {
     case frame(UInt8)
     case store(UInt8)
 
-    public static func field(_ name: String) -> Instr { .field(LoomFieldSite.make(name)) }
     public static func makeRecord(_ keys: [String]) -> Instr { .makeRecord(LoomRecordLiteral(keys)) }
 }
 

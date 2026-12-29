@@ -968,7 +968,8 @@ fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
         let TextFacts::Font(base) = ask("text.font", Value::Null, f64::INFINITY, 0) else { panic!() };
         let line = base.ascent + base.descent;
         let TextFacts::Size(room, 2) = ask("text.containerSize", Value::Null, width - 1., 0) else { panic!() };
-        assert_eq!(room, [narrower, 2. * line.ceil()]);
+        let edges = clusters.iter().take("Hello ".len()).map(|cluster| cluster.edges[1]);
+        assert_eq!(room, [edges.last().unwrap(), 2. * line.ceil()]);
         let query = TextQuery { name: "text.containerSize", text: Value::Null, font: Value::Null, max_width: 90., line_limit: 0, values };
         let Some(TextFacts::Size(empty, 1)) = host.text_queries().unwrap()(&query) else { panic!() };
         assert_eq!(empty, [0., line.ceil()]);
@@ -982,6 +983,110 @@ fn a_page_measures_text_itself_with_the_letters_of_its_layout() {
         let plain = ask("text.size", Value::Null, f64::INFINITY, 0);
         DesktopMeasurer::new(1.).set_text_styles(None);
         assert!(matches!(plain, TextFacts::Size(size, 1) if size == [width, height]));
+    });
+}
+
+fn asked(check: impl Fn(&dyn Fn(&str, &str, Option<u32>, f64, i64) -> loom_render::text::TextFacts)) {
+    use loom_render::text::{TextQuery, Value};
+    let bytes = kept_page(concat!(
+        "4c4f4f4d060012000574657874730b48656c6c6f207468657265035757570357205706780a7920616204610a0a6206f09f99",
+        "822061015702780a04780d0a6205666f6e74730473697a650a7472756e636174696f6e066d6964646c6504636c6970046b65",
+        "726e0872656e646572656403020c0d02100c03110c0d000201060905020503050405050506050705080509050a0b06040800",
+        "031a050e0800031a050f08010308031a080202031a050e000000010300010000050200000000070000",
+    ));
+    with_glyphs(|_| {
+        let mut host = DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], PageSurface::default(), &mut host).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let values = snapshot.session.values();
+        check(&|name, text, font, max_width, line_limit| {
+            let texts = TableRange { start: 0, count: 9 };
+            let is_asked = |value: &Value| matches!(*value, Value::String(id) if values.string(id) == Ok(text));
+            let found = values.list(texts).unwrap().iter().copied().find(is_asked);
+            let text = if text == SPANS { Value::List(texts) } else { found.unwrap() };
+            let font = font.map_or(Value::Null, Value::Record);
+            host.text_queries().unwrap()(&TextQuery { name, text, font, max_width, line_limit, values }).unwrap()
+        });
+    });
+}
+
+fn asked_sizes(check: impl Fn(&dyn Fn(&str, &str, Option<u32>, f64, i64) -> (f64, i64))) {
+    use loom_render::text::TextFacts;
+    asked(|ask| {
+        check(&|name, text, font, width, limit| match ask(name, text, font, width, limit) {
+            TextFacts::Size([width, _], rows) => (width, rows),
+            TextFacts::Clusters(clusters) => (clusters.last().unwrap().edges[1], clusters.len() as i64),
+            TextFacts::Rows(rows) => (rows.iter().map(|row| row.width).sum(), rows.len() as i64),
+            _ => panic!("{name}"),
+        });
+    });
+}
+
+const WIDE: f64 = f64::INFINITY;
+const SPANS: &str = "spans";
+
+#[test]
+fn a_letter_wider_than_its_row_is_measured_whole() {
+    asked_sizes(|size| {
+        let (letter, _) = size("text.size", "W", None, WIDE, 0);
+        assert_eq!(size("text.size", "WWW", None, letter * 0.6, 0), (letter, 3));
+        assert_eq!(size("text.measure", "WWW", None, letter * 0.6, 0), (letter, 3));
+    });
+}
+
+#[test]
+fn the_space_after_a_letter_wider_than_its_row_takes_no_row() {
+    asked_sizes(|size| {
+        let rows = |name, text| size(name, text, None, 1., 0).1;
+        assert_eq!(["W W", "🙂 a", "a\n\nb"].map(|text| rows("text.size", text)), [2, 3, 2]);
+        assert_eq!(["W W", "🙂 a", "a\n\nb"].map(|text| rows("text.lines", text)), [2, 3, 2]);
+        assert_eq!(["W W", "🙂 a", "a\n\nb"].map(|text| rows("text.containerSize", text)), [2, 2, 3]);
+        assert_eq!([1., WIDE].map(|width| size("text.containerSize", "x\n", None, width, 0).1), [2, 2]);
+    });
+}
+
+#[test]
+fn an_ellipsis_without_room_is_measured_whole() {
+    asked_sizes(|size| {
+        let (letter, _) = size("text.size", "W", None, WIDE, 0);
+        let (ellipsis, 1) = size("text.clusters", "WWW", None, letter * 0.6, 1) else { panic!() };
+        assert!(ellipsis < letter);
+        for text in ["WWW", "W"] {
+            assert_eq!(size("text.size", text, None, letter * 0.6, 1), (ellipsis, 1), "{text}");
+        }
+        assert_eq!(size("text.size", "WWW", Some(2), letter * 0.6, 1), (ellipsis + 4., 1));
+    });
+}
+
+#[test]
+fn a_measured_last_row_goes_on_after_a_line_break() {
+    asked_sizes(|size| {
+        let (both, 2) = size("text.lines", "x\ny ab", None, WIDE, 0) else { panic!() };
+        let (width, rows) = size("text.size", "x\ny ab", None, WIDE, 1);
+        assert!((width - both).abs() < 0.01 && rows == 1, "{width} {both}");
+        assert_eq!(size("text.clusters", "x\ny ab", None, WIDE, 1).1, 2);
+        assert_eq!(size("text.size", "x\ny ab", None, width, 1), (width, 1));
+        for (text, units) in [("x\ny ab", 6.), ("x\r\nb", 4.)] {
+            let (plain, _) = size("text.size", text, None, WIDE, 1);
+            let (kerned, _) = size("text.size", text, Some(2), WIDE, 1);
+            assert!((kerned - plain - 4. * units).abs() < 0.01, "{text:?} {kerned} {plain}");
+        }
+    });
+}
+
+#[test]
+fn only_a_drawn_text_gets_a_line_limit_from_its_truncation() {
+    asked_sizes(|size| {
+        let (whole, _) = size("text.size", "Hello there", None, WIDE, 0);
+        let room = whole - 1.;
+        let plain = size("text.size", "Hello there", None, room, 0);
+        assert_eq!(plain.1, 2);
+        assert_eq!(size("text.size", "Hello there", Some(0), room, 0), plain);
+        assert_eq!(size("text.size", "Hello there", Some(3), room, 0), plain);
+        assert!(size("text.measure", SPANS, Some(0), room, 0).1 > 1);
+        assert_eq!(size("text.measure", SPANS, Some(3), room, 0).1, 1);
+        assert_eq!(size("text.measure", "Hello there", Some(3), room, 0).1, 2);
+        assert_eq!(size("text.size", "Hello there", Some(1), room, 1), size("text.size", "Hello there", None, room, 1));
     });
 }
 

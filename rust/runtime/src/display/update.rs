@@ -1,10 +1,10 @@
 use super::effects::{Effects, MaskKind};
-use super::list::{empty, inset};
+use super::list::{EVERYWHERE, empty, inset};
 use super::motion::{Paces, Stage, Track};
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
-use crate::layout::tree::{Kind, NIL, Tree};
+use crate::layout::tree::{Kind, NIL, Tree, bit};
 use crate::model::Frame;
 use crate::session::Session;
 use loom_motion::Curve;
@@ -43,7 +43,7 @@ pub(crate) struct Updates {
     pub suppress_rows: bool,
     pub rigid_rows: bool,
     next: Option<Update>,
-    pub left: Map<u32, Frame>,
+    left: Map<u32, Frame>,
     shifts: Map<u32, Shift>,
     slides: Map<u32, Slide>,
     pub carriers: Vec<u32>,
@@ -90,14 +90,14 @@ impl Updates {
         self.now.or(self.next)
     }
 
-    pub fn end(&mut self) {
+    pub(super) fn end(&mut self) {
         self.now = None;
         self.left.clear();
         self.shifts.clear();
         self.carriers.clear();
     }
 
-    pub fn forget(&mut self, e: u32) {
+    pub(super) fn forget(&mut self, e: u32) {
         if !self.left.is_empty() {
             self.left.remove(&e);
         }
@@ -107,6 +107,24 @@ impl Updates {
         if !self.slides.is_empty() {
             self.slides.remove(&e);
         }
+    }
+
+    pub(super) fn note_left(&mut self, e: u32, frame: Frame) {
+        self.left.entry(e).or_insert(frame);
+    }
+
+    pub(super) fn remove_left(&mut self, e: u32) {
+        if !self.left.is_empty() {
+            self.left.remove(&e);
+        }
+    }
+
+    pub(super) fn is_left_empty(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    pub(super) fn left_frame(&self, e: u32) -> Option<Frame> {
+        self.left.get(&e).copied()
     }
 
     pub fn move_on(&mut self, by: f64, mut moves: impl FnMut(u32) -> bool) {
@@ -261,11 +279,15 @@ impl PageLayout {
             self.movers.add(e, &model, &traits, false);
         }
         if !owns {
-            if let Some(motion) = self.movers.motions.get_mut(&e) {
-                motion.lent = true;
+            let was_lent = self.movers.motions.get_mut(&e).is_some_and(|motion| std::mem::replace(&mut motion.lent, true));
+            let was_lending = std::mem::replace(&mut self.movers.lending, true);
+            let keeps_reach = was_lent
+                && was_lending
+                && self.layout.tree.n(e).bits & (bit::REACHED | bit::ROAMS) == (bit::REACHED | bit::ROAMS)
+                && self.reaches.get(e as usize).is_some_and(|reach| reach.still == EVERYWHERE);
+            if !keeps_reach {
+                self.layout.tree.forget_reach(e);
             }
-            self.movers.lending = true;
-            self.layout.tree.forget_reach(e);
         }
     }
 
@@ -336,10 +358,14 @@ impl PageLayout {
                 continue;
             }
             let layer = self.layer(e, old);
-            self.movers.updates.left.entry(e).or_insert(layer);
+            self.movers.note_left(e, layer);
             if update.is_some() {
                 self.movers.lending = true;
-                self.layout.tree.forget_reach(e);
+                let node = self.layout.tree.m(e);
+                node.only_moved = false;
+                if node.has(bit::REACHED) {
+                    self.layout.tree.forget_reach(e);
+                }
             }
         }
         if let Some(update) = update {

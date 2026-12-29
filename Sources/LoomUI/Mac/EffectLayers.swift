@@ -6,9 +6,7 @@ final class LoomGradientLayer: LoomActionlessGradient {
     var appliedTheme = -1
 }
 
-class LoomShapeLayer: LoomActionlessShape {
-    final var animatesPath = false
-}
+class LoomShapeLayer: LoomActionlessShape {}
 
 final class LoomPathLayer: LoomShapeLayer {}
 

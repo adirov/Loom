@@ -1,4 +1,4 @@
-use super::{heading, lines, pages, search::Section, sections};
+use super::{heading, lines, pages, search::Section, names};
 use std::collections::HashSet;
 
 pub fn slug(text: &str) -> String {
@@ -44,7 +44,7 @@ pub fn clipped(text: &str, limit: usize) -> String {
         .join("\n")
 }
 
-fn chunks(text: &str, limit: usize) -> Vec<String> {
+pub fn chunks(text: &str, limit: usize) -> Vec<String> {
     if text.len() <= limit {
         return vec![text.into()];
     }
@@ -151,7 +151,7 @@ pub fn markdown(
         } else {
             format!("{topic} › {parent} › {label_head}")
         };
-        let names = sections::names(head).collect::<Vec<_>>().join(" ");
+        let names = names(head).collect::<Vec<_>>().join(" ");
         for (i, text) in chunks(body, limit).into_iter().enumerate() {
             sections.push(Section {
                 id: if i == 0 {

@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomCore
 
@@ -92,8 +94,39 @@ private extension Token {
     }
 }
 
+extension LoomRustReader {
+    mutating func optionalText() -> String? { byte() == 1 ? text() : nil }
+
+    mutating func symbolRange() -> NSRange? {
+        guard let location = count(), let length = count() else { return nil }
+        return NSRange(location: location, length: length)
+    }
+
+    mutating func parameterDocs() -> [LoomParameterDoc]? {
+        items(minimum: 8) { input -> LoomParameterDoc? in
+            guard let name = input.text() else { return nil }
+            let type = input.optionalText(), fallback = input.optionalText()
+            guard let optional = input.byte() else { return nil }
+            return LoomParameterDoc(name: name, type: type, defaultValue: fallback, optional: optional != 0, summary: input.optionalText())
+        }
+    }
+
+    mutating func pairs() -> [(String, String)]? {
+        items(minimum: 8) { input -> (String, String)? in
+            guard let name = input.text(), let value = input.text() else { return nil }
+            return (name, value)
+        }
+    }
+}
+
+func symbolQuery(_ command: String, _ values: [Value], in document: LoomBridgeObject? = nil) -> LoomRustReader {
+    let bytes = LoomRustPacket(.list([.string(command)] + values)).bytes
+    let output = try? withExtendedLifetime(document) { try loom_symbol_query(document?.id ?? 0, bytes, bytes.count).bytes() }
+    return LoomRustReader(output ?? [])
+}
+
 struct DocumentSymbols {
-    enum CursorScope: Equatable {
+    enum CursorScope: UInt8, Equatable {
         case topLevel
         case view
         case action
@@ -124,579 +157,111 @@ struct DocumentSymbols {
 
     struct LocalInfo {
         let name: String, typeName: String?, range: NSRange
-        let scopeStart: Int
-        var scopeEnd: Int
-        var declaration: (start: Int, isAction: Bool)? = nil
+        let scopeEnd: Int
+
+        static func read(_ input: inout LoomRustReader) -> Self? {
+            guard let name = input.text() else { return nil }
+            let typeName = input.optionalText()
+            guard let range = input.symbolRange(), let scope = input.symbolRange() else { return nil }
+            return Self(name: name, typeName: typeName, range: range, scopeEnd: NSMaxRange(scope))
+        }
     }
 
-    struct BraceFrame {
-        let scope: CursorScope, startOffset: Int
-        var endOffset: Int
-    }
-
+    private let document: LoomBridgeObject?
     let source: String, tokens: [Token], importedLibraries: Set<String>
-    let moduleAliases: [String: String], unaliasedModules: [String], states: [StateInfo]
+    let moduleAliases: [String: String], states: [StateInfo]
     let functions: [FunctionInfo], components: [ComponentInfo], handlers: [HandlerInfo]
     let types: [String: (fields: [(String, String)], range: NSRange)]
     let enums: [String: (cases: [String], range: NSRange)], locals: [LocalInfo]
-    let expressionBodies: [(tokenIndex: Int, parameters: [LocalInfo])], frames: [BraceFrame]
-
-    private static let declaringWords: Set<String> = ["import", "type", "enum", "state", "let", "var", "func", "component", "on", "for", "ForEach", "catch"]
-
-    private static func declares(_ kind: TokenKind) -> Bool {
-        switch kind {
-        case let .ident(word): return declaringWords.contains(word)
-        case let .symbol(symbol): return symbol == "{" || symbol == "}" || symbol == "=>"
-        default: return false
-        }
-    }
-
-    private static let actionModifiers = Set(LoomSyntax.actionModifierNames).union(["onMove", "action"])
 
     static func scan(_ source: String, tokens cachedTokens: [Token]? = nil) -> DocumentSymbols {
-        let tokens: [Token]
-        if let cachedTokens {
-            tokens = cachedTokens
-        } else {
+        DocumentSymbols(source: source, tokens: cachedTokens)
+    }
+
+    private init(source: String, tokens cached: [Token]?) {
+        self.source = source
+        if let cached { tokens = cached }
+        else {
             var lexer = Lexer(source)
             tokens = (try? lexer.tokens()) ?? LoomSyntax.lexerPartial(source)
         }
-        let ns = source as NSString
-        var importedLibraries = Set<String>()
-        var moduleAliases: [String: String] = [:]
-        var unaliasedModules: [String] = []
-        var states: [StateInfo] = []
-        var functions: [FunctionInfo] = []
-        var components: [ComponentInfo] = []
-        var handlers: [HandlerInfo] = []
-        var types: [String: (fields: [(String, String)], range: NSRange)] = [:]
-        var enums: [String: (cases: [String], range: NSRange)] = [:]
-        var locals: [LocalInfo] = []
-        var expressionBodies: [(tokenIndex: Int, parameters: [LocalInfo])] = []
-        var completedFrames: [BraceFrame] = []
-        var openFrames: [BraceFrame] = []
+        let bytes = Array(source.utf8)
+        document = try? LoomBridgeObject(loom_compiler_symbols(0, bytes, bytes.count))
+        var data = symbolQuery("declarations", [.int(0)], in: document)
+        importedLibraries = Set(data.items { $0.text() } ?? [])
+        moduleAliases = Dictionary(data.pairs() ?? [], uniquingKeysWith: { _, next in next })
+        states = data.items { input -> StateInfo? in
+            guard let name = input.text() else { return nil }
+            let type = input.optionalText(), call = input.optionalText()
+            guard let range = input.symbolRange() else { return nil }
+            return StateInfo(name: name, typeName: type, sourceCall: call, range: range)
+        } ?? []
+        functions = data.items { input -> FunctionInfo? in
+            guard let name = input.text(), let params = input.parameterDocs() else { return nil }
+            let result = input.optionalText()
+            guard let flag = input.byte(), let range = input.symbolRange() else { return nil }
+            return FunctionInfo(name: name, params: params, returnType: result, isAsync: flag != 0, range: range)
+        } ?? []
+        components = data.items { input -> ComponentInfo? in
+            guard let name = input.text(), let params = input.parameterDocs(), let range = input.symbolRange() else { return nil }
+            return ComponentInfo(name: name, params: params, range: range)
+        } ?? []
+        handlers = data.items { input -> HandlerInfo? in
+            guard let name = input.text(), let params = input.items({ $0.text() }), let range = input.symbolRange() else { return nil }
+            return HandlerInfo(name: name, params: params, range: range)
+        } ?? []
+        let records = data.items { input -> (String, ([(String, String)], NSRange))? in
+            guard let name = input.text(), let fields = input.pairs(), let range = input.symbolRange() else { return nil }
+            return (name, (fields, range))
+        } ?? []
+        types = Dictionary(records, uniquingKeysWith: { _, next in next })
+        let cases = data.items { input -> (String, ([String], NSRange))? in
+            guard let name = input.text(), let names = input.items({ $0.text() }), let range = input.symbolRange() else { return nil }
+            return (name, (names, range))
+        } ?? []
+        enums = Dictionary(cases, uniquingKeysWith: { _, next in next })
+        locals = data.items(LocalInfo.read) ?? []
+    }
 
-        let tokenRange = LoomTokenScan.tokenRange
-        var functionBodies = Set<Int>()
-
-        func classifyBrace(at braceIndex: Int) -> (CursorScope, [(String, String?, NSRange)]) {
-            let parentScope = openFrames.last?.scope ?? .topLevel
-            if parentScope == .action || functionBodies.contains(braceIndex) { return (.action, []) }
-            var j = braceIndex - 1
-            if j >= 0, [.symbol("("), .symbol(","), .symbol(":")].contains(tokens[j].kind) {
-                let spreadsRecord = braceIndex + 1 < tokens.count && tokens[braceIndex + 1].kind == .symbol("...")
-                return (spreadsRecord ? parentScope : .action, [])
-            }
-            if j >= 0 && tokens[j].kind == .symbol(")") {
-                var depth = 1
-                let closeIdx = j
-                j -= 1
-                while j >= 0 && depth > 0 {
-                    if tokens[j].kind == .symbol(")") { depth += 1 }
-                    else if tokens[j].kind == .symbol("(") { depth -= 1 }
-                    j -= 1
-                }
-                let openIdx = j + 1
-                if j >= 0, case let .ident(head) = tokens[j].kind {
-                    let prevIsDot = j > 0 && tokens[j - 1].kind == .symbol(".")
-                    if prevIsDot && actionModifiers.contains(head) { return (.action, []) }
-                    if ["withAnimation", "animate", "after", "every", "debounce", "throttle"].contains(head) { return (.action, []) }
-                    if head == "Button" {
-                        let hasUnlabelled = hasUnlabelledArg(tokens: tokens, open: openIdx, close: closeIdx)
-                        return (hasUnlabelled ? .action : .view, [])
-                    }
-                    if head == "Scene3D" { return (.scene3D, []) }
-                    if head == "Text" { return (.textSpans, []) }
-                    if j > 0 && tokens[j - 1].kind == .ident("on") {
-                        var pendingParams: [(String, String?, NSRange)] = []
-                        var k = openIdx + 1
-                        while k < closeIdx {
-                            if case let .ident(p) = tokens[k].kind { pendingParams.append((p, nil, tokenRange(tokens[k]))) }
-                            k += 1
-                        }
-                        return (.action, pendingParams)
-                    }
-                    if j > 0 && (tokens[j - 1].kind == .ident("component") || tokens[j - 1].kind == .ident("func")) {
-                        let isComponent = tokens[j - 1].kind == .ident("component")
-                        let (scanned, _) = LoomTokenScan.readParameters(in: tokens, from: openIdx, source: ns, allowsDefaults: isComponent)
-                        return (isComponent ? .view : .action, scanned.map { ($0.doc.name, $0.doc.type, $0.range) })
-                    }
-                }
-                return (.view, [])
-            }
-            if j >= 0, case let .ident(head) = tokens[j].kind {
-                if j > 0 && tokens[j - 1].kind == .symbol(".") && actionModifiers.contains(head) { return (.action, []) }
-                if ["withAnimation", "animate"].contains(head) { return (.action, []) }
-                if j > 0 && tokens[j - 1].kind == .ident("on") { return (.action, []) }
-                if j > 0 && (tokens[j - 1].kind == .ident("type") || tokens[j - 1].kind == .ident("enum")) { return (.typeBody, []) }
-                if head == "Text" { return (.textSpans, []) }
-                if head == "Scene3D" { return (.scene3D, []) }
-            }
-            return (.view, [])
-        }
-
-        func hasUnlabelledArg(tokens: [Token], open: Int, close: Int) -> Bool {
-            let k = open + 1
-            guard k < close else { return false }
-            if case .ident = tokens[k].kind, k + 1 < close, tokens[k + 1].kind == .symbol(":") { return false }
-            return true
-        }
-
-        func startsLoopKey(at index: Int) -> Bool {
-            guard tokens[index].kind == .ident("key") || tokens[index].kind == .ident("id") else { return false }
-            switch tokens[index - 1].kind {
-            case .ident, .number, .string, .symbol(")"), .symbol("]"): return true
-            default: return false
-            }
-        }
-
-        func lambdaParameters(before arrow: Int) -> [Int] {
-            guard arrow > 0 else { return [] }
-            if case .ident = tokens[arrow - 1].kind { return [arrow - 1] }
-            guard tokens[arrow - 1].kind == .symbol(")") else { return [] }
-            var parameters: [Int] = []
-            var index = arrow - 2
-            while index >= 0, tokens[index].kind != .symbol("(") {
-                if case .ident = tokens[index].kind { parameters.append(index) } else if tokens[index].kind != .symbol(",") { return [] }
-                index -= 1
-            }
-            return index >= 0 ? parameters.reversed() : []
-        }
-
-        func lambdaEnd(after arrow: Int) -> Int {
-            var depth = 0
-            var index = arrow + 1
-            while index < tokens.count {
-                switch tokens[index].kind {
-                case .symbol("("), .symbol("["), .symbol("{"): depth += 1
-                case .symbol(")"), .symbol("]"), .symbol("}"):
-                    if depth == 0 { return tokens[index].loc.offset }
-                    depth -= 1
-                case .symbol(",") where depth == 0: return tokens[index].loc.offset
-                case .ident where depth == 0 && index > arrow + 1 && tokens[index].loc.line > tokens[index - 1].loc.line:
-                    if case .symbol(let previous) = tokens[index - 1].kind, ![")", "]", "}"].contains(previous) { break }
-                    return tokens[index].loc.offset
-                default: break
-                }
-                index += 1
-            }
-            return ns.length
-        }
-
-        var i = 0
-        while i < tokens.count {
-            guard declares(tokens[i].kind) else {
-                i += 1
-                continue
-            }
-            let tok = tokens[i]
-            if tok.kind == .symbol("=>") {
-                let end = lambdaEnd(after: i)
-                for parameter in lambdaParameters(before: i) {
-                    guard case let .ident(name) = tokens[parameter].kind else { continue }
-                    locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[parameter]), scopeStart: tok.end, scopeEnd: end))
-                }
-            }
-            if tok.kind == .ident("catch"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
-                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: tokens[i + 2].loc.offset, scopeEnd: ns.length))
-            }
-            if tok.kind == .symbol("{") {
-                let (scope, params) = classifyBrace(at: i)
-                openFrames.append(BraceFrame(scope: scope, startOffset: tok.loc.offset, endOffset: ns.length))
-                for (pname, ptype, prange) in params {
-                    locals.append(LocalInfo(name: pname, typeName: ptype, range: prange, scopeStart: tok.loc.offset, scopeEnd: ns.length))
-                }
-                i += 1
-                continue
-            }
-            if tok.kind == .symbol("}") {
-                if var frame = openFrames.popLast() {
-                    frame.endOffset = tok.end
-                    completedFrames.append(frame)
-                }
-                i += 1
-                continue
-            }
-
-            let atTop = openFrames.isEmpty
-
-            if atTop, tok.kind == .ident("import") {
-                if i + 1 < tokens.count {
-                    if case let .ident(name) = tokens[i + 1].kind {
-                        if i + 3 < tokens.count, tokens[i + 2].kind == .ident("from"), case let .string(path) = tokens[i + 3].kind {
-                            moduleAliases[name] = path
-                            i += 4
-                            continue
-                        }
-                        importedLibraries.insert(name)
-                        i += 2
-                        continue
-                    } else if case let .string(path) = tokens[i + 1].kind {
-                        unaliasedModules.append(path)
-                        i += 2
-                        continue
-                    }
-                }
-            }
-
-            if atTop, tok.kind == .ident("type"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
-                let nameRange = tokenRange(tokens[i + 1])
-                var fields: [(String, String)] = []
-                var j = i + 3
-                while j < tokens.count && tokens[j].kind != .symbol("}") {
-                    if case let .ident(fname) = tokens[j].kind, j + 1 < tokens.count, tokens[j + 1].kind == .symbol(":") {
-                        let (ftype, nextJ) = LoomTokenScan.readType(in: tokens, from: j + 2, source: ns)
-                        fields.append((fname, ftype ?? "any"))
-                        j = nextJ
-                        if j < tokens.count && tokens[j].kind == .symbol(",") { j += 1 }
-                    } else {
-                        j += 1
-                    }
-                }
-                types[name] = (fields, nameRange)
-                i = min(j + 1, tokens.count)
-                continue
-            }
-
-            if atTop, tok.kind == .ident("enum"), i + 2 < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[i + 2].kind == .symbol("{") {
-                let nameRange = tokenRange(tokens[i + 1])
-                var cases: [String] = []
-                var inPayload = false
-                var j = i + 3
-                while j < tokens.count && tokens[j].kind != .symbol("}") {
-                    switch tokens[j].kind {
-                    case .symbol("("): inPayload = true
-                    case .symbol(")"), .symbol(","): inPayload = false
-                    case let .ident(cname) where !inPayload: cases.append(cname)
-                    default: break
-                    }
-                    j += 1
-                }
-                enums[name] = (cases, nameRange)
-                i = min(j + 1, tokens.count)
-                continue
-            }
-
-            if atTop, (tok.kind == .ident("state") || tok.kind == .ident("let") || tok.kind == .ident("var")),
-               i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
-                let nameRange = tokenRange(tokens[i + 1])
-                var j = i + 2
-                var typeName: String?
-                if j < tokens.count && tokens[j].kind == .symbol(":") {
-                    let (parsed, nextJ) = LoomTokenScan.readType(in: tokens, from: j + 1, source: ns)
-                    typeName = parsed
-                    j = nextJ
-                }
-                var sourceCall: String?
-                var scanJ = j
-                while scanJ < tokens.count && tokens[scanJ].loc.line == tok.loc.line {
-                    if tokens[scanJ].kind == .ident("from"), scanJ + 1 < tokens.count {
-                        var parts: [String] = []
-                        var k = scanJ + 1
-                        while k < tokens.count {
-                            if case let .ident(seg) = tokens[k].kind {
-                                parts.append(seg)
-                                k += 1
-                                if k < tokens.count && tokens[k].kind == .symbol(".") { k += 1 } else { break }
-                            } else {
-                                break
-                            }
-                        }
-                        if !parts.isEmpty { sourceCall = parts.joined(separator: ".") }
-                        break
-                    }
-                    scanJ += 1
-                }
-                states.append(StateInfo(name: name, typeName: typeName, sourceCall: sourceCall, range: nameRange))
-                i = j
-                continue
-            }
-
-            var parameterList = i + 2
-            if atTop, tok.kind == .ident("func"), parameterList < tokens.count, tokens[parameterList].kind == .symbol("<") {
-                var close = parameterList + 1
-                while close + 1 < tokens.count, case .ident = tokens[close].kind, tokens[close + 1].kind == .symbol(",") { close += 2 }
-                if close + 2 < tokens.count, case .ident = tokens[close].kind, tokens[close + 1].kind == .symbol(">") { parameterList = close + 2 }
-            }
-
-            if atTop, tok.kind == .ident("func"), parameterList < tokens.count, case let .ident(name) = tokens[i + 1].kind, tokens[parameterList].kind == .symbol("(") {
-                let nameRange = tokenRange(tokens[i + 1])
-                let isAsync = i > 0 && tokens[i - 1].kind == .ident("async")
-                let (scanned, afterParams) = LoomTokenScan.readParameters(in: tokens, from: parameterList, source: ns, allowsDefaults: false)
-                var j = afterParams
-                var retType: String?
-                if j < tokens.count && tokens[j].kind == .symbol("->") {
-                    let (parsed, nextJ) = LoomTokenScan.readType(in: tokens, from: j + 1, source: ns)
-                    retType = parsed
-                    j = nextJ
-                }
-                functions.append(FunctionInfo(name: name, params: scanned.map(\.doc), returnType: retType, isAsync: isAsync, range: nameRange))
-                if j < tokens.count, tokens[j].kind == .symbol("{") {
-                    functionBodies.insert(j)
-                    let bodyStart = tokens[j].loc.offset
-                    for param in scanned {
-                        locals.append(LocalInfo(name: param.doc.name, typeName: param.doc.type, range: param.range, scopeStart: bodyStart, scopeEnd: ns.length))
-                    }
-                }
-                if j < tokens.count, tokens[j].kind == .symbol("=") {
-                    let bodyStart = tokens[j].loc.offset
-                    expressionBodies.append((j, scanned.map { LocalInfo(name: $0.doc.name, typeName: $0.doc.type, range: $0.range, scopeStart: bodyStart, scopeEnd: ns.length) }))
-                }
-                i = j
-                continue
-            }
-
-            if atTop, tok.kind == .ident("component"), i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
-                let nameRange = tokenRange(tokens[i + 1])
-                let (scanned, nextJ) = LoomTokenScan.readParameters(in: tokens, from: i + 2, source: ns, allowsDefaults: true)
-                components.append(ComponentInfo(name: name, params: scanned.map(\.doc), range: nameRange))
-                i = nextJ
-                continue
-            }
-
-            if atTop, tok.kind == .ident("on"), i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
-                let nameRange = tokenRange(tokens[i + 1])
-                var params: [String] = []
-                var j = i + 2
-                if j < tokens.count && tokens[j].kind == .symbol("(") {
-                    j += 1
-                    while j < tokens.count && tokens[j].kind != .symbol(")") {
-                        if case let .ident(pname) = tokens[j].kind { params.append(pname) }
-                        j += 1
-                    }
-                }
-                handlers.append(HandlerInfo(name: name, params: params, range: nameRange))
-                i += 2
-                continue
-            }
-
-            if !atTop, (tok.kind == .ident("let") || tok.kind == .ident("var")),
-               i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
-                let frame = openFrames.last
-                locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: frame?.startOffset ?? 0, scopeEnd: ns.length,
-                                        declaration: (tok.loc.offset, frame?.scope == .action)))
-                i += 2
-                continue
-            }
-
-            if (tok.kind == .ident("for") || tok.kind == .ident("ForEach")),
-               i + 1 < tokens.count, case let .ident(itemName) = tokens[i + 1].kind {
-                var idxName: String?
-                var j = i + 2
-                if j + 1 < tokens.count && tokens[j].kind == .symbol(","), case let .ident(idx) = tokens[j + 1].kind {
-                    idxName = idx
-                    j += 2
-                }
-                var elemType: String?
-                if j + 1 < tokens.count && tokens[j].kind == .ident("in"), case let .ident(collName) = tokens[j + 1].kind {
-                    if let collType = states.first(where: { $0.name == collName })?.typeName,
-                       collType.hasPrefix("["), collType.hasSuffix("]"), !collType.contains(":") {
-                        elemType = String(collType.dropFirst().dropLast())
-                    }
-                }
-                var braceJ = j
-                var keyStart: Int?
-                while braceJ < tokens.count && tokens[braceJ].kind != .symbol("{") {
-                    if keyStart == nil, braceJ > j + 1, startsLoopKey(at: braceJ) { keyStart = tokens[braceJ].end }
-                    braceJ += 1
-                }
-                let bodyStart = braceJ < tokens.count ? tokens[braceJ].loc.offset : nil
-                for (start, end) in [(keyStart, bodyStart ?? ns.length), (bodyStart, ns.length)] {
-                    guard let start else { continue }
-                    locals.append(LocalInfo(name: itemName, typeName: elemType, range: tokenRange(tokens[i + 1]), scopeStart: start, scopeEnd: end))
-                    if let idxName {
-                        locals.append(LocalInfo(name: idxName, typeName: "int", range: tokenRange(tokens[i + 3]), scopeStart: start, scopeEnd: end))
-                    }
-                }
-            }
-
-            i += 1
-        }
-
-        if !locals.isEmpty {
-            var endByStart: [Int: Int] = [:]
-            endByStart.reserveCapacity(completedFrames.count)
-            for frame in completedFrames { endByStart[frame.startOffset] = frame.endOffset }
-            for index in locals.indices {
-                if let end = endByStart[locals[index].scopeStart] { locals[index].scopeEnd = end }
-            }
-        }
-        let allFrames = completedFrames + openFrames
-        return DocumentSymbols(
-            source: source,
-            tokens: tokens,
-            importedLibraries: importedLibraries,
-            moduleAliases: moduleAliases,
-            unaliasedModules: unaliasedModules,
-            states: states,
-            functions: functions,
-            components: components,
-            handlers: handlers,
-            types: types,
-            enums: enums,
-            locals: locals,
-            expressionBodies: expressionBodies,
-            frames: allFrames
-        )
+    private func query(_ command: String, _ offset: Int, _ arguments: Value...) -> LoomRustReader {
+        symbolQuery(command, [.int(offset)] + arguments, in: document)
     }
 
     func scope(at offset: Int) -> CursorScope {
-        let ns = source as NSString
-        let line = LoomCompletion.lineBefore(ns, offset)
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
-            if let fromRange = line.range(of: " from "), line[fromRange.upperBound...].firstIndex(of: "(") == nil {
-                return .source
-            }
-            if !line.contains("="), let colon = line.lastIndex(of: ":"), line[colon...].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == ":" || $0 == " " || $0 == "[" || $0 == "]" || $0 == "?" }) {
-                return .typeAnnotation
-            }
-        }
-        if trimmed.hasPrefix("func ") || trimmed.hasPrefix("async func ") || trimmed.hasPrefix("component ") {
-            let declaration = LoomSyntax.lexerPartial(line).map(\.kind)
-            let binding = declaration[Self.bindingStart(in: declaration)...]
-            if binding.contains(where: { $0 == .symbol(":") || $0 == .symbol("->") }), !binding.contains(where: { $0 == .symbol("=") || $0 == .symbol("{") }) {
-                return .typeAnnotation
-            }
-        }
-
-        var deepest: BraceFrame?
-        for frame in frames where frame.startOffset < offset && offset <= frame.endOffset {
-            if let current = deepest {
-                if (frame.endOffset - frame.startOffset) <= (current.endOffset - current.startOffset) {
-                    deepest = frame
-                }
-            } else {
-                deepest = frame
-            }
-        }
-        if let deepest {
-            if deepest.scope == .typeBody {
-                if let colon = line.lastIndex(of: ":"), !line[colon...].contains(",") { return .typeAnnotation }
-            }
-            return deepest.scope
-        }
-        return .topLevel
+        var input = query("scope", offset)
+        return input.byte().flatMap(CursorScope.init(rawValue:)) ?? .topLevel
     }
 
-    private static func bindingStart(in declaration: [TokenKind]) -> Int {
-        if let local = declaration.lastIndex(where: { $0 == .ident("let") || $0 == .ident("var") }) { return local }
-        var parameter = 0
-        var depth = 0
-        for (index, kind) in declaration.enumerated() {
-            switch kind {
-            case .symbol("{") where depth == 0: return index
-            case .symbol("("), .symbol("["), .symbol("{"): depth += 1
-            case .symbol(")"), .symbol("]"), .symbol("}"):
-                depth -= 1
-                if depth == 0 { return index }
-            case .symbol(",") where depth == 1: parameter = index
-            default: break
-            }
-        }
-        return parameter
-    }
-
-    func isAfterAwait(at location: Int, dotted: Bool) -> Bool {
-        var anchor = location
-        if dotted {
-            let ns = source as NSString
-            let dotPos = location - 1
-            let chain = LoomCompletion.dottedChainBefore(ns, dotPos)
-            if !chain.isEmpty {
-                anchor = dotPos - (chain.joined(separator: ".") as NSString).length
-            }
-        }
-        guard var i = tokens.lastIndex(where: { $0.end <= anchor }) else { return false }
-        if tokens[i].kind == .symbol(")") {
-            var depth = 1
-            while i > 0 && depth > 0 {
-                i -= 1
-                switch tokens[i].kind {
-                case .symbol(")"): depth += 1
-                case .symbol("("): depth -= 1
-                default: break
-                }
-            }
-            guard depth == 0, i > 0 else { return false }
-            i -= 1
-        }
-        return tokens[i].kind == .ident("await")
-    }
+    func isAfterAwait(at location: Int, dotted: Bool) -> Bool { query("await", location, .bool(dotted)).firstFlag }
 
     func localsInScope(at offset: Int) -> [LocalInfo] {
-        expressionParameters(at: offset) + locals.filter { $0.scopeStart <= offset && offset <= $0.scopeEnd && $0.range.location <= offset }
-    }
-
-    private func expressionParameters(at offset: Int) -> [LocalInfo] {
-        guard let body = expressionBodies.last(where: { tokens[$0.tokenIndex].loc.offset <= offset }) else { return [] }
-        guard let end = endpoint(tokens[body.tokenIndex].end, "expression")?.end else { return [] }
-        return offset <= end ? body.parameters : []
+        var input = query("locals", offset)
+        return input.items(LocalInfo.read) ?? []
     }
 
     func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
-        for local in localsInScope(at: offset).reversed() where local.name == name {
-            guard let declaration = local.declaration, offset >= NSMaxRange(local.range) else { return local }
-            if let reply = endpoint(declaration.start, declaration.isAction ? "action" : "view"),
-               (reply.timer == true && isInBlock(openedAfter: local, at: offset)) || offset >= (reply.end ?? .max) { return local }
-        }
-        return nil
+        var input = query("documented", offset, .string(name))
+        return LocalInfo.read(&input)
     }
 
-    private func isInBlock(openedAfter local: LocalInfo, at offset: Int) -> Bool {
-        frames.contains { local.range.location < $0.startOffset && $0.startOffset < offset && offset < $0.endOffset }
-    }
-
-    private func endpoint(_ start: Int, _ mode: String) -> CompilerReply? {
-        return try? CompilerReply.request(["operation": "endpoint", "source": source, "mode": mode, "start": start,
-                                           "libraries": Array(importedLibraries), "aliases": Array(moduleAliases.keys), "enums": Array(enums.keys)])
-    }
-
-    func hasLocalOrState(named name: String, at offset: Int) -> Bool {
-        states.contains { $0.name == name } || localsInScope(at: offset).contains { $0.name == name }
-    }
+    func hasLocalOrState(named name: String, at offset: Int) -> Bool { query("value", offset, .string(name)).firstFlag }
 
     func variableType(named name: String, at offset: Int) -> String? {
-        if let local = localsInScope(at: offset).last(where: { $0.name == name }) { return local.typeName }
-        return states.first(where: { $0.name == name })?.typeName
+        var input = query("type", offset, .string(name))
+        return input.text()
     }
 
     func recordFields(forType raw: String) -> [(String, String)]? {
-        let clean = raw.hasSuffix("?") ? String(raw.dropLast()) : raw
-        return types[clean]?.fields
+        var input = query("fields", 0, .string(raw))
+        return input.pairs()
     }
 
     func expectedEnumName(beforeDotAt dotPos: Int) -> String? {
-        let ns = source as NSString
-        let line = LoomCompletion.lineBefore(ns, dotPos)
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if !isComparison(beforeDotAt: dotPos), trimmed.hasPrefix("state ") || trimmed.hasPrefix("let ") || trimmed.hasPrefix("var ") {
-            if let colon = trimmed.firstIndex(of: ":"), let eq = trimmed.firstIndex(of: "="), colon < eq {
-                let candidate = trimmed[trimmed.index(after: colon)..<eq].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "?"))
-                if enums[candidate] != nil { return candidate }
-            }
-        }
-        func lhsEnum(in target: Substring) -> String? {
-            let lhs = target.trimmingCharacters(in: .whitespaces)
-            let ident = String(lhs.reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" }.reversed())
-            guard !lhs.dropLast(ident.count).hasSuffix("."), let type = variableType(named: ident, at: dotPos) else { return nil }
-            let clean = type.hasSuffix("?") ? String(type.dropLast()) : type
-            return enums[clean] != nil ? clean : nil
-        }
-        if trimmed.hasSuffix("=") {
-            let target = trimmed.dropLast()
-            if let last = target.last, !"=!<>+-*/".contains(last), let found = lhsEnum(in: target) { return found }
-        }
-        for op in ["==", "!="] where trimmed.hasSuffix(op) {
-            if let found = lhsEnum(in: trimmed.dropLast(op.count)) { return found }
-        }
-        return nil
+        var input = query("enum", dotPos)
+        return input.text()
     }
 
-    func isComparison(beforeDotAt dotPos: Int) -> Bool {
-        let line = LoomCompletion.lineBefore(source as NSString, dotPos).trimmingCharacters(in: .whitespaces)
-        return line.hasSuffix("==") || line.hasSuffix("!=")
-    }
+    func isComparison(beforeDotAt dotPos: Int) -> Bool { query("comparison", dotPos).firstFlag }
 
     func stateDoc(_ s: StateInfo) -> LoomDocEntry {
         var sig = "state \(s.name)"
