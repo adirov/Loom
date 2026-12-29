@@ -31,8 +31,16 @@ struct Desktop {
     socket: UnixStream,
     requests: Receiver<Request>,
     connection: Connection,
+    registry: u32,
     lock: u32,
     motion: u32,
+}
+
+fn bound_interface(arguments: &[u32]) -> Option<String> {
+    let len = *arguments.get(1)? as usize;
+    let words = arguments.get(2..2 + len.div_ceil(4))?;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    std::str::from_utf8(bytes.get(..len.checked_sub(1)?)?).ok().map(str::to_owned)
 }
 
 fn serve(mut socket: UnixStream, kind: Kind, requests: &Sender<Request>) -> Option<()> {
@@ -51,9 +59,13 @@ fn serve(mut socket: UnixStream, kind: Kind, requests: &Sender<Request>) -> Opti
                 }
             }
             (registry, wl_registry::REQ_BIND_OPCODE) if registries.contains(&registry) => {
-                bound[arguments[0] as usize] = last;
-                if arguments[0] == 1 {
-                    emit(&socket, last, wl_seat::EVT_CAPABILITIES_OPCODE, &[1]);
+                if let Some(interface) = bound_interface(&arguments)
+                    && let Some(slot) = GLOBALS.iter().position(|(name, _)| *name == interface)
+                {
+                    bound[slot] = last;
+                    if slot == 1 {
+                        emit(&socket, last, wl_seat::EVT_CAPABILITIES_OPCODE, &[1]);
+                    }
                 }
             }
             (object, 0) if object == bound[0] => surface = last,
@@ -80,14 +92,27 @@ impl Desktop {
         let compositor: WlCompositor = connection.display().get_registry(&handle, ()).bind(0, 6, &handle, ());
         let surface = Some(compositor.create_surface(&handle, ()));
         DESK.set(Some(Desk { connection: connection.clone(), surface, scale: 2., client: None }));
-        Self { socket, requests, connection, lock: 0, motion: 0 }
+        Self { socket, requests, connection, registry: 0, lock: 0, motion: 0 }
+    }
+
+    fn take_requests(&mut self) -> Vec<Request> {
+        let asked: Vec<Request> = self.requests.try_iter().collect();
+        if let Some(request) = asked.iter().rfind(|request| request.0 == 1 && request.1 == wl_display::REQ_GET_REGISTRY_OPCODE) {
+            self.registry = request.2[0];
+        }
+        asked
+    }
+
+    fn lock_requests(&mut self) -> Vec<Request> {
+        assert!(loom_pointer_lock());
+        let asked = self.take_requests();
+        self.lock = asked.iter().rfind(|request| request.1 == zwp_pointer_constraints_v1::REQ_LOCK_POINTER_OPCODE && request.2.len() == 5).unwrap().2[0];
+        self.motion = asked.iter().rfind(|request| request.1 == zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER_OPCODE && request.2.len() == 2).unwrap().2[0];
+        asked
     }
 
     fn lock(&mut self) {
-        assert!(loom_pointer_lock());
-        let asked: Vec<Request> = self.requests.try_iter().collect();
-        self.lock = asked.iter().rfind(|request| request.1 == zwp_pointer_constraints_v1::REQ_LOCK_POINTER_OPCODE && request.2.len() == 5).unwrap().2[0];
-        self.motion = asked.iter().rfind(|request| request.1 == zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER_OPCODE && request.2.len() == 2).unwrap().2[0];
+        _ = self.lock_requests();
     }
 
     fn answers(&self) -> bool {
@@ -155,5 +180,91 @@ fn a_desktop_that_does_not_lock_holds_a_click_up_once_at_most() {
         let (_desktop, start) = (Desktop::start(kind), Instant::now());
         assert!(!lock() && !is_held());
         assert!(start.elapsed() < limit);
+    }
+}
+
+fn bound_id(asked: &[Request], registry: u32, name: u32) -> u32 {
+    *asked
+        .iter()
+        .find(|(object, opcode, args)| *object == registry && *opcode == wl_registry::REQ_BIND_OPCODE && args.first() == Some(&name))
+        .unwrap()
+        .2
+        .last()
+        .unwrap()
+}
+
+fn has_lock_requests(asked: &[Request]) -> bool {
+    asked.iter().any(|(_, opcode, args)| {
+        (*opcode == zwp_pointer_constraints_v1::REQ_LOCK_POINTER_OPCODE && args.len() == 5)
+            || (*opcode == zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER_OPCODE && args.len() == 2)
+    })
+}
+
+#[test]
+fn a_removed_constraint_or_relative_pointer_global_is_destroyed_and_blocks_locking() {
+    for (name, destroy_opcode) in [(2, zwp_pointer_constraints_v1::REQ_DESTROY_OPCODE), (3, zwp_relative_pointer_manager_v1::REQ_DESTROY_OPCODE)] {
+        let mut desktop = Desktop::start(Kind::Locks);
+        let initial = desktop.lock_requests();
+        let old_id = bound_id(&initial, desktop.registry, name);
+        loom_pointer_unlock();
+        assert!(desktop.answers());
+        let _ = desktop.take_requests();
+
+        emit(&desktop.socket, desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[name]);
+        assert!(!loom_pointer_lock() && !is_held());
+        assert!(desktop.answers());
+        let asked = desktop.take_requests();
+        assert!(asked.contains(&(old_id, destroy_opcode, vec![])));
+        assert!(!has_lock_requests(&asked));
+
+        assert!(!loom_pointer_lock() && !is_held());
+        assert!(desktop.answers());
+        assert!(!has_lock_requests(&desktop.take_requests()));
+
+        let (interface, version) = GLOBALS[name as usize];
+        announce(&desktop.socket, desktop.registry, name + 10, interface, version);
+        let rebound = desktop.lock_requests();
+        assert_ne!(bound_id(&rebound, desktop.registry, name + 10), old_id);
+        loom_pointer_unlock();
+    }
+}
+
+#[test]
+fn a_replaced_constraint_or_relative_pointer_global_destroys_the_old_one_and_uses_the_new_one() {
+    for (old_name, interface, new_name, destroy_opcode, lock_opcode, lock_args_len) in [
+        (2, "zwp_pointer_constraints_v1", 4, zwp_pointer_constraints_v1::REQ_DESTROY_OPCODE, zwp_pointer_constraints_v1::REQ_LOCK_POINTER_OPCODE, 5),
+        (
+            3,
+            "zwp_relative_pointer_manager_v1",
+            5,
+            zwp_relative_pointer_manager_v1::REQ_DESTROY_OPCODE,
+            zwp_relative_pointer_manager_v1::REQ_GET_RELATIVE_POINTER_OPCODE,
+            2,
+        ),
+    ] {
+        let mut desktop = Desktop::start(Kind::Locks);
+        let initial = desktop.lock_requests();
+        let old_id = bound_id(&initial, desktop.registry, old_name);
+        loom_pointer_unlock();
+        assert!(desktop.answers());
+        let _ = desktop.take_requests();
+
+        announce(&desktop.socket, desktop.registry, new_name, interface, 1);
+        let asked = desktop.lock_requests();
+        let new_id = bound_id(&asked, desktop.registry, new_name);
+        assert_ne!(new_id, old_id);
+        assert!(asked.contains(&(old_id, destroy_opcode, vec![])));
+        assert!(asked.iter().any(|(object, opcode, args)| *object == new_id && *opcode == lock_opcode && args.len() == lock_args_len));
+        assert!(!asked.iter().any(|(object, opcode, args)| *object == old_id && *opcode == lock_opcode && args.len() == lock_args_len));
+
+        loom_pointer_unlock();
+        assert!(desktop.answers());
+        let _ = desktop.take_requests();
+
+        emit(&desktop.socket, desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[old_name]);
+        desktop.lock();
+        assert!(desktop.answers());
+        assert!(!desktop.take_requests().contains(&(new_id, destroy_opcode, vec![])));
+        loom_pointer_unlock();
     }
 }

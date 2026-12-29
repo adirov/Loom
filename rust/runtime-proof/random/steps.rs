@@ -633,6 +633,7 @@ fn open_live<'a>(
         reduces_transparency: false,
         flat_glass: false,
         nests_glass: false,
+        raises_thumbs: false,
         overflows_viewport: false,
         button_feedback: Default::default(),
         inactive: false,

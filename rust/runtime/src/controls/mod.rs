@@ -71,6 +71,7 @@ pub mod swipe_drawing;
 pub mod swipe_wheel;
 pub mod text_actions;
 pub mod text_drag;
+pub mod text_checking;
 pub mod text_drop;
 pub mod tab_elements;
 pub mod tab_feedback;

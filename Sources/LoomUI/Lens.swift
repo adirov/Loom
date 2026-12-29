@@ -323,25 +323,6 @@ final class LoomLensLayers {
         lens = nil
     }
 
-    static func updateThumb(
-        _ lens: inout LoomLensLayers?,
-        in host: CALayer,
-        pose: LoomThumbLensPose,
-        creates: Bool,
-        scale: CGFloat,
-        animation: LoomLensAnimation
-    ) -> Float {
-        if creates, lens == nil, let created = make(in: host) {
-            lens = created
-            created.update(lensFrame: pose.start, progress: 0, backingScale: scale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        if let lens {
-            lens.layoutHost(host.bounds)
-            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: scale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        return pose.thumbOpacity(covered: lens?.hasSurface == true)
-    }
-
     init(runtime: LoomLensRuntime?) {
         self.runtime = runtime
         for l in [backdropHost, contentClip, unlensed, surfaceHost] { root.addSublayer(l) }

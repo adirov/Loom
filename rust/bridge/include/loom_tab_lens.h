@@ -30,6 +30,8 @@ typedef struct {
 typedef struct { double response, damping; } LoomTabSpring;
 typedef struct { intptr_t x, y, width, height; } LoomTabPixels;
 
+intptr_t loom_tab_reordered_index(intptr_t index, intptr_t source, intptr_t destination, intptr_t count);
+
 LoomBridgeAnswer loom_tab_motion_new(bool follows_tabs);
 LoomBridgeAnswer loom_tab_motion_copy(uint64_t id);
 void loom_tab_motion_follows(uint64_t id, bool tabs);

@@ -59,10 +59,10 @@ extension Screen {
 
     private func rustNode(_ row: [Value], _ owner: RustHostedPage, _ page: UInt64, _ revision: UInt64, _ sensitive: Bool, _ area: CGRect, _ speech: inout LoomRustReader) -> Access.Node? {
         let whole = row.map { UInt64(bitPattern: Int64($0.asInt ?? 0)) }, numbers = row.map { $0.asDouble ?? 0 }, texts = row.map { $0.asString ?? "" }, flags = row.map { if case let .bool(on) = $0 { on } else { Bool?.none } }
-        guard (16...18).contains(row.count), let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let names = row[15].asList?.compactMap(\.asString) else { return nil }
+        guard (16...18).contains(row.count), let role = Access.Role(rawValue: UInt32(whole[2])), let range = row[11].asList?.compactMap(\.asDouble), let offers = row[15].asList else { return nil }
         var node = Access.Node(element: runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
                                label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
-                               allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: names), link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0], hostedInstance: whole[0])
+                               allowed: .init(rawValue: UInt32(whole[3])), actions: .init(hostedNames: offers.compactMap { ($0.asList?.last ?? $0).asString }), link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0], hostedInstance: whole[0])
         node.focused = row.count == 17 && flags[16] == true
         if whole[3] & (1 << 31) != 0 { node.allowed.remove(.init(rawValue: 1 << 31)); node.label = spokenWord(node.label) }
         if node.allowed.contains(.select) {
@@ -81,8 +81,9 @@ extension Screen {
         if row.count == 18 { (node.jump, node.horizontal) = (numbers[16], flags[17] == true) }
         node.act = { [weak self, weak root = frameRoot, identity = whole[0], part = node.part, input = node.allowed.contains(.focus)] action, value, text in
             guard let self, !isReadSecretly, hostedPage === owner, owner.handle == page, let root, isDrawn(with: root), isReadable(sensitive), !isBusy(runtime.root) else { return }
-            let text = value.isFinite && input && action == .edit ? String(value) : text
-            let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, .string(text),
+            let index = Int(loom_access_index(value, offers.count))
+            let given = action == .named && offers.indices.contains(index) ? offers[index] : .string(value.isFinite && input && action == .edit ? String(value) : text)
+            let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, given,
                                  .double(area.minX), .double(area.minY), .double(area.width), .double(area.height)]
             if owner.performAccess(page, revision, part, args, open: open(link:)) {
                 if input { takeRustKeys(except: self); Self.rustTypingScreen = self }

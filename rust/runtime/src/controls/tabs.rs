@@ -60,6 +60,26 @@ pub struct TabGesture {
     pub dragging: bool,
 }
 
+pub fn reordered_index(i: usize, source: usize, destination: usize, count: usize) -> usize {
+    if i < count && source < count && destination < count {
+        moved_index(i, source, destination)
+    } else {
+        i
+    }
+}
+
+fn moved_index(i: usize, source: usize, destination: usize) -> usize {
+    if i == source {
+        destination
+    } else if source < i && i <= destination {
+        i - 1
+    } else if destination <= i && i < source {
+        i + 1
+    } else {
+        i
+    }
+}
+
 impl TabGesture {
     pub fn new(
         start: Point,
@@ -135,15 +155,7 @@ impl TabGesture {
     }
 
     pub fn moved_index(self, i: usize) -> usize {
-        if i == self.source {
-            self.destination
-        } else if self.source < i && i <= self.destination {
-            i - 1
-        } else if self.destination <= i && i < self.source {
-            i + 1
-        } else {
-            i
-        }
+        moved_index(i, self.source, self.destination)
     }
 
     pub fn followed_position(self, i: usize) -> Option<f64> {
@@ -483,9 +495,7 @@ impl State {
         Choice::Selected(next)
     }
     pub fn reorder(&mut self, g: TabGesture) {
-        if g.source < self.count() && g.destination < self.count() {
-            self.selected = g.moved_index(self.selected)
-        }
+        self.selected = reordered_index(self.selected, g.source, g.destination, self.count());
     }
     pub fn update_preview(&mut self) -> Option<isize> {
         let next = self.selecting().map(|g| g.nearest(self.count()));

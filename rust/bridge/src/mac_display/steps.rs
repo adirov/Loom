@@ -499,36 +499,38 @@ pub(super) fn segments(
         ..r
     };
     let theme = &page.layout.theme;
-    let ink = if titles.white { [1.; 4] } else { theme.token("text") };
-    let color = loom_render::runtime::packed(ink, 1.);
     let mut parts = Vec::with_capacity(titles.labels.len() + 2);
-    let (resource_instance, look) = labels.panel(page.session, cmd.instance)?;
     let mut style = Style {
         kind: 40,
         ..Style::default()
     };
     style.rect(frame);
     style.args[5] = scale;
-    let glass_identity = identity | (u64::from(theme.dark) << 55);
-    parts.push(Node {
-        identity: glass_identity,
+    let mut track = Node {
+        identity: identity | (u64::from(theme.dark) << 55),
         instance: cmd.instance,
-        resource_instance,
-        look,
-        resource: page.resources,
-        style,
         ..Node::default()
-    });
+    };
+    if let Some(color) = titles.track(theme) {
+        style.kind = 28;
+        style.color = color;
+        style.radii = [frame.height / 2.; 4];
+    } else {
+        (track.resource_instance, track.look) = labels.panel(page.session, cmd.instance)?;
+        track.resource = page.resources;
+    }
+    track.style = style;
+    parts.push(track);
     let playback = scene.selection_playback(page.layout, cmd.element, &layout);
+    let shown = scene.shown_segment(page.layout, cmd.element);
     if let Some(pill) = playback.as_ref().map(|(frame, _)| *frame).or_else(|| scene.selection_pill(page.layout, cmd.element, &layout)) {
         let mut style = Style {
             kind: 28,
-            color: ink,
+            color: titles.pill_color(theme, [1.; 4]),
             radii: [pill.height / 2.; 4],
             flags: 1,
             ..Style::default()
         };
-        style.color[3] = titles.pill_alpha(theme.dark);
         style.rect(placed(pill));
         parts.push(Node {
             looped: playback.map(|(_, plan)| Box::new((plan, loom_runtime::display::LoopPart::Turn))),
@@ -557,7 +559,7 @@ pub(super) fn segments(
             size,
             Some("medium"),
             None,
-            color,
+            loom_render::runtime::packed(titles.ink(theme, shown == Some(index), [1.; 4]), 1.),
             placed(rect),
             scale,
         )?;

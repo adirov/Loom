@@ -58,6 +58,7 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGFloat scale, CGFloat dx, CGFloat dy);
+@property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale);
 @property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags);
 @property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);

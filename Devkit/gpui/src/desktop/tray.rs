@@ -319,16 +319,7 @@ fn changes(message: &Message, watcher_owner: &mut String) -> &'static [u32] {
         {
             &[LEFT]
         }
-        (Some("org.freedesktop.DBus"), Some("NameOwnerChanged"))
-            if sender == Some("org.freedesktop.DBus") && path == Some("/org/freedesktop/DBus") =>
-        {
-            let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
-                return &[];
-            };
-            if name != WATCHER || old != watcher_owner.as_str() || old == new {
-                return &[];
-            }
-            *watcher_owner = new;
+        (Some(bus::BUS), Some("NameOwnerChanged")) if bus::replace_owner(message, WATCHER, watcher_owner).is_some() => {
             if watcher_owner.is_empty() { &[LOST] } else { &[LOST, APPEARED] }
         }
         _ => &[],
@@ -397,7 +388,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     let rules = [
         format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostRegistered'"),
         format!("type='signal',sender='{WATCHER}',path='{WATCHER_PATH}',interface='{WATCHER}',member='StatusNotifierHostUnregistered'"),
-        format!("type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{WATCHER}'"),
+        bus::owner_rule(WATCHER),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;

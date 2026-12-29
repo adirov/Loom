@@ -21,6 +21,7 @@ private struct Dice {
 private struct Maker {
     var dice: Dice
     var kind = LoomShaderKind.fill
+    let values: [[LoomShaderExpr]] = [[.construct(.float3, [.float(1), .float(-2), .float(0.5)]), .construct(.float3, [.float(4)])], [.float(3)], [.int(3), .int(-7), .int(1)]]
     var globals: [LoomShaderType] = [], functions: [LoomShaderFunction] = [], locals: [LoomShaderType] = [], loops: [Int] = [], isEntry = false, returns = LoomShaderType.float
     static let types: [LoomShaderType] = [.float, .float2, .float3, .float4, .int, .uint, .bool, .vector(.int, 2), .vector(.int, 3), .vector(.uint, 4), .matrix(2), .matrix(3), .matrix(4)]
     init(_ seed: UInt64) { dice = Dice(seed) }
@@ -43,9 +44,11 @@ private struct Maker {
 
     mutating func expr(_ t: LoomShaderType, _ depth: Int) -> LoomShaderExpr {
         for _ in 0 ..< 20 {
-            let e = made(t, depth), f = LoomShaderFunction(parameters: 0, locals: locals, returns: t, body: [])
-            let p = LoomShaderProgram(kind: kind, globals: globals, globalValues: [], functions: functions + [f])
-            if (try? p.type(of: e, in: f, function: functions.count)) == t { return e }
+            let e = made(t, depth)
+            let signatures = functions.map { LoomShaderFunction(parameters: $0.parameters, locals: Array($0.locals.prefix($0.parameters)), returns: $0.returns, body: []) }
+            let entry = LoomShaderFunction(parameters: 0, locals: locals + [t], returns: .float4, body: [.assign(locals.count, [], e)])
+            let probe = LoomShaderProgram(kind: kind, globals: globals, globalValues: values, functions: signatures + [entry])
+            if (try? probe.validate()) != nil { return e }
         }
         return leaf(t)
     }
@@ -170,7 +173,6 @@ private struct Maker {
 
     mutating func program() -> LoomShaderProgram {
         globals = [LoomShaderType(.float, 3, count: 2), .float, LoomShaderType(.int, 1, count: 3)]
-        let values: [[LoomShaderExpr]] = [[.construct(.float3, [.float(1), .float(-2), .float(0.5)]), .construct(.float3, [.float(4)])], [.float(3)], [.int(3), .int(-7), .int(1)]]
         for f in 0 ... dice.below(4) {
             _ = f
             locals = (0 ..< dice.below(4)).map { _ in dice.pick(Self.types) }

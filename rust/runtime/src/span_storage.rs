@@ -1,10 +1,19 @@
 use crate::binary::Constants;
 use crate::builtins::spans::rich;
+pub use crate::builtins::spans::emphasis::{RichMarkdown, rich_markdown};
 pub(crate) mod attributes;
 pub use attributes::{SpanFields, span_plan};
 mod markdown;
 use crate::model::{StringId, TableRange, Value};
 use crate::values::{Arena, COLLECTION_LIMIT, DYNAMIC, Error, Result, STRING_BYTES, Values};
+
+pub fn highlight_change(old: crate::session::Input<'_>, new: crate::session::Input<'_>) -> Result<bool> {
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let before = old.value(&constants, &mut arena)?;
+    let after = new.value(&constants, &mut arena)?;
+    crate::builtins::spans::highlight::paint_only(Values { constants: &constants, arena: &arena }, before, after)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpanRun {

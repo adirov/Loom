@@ -25,20 +25,6 @@ struct LineOffsetIndex {
         }
     }
 
-    mutating func replace(_ range: NSRange, with replacement: String) {
-        let first = line(forOffset: range.location), last = max(first, line(forOffset: NSMaxRange(range)))
-        var offset = range.location, added: [Int] = []
-        for unit in replacement.utf16 {
-            offset += 1
-            if unit == 10 { added.append(offset) } else if unit > 127 { mayContainNonASCII = true }
-        }
-        let delta = offset - NSMaxRange(range)
-        starts.replaceSubrange(first..<last, with: added)
-        totalLength += delta
-        guard delta != 0 else { return }
-        for index in (first + added.count)..<starts.count { starts[index] += delta }
-    }
-
     mutating func applyEdit(range: NSRange, replacement: String, newLength: Int) -> Bool {
         let replacementUnits = replacement.utf16
         guard !replacementUnits.contains(10) else { return false }

@@ -158,11 +158,19 @@ pub fn offered_actions(
     layout: &PageLayout,
     instance: u32,
 ) -> Result<Vec<OfferedAction>> {
+    Ok(identified_actions(session, layout, instance)?.into_iter().map(|(action, _)| action).collect())
+}
+
+pub(super) fn identified_actions(
+    session: &Session<'_>,
+    layout: &PageLayout,
+    instance: u32,
+) -> Result<Vec<(OfferedAction, Option<String>)>> {
     let mut offered = Vec::new();
-    visit_actions(session, layout, instance, |action, _| offered.push(action))?;
-    let at = offered.iter().take_while(|offered| !matches!(offered.action, AccessAction::Named(_))).count();
+    visit_actions(session, layout, instance, |action, swipe| offered.push((action, swipe.map(|(_, id)| id))))?;
+    let at = offered.iter().take_while(|(offered, _)| !matches!(offered.action, AccessAction::Named(_))).count();
     let steps = layout.spoken_chart_commands(session, instance)?.into_iter().zip(0..);
-    offered.splice(at..at, steps.map(|(name, index)| OfferedAction { action: AccessAction::Chart(index), name }));
+    offered.splice(at..at, steps.map(|(name, index)| (OfferedAction { action: AccessAction::Chart(index), name }, None)));
     Ok(offered)
 }
 

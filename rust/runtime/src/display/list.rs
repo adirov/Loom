@@ -16,6 +16,11 @@ const THIN: f64 = 1.0 / 1024.0;
 const MANY: usize = 8;
 const REST: u32 = 63;
 
+#[inline(never)]
+fn blank_scene() -> Box<super::Scene> {
+    Default::default()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grid {
     pub factor: f64,
@@ -614,7 +619,7 @@ impl PageLayout {
         if self.row_flights.iter().any(|row| row.moving()) {
             entrance_wake = Some(entrance_wake.map_or(FRAME, |wake: f64| wake.min(FRAME)));
         }
-        let scene = drawing.get_or_insert_with(Default::default);
+        let scene = drawing.get_or_insert_with(blank_scene);
         scene.set_reduced_transparency(self.reduces_transparency);
         let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights, into.exits);
         into.drawing = drawing;

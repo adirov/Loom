@@ -199,6 +199,42 @@ VStack {
 }
 
 #[test]
+fn an_already_routed_child_cannot_leave_a_protected_ancestor() {
+    let source = r##"state closed = false
+        HStack {
+            ZStack { Rect().fill("#ff0000").frame(width: 28, height: 20).id("photo") }
+                .opacity(closed ? 0.6 : 1).preventsCapture(closed)
+            Rect().fill("#00ff00").frame(width: 20, height: 20)
+        }"##;
+    let page = motion_tests::hosted(motion_tests::test_page(source));
+    let display = open().id;
+    let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+    for (i, closed) in [false, true, false, true].into_iter().enumerate() {
+        assert_eq!(step(page, Some(&motion_tests::packet(Some(closed), None)), Output::Host).state, crate::DONE);
+        if i == 0 {
+            let node = crate::with_page_snapshot(page, |s| {
+                s.session.instances().iter().find(|v| v.kind == loom_runtime::layout::tree::Kind::Rect as u8).unwrap().node.0
+            }).unwrap();
+            super::route(display, page, 0, Some((node, 0))).unwrap();
+        }
+        assert_eq!(present(display, page, 2., 0, accept), Some(1));
+        let locked = state.lock().unwrap();
+        let nodes = &locked.previous.nodes;
+        for (color, covered) in [([1., 0., 0., 1.], closed), ([0., 1., 0., 1.], false)] {
+            let mut node = nodes.iter().find(|(_, n)| n.style.color == color.map(|c| c as _)).unwrap();
+            let mut masked = false;
+            while let Some(parent) = nodes.iter().find(|(_, n)| n.children.contains(&node.0)) {
+                masked |= parent.1.style.kind == super::CAPTURE;
+                node = parent;
+            }
+            assert_eq!(masked, covered, "frame {i}, {color:?}");
+        }
+    }
+    drop(state);
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
 fn a_reused_row_cannot_crossfade_a_protected_picture_onto_a_public_layer() {
     let source = r##"state shown = false
 VStack {

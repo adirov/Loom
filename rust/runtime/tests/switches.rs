@@ -213,3 +213,40 @@ fn a_held_knob_grows_follows_the_pointer_and_keeps_the_side_it_was_let_go_on() {
     }
     assert_eq!(pointer.knobs()[1], [16., 52., 26., 16.]);
 }
+
+#[test]
+fn a_page_whose_host_plays_the_knob_raises_the_glass_only_where_the_host_mounts_it() {
+    let data = bytes(PAGE);
+    for mounts in [false, true] {
+        let mut pointer = Pointer::open(&data);
+        pointer.page.set_native_loops();
+        pointer.surface.raises_thumbs = mounts;
+        let glass = |pointer: &mut Pointer<'_>, later: f64| {
+            pointer.surface.now += later;
+            let shown = pointer.page.step(&[], &[], pointer.surface, &mut Host).unwrap();
+            shown.display.drawing().unwrap().raised_switches.first().map(|look| look.glass)
+        };
+        assert_eq!(glass(&mut pointer, 1.), None);
+        pointer.play("down 10 20");
+        let half = glass(&mut pointer, 0.1);
+        let held = glass(&mut pointer, 2.);
+        pointer.play("drag 30 20");
+        let dragged = glass(&mut pointer, 2.);
+        pointer.play("drag 10 20");
+        pointer.play("up 10 20");
+        let leaving = glass(&mut pointer, 0.1);
+        let gone = glass(&mut pointer, 5.);
+        if !mounts {
+            assert_eq!([half, held, dragged, leaving, gone], [None; 5]);
+            continue;
+        }
+        assert!((half.unwrap().opacity - 0.5).abs() < 0.01);
+        let held = held.unwrap();
+        let frame = |glass: loom_runtime::display::ThumbGlass| [glass.frame.x, glass.frame.y, glass.frame.width, glass.frame.height];
+        assert_eq!((frame(held), held.opacity), ([-5., 8., 40., 24.], 0.));
+        assert!((held.lift - 1.).abs() < 1e-3);
+        assert_eq!(frame(dragged.unwrap()), [11., 8., 40., 24.]);
+        assert!((leaving.unwrap().opacity - 0.5).abs() < 0.01);
+        assert_eq!(gone, None);
+    }
+}

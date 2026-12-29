@@ -8,6 +8,15 @@ VStack { for row in rows key row.id { Rect().frame(width: 5, height: 5) } }.id(n
 on more() { rows.append(["id": 7, "text": "made here"]) }
 "#;
 
+#[test]
+fn flat_tabs_do_not_enable_the_switch_lens() {
+    use super::Input;
+    for (flags, raised) in [(0, false), (2048, false), (1048576, true), (1048576 | 2048, true)] {
+        let settings = [200, 100, 0, 1, 1, flags, 0, 0].map(Input::Int);
+        assert_eq!(super::surface(Input::List(&settings)).unwrap().raises_thumbs, raised);
+    }
+}
+
 fn int(n: usize) -> Vec<u8> {
     [&[3][..], &n.to_le_bytes()].concat()
 }
@@ -78,6 +87,34 @@ impl Reads {
         assert_eq!(at, bytes.len());
         sent
     }
+}
+
+#[test]
+fn state_changes_report_only_ordered_slot_numbers_since_a_page_revision() {
+    let page = motion_tests::test_page(PAGE);
+    let changes = |since| ask(page, &[text("stateChanges"), since]).unwrap();
+    let cursor = |bytes: &[u8]| list(&[0, 8].map(|at| int(usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap()))));
+    let initial = changes(vec![0]);
+    assert_eq!(&initial[..8], &page.to_le_bytes());
+    assert_eq!(&initial[16..], &0u32.to_le_bytes());
+    let send = |slot, value| ask(page, &[text("send"), int(1), list(&[int(0), int(slot), value])]).unwrap();
+    send(1, text("b"));
+    send(0, rows(300));
+    send(1, text("c"));
+    let current = changes(cursor(&initial));
+    assert_eq!(&current[16..], &[2u32, 0, 1].map(u32::to_le_bytes).concat());
+    for _ in 0..120 {
+        let idle = changes(cursor(&current));
+        assert_eq!(&idle[..16], &current[..16]);
+        assert_eq!(&idle[16..], &0u32.to_le_bytes());
+    }
+    let stale = |id, revision| {
+        let packet = [b"LPS1LPI1".to_vec(), list(&[text("stateChanges"), list(&[int(id), int(revision)])])].concat();
+        assert_eq!(step(page, Some(&packet), Output::Advance).reason, super::Reason::Stale as u32);
+    };
+    stale(page as usize + 1, 0);
+    stale(page as usize, i64::MAX as usize);
+    assert!(crate::free(page));
 }
 
 #[test]
@@ -2284,6 +2321,45 @@ fn a_hosted_theme_replaces_the_palette_without_resizing_or_changing_dark_mode() 
 }
 
 #[test]
+fn a_hosted_compact_segment_style_reaches_only_plain_compact_segments() {
+    let page = motion_tests::test_page(r#"VStack(alignment: .leading) {
+        Segments(titles: ["Auto", "Chat Completions"], selected: 0, compact: true)
+        Segments(titles: ["A", "B"], selected: 0, compact: true, overlapping: true)
+        Segments(titles: ["A", "B"], selected: 0)
+    }"#);
+    let surface = list(&[400, 200, 1, 1, 1, 0, 0, 0].map(int));
+    let key = |s: &str| text(s)[1..].to_vec();
+    let entry = |name: &str, numbers: &[f64]| [key(name), list(&numbers.iter().copied().map(num).collect::<Vec<_>>())].concat();
+    let record = |metrics: &[f64]| [
+        vec![7, 3, 0, 0, 0],
+        entry("segments.compact", metrics),
+        entry("segments.track", &[0.25, 0.5, 0.75, 1.]),
+        entry("segments.inactiveText", &[0.5, 0.5, 0.5, 1.]),
+    ].concat();
+    ask(page, &[text("theme"), record(&[26., 12., 62., 11., 13., 0.35, 0.]), vec![0]]).unwrap();
+    ask(page, &[text("render"), surface.clone(), list(&[])]).unwrap();
+    assert!(crate::with_page_snapshot(page, |s| s.layout.theme.compact.is_none()).unwrap());
+    ask(page, &[text("theme"), record(&[26., 12., 62., 11., 2., 0.35, 0.]), vec![0]]).unwrap();
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+    let seen = crate::with_page_snapshot(page, |s| {
+        let theme = &s.layout.theme;
+        let nodes = 0..s.layout.layout.tree.nodes.len() as u32;
+        nodes.filter_map(|e| {
+            let (titles, _) = s.layout.segment_titles(e)?;
+            let themed = titles.custom.map(|c| (c.height, c.minimum, c.inset, c.selection, c.spring, titles.font_size()));
+            Some((themed, titles.track(theme), titles.ink(theme, false, [1.; 4])))
+        }).collect::<Vec<_>>()
+    }).unwrap();
+    let text_ink = crate::with_page_snapshot(page, |s| s.layout.theme.token("text")).unwrap();
+    assert_eq!(seen, [
+        (Some((26., 62., 11., 2., 0.35, 12.)), Some([0.25, 0.5, 0.75, 1.]), [0.5, 0.5, 0.5, 1.]),
+        (None, None, text_ink),
+        (None, None, text_ink),
+    ]);
+    assert!(crate::free(page));
+}
+
+#[test]
 fn flight_knows_only_targets_present_when_the_event_was_emitted() {
     use loom_runtime::session::Input;
     let page = motion_tests::test_page(r#"
@@ -2520,6 +2596,43 @@ fn flight_waits_for_the_new_row_to_clear_the_composer() {
         }).unwrap();
     }
     assert!(crate::free(page));
+}
+
+#[test]
+fn protected_flights_never_export_a_group_or_receive_a_ghost() {
+    use loom_runtime::session::Input;
+    let fixture = PointerPage::open(r#"
+        state closed = false
+        state deliveries = 0
+        VStack {
+            ZStack {
+                Image("late").frame(width: 40, height: 30).flightSource("picture")
+            }.preventsCapture(closed).flightTarget("send", standIn: true).onFlight { deliveries += 1 }
+            Rect().frame(width: 40, height: 30).flightSource("public")
+        }.flightSource("group")
+    "#);
+    let page = fixture.0;
+    let field = list(&[0, 40, 100, 30].map(int));
+    let visible = list(&[0, 0, 200, 200].map(int));
+    let request = [text("flight"), text("send"), num(1.), field.clone(), field, int(0), text("ghost"),
+                   list(&[]), visible, list(&[]), num(2.)];
+    for (closed, deliveries) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+        motion_tests::change(page, deliveries as f64, closed);
+        for name in ["picture", "group", "public"] {
+            let mut query = vec![Input::Text("flightSource"), Input::Text(name)];
+            for _ in 0..2 {
+                assert_eq!(super::queries::query(page, &query).is_some(), !closed || name == "public", "{name} closed={closed}");
+                query.push(Input::Text("mount"));
+            }
+        }
+        let id = crate::with_page_snapshot(page, |s| {
+            s.session.instances().iter().find(|item| item.kind == loom_runtime::layout::tree::Kind::Image as u8).unwrap().identity.0
+        }).unwrap();
+        assert_eq!(super::queries::query(page, &[Input::Text("flightRoute"), Input::Int(id as i64)]).is_some(), !closed);
+        let answer = ask(page, &request).unwrap();
+        if closed { assert_eq!(answer.last(), Some(&1)); }
+        assert_eq!(ask(page, &[text("read"), int(1)]).unwrap(), int(deliveries));
+    }
 }
 
 #[test]
@@ -2834,7 +2947,12 @@ fn restarting_sources_does_not_repeat_an_await_or_edit_a_replacement() {
     assert!(second > first);
     let update = |generation| send(page, 2, list(&[int(4), int(1), int(generation), int(7)]));
     assert_eq!(update(first).reason, super::Reason::Stale as u32);
-    assert!(read(update(second)).is_some());
+    let edit = |generation| list(&[int(7), int(1), vec![0], int(generation), list(&[list(&[int(0), int(0), int(11)])])]);
+    assert_eq!(send(page, 2, edit(first)).reason, super::Reason::Stale as u32);
+    let delivered = read(update(second)).unwrap();
+    assert_eq!(&delivered[12..], &[2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+    let idle = read(send(page, 2, list(&[int(2), int(0)]))).unwrap();
+    assert_eq!(&idle[12..], &[0; 8]);
     assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(4)]));
     assert_eq!(ask(page, &[text("read"), int(1)]).unwrap(), int(7));
     ask(page, &[text("cancelAwaits")]).unwrap();
@@ -3074,6 +3192,20 @@ fn only_presented_public_subtrees_allow_capture() {
         assert_ne!(can("missing"), Some(vec![1]));
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn protected_text_cannot_become_a_public_controls_label() {
+    let page = PointerPage::open(r#"VStack {
+        Toggle(true) { Text("Private").preventsCapture() }
+        HStack { Text("Visible"); Text("Private").preventsCapture() }.onTap {}
+    }"#);
+    let area = loom_runtime::model::Frame { x: 0., y: 0., width: 800., height: 800. };
+    for allowed in [false, true, false] {
+        let rows = read(super::told(page.0, allowed, area)).unwrap();
+        assert!(rows.windows(7).any(|s| s == b"Visible"));
+        assert_eq!(rows.windows(7).any(|s| s == b"Private"), allowed);
+    }
 }
 
 #[test]

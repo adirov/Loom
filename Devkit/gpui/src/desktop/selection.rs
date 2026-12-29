@@ -4,8 +4,8 @@ use x11rb::{
     connection::{Connection as _, RequestConnection as _},
     errors::{ReplyError, ReplyOrIdError},
     protocol::xproto::{
-        Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, PropertyNotifyEvent,
-        SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
+        Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask, GetPropertyReply, PropMode,
+        PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -56,6 +56,18 @@ fn hidden_window(connection: &RustConnection, root: Window) -> Result<Window, Re
     Ok(window)
 }
 
+fn request_property(target: Atom, property: Atom, multiple: Atom) -> Option<Atom> {
+    if property == NONE { (target != multiple).then_some(target) } else { Some(property) }
+}
+
+fn atom_pairs(list: &GetPropertyReply, pair: Atom) -> Option<Vec<u32>> {
+    if list.bytes_after != 0 || list.type_ != pair || list.format != 32 || !list.value_len.is_multiple_of(2) || !list.value.len().is_multiple_of(8) {
+        return None;
+    }
+    let pairs: Vec<u32> = list.value32()?.collect();
+    (u32::try_from(pairs.len()).ok() == Some(list.value_len)).then_some(pairs)
+}
+
 impl Answers {
     pub fn new(connection: &RustConnection) -> Option<Self> {
         Some(Self { atoms: Atoms::new(connection).ok()?.reply().ok()?, transfers: Vec::new() })
@@ -88,7 +100,7 @@ impl Answers {
     fn convert_all(&mut self, connection: &RustConnection, own: &Owned, requestor: Window, property: Atom) -> Result<bool, ReplyError> {
         let pair = self.atoms.ATOM_PAIR;
         let list = connection.get_property(false, requestor, property, pair, 0, PAIR_LIMIT * 2)?.reply()?;
-        let mut pairs: Vec<u32> = list.value32().into_iter().flatten().collect();
+        let Some(mut pairs) = atom_pairs(&list, pair) else { return Ok(false) };
         for [target, property] in pairs.as_chunks_mut::<2>().0 {
             if *target == self.atoms.MULTIPLE || *property == NONE || !self.convert(connection, own, [requestor, *target, *property])? {
                 *property = NONE;
@@ -99,11 +111,11 @@ impl Answers {
     }
 
     pub fn answer(&mut self, connection: &RustConnection, own: Option<&Owned>, event: &SelectionRequestEvent) -> Result<(), ReplyError> {
-        let property = if event.property == NONE { event.target } else { event.property };
-        let converted = match own {
-            None => Ok(false),
-            Some(own) if event.target == self.atoms.MULTIPLE => self.convert_all(connection, own, event.requestor, property),
-            Some(own) => self.convert(connection, own, [event.requestor, event.target, property]),
+        let property = request_property(event.target, event.property, self.atoms.MULTIPLE);
+        let converted = match (own, property) {
+            (Some(own), Some(property)) if event.target == self.atoms.MULTIPLE => self.convert_all(connection, own, event.requestor, property),
+            (Some(own), Some(property)) => self.convert(connection, own, [event.requestor, event.target, property]),
+            _ => Ok(false),
         };
         let reply = SelectionNotifyEvent {
             response_type: SELECTION_NOTIFY_EVENT,
@@ -112,7 +124,7 @@ impl Answers {
             requestor: event.requestor,
             selection: event.selection,
             target: event.target,
-            property: if converted.unwrap_or(false) { property } else { NONE },
+            property: property.filter(|_| converted.unwrap_or(false)).unwrap_or(NONE),
         };
         connection.send_event(false, event.requestor, EventMask::NO_EVENT, reply)?.check()
     }
@@ -138,5 +150,68 @@ impl Answers {
 
     pub fn forget(&mut self, requestor: Window) {
         self.transfers.retain(|transfer| transfer.requestor != requestor);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAIR: Atom = 10;
+    const MULTIPLE: Atom = 11;
+    const TARGET: Atom = 12;
+    const PROPERTY: Atom = 13;
+
+    fn reply(type_: Atom, format: u8, value_len: u32, atoms: &[u32]) -> GetPropertyReply {
+        let value = atoms.iter().flat_map(|atom| atom.to_ne_bytes()).collect();
+        GetPropertyReply { format, sequence: 0, length: 0, type_, bytes_after: 0, value_len, value }
+    }
+
+    #[test]
+    fn multiple_with_none_property_is_rejected() {
+        assert_eq!(request_property(MULTIPLE, NONE, MULTIPLE), None);
+    }
+
+    #[test]
+    fn non_multiple_with_none_property_defaults_to_target() {
+        assert_eq!(request_property(TARGET, NONE, MULTIPLE), Some(TARGET));
+    }
+
+    #[test]
+    fn explicit_property_is_preserved_for_multiple_and_regular_targets() {
+        assert_eq!(request_property(MULTIPLE, PROPERTY, MULTIPLE), Some(PROPERTY));
+        assert_eq!(request_property(TARGET, PROPERTY, MULTIPLE), Some(PROPERTY));
+    }
+
+    #[test]
+    fn atom_pairs_rejects_wrong_type_wrong_format_and_odd_or_mismatched_length() {
+        assert_eq!(atom_pairs(&reply(NONE, 0, 0, &[]), PAIR), None);
+        assert_eq!(atom_pairs(&reply(Atom::from(AtomEnum::ATOM), 32, 0, &[]), PAIR), None);
+        assert_eq!(atom_pairs(&reply(PAIR, 16, 2, &[TARGET, PROPERTY]), PAIR), None);
+        assert_eq!(atom_pairs(&reply(PAIR, 32, 3, &[TARGET, PROPERTY, TARGET]), PAIR), None);
+        assert_eq!(atom_pairs(&reply(PAIR, 32, 2, &[TARGET]), PAIR), None);
+        let partial = GetPropertyReply {
+            format: 32,
+            sequence: 0,
+            length: 0,
+            type_: PAIR,
+            bytes_after: 0,
+            value_len: 2,
+            value: vec![0; 6],
+        };
+        assert_eq!(atom_pairs(&partial, PAIR), None);
+    }
+
+    #[test]
+    fn atom_pairs_rejects_a_truncated_property_even_at_a_pair_boundary() {
+        let mut list = reply(PAIR, 32, 2, &[TARGET, PROPERTY]);
+        list.bytes_after = 8;
+        assert_eq!(atom_pairs(&list, PAIR), None);
+    }
+
+    #[test]
+    fn atom_pairs_accepts_empty_and_even_pairs() {
+        assert_eq!(atom_pairs(&reply(PAIR, 32, 0, &[]), PAIR), Some(vec![]));
+        assert_eq!(atom_pairs(&reply(PAIR, 32, 4, &[TARGET, PROPERTY, TARGET, NONE]), PAIR), Some(vec![TARGET, PROPERTY, TARGET, NONE]));
     }
 }

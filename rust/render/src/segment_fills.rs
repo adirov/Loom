@@ -47,7 +47,8 @@ impl StepFills {
             }
             let layout = titles.layout(frame, rtl, &widths);
             let place = |rect: Frame| Frame { x: frame.x + rect.x, y: frame.y + rect.y, ..rect };
-            let ink = page.theme.token(if titles.white { "white" } else { "text" });
+            let shown = scene.shown_segment(page, element);
+            let white = page.theme.token("white");
             let mut drawing = Self::default();
             if layout.maximum > 0. {
                 drawing.layers.push(Layer::RoundedClip(BoxShape::segment(frame)));
@@ -56,11 +57,9 @@ impl StepFills {
             if let Some(pill) = scene.selection_pill(page, element, &layout)
                 && pill.width > 0. && pill.height > 0.
             {
-                let mut wash = ink;
-                wash[3] = titles.pill_alpha(page.theme.dark);
                 drawing.quads.push(Quad {
                     shape: BoxShape::segment(place(pill)),
-                    color: packed(wash, 1.),
+                    color: packed(titles.pill_color(&page.theme, white), 1.),
                     ..Quad::default()
                 });
                 drawing.commands.push(Command::Quad(0));
@@ -72,7 +71,7 @@ impl StepFills {
                 let origin = titles.label(&layout, titles.item(tab, size), slot, scale);
                 let rect = |icon| place(titles.contents(&layout, tab, size, origin, scale, icon));
                 let text = rect(None);
-                drawing.label(label, text.x, text.y, packed(ink, 1.));
+                drawing.label(label, text.x, text.y, packed(titles.ink(&page.theme, shown == Some(tab), white), 1.));
                 while let Some((index, icon)) = icons.next_if(|(_, icon)| icon.tab == tab) {
                     if icon.opacity <= 0. {
                         continue;

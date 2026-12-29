@@ -32,11 +32,7 @@ public struct LoomShaderType: Hashable, Sendable, CustomStringConvertible {
 
     public var isArray: Bool { count > 0 }
     public var isMatrix: Bool { columns > 1 && count == 0 }
-    public var isScalar: Bool { size == 1 && columns == 1 && count == 0 }
     public var isVector: Bool { size > 1 && columns == 1 && count == 0 }
-    public var isNumeric: Bool { scalar != .bool && count == 0 }
-    public var isFloating: Bool { scalar == .float && count == 0 }
-    public var isInteger: Bool { (scalar == .int || scalar == .uint) && columns == 1 && count == 0 }
     public var element: LoomShaderType { isArray ? LoomShaderType(scalar, size, columns: columns) : isMatrix ? LoomShaderType(scalar, size) : LoomShaderType(scalar) }
     public var components: Int { size * columns * max(count, 1) }
     public func with(_ scalar: Scalar) -> LoomShaderType { LoomShaderType(scalar, size, columns: columns, count: count) }
@@ -62,16 +58,10 @@ public struct LoomShaderType: Hashable, Sendable, CustomStringConvertible {
 
 public enum LoomShaderLimits {
     public static let arrayLength = 256
-    public static let functions = 128
-    public static let locals = 1024
-    public static let nodes = 200_000
-    public static let depth = 64
 }
 
 public enum LoomShaderKind: String, CaseIterable, Sendable {
     case color, distortion, layer, fill, instance, material, place
-
-    public var returnType: LoomShaderType { self == .distortion ? .float2 : self == .place ? .matrix(4) : .float4 }
 }
 
 public enum LoomShaderInput: Int, CaseIterable, Sendable {
@@ -90,30 +80,10 @@ public enum LoomShaderInput: Int, CaseIterable, Sendable {
         case .surfaceWorld, .surfaceNormal, .surfaceView, .surfaceLocal, .surfaceLocalNormal, .surfaceLocalView: .float3
         }
     }
-
-    public func available(in kind: LoomShaderKind) -> Bool {
-        switch self {
-        case .position: kind != .material && kind != .place
-        case .color: kind == .color
-        case .size, .targetSize: kind != .material
-        case .time, .scale: true
-        case .instanceUV, .instanceCellUV: kind == .instance
-        case .instanceOpacity, .instanceCell, .instanceIndex, .instanceArgs, .instanceCellRect, .instanceCellBox: kind == .instance || kind == .place
-        case .surfaceWorld, .surfaceNormal, .surfaceColor, .surfaceView, .surfaceScreen, .camera, .light, .viewport, .surfaceLocal, .surfaceLocalNormal, .surfaceLocalView, .surfaceModel: kind == .material
-        }
-    }
 }
 
 public enum LoomShaderImage: Int, CaseIterable, Sendable {
     case input0, input1, layer, source
-
-    public func available(in kind: LoomShaderKind) -> Bool {
-        switch self {
-        case .input0, .input1: kind != .place
-        case .layer: kind == .layer
-        case .source: kind != .material && kind != .instance && kind != .place
-        }
-    }
 }
 
 public enum LoomShaderUnary: Int, Sendable {
@@ -134,39 +104,6 @@ public enum LoomShaderIntrinsic: Int, CaseIterable, Sendable {
     case length, normalize, distance, dot, cross, reflect, refract, faceforward
     case pow, atan2, fmod, mod, min, max, step, clamp, mix, smoothstep, fma
     case transpose, determinant
-
-    private static let names = allCases.map { String(describing: $0) }
-    public var name: String { Self.names[rawValue] }
-
-    public static let byName: [String: LoomShaderIntrinsic] = Dictionary(uniqueKeysWithValues: allCases.map { ($0.name, $0) })
-
-    public var arity: Int {
-        switch self {
-        case .distance, .dot, .cross, .reflect, .pow, .atan2, .fmod, .mod, .min, .max, .step: 2
-        case .refract, .faceforward, .clamp, .mix, .smoothstep, .fma: 3
-        default: 1
-        }
-    }
-
-    public var acceptsIntegers: Bool { self == .abs || self == .min || self == .max || self == .clamp }
-
-    public func result(_ args: [LoomShaderType]) -> LoomShaderType? {
-        guard args.count == arity, let first = args.first else { return nil }
-        if self == .transpose { return first.isMatrix ? first : nil }
-        if self == .determinant { return first.isMatrix ? .float : nil }
-        guard args.allSatisfy({ $0 == first }), first.columns == 1, first.count == 0 else {
-            if self == .refract, args.count == 3, args[0] == args[1], args[0].isFloating, args[0].columns == 1, args[2] == .float { return args[0] }
-            return nil
-        }
-        if first.scalar != .float { return acceptsIntegers && first.scalar != .bool ? first : nil }
-        switch self {
-        case .length, .distance, .dot: return .float
-        case .cross: return first == .float3 ? first : nil
-        case .reflect, .faceforward, .normalize: return first.isVector ? first : nil
-        case .refract: return nil
-        default: return first
-        }
-    }
 }
 
 public indirect enum LoomShaderExpr: Hashable, Sendable {
@@ -269,7 +206,7 @@ public struct LoomShaderProgram: Hashable, Sendable {
     }
 
     public func metalSource(name: String) -> String {
-        guard LoomShaderCode.isIdentifier(name), let program = sourceProgram() else { return "" }
+        guard let program = sourceProgram() else { return "" }
         let name = Array(name.utf8)
         return withExtendedLifetime(program) {
             let result = loom_shader_metal(program.id, name, name.count)

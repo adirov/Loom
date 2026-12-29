@@ -789,6 +789,18 @@ final class AccessTests: ScreenTestCase {
         XCTAssertEqual(nodes.map(\.value), ["", "", "", ""])
     }
 
+    func testAnActionThatTookThePlaceOfAnotherDoesNotRunForIt() throws {
+        let screen = try open("""
+        state names = ["Read", "Delete"]
+        Text("Message").accessibilityAction(names) { emit("message", names[action]); names = ["Delete"] }
+        """)
+        let node = try XCTUnwrap(screen.accessNodes().first)
+        for _ in 0..<2 { screen.perform(node, .named, value: 0, text: "") }
+        XCTAssertEqual(events, ["message Read"])
+        try perform(screen, "Message", .named, value: 0)
+        XCTAssertEqual(events, ["message Read", "message Delete"])
+    }
+
     func testAnActionWithoutANameIsNotOffered() throws {
         let screen = try open("""
         VStack {

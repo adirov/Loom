@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -133,7 +134,7 @@ public struct LoomTabGroupGesture {
         if reordersTabs {
             let direction: CGFloat = next >= CGFloat(destination) ? 1 : -1
             let target = Int(layout.position(at: x - direction * layout.forward * Self.reorderSlack).rounded())
-            if CGFloat(target - destination) * direction > 0 { destination = target }
+            if direction > 0 ? target > destination : target < destination { destination = target }
         }
         let changed = position != next
         position = next
@@ -162,8 +163,6 @@ public struct LoomTabGroupGesture {
     }
 
     public func indexAfterReorder(of index: Int, count: Int) -> Int {
-        var order = Array(0 ..< count)
-        order.insert(order.remove(at: sourceIndex), at: destination)
-        return order.firstIndex(of: index) ?? index
+        loom_tab_reordered_index(index, sourceIndex, destination, count)
     }
 }

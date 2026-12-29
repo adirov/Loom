@@ -523,6 +523,30 @@ final class AsyncCompilerTests: XCTestCase {
         """, containing: "expands too deeply")
     }
 
+    func testFunctionUsesDistinguishOverloadsAndTrackEdits() throws {
+        var doc = try compile("""
+        import api
+        on confirmed(ok) { api.ping() }
+        on go() {
+            if true {
+                api.confirm("confirmed", "T", "B")
+                let ok = await api.confirm("T", "B")
+            }
+        }
+        Text("test")
+        """)
+        let uses = try XCTUnwrap(doc.functionUses)
+        XCTAssertEqual(Set(uses.filter { $0.0 == "api.confirm" }.compactMap { $0.1 }), [.async, .action])
+        let libs = testLibraries()
+        XCTAssertNil(libs.violation(doc, trust: .user))
+        doc.functions.append("api.secret")
+        XCTAssertTrue(try XCTUnwrap(libs.violation(doc, trust: .user)).contains("api.secret needs app access"))
+        doc.functions.removeLast()
+        let index = try XCTUnwrap(doc.functions.firstIndex(of: "api.confirm"))
+        doc.functions[index] = "api.secret"
+        XCTAssertTrue(try XCTUnwrap(libs.violation(doc, trust: .user)).contains("api.secret"))
+    }
+
     func testDocumentCachesAsyncFlagAcrossActionEditsAndDecode() throws {
         let libs = testLibraries()
         var doc = try compile("""

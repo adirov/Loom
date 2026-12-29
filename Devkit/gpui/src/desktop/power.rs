@@ -1,3 +1,4 @@
+use super::bus;
 use futures::{
     StreamExt,
     future::{AbortHandle, Abortable},
@@ -12,7 +13,6 @@ use std::{
 };
 use zbus::{Connection, Message, MessageStream, connection::Builder, fdo::DBusProxy, message::Type, zvariant::Value};
 
-const BUS: &str = "org.freedesktop.DBus";
 const SERVICE: &str = "org.freedesktop.UPower";
 const PATH: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
@@ -52,27 +52,12 @@ fn device_changed(message: &Message) -> bool {
 }
 
 fn owner_change(message: &Message) -> Option<(String, String)> {
-    let header = message.header();
-    let body = message.body();
-    if header.sender()?.as_str() != BUS
-        || header.path()?.as_str() != "/org/freedesktop/DBus"
-        || header.interface()?.as_str() != BUS
-        || header.member()?.as_str() != "NameOwnerChanged"
-        || body.data().len() > BODY_LIMIT
-    {
+    let body = bus::owner_signal(message)?;
+    if body.data().len() > BODY_LIMIT {
         return None;
     }
     let (name, old, new): (&str, &str, &str) = body.deserialize().ok()?;
     (name == SERVICE).then(|| (old.to_owned(), new.to_owned()))
-}
-
-fn owner_changed(current: &mut String, old: &str, new: &str) -> bool {
-    if old != current.as_str() || old == new {
-        return false;
-    }
-    current.clear();
-    current.push_str(new);
-    true
 }
 
 async fn request(connection: &Connection) -> zbus::Result<NonZeroU32> {
@@ -87,7 +72,7 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
     let mut messages = MessageStream::from(&connection);
     let rule = format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{PROPERTIES}',member='PropertiesChanged',arg0='{DEVICE}'");
     bus.add_match_rule(rule.as_str().try_into()?).await?;
-    let rule = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'");
+    let rule = bus::owner_rule(SERVICE);
     bus.add_match_rule(rule.as_str().try_into()?).await?;
     let mut owner = match bus.get_name_owner(SERVICE.try_into()?).await {
         Ok(name) => name.to_string(),
@@ -101,7 +86,7 @@ async fn observe(id: u64, changed: Changed) -> zbus::Result<()> {
         if message.message_type() == Type::Signal
             && let Some((old, new)) = owner_change(&message)
         {
-            if owner_changed(&mut owner, &old, &new) {
+            if bus::apply_owner_change(&mut owner, &old, &new) {
                 changed(id, false, false, 0.);
                 pending = if owner.is_empty() { None } else { Some(request(&connection).await?) };
             }
@@ -165,6 +150,7 @@ pub fn loom_power_stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::bus::BUS;
 
     fn display<const N: usize>(properties: [(&str, Value<'_>); N]) -> Option<(bool, f64)> {
         let call = Message::method_call(PATH, "GetAll").unwrap().build(&DEVICE).unwrap();
@@ -212,7 +198,7 @@ mod tests {
         let Some((old, new)) = owner_change(message) else {
             return false;
         };
-        owner_changed(current, &old, &new)
+        bus::apply_owner_change(current, &old, &new)
     }
 
     #[test]

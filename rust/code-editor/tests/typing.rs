@@ -209,3 +209,17 @@ fn the_bracket_search_stops_at_the_same_distance_both_ways() {
         }
     }
 }
+
+#[test]
+fn an_import_is_found_in_a_document_that_is_not_finished() {
+    let imports = |source: &str, library| {
+        let source: Vec<u16> = source.encode_utf16().collect();
+        CodeTyping::new(&source, Syntax::Loom).imports(library, NsRange::new(0, 0))
+    };
+    assert!(imports("Text(\"open\nimport ui\n", "ui"));
+    assert!(imports("}/* import kit */\n[\nimport ui", "ui"));
+    assert!(!imports("#import\tui\n/* import kit\n[", "kit"));
+    assert!(!imports("import\"[state a = 1\nimport ui)(", "ui"));
+    assert!(!imports("state import ui\n", "ui"));
+    assert!(!imports("import kit from \"kit.loom\"\ncomponent A { import ui }", "ui"));
+}

@@ -8,11 +8,10 @@ use std::{
 };
 use zbus::{
     blocking::{Connection, MessageIterator, fdo::DBusProxy},
-    message::{Message, Type},
+    message::Message,
     zvariant::Value,
 };
 
-const BUS: &str = "org.freedesktop.DBus";
 const LAUNCHER: &str = "com.canonical.Unity";
 const INTERFACE: &str = "com.canonical.Unity.LauncherEntry";
 const PATH: &str = "/com/canonical/unity/launcherentry/telegram";
@@ -24,23 +23,7 @@ fn lock() -> MutexGuard<'static, Option<Connection>> {
 }
 
 fn started(message: &Message, owner: &mut String) -> bool {
-    let header = message.header();
-    if message.message_type() != Type::Signal
-        || !header.sender().is_some_and(|name| name.as_str() == BUS)
-        || !header.interface().is_some_and(|name| name.as_str() == BUS)
-        || !header.path().is_some_and(|path| path.as_str() == "/org/freedesktop/DBus")
-        || !header.member().is_some_and(|name| name.as_str() == "NameOwnerChanged")
-    {
-        return false;
-    }
-    let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
-        return false;
-    };
-    if name != LAUNCHER || old != owner.as_str() || old == new {
-        return false;
-    }
-    *owner = new;
-    !owner.is_empty()
+    bus::replace_owner(message, LAUNCHER, owner).is_some() && !owner.is_empty()
 }
 
 fn properties(count: i64) -> HashMap<&'static str, Value<'static>> {
@@ -67,7 +50,7 @@ fn start<T>(
 fn connect(connection: Connection, restarted: extern "C" fn()) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
-    let rule = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{LAUNCHER}'");
+    let rule = bus::owner_rule(LAUNCHER);
     bus.add_match_rule(rule.as_str().try_into()?)?;
     let mut owner = bus.get_name_owner(LAUNCHER.try_into()?).map(|name| name.to_string()).unwrap_or_default();
     let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
@@ -99,6 +82,7 @@ pub fn loom_launcher_update(uri: char_p::Ref<'_>, count: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::bus::BUS;
 
     fn owner_changed(path: &str, sender: &str, interface: &str, name: &str, old: &str, new: &str) -> Message {
         Message::signal(path, interface, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, old, new)).unwrap()

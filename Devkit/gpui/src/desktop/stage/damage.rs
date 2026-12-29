@@ -61,6 +61,11 @@ impl Frame {
 
 impl Scene {
     fn places(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let hidden = self.hidden();
+        if hidden > 0 && range.end <= hidden {
+            return Vec::new();
+        }
+        let range = range.start.max(hidden)..range.end;
         let own = |items: Range<usize>| self.frame.as_deref().and_then(|frame| frame.places.get(items)).unwrap_or_default();
         let (mut places, mut start) = (Vec::new(), range.start);
         for (items, look) in self.parts_in(&range) {

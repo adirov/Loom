@@ -164,4 +164,17 @@ final class CodeBufferTests: XCTestCase {
         code.toggleComment()
         XCTAssertEqual(code.text, "a\nb")
     }
+
+    func testACopyIsEditedOnItsOwn() {
+        let first = buffer("one two", at: 3)
+        var second = first
+        second.type("s")
+        second.move(.end, extending: true)
+        XCTAssertEqual(first.text, "one two")
+        XCTAssertEqual(first.selection, NSRange(location: 3, length: 0))
+        XCTAssertFalse(first.canUndo)
+        XCTAssertEqual(second.selectedText, " two")
+        second.undo()
+        XCTAssertEqual(second.text, first.text)
+    }
 }

@@ -700,6 +700,19 @@ final class SwipeTests: ScreenTestCase {
         XCTAssertEqual(events, ["swipe readAll"])
     }
 
+    func testASecondPressBeforeTheNextFrameCannotRunAnotherSwipeActionWithTheSameTitle() throws {
+        let screen = try open("""
+        state readID = "read"
+        Rect().frame(width: 300, height: 50).onTap { }.accessibility("Chat")
+            .reveal(leading: [["id": readID, "title": "Read"]]) { emit("swipe", action); readID = "readAll" }
+        """)
+        let node = try XCTUnwrap(screen.accessNodes().first)
+        for _ in 0..<2 { screen.perform(node, .named, value: 0, text: "") }
+        XCTAssertEqual(events, ["swipe read"])
+        screen.perform(try XCTUnwrap(screen.accessNodes().first), .named, value: 0, text: "")
+        XCTAssertEqual(events, ["swipe read", "swipe readAll"])
+    }
+
     func testTheViewsInARowOfferItsSwipeActions() throws {
         let screen = try open("""
         VStack(spacing: 0) {

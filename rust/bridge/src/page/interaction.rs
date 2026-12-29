@@ -97,13 +97,12 @@ fn typed(v: Input<'_>) -> Option<Typed<'_>> {
             start: integer(start)?,
             end: integer(end)?,
         },
-        &[Input::Int(kind @ (12 | 14)), Input::Text(text), from, to, ref selected @ ..] if kind == 14 || selected.is_empty() => {
-            let marked = match *selected {
-                [start, end] => Some([integer(start)?, integer(end)?]),
-                _ => None,
-            };
-            Typed::Replace { range: [integer(from)?, integer(to)?], text, marked }
-        }
+        &[Input::Int(12), Input::Text(text), from, to] => Typed::Replace {
+            range: [integer(from)?, integer(to)?], text, marked: None,
+        },
+        &[Input::Int(14), Input::Text(text), from, to, start, end] => Typed::Replace {
+            range: [integer(from)?, integer(to)?], text, marked: Some([integer(start)?, integer(end)?]),
+        },
         &[Input::Int(18), start, end] => Typed::Select([integer(start)?, integer(end)?]),
         &[Input::Int(15)] => Typed::Unmark,
         &[Input::Int(16), target, Input::Int(found)] => {
@@ -148,27 +147,42 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             *reason = super::Reason::Stale;
             None
         }
-        [Input::List(_), Input::Text("node")] => {
-            let snap = live.page.snapshot().ok()?;
-            let at = snap.layout.mounted_instance(live.editing.0?)?;
-            Some(snap.session.instances().get(at as usize)?.node.0.to_le_bytes().to_vec())
+        [Input::List(_), Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
+        [Input::List(_), Input::Text("bounds")] => {
+            let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
+            let mut w = frame::Writer(Vec::with_capacity(32));
+            if let Some(Frame { x, y, width, height }) = live.page.visible_frame(at, None, 0.).ok()? {
+                w.floats(&[x, y, width, height])?;
+            }
+            Some(w.0)
         }
-        [Input::List(_), ref question @ ..] => field(live, question).map(|data| data[4..].to_vec()),
+        [Input::List(_), ref question @ ..] => field_reply(live, question, Vec::new()),
         [] | [Input::Text("drag")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
-            let Some(data) = field(live, args) else { return Some(Vec::new()) };
-            let mut w = frame::Writer(Vec::with_capacity(8 + data.len()));
-            w.u64(live.editing.1)?;
-            w.count(data.len() - args.len())?;
-            w.put(&data[4..])?;
-            Some(w.0)
+            let mut header = Vec::with_capacity(128);
+            header.extend_from_slice(&live.editing.1.to_le_bytes());
+            header.extend_from_slice(&[0; 4]);
+            let Some(mut data) = field_reply(live, args, header) else {
+                if live.page.field_edit().is_some() {
+                    *reason = super::Reason::Unavailable;
+                    return None;
+                }
+                return Some(Vec::new());
+            };
+            let length = u32::try_from(data.len() - 8 - args.len()).ok()?;
+            data[8..12].copy_from_slice(&length.to_le_bytes());
+            Some(data)
         }
         _ => None,
     }
 }
 
 fn field(live: &mut super::LivePage, question: &[Input<'_>]) -> Option<Vec<u8>> {
-    let mut w = frame::Writer(b"LPU1".to_vec());
+    field_reply(live, question, b"LPU1".to_vec())
+}
+
+fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u8>) -> Option<Vec<u8>> {
+    let mut w = frame::Writer(header);
     let question = if let [Input::Text("drag")] = question {
         let offered = live.page.offered_drag().is_some();
         w.byte(u8::from(offered))?;
@@ -913,7 +927,12 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
         };
         (nodes, row, action, live.surface.now)
     } else {
-        let &[value, Input::Text(text), x, y, width, height, now] = rest else { return None };
+        let &[value, given, x, y, width, height, now] = rest else { return None };
+        let (swipe, text) = match given {
+            Input::Text(text) => (None, text),
+            Input::List(&[Input::Text(id), Input::Text(text)]) => (Some(id), text),
+            _ => return None,
+        };
         let area = Frame { x: scalar(x)?, y: scalar(y)?, width: scalar(width)?, height: scalar(height)? };
         let (mut nodes, rows) = live.page.told_nodes(&host, area, &mut live.metrics, Some(at)).ok()??;
         let mut candidates = rows.iter().filter(|item| item.part == part && item.media.is_none());
@@ -963,7 +982,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
             }
             7 => {
                 let n = scalar(value)?;
-                if n < 0. || n.fract() != 0. || n >= item.actions.len() as f64 { return None }
+                if n < 0. || n.fract() != 0. || item.actions.get(n as usize).is_none_or(|(name, id)| name != text || id.as_deref() != swipe) { return None }
                 loom_runtime::access::offered_actions(snapshot.session, snapshot.layout, at).ok()?.get(n as usize)?.action
             }
             8 if allowed(Allowed::FOCUS) && !item.secret => {
@@ -2430,10 +2449,31 @@ mod tests {
         let focus = |at| { asked(id, &[Int(16), Int(at)]); };
         focus(0);
         let first = handle();
+        let lookup = |what| {
+            let handle = [Int(id as i64), Int(first[1]), Int(first[0])];
+            super::super::queries::query(id, &[Text("editing"), List(&handle), Text(what)])
+        };
+        assert_eq!(lookup("owner").unwrap(), first[1].to_le_bytes());
+        assert_eq!(lookup("bounds").unwrap()[16..], [120f64, 28.].map(f64::to_le_bytes).concat());
         let sent = edit(first, &[Int(14), Text("中"), Int(1), Int(3), Int(1), Int(1)], 200);
         assert_eq!(sent.state, crate::DONE);
         assert!(crate::free(sent.id));
+        for (text, units) in [("にほん", 3), ("한국", 2)] {
+            let sent = edit(first, &[Int(14), Text(text), Int(units), Int(units)], 260);
+            assert_eq!(sent.state, crate::DONE);
+            assert!(crate::free(sent.id));
+            let draft = read();
+            assert_eq!(&draft[24..24 + text.len() + 2], format!("a{text}b").as_bytes());
+            let cursor = 30 + text.len();
+            assert_eq!(draft[cursor..cursor + 16], [1 + units as u32, 1 + units as u32, 1, 1 + units as u32].map(u32::to_le_bytes).concat());
+        }
         let composition = read();
+        for tail in [vec![Int(1)], vec![Int(1), Int(1), Int(1)]] {
+            let mut invalid = vec![Int(14), Text("late"), Int(1), Int(3)];
+            invalid.extend(tail);
+            assert_eq!(edit(first, &invalid, 260).state, crate::REFUSED);
+            assert_eq!(read(), composition);
+        }
         let locked = find::<PageHandle>(id).unwrap();
         let guard = locked.lock().unwrap();
         assert_eq!(edit(first, &[Int(15)], 200).reason, super::super::Reason::Busy.refused().reason);
@@ -2447,6 +2487,7 @@ mod tests {
         assert!(crate::free(sent.id));
         focus(1);
         assert_ne!(first, handle());
+        assert!(lookup("owner").is_none() && lookup("bounds").is_none());
         assert_eq!(edit(first, &[Int(12), Text("stale")], 260).reason, super::super::Reason::Stale.refused().reason);
         focus(0);
         assert_ne!(first, handle());

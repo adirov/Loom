@@ -76,7 +76,6 @@ public enum LoomLocaleFormatters {
 
     private static var patternFormatters = LoomFormatters.BoundedCache<PatternKey, DateFormatter>()
     private static var patterns = LoomFormatters.BoundedCache<ZoneLocaleKey, String>()
-    private static var clocks = LoomFormatters.BoundedCache<Locale, Bool>()
     private static var percentFormatters = LoomFormatters.BoundedCache<FormatterKey<Locale, Int?>, NumberFormatter>()
     private static var temperatureFormatters = LoomFormatters.BoundedCache<Locale, NumberFormatter>()
     private static var separators = LoomFormatters.BoundedCache<Locale, (decimal: String, grouping: String)>()
@@ -257,41 +256,6 @@ public enum LoomLocaleFormatters {
         return LoomFormatters.formatDate(date, locale: locale, timeZone: LoomDate.utc, style: .time)
     }
 
-    static func uses12HourClock(locale: Locale) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return clocks.value(for: locale) {
-            let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "H"
-            var quoted = false
-            for character in pattern {
-                if character == "'" { quoted.toggle() }
-                else if !quoted, character == "a" || character == "h" || character == "K" { return true }
-            }
-            return false
-        }
-    }
-
-    static func compactNumberInput(_ value: Value) -> Int64? {
-        if case let .int(integer) = value { return Int64(integer) }
-        guard case let .double(number) = value, number.isFinite, number.rounded() == number, number.magnitude < 9.2e18 else { return nil }
-        return Int64(number)
-    }
-
-    static func compactNumber(_ value: Int64, locale: Locale) -> String? {
-        if value.magnitude < 1000 { return "\(value)" }
-        var remaining = value
-        for suffix in ["K", "M", "B", "T"] {
-            let scaled = Double(remaining / 100) / 10
-            if scaled.magnitude < 1000 {
-                let label = String(scaled * 10 / 10)
-                let number = label.hasSuffix(".0") ? String(label.dropLast(2)) : label
-                return number.replacingOccurrences(of: ".", with: locale.decimalSeparator ?? ".") + suffix
-            }
-            remaining = Int64(scaled)
-        }
-        return nil
-    }
-
     static func percent(_ fraction: Double, maxFractionDigits: Int?, locale: Locale) -> String? {
         lock.lock()
         defer { lock.unlock() }
@@ -317,14 +281,6 @@ public enum LoomLocaleFormatters {
         let groups = sample.split { !$0.isNumber }
         if groups.count > 2, groups[groups.count - 2].count != 3 { formatter.secondaryGroupingSize = groups[groups.count - 2].count }
         #endif
-    }
-
-    static func currencyName(_ code: String, locale: Locale) -> String {
-        if let name = locale.localizedString(forCurrencyCode: code)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
-           name.caseInsensitiveCompare(code) != .orderedSame {
-            return name
-        }
-        return Locale(identifier: "en").localizedString(forCurrencyCode: code) ?? code
     }
 
     static func numberSeparators(locale: Locale) -> (decimal: String, grouping: String) {
@@ -356,111 +312,7 @@ public enum LoomLocaleFormatters {
 
     static let unitsDigitLimit = 80
 
-    static func unitsDigits(_ value: Value) -> (negative: Bool, digits: [UInt8])? {
-        var negative = false
-        var source: [UInt8]
-        switch value {
-        case let .int(integer):
-            negative = integer < 0
-            source = Array(String(integer.magnitude).utf8)
-        case let .double(number):
-            guard number.isFinite, number == number.rounded(), number.magnitude < 9_007_199_254_740_992 else { return nil }
-            negative = number < 0
-            source = Array(String(UInt64(number.magnitude)).utf8)
-        case let .string(text):
-            var bytes = Array(text.utf8)
-            guard bytes.count <= unitsDigitLimit + 1, !bytes.isEmpty else { return nil }
-            if bytes[0] == 45 || bytes[0] == 43 {
-                negative = bytes[0] == 45
-                bytes.removeFirst()
-            }
-            guard !bytes.isEmpty, bytes.count <= unitsDigitLimit, bytes.allSatisfy({ (48...57).contains($0) }) else { return nil }
-            source = bytes
-        default: return nil
-        }
-        var start = 0
-        while start < source.count - 1, source[start] == 48 { start += 1 }
-        let digits = Array(source[start...])
-        if digits == [48] { negative = false }
-        return (negative, digits)
-    }
-
-    static func formatUnits(negative: Bool, digits: [UInt8], decimals: Int, maxFraction: Int, minFraction: Int, decimalSeparator: String, groupingSeparator: String) -> String {
-        var padded = digits
-        if padded.count <= decimals { padded = [UInt8](repeating: 48, count: decimals + 1 - padded.count) + padded }
-        let split = padded.count - decimals
-        let integerDigits = Array(padded[..<split])
-        var fraction = Array(padded[split...].prefix(maxFraction))
-        while fraction.count > minFraction, fraction.last == 48 { fraction.removeLast() }
-        while fraction.count < minFraction { fraction.append(48) }
-        var out = ""
-        if negative { out += "-" }
-        let groupBytes = groupingSeparator.isEmpty ? 0 : 3
-        for (index, digit) in integerDigits.enumerated() {
-            if groupBytes > 0, index > 0, (integerDigits.count - index) % groupBytes == 0 { out += groupingSeparator }
-            out.unicodeScalars.append(Unicode.Scalar(digit))
-        }
-        if !fraction.isEmpty {
-            out += decimalSeparator
-            out += String(decoding: fraction, as: UTF8.self)
-        }
-        return out
-    }
-}
-
-extension VM {
-    private static let datePartsShape = LoomShape.builder(["year", "month", "day", "hour", "minute", "second", "weekday", "dayOfYear", "tzOffset"])
-
-    static func formatBuiltin(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
-        let environmentLocale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
-        let environmentZone = env?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
-        func argument(_ index: Int) -> Value? { index < args.count ? args[index] : nil }
-        switch fn {
-        case .shortTime, .datePattern, .formatPercent, .formatDatePattern:
-            return LoomLocaleFormatters.foundationText(fn, args, env)
-        case .dateParts:
-            guard let seconds = argument(0)?.asDouble, seconds.isFinite, seconds.magnitude <= 253_402_300_799,
-                  let zone = LoomLocaleFormatters.timeZone(argument(1), fallback: environmentZone) else { return .null }
-            let p = LoomLocaleFormatters.parts(of: Date(timeIntervalSince1970: seconds), timeZone: zone)
-            return datePartsShape.make(.int(p.year), .int(p.month), .int(p.day), .int(p.hour), .int(p.minute), .int(p.second),
-                                       .int(p.weekday), .int(p.dayOfYear), .int(p.offset))
-        case .uses12HourClock:
-            guard let locale = LoomLocaleFormatters.locale(argument(0), fallback: environmentLocale) else { return .null }
-            return .bool(LoomLocaleFormatters.uses12HourClock(locale: locale))
-        case .currencyName:
-            guard let code = argument(0)?.asString, code.utf8.count == 3, code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }),
-                  let locale = LoomLocaleFormatters.locale(argument(1), fallback: environmentLocale) else { return .null }
-            return string(LoomLocaleFormatters.currencyName(code.uppercased(), locale: locale))
-        case .formatCompactNumber:
-            guard let value = argument(0), let number = LoomLocaleFormatters.compactNumberInput(value),
-                  let locale = LoomLocaleFormatters.locale(argument(1), fallback: environmentLocale) else { return .null }
-            return LoomLocaleFormatters.compactNumber(number, locale: locale).map(string) ?? .null
-        case .formatUnits:
-            guard let value = argument(0), let parsed = LoomLocaleFormatters.unitsDigits(value),
-                  let decimals = argument(1)?.asInt, (0...30).contains(decimals) else { return .null }
-            func fraction(_ index: Int, fallback: Int, limit: Int) -> Int? {
-                guard let value = argument(index), !value.isNull else { return fallback }
-                return value.asInt.map { max(0, min($0, limit)) }
-            }
-            func separator(_ index: Int, fallback: String) -> String? {
-                guard let value = argument(index), !value.isNull else { return fallback }
-                guard let text = value.asString, text.utf8.count <= 8 else { return nil }
-                return text
-            }
-            let defaults = LoomLocaleFormatters.numberSeparators(locale: environmentLocale)
-            guard let maxFraction = fraction(2, fallback: decimals, limit: decimals),
-                  let minFraction = fraction(3, fallback: 0, limit: maxFraction),
-                  let decimalSeparator = separator(4, fallback: defaults.decimal),
-                  let groupingSeparator = separator(5, fallback: defaults.grouping) else { return .null }
-            return string(LoomLocaleFormatters.formatUnits(negative: parsed.negative, digits: parsed.digits, decimals: decimals, maxFraction: maxFraction, minFraction: minFraction, decimalSeparator: decimalSeparator, groupingSeparator: groupingSeparator))
-        default:
-            return .null
-        }
-    }
-}
-
-extension LoomLocaleFormatters {
-    static func foundationText(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
+    private static func foundationText(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let environmentLocale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
         let environmentZone = env?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
         func argument(_ index: Int) -> Value? { index < args.count ? args[index] : nil }
@@ -491,6 +343,7 @@ extension LoomLocaleFormatters {
         default: return .null
         }
     }
+
     public static func nativeFields(_ fn: Builtin, arguments: [Value], environment: LoomEnvironment? = nil) -> [Value]? {
         guard arguments.count <= 255 else { return nil }
         func arg(_ i: Int) -> Value { i < arguments.count ? arguments[i] : .null }
@@ -498,7 +351,7 @@ extension LoomLocaleFormatters {
         let first = arg(0)
         switch fn {
         case .oklch:
-            return VM.oklch(first, nativeFields: true)
+            return cubeRoots(first)
         case .formatNumber, .formatCurrency:
             guard let n = first.asFiniteDouble else { return [.null] }
             let code = fn == .formatCurrency ? arg(1).asString : nil
@@ -514,7 +367,13 @@ extension LoomLocaleFormatters {
         case .formatFileSize:
             guard let n = first.asFiniteDouble, n >= 0 else { return [.null] }
             let (count, exponent) = LoomFormatters.scaledFileSize(n)
-            return [.double(count), .int(exponent), VM.localizedFormat(fn, ValueBuffer(arguments), environment)]
+            let label: String?
+            if #available(macOS 10.15, *) {
+                label = LoomFormatters.formatFileSize(n, locale: locale)
+            } else {
+                label = ByteCountFormatter.string(fromByteCount: first.asInt.map(Int64.init) ?? Int64.max, countStyle: .file)
+            }
+            return [.double(count), .int(exponent), label.map(VM.string) ?? .null]
         case .formatDuration:
             guard let n = first.asFiniteDouble, (0...253_402_300_799).contains(n) else { return [.null] }
             if arg(1).asString == "full" { return [LoomFormatters.formatFullDuration(n, locale: locale).map(Value.string) ?? .null] }
@@ -547,17 +406,11 @@ extension LoomLocaleFormatters {
         default: return nil
         }
     }
-}
 
-extension VM {
-    static func colorComponents(_ value: Value) -> [Double]? {
+    private static func cubeRoots(_ value: Value) -> [Value]? {
         guard let items = value.asList, items.count == 3 else { return nil }
-        let numbers = items.compactMap(\.asFiniteDouble)
-        return numbers.count == 3 ? numbers : nil
-    }
-
-    static func oklch(_ value: Value, nativeFields: Bool = false) -> [Value]? {
-        guard let rgb = colorComponents(value) else { return nil }
+        let rgb = items.compactMap(\.asFiniteDouble)
+        guard rgb.count == 3 else { return nil }
         let linear = rgb.map { value -> Double in
             let c = Swift.min(Swift.max(value, 0), 1)
             return c <= 0.04045 ? c / 12.92 : Foundation.pow((c + 0.055) / 1.055, 2.4)
@@ -565,10 +418,6 @@ extension VM {
         let x = 0.4122214708 * linear[0] + 0.5363325363 * linear[1] + 0.0514459929 * linear[2]
         let y = 0.2119034982 * linear[0] + 0.6806995451 * linear[1] + 0.1073969566 * linear[2]
         let z = 0.0883024619 * linear[0] + 0.2817188376 * linear[1] + 0.6299787005 * linear[2]
-        let l = cbrt(x), m = cbrt(y), s = cbrt(z)
-        if nativeFields { return [.double(x), .double(y), .double(z), .double(l), .double(m), .double(s)] }
-        let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
-        let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
-        return [.double(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), .double((a * a + b * b).squareRoot()), .double(atan2(b, a))]
+        return [x, y, z, cbrt(x), cbrt(y), cbrt(z)].map(Value.double)
     }
 }

@@ -1,4 +1,4 @@
-use super::bus;
+use super::bus::{self, BUS};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -11,7 +11,6 @@ use zbus::{
     message::{Flags, Message, Type},
 };
 
-const BUS: &str = "org.freedesktop.DBus";
 const SERVICE: &str = "org.freedesktop.thumbnails.Thumbnailer1";
 const PATH: &str = "/org/freedesktop/thumbnails/Thumbnailer1";
 const COUNT_LIMIT: usize = 256;
@@ -106,14 +105,9 @@ fn parse(message: &Message, owner: &mut String) -> Option<Event> {
         Type::Error if is_genuine(kind, sender, owner) => header.reply_serial().map(Event::Refused),
         Type::Signal => match (header.interface()?.as_str(), header.member()?.as_str()) {
             (SERVICE, "Finished") if is_genuine(kind, sender, owner) => message.body().deserialize().ok().map(Event::Finished),
-            (BUS, "NameOwnerChanged") if sender == BUS && header.path().is_some_and(|path| path.as_str() == "/org/freedesktop/DBus") => {
-                let (name, old, new): (String, String, String) = message.body().deserialize().ok()?;
-                if name != SERVICE || old != *owner || old == new {
-                    return None;
-                }
-                let lost = !old.is_empty();
-                *owner = new;
-                lost.then_some(Event::Lost)
+            (BUS, "NameOwnerChanged") => {
+                let previous = bus::replace_owner(message, SERVICE, owner)?;
+                (!previous.is_empty()).then_some(Event::Lost)
             }
             _ => None,
         },
@@ -126,7 +120,7 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{SERVICE}',interface='{SERVICE}',member='Finished'"),
-        format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
+        bus::owner_rule(SERVICE),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;

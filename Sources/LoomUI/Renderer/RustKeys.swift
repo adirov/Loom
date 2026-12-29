@@ -41,8 +41,9 @@ extension Screen {
         Self.rustField.identity.flatMap { hostedPage?.observe([.string("editing"), $0] + question) }
     }
 
-    static func rustCaret(_ session: UInt32, _ range: Range<Int>) -> CGRect? {
-        guard let typist = rustTypist, session == rustField.shown.session, var answer = typist.askRustField([.int(range.lowerBound), .int(range.upperBound)]) else { return nil }
+    static func rustCaret(_ session: UInt32, _ range: Range<Int>?) -> CGRect? {
+        guard let typist = rustTypist, session == rustField.shown.session, range != nil || !rustField.shown.isSecret,
+              var answer = typist.askRustField(range.map { [.int($0.lowerBound), .int($0.upperBound)] } ?? [.string("bounds")]) else { return nil }
         return answer.rect().map(typist.placement.bounds)
     }
 
@@ -81,40 +82,33 @@ extension Screen {
         wantedShakes = []
         wakeHostedPage()
         for item in wanted {
+            func shake(_ whole: Bool) { _ = page.pointOut([.list([.int(1), .string(item.id), .bool(whole)])]) }
             switch item.whole ? LoomShakeMotion.wholePlan(id: item.id, in: runtime.root, silent: item.silent) : LoomShakeMotion.plan(id: item.id, in: runtime.root, silent: item.silent) {
             case .none: continue
             case .beep: Self.beep()
             case .codeFieldEmptyCell: findRustField(.string(item.id), 2)
             case let .element(_, beep), let .whole(_, beep):
-                shakeInRust(item.id, whole: item.whole, page)
+                shake(item.whole)
                 if beep { Self.beep() }
             case let .input(found, silent) where !silent && !found.style.disabled && Field.secret(found):
                 painter.shakes.begin(found, at: clock.now)
                 _ = focus(found, selectAll: true)
                 Self.beep()
             case let .input(found, silent):
-                shakeInRust(item.id, whole: false, page)
+                shake(false)
                 guard !silent else { continue }
-                if let id = Self.rustField.identity?.asList?[1].asInt, hostedPage?.handles([found]).first?.id == id { findRustField(.string(item.id), 1) }
+                if rustFieldElement === found, let id = Self.rustField.identity?.asList?[1] { findRustField(id, 1) }
                 Self.beep()
             }
         }
         redraw()
     }
 
-    private func shakeInRust(_ id: String, whole: Bool, _ page: RustHostedPage) {
-        _ = page.pointOut([.list([.int(1), .string(id), .bool(whole)])])
-    }
-
     var rustCodeInput: (element: Element, field: RenderedField)? { Self.typesCode ? rustFieldElement.map { ($0, Self.rustField.shown) } : nil }
 
     var activeEditor: RenderedField? { isRustTyping && Self.rustField.identity != nil && !Self.rustField.shown.isSecret ? Self.rustField.shown : nil }
     var editorSession: UInt32? { Self.rustTypist === self && Self.rustField.identity != nil ? Self.rustField.shown.session : painter.field?.session }
-    var rustFieldElement: Element? {
-        guard Self.rustTypingScreen === self, let identity = Self.rustField.identity?.asList?[1].asInt,
-              var answer = askRustField([.string("node")]), let node = answer.count() else { return nil }
-        return hostedPage?.element(identity, Int32(truncatingIfNeeded: node))
-    }
+    var rustFieldElement: Element? { Self.rustTypingScreen === self ? Self.rustField.identity.flatMap(runtime.editingField) : nil }
 
     func leaveRust() {
         leavesRust = false
@@ -123,11 +117,8 @@ extension Screen {
     }
 
     private var rustSelection: String? {
-        let field = Self.rustField.shown
-        guard Self.offerSelection != nil, Self.rustTypist === self, Self.rustField.identity != nil, !field.isSecret, field.anchor != field.caret else { return nil }
-        let start = min(field.anchor, field.caret), end = max(field.anchor, field.caret)
-        guard end <= field.text.utf16.count else { return nil }
-        return (field.text as NSString).substring(with: NSRange(Int(start)..<Int(end)))
+        guard Self.offerSelection != nil, let field = activeEditor, let range = fieldSelection, !range.isEmpty, range.upperBound <= field.text.utf16.count else { return nil }
+        return (field.text as NSString).substring(with: NSRange(range))
     }
 
     func offerRustSelection(unless previous: String? = nil) {
@@ -186,9 +177,7 @@ extension Screen {
         if Self.rustTypist === self, let editor = Self.rustField.identity {
             if !Self.typesTime, !Self.typesEntry, name != "escape" || rustDragWindow == nil,
                !composing || name == "enter", let take = hostFieldCommand(name, modifiers: modifiers) {
-                if composing {
-                    guard sendRust([[.int(15)]]), Self.rustField.identity == editor else { return }
-                }
+                if composing && (!sendRust([[.int(15)]]) || Self.rustField.identity != editor) { return }
                 guard !take(), Self.rustField.identity == editor else { return }
             }
             let before = rustSelection, hostBusy = name == "enter" && hosting.map { $0.parent.isBusy($0.element) } == true
@@ -202,10 +191,10 @@ extension Screen {
 
     func rustEdit(_ kind: UInt32, session: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
         guard Self.rustTypist === self, Self.rustField.identity != nil, session == 0 || session == Self.rustField.shown.session else { return }
-        let place = range.map { [Value.int($0.lowerBound), .int($0.upperBound)] } ?? [], end = text.utf16.count
+        let place = range.map { [Value.int($0.lowerBound), .int($0.upperBound)] } ?? [], end = selected?.upperBound ?? text.utf16.count
         switch kind {
         case 0: sendRust([[.int(12), .string(text)] + place])
-        case 1: sendRust([[.int(14), .string(text)] + place + [.int(selected?.lowerBound ?? end), .int(selected?.upperBound ?? end)]])
+        case 1: sendRust([[.int(14), .string(text)] + place + [.int(selected?.lowerBound ?? end), .int(end)]])
         case 2: sendRust([[.int(15)]])
         case 3: sendRust([[.int(18)] + place])
         case 4: sendRust([[.int(13), .string(text)]])

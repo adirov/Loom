@@ -58,7 +58,7 @@ final class SystemLocaleTests: XCTestCase {
             XCTAssertEqual(formatter.string(from: date).lowercased(), shown, name + " " + time)
             guard let locale else { continue }
             XCTAssertEqual(LoomLocaleFormatters.shortTime(hour: 15, minute: 0, locale: locale).lowercased(), shown, name + " " + time)
-            XCTAssertEqual(LoomLocaleFormatters.uses12HourClock(locale: locale), !shown.contains("15") && !shown.contains("١٥"), name + " " + time)
+            XCTAssertEqual(VM.call(.uses12HourClock, [], FixedEnvironment(locale: locale.identifier, zone: "UTC")), .bool(!shown.contains("15") && !shown.contains("١٥")), name + " " + time)
         }
         for name in ["", "qps-ploc"] { XCTAssertNil(SystemLocale.windows(name, time: "HH:mm"), name) }
     }

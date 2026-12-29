@@ -102,9 +102,6 @@ public final class LoomClusterLine: LoomLineGeometry {
         func moved(by delta: Int) -> Self {
             Self(range: NSRange(location: range.location + delta, length: range.length), x: x, advance: advance, isRightToLeft: isRightToLeft, isToken: isToken, hasColor: hasColor, style: style)
         }
-
-        var leadingEdge: CGFloat { isRightToLeft ? x + advance : x }
-        var trailingEdge: CGFloat { isRightToLeft ? x : x + advance }
     }
 
     public let characterRange: NSRange
@@ -115,7 +112,8 @@ public final class LoomClusterLine: LoomLineGeometry {
     public let startsRightToLeft: Bool
     let clusters: [Cluster]
     private let styles: [LoomClusterStyle]
-    private let logical: [Int]
+    private let placed: [LoomPlacedGlyph]
+    private let logical: Int
     let levels: [Int]
     let readsRightToLeft: Bool
 
@@ -165,26 +163,17 @@ public final class LoomClusterLine: LoomLineGeometry {
         startsRightToLeft = measure.startsRightToLeft
         levels = measure.levels
         guard !measuring else {
-            glyphs = []
-            logical = []
+            (glyphs, placed, logical) = ([], [], 0)
             return
         }
-        let order = measure.order
-        var x = measure.start
-        var placed: [Glyphs] = []
-        var positions = [Int](repeating: -1, count: clusters.count)
-        placed.reserveCapacity(clusters.count)
-        for position in clusters.indices {
-            let index = !order.isEmpty ? order[position] : isRightToLeft ? clusters.count - 1 - position : position
-            let cluster = clusters[index]
-            placed.append(Glyphs(range: cluster.range, x: x, advance: cluster.advance, isRightToLeft: levels.isEmpty ? isRightToLeft : levels[index] % 2 == 1,
-                                 isToken: cluster.isToken, hasColor: cluster.hasColor, style: styles[cluster.style]))
-            if !cluster.isToken { positions[index] = position }
-            x += cluster.advance
+        var placed = [LoomPlacedGlyph](repeating: LoomPlacedGlyph(), count: clusters.count)
+        logical = loom_label_place(clusters, clusters.count, isRightToLeft, levels, levels.count, measure.order, measure.start, &placed)
+        if logical < 0 { placed.removeAll() }
+        glyphs = placed.map {
+            Glyphs(range: NSRange(location: $0.location, length: $0.length), x: $0.x, advance: $0.advance, isRightToLeft: $0.isRightToLeft,
+                   isToken: $0.isToken, hasColor: $0.hasColor, style: styles[$0.style])
         }
-        glyphs = placed
-        if cut != nil { positions.removeAll { $0 < 0 } }
-        logical = positions
+        self.placed = placed
     }
 
     private init(_ line: LoomClusterLine, movedBy delta: Int) {
@@ -192,6 +181,8 @@ public final class LoomClusterLine: LoomLineGeometry {
         (metrics, cut, styles, logical, levels, readsRightToLeft) = (line.metrics, line.cut, line.styles, line.logical, line.levels, line.readsRightToLeft)
         (containsRightToLeft, startsRightToLeft) = (line.containsRightToLeft, line.startsRightToLeft)
         glyphs = line.glyphs.map { $0.moved(by: delta) }
+        placed = line.placed.map { LoomPlacedGlyph(location: $0.location + delta, length: $0.length, style: $0.style, logical: $0.logical, x: $0.x, advance: $0.advance,
+                                                   isRightToLeft: $0.isRightToLeft, isToken: $0.isToken, hasColor: $0.hasColor) }
         clusters = line.clusters.map { $0.moved(by: delta) }
     }
 
@@ -203,49 +194,28 @@ public final class LoomClusterLine: LoomLineGeometry {
     public var glyphCount: Int { glyphs.count }
 
     public var directionRuns: [LoomLineRun] {
-        var result: [LoomLineRun] = []
-        for glyph in glyphs {
-            let extent = LoomLineExtent(minX: glyph.x, maxX: glyph.x + glyph.advance)
-            if let last = result.last, last.isRightToLeft == glyph.isRightToLeft, last.isToken == glyph.isToken,
-               NSMaxRange(last.range) == glyph.range.location || NSMaxRange(glyph.range) == last.range.location {
-                result[result.count - 1] = LoomLineRun(range: NSUnionRange(last.range, glyph.range), extent: last.extent?.union(extent) ?? extent,
-                                                       isRightToLeft: last.isRightToLeft, isToken: last.isToken)
-            } else {
-                result.append(LoomLineRun(range: glyph.range, extent: extent, isRightToLeft: glyph.isRightToLeft, isToken: glyph.isToken))
-            }
+        var runs = [LoomLabelRun](repeating: LoomLabelRun(), count: placed.count)
+        let count = loom_label_runs(placed, placed.count, &runs)
+        return runs.prefix(max(0, count)).map {
+            LoomLineRun(range: NSRange(location: $0.location, length: $0.length), extent: LoomLineExtent(minX: $0.min, maxX: $0.max),
+                        isRightToLeft: $0.isRightToLeft, isToken: $0.isToken)
         }
-        return result
     }
 
     public var contextColorStart: Int? { glyphs.first { $0.style.color == nil }?.range.location }
 
     public func caret(at index: Int) -> LoomLineCaret {
-        guard let first = logical.first, let last = logical.last else { return LoomLineCaret(primary: 0, secondary: 0) }
-        if index <= characterRange.location {
-            let edge = glyphs[first].range.location == characterRange.location ? glyphs[first].leadingEdge : 0
-            return LoomLineCaret(primary: edge, secondary: edge)
-        }
-        if index >= NSMaxRange(glyphs[last].range) {
-            let edge = index == NSMaxRange(glyphs[last].range) || index >= NSMaxRange(characterRange) && NSMaxRange(glyphs[last].range) == NSMaxRange(characterRange)
-                ? glyphs[last].trailingEdge : 0
-            return LoomLineCaret(primary: edge, secondary: edge)
-        }
-        let position = logical.prefixEnd { NSMaxRange(glyphs[$0].range) <= index }
-        let glyph = glyphs[logical[position]]
-        guard glyph.range.location <= index else { return LoomLineCaret(primary: 0, secondary: 0) }
-        let isBoundary = glyph.range.location == index && position > 0
-        return LoomLineCaret(primary: glyph.leadingEdge, secondary: isBoundary ? glyphs[logical[position - 1]].trailingEdge : glyph.leadingEdge)
+        let caret = loom_label_caret(placed, placed.count, max(0, logical), characterRange.location, characterRange.length, index)
+        return LoomLineCaret(primary: caret.primary, secondary: caret.secondary)
     }
 
     public func character(at point: CGPoint) -> Int {
-        let visible = glyphs.filter { !$0.isToken }
-        guard let hit = visible.first(where: { point.x < $0.x + $0.advance }) ?? visible.last else { return characterRange.location }
-        let isAfter = (point.x >= hit.x + hit.advance / 2) != hit.isRightToLeft
-        return isAfter ? NSMaxRange(hit.range) : hit.range.location
+        loom_label_character(placed, placed.count, Double(point.x), characterRange.location)
     }
 
     package func glyphIndex(at x: CGFloat) -> Int? {
-        glyphs.first { !$0.isToken && x >= $0.x && x < $0.x + $0.advance }?.range.location
+        let hit = loom_label_glyph(placed, placed.count, Double(x))
+        return hit.found ? hit.location : nil
     }
 
     public func pen(flush: CGFloat, width: CGFloat) -> CGFloat {
@@ -253,9 +223,8 @@ public final class LoomClusterLine: LoomLineGeometry {
     }
 
     public func glyphExtent(of range: NSRange) -> LoomLineExtent? {
-        glyphs.lazy.filter { !$0.isToken && NSLocationInRange($0.range.location, range) }
-            .map { LoomLineExtent(minX: $0.x, maxX: $0.x + $0.advance) }
-            .reduce(nil) { $0?.union($1) ?? $1 }
+        let extent = loom_label_extent(placed, placed.count, range.location, range.length)
+        return extent.found ? LoomLineExtent(minX: extent.min, maxX: extent.max) : nil
     }
 
     public func glyphExtents(of ranges: [NSRange]) -> [LoomLineExtent?] { ranges.map { glyphExtent(of: $0) } }

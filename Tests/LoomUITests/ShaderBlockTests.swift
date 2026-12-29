@@ -79,6 +79,21 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertEqual(LoomShaderCode.firstError("screen.loom:12:7: error: oops\nmore", file: "screen.loom")?.line, 12)
     }
 
+    func testEmbeddingReportsTheSourceLineWithoutADisplay() throws {
+        var doc = try LoomCompiler.compile(Self.red + "\nMetalView(\"solid\", \"red\")")
+        try LoomShaderBuild.embedLibrary(&doc, file: "a (test).loom")
+        let library = try XCTUnwrap(doc.meta["shaderLibrary"]?.text)
+        XCTAssertEqual(Data(base64Encoded: library)?.prefix(4), Data("MTLB".utf8))
+        var invalid = try LoomCompiler.compile("Text(\"sample\")")
+        let broken = LoomShaderInfo(name: "bad", kind: "fill", argCount: 0, colorArgs: [], source: "LOOM_FILL(bad) { return unknownFunction(); }", line: 3)
+        invalid.meta["shaders"] = .record(["bad": broken.value])
+        XCTAssertThrowsError(try LoomShaderBuild.embedLibrary(&invalid, file: "a (test).loom")) { error in
+            XCTAssertTrue(String(describing: error).hasPrefix("3:"), String(describing: error))
+            XCTAssertTrue(String(describing: error).contains("unknownFunction"))
+        }
+        XCTAssertNil(invalid.meta["shaderLibrary"])
+    }
+
     func testEmbeddedLibraryLoadsWithoutCompiling() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
         var doc = try LoomCompiler.compile(ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidEmbedded") + "\nMetalView(\"solidEmbedded\", \"red\")")

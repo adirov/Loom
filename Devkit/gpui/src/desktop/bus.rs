@@ -14,7 +14,55 @@ use zbus::{
 
 pub(super) const PATIENCE: Duration = Duration::from_secs(3);
 pub(super) const STARTUP: Duration = Duration::from_secs(25);
+pub(super) const BUS: &str = "org.freedesktop.DBus";
 const LATE_REPLIES: usize = 256;
+
+pub(super) fn owner_rule(service: &str) -> String {
+    format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{service}'")
+}
+
+pub(super) fn owner_signal(message: &Message) -> Option<zbus::message::Body> {
+    let header = message.header();
+    if message.message_type() != zbus::message::Type::Signal
+        || header.sender()?.as_str() != BUS
+        || header.path()?.as_str() != "/org/freedesktop/DBus"
+        || header.interface()?.as_str() != BUS
+        || header.member()?.as_str() != "NameOwnerChanged"
+    {
+        return None;
+    }
+    Some(message.body())
+}
+
+pub(super) fn owner_event(message: &Message) -> Option<(String, String, String)> {
+    owner_signal(message)?.deserialize().ok()
+}
+
+pub(super) fn owner_change(message: &Message, service: &str) -> Option<(String, String)> {
+    let (name, old, new) = owner_event(message)?;
+    (name == service).then_some((old, new))
+}
+
+pub(super) fn is_current_change(current: &str, old: &str, new: &str) -> bool {
+    old == current && old != new
+}
+
+pub(super) fn apply_owner_change(current: &mut String, old: &str, new: &str) -> bool {
+    if !is_current_change(current, old, new) {
+        return false;
+    }
+    current.clear();
+    current.push_str(new);
+    true
+}
+
+pub(super) fn replace_owner(message: &Message, service: &str, owner: &mut String) -> Option<String> {
+    let (old, new) = owner_change(message, service)?;
+    if !is_current_change(owner, &old, &new) {
+        return None;
+    }
+    Some(std::mem::replace(owner, new))
+}
 
 struct Arrival(mpsc::SyncSender<()>);
 

@@ -44,6 +44,25 @@ pub(super) enum Extractor {
     Expression(ExprId, usize),
 }
 
+impl Document<'_> {
+    pub fn list_source(&self, items: PropertyValue) -> Option<(SlotId, Option<&str>)> {
+        match items {
+            PropertyValue::Binding(id) => Some((id, None)),
+            PropertyValue::Expression(expr) => {
+                let range = self.program.expressions.get(expr.0 as usize)?;
+                match range.slice(&self.program.instructions)? {
+                    [Instruction::Slot(id)] => Some((*id, None)),
+                    [Instruction::Slot(id), Instruction::Field(name)] => {
+                        Some((*id, Some(self.constants.string(*name)?)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Extractor {
     pub(super) fn for_slot(doc: &Document<'_>, slot: SlotId, field: Option<&str>) -> Result<Self> {
         for node in doc.tree.nodes.iter().filter(|n| n.kind == 16) {
@@ -54,26 +73,7 @@ impl Extractor {
             let Some(items) = props.iter().find(|p| p.key == 39) else {
                 continue;
             };
-            let bound = match items.value {
-                PropertyValue::Binding(id) => id == slot && field.is_none(),
-                PropertyValue::Expression(expr) => {
-                    let code = doc
-                        .program
-                        .expressions
-                        .get(expr.0 as usize)
-                        .and_then(|r| r.slice(&doc.program.instructions))
-                        .ok_or(Error::InvalidReference)?;
-                    match code {
-                        [Instruction::Slot(id)] => *id == slot && field.is_none(),
-                        [Instruction::Slot(id), Instruction::Field(name)] => {
-                            *id == slot && field.is_some() && doc.constants.string(*name) == field
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            };
-            if bound {
+            if doc.list_source(items.value) == Some((slot, field)) {
                 return Ok(match props.iter().find(|p| p.key == 40).map(|p| p.value) {
                     Some(PropertyValue::Constant(v)) => Self::Constant(v),
                     Some(PropertyValue::Expression(e)) => {

@@ -402,7 +402,13 @@ pub(super) fn told(rows: &[loom_runtime::access::Told], nodes: &[loom_runtime::a
         }
         w.byte(6)?;
         w.count(row.actions.len())?;
-        for name in &row.actions {
+        for (name, id) in &row.actions {
+            if let Some(id) = id {
+                w.byte(6)?;
+                w.count(2)?;
+                w.byte(5)?;
+                w.string(id)?;
+            }
             w.byte(5)?;
             w.string(name)?;
         }

@@ -594,10 +594,11 @@ impl Server {
                 .map(Rc::new)
         });
         let index = self.index(local.as_ref());
+        let docs = super::navigation::ByPath::new(&self.docs);
         let resolve = |name: &str, from: Option<&str>| {
             super::diagnostics::resolve(
                 file.as_deref(),
-                &self.docs,
+                &docs,
                 &self.environment,
                 &self.host,
                 name,
@@ -624,7 +625,6 @@ impl Server {
             has_modules,
             source_id: file.as_deref().and_then(std::path::Path::to_str),
             cursor: offset,
-            byte: doc.text.byte_at(offset),
         })
     }
 

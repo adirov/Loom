@@ -18,6 +18,7 @@ mod stems;
 mod suggestions;
 mod tables;
 mod text;
+mod typing;
 mod words;
 
 pub use check::Checker;
@@ -25,3 +26,4 @@ pub use correction::{choice, choice_utf16, may_change, may_change_utf16};
 pub use dictionary::Dictionary;
 pub use field::{Edited, FieldSpelling};
 pub use text::{Finished, Script, Word, finished, surroundings, words};
+pub use typing::{QuoteMarks, Substitution, dashes, quotes};

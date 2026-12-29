@@ -1,4 +1,4 @@
-use super::{activation::{self, Alerts}, bus};
+use super::{activation::{self, Alerts}, bus::{self, BUS}};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -11,7 +11,6 @@ use zbus::{
     zvariant::Value,
 };
 
-const BUS: &str = "org.freedesktop.DBus";
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 const BODY_LIMIT: usize = 1 << 20;
@@ -129,26 +128,11 @@ fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
     !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
 }
 
-fn owner_change(message: &Message) -> Option<(String, String)> {
-    let header = message.header();
-    if header.sender()?.as_str() != BUS
-        || header.path()?.as_str() != "/org/freedesktop/DBus"
-        || header.interface()?.as_str() != BUS
-        || header.member()?.as_str() != "NameOwnerChanged"
-    {
-        return None;
-    }
-    let (name, old, new) = message.body().deserialize::<(String, String, String)>().ok()?;
-    (name == SERVICE).then_some((old, new))
-}
-
 fn owner_changed(owner: &mut String, alerts: &mut Alerts, capabilities: &mut Option<Capabilities>, old: &str, new: &str) -> Option<bool> {
-    if old != owner.as_str() || old == new {
+    if !bus::apply_owner_change(owner, old, new) {
         return None;
     }
     let lost = !old.is_empty();
-    owner.clear();
-    owner.push_str(new);
     *alerts = Alerts::default();
     if lost {
         *capabilities = None;
@@ -203,7 +187,7 @@ fn receive(event: Event, message: &Message) {
                 None => {}
             },
             (Some(BUS), Some("NameOwnerChanged")) => {
-                if let Some((old, new)) = owner_change(message)
+                if let Some((old, new)) = bus::owner_change(message, SERVICE)
                     && let Some(lost) = notifications(|n| {
                         let lost = owner_changed(&mut n.owner, &mut n.alerts, &mut n.capabilities, &old, &new)?;
                         Some(if lost { n.pending.reset() } else { Vec::new() })
@@ -227,7 +211,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     let bus = DBusProxy::new(&connection)?;
     let rules = [
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{SERVICE}'"),
-        format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
+        bus::owner_rule(SERVICE),
     ];
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
@@ -396,17 +380,17 @@ mod tests {
     #[test]
     fn owner_change_requires_bus_sender_and_path() {
         let valid = owner_message(BUS, "/org/freedesktop/DBus", BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
-        assert_eq!(owner_change(&valid), Some((":1.5".into(), ":1.6".into())));
+        assert_eq!(bus::owner_change(&valid, SERVICE), Some((":1.5".into(), ":1.6".into())));
         let wrong_path = owner_message(BUS, PATH, BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
-        assert_eq!(owner_change(&wrong_path), None);
+        assert_eq!(bus::owner_change(&wrong_path, SERVICE), None);
         let wrong_sender = owner_message(":1.5", "/org/freedesktop/DBus", BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
-        assert_eq!(owner_change(&wrong_sender), None);
+        assert_eq!(bus::owner_change(&wrong_sender, SERVICE), None);
         let wrong_interface = owner_message(BUS, "/org/freedesktop/DBus", SERVICE, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
-        assert_eq!(owner_change(&wrong_interface), None);
+        assert_eq!(bus::owner_change(&wrong_interface, SERVICE), None);
         let wrong_member = owner_message(BUS, "/org/freedesktop/DBus", BUS, "Other", SERVICE, ":1.5", ":1.6");
-        assert_eq!(owner_change(&wrong_member), None);
+        assert_eq!(bus::owner_change(&wrong_member, SERVICE), None);
         let wrong_service = owner_message(BUS, "/org/freedesktop/DBus", BUS, "NameOwnerChanged", "org.example.Other", ":1.5", ":1.6");
-        assert_eq!(owner_change(&wrong_service), None);
+        assert_eq!(bus::owner_change(&wrong_service, SERVICE), None);
     }
 
     #[test]

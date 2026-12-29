@@ -166,12 +166,12 @@ pub(crate) use scene::EffectTable;
 pub use shader::{
     EffectFrames,
     SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
-    effect_reach,
+    effect_reach, scatter_dimensions, scatter_limit,
 };
 pub use space::GradientSpace;
 pub(crate) use space::{GradientSpaces, Source as GradientSource};
 pub use theme::{Ink, Rgba, Theme};
-pub use timing::MotionLimits;
+pub use timing::{MotionLimits, clamped as bezier_timing, input_curve, named_curve, named_timing};
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};
 
 impl crate::layout::page::PageLayout {

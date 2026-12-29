@@ -49,13 +49,34 @@ struct RustExpressions {
         guard loom_bridge_read(request, &bytes, length) else { return }
         var reader = LoomRustReader(bytes)
         let env = Thread.current.threadDictionary[hostKey] as? LoomEnvironment
-        let value: Value
-        if kind == 2, let name = reader.text(), name.hasPrefix("expression.f"), let index = Int32(name.dropFirst("expression.f".count)), let args = reader.values() {
-            value = env?.host(index, args) ?? .null
-        } else if kind == 3, let code = reader.byte(), let args = reader.values(), let fn = Builtin(rawValue: code) {
-            value = VM.hostValue(fn, ValueBuffer(args), env)
-        } else { return }
-        let reply = LoomRustPacket(value).bytes
+        let reply: [UInt8]
+        switch kind {
+        case 2:
+            guard let name = reader.text(), name.hasPrefix("expression.f"), let index = Int32(name.dropFirst("expression.f".count)),
+                  let args = reader.values(), reader.isAtEnd else { return }
+            reply = LoomRustPacket(env?.host(index, args) ?? .null).bytes
+        case 3, 16:
+            guard let code = reader.byte(), let fn = Builtin(rawValue: code), let args = reader.values(), reader.isAtEnd else { return }
+            if kind == 16 {
+                guard let fields = LoomLocaleFormatters.nativeFields(fn, arguments: args, environment: env) else { return }
+                reply = LoomRustPacket(.list(fields)).bytes
+            } else {
+                reply = LoomRustPacket(VM.hostValue(fn, ValueBuffer(args), env)).bytes
+            }
+        case 12:
+            guard let env else { return }
+            reply = Array(env.localized(String(decoding: bytes, as: UTF8.self)).utf8)
+        case 13:
+            guard let name = reader.text(), reader.isAtEnd, let size = env?.imageSize(name) else { return }
+            reply = LoomRustPacket.size(size)
+        case 15:
+            guard let name = reader.text(), reader.isAtEnd else { return }
+            reply = [LoomSymbolAvailability.isAvailable(name, host: env) ? 1 : 0]
+        case 21:
+            guard let key = reader.text(), let args = reader.values(), reader.isAtEnd, let text = env?.formatted(key, args) else { return }
+            reply = Array(text.utf8)
+        default: return
+        }
         _ = loom_page_answer(request, reply, reply.count)
     }
 }

@@ -358,13 +358,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("captureAllowed"), Input::Text(name), Input::Bool(subtree)] => {
             let s = page.snapshot().ok()?;
             if Some(s.revision) != live.presented { *reason = Reason::Pending; return None }
-            let root = if name.is_empty() { None } else {
-                Some(s.layout.element(unique(&s, name, None, reason)? as usize)?)
+            use loom_runtime::controls::field_capture::{protected_ancestor, protected_group, protected_page};
+            let protected = if name.is_empty() {
+                protected_page(s.session)
+            } else {
+                let at = unique(&s, name, None, reason)? as usize;
+                if subtree { protected_group(&s, at) } else { protected_ancestor(s.session, at) }
             };
-            let protected = s.session.instances().iter().enumerate().any(|(i, _)| {
-                let selected = root.is_none_or(|root| s.layout.element(i).is_some_and(|e| e == root || subtree && s.layout.is_inside(e, root)));
-                selected && loom_runtime::controls::field_capture::protected_ancestor(s.session, i)
-            });
             w.byte(u8::from(!protected))?;
         }
         [Input::Text(kind @ ("pictureClip" | "pictureClipInPage")), Input::Text(name)] => {
@@ -1639,7 +1639,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("letterStats")] => {
             let s = page.snapshot().ok()?;
-            if s.session.instances().iter().enumerate().any(|(i, _)| loom_runtime::controls::field_capture::protected_ancestor(s.session, i)) { return None; }
+            if loom_runtime::controls::field_capture::protected_page(s.session) { return None; }
             let (sets, bodies) = s.display.drawing()?.letter_stats()?;
             w.count(sets)?;
             w.count(bodies)?;

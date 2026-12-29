@@ -554,13 +554,11 @@ final class ListOpsCoreTests: XCTestCase {
 
         XCTAssertEqual(discovered.count, 7)
         XCTAssertEqual(byKey["identityRows."]?.keyPath, [])
-        XCTAssertEqual(byKey["identityRows."]?.extractor, .identity)
+        XCTAssertEqual(discovered.map(\.slotName), ["identityRows", "fieldRows", "pathRows", "exprRows", "box", "wrappedRows", "sharedRows"])
         XCTAssertEqual(byKey["fieldRows."]?.keyPath, ["id"])
         XCTAssertEqual(byKey["pathRows."]?.keyPath, ["meta", "inner", "id"])
         XCTAssertNil(byKey["exprRows."]?.keyPath)
-        if case .expr? = byKey["exprRows."]?.extractor {} else {
-            XCTFail("expected expr extractor for exprRows")
-        }
+        XCTAssertNotNil(byKey["exprRows."])
         XCTAssertEqual(byKey["box.rows"]?.field, "rows")
         XCTAssertEqual(byKey["box.rows"]?.keyPath, ["id"])
         XCTAssertEqual(byKey["wrappedRows."]?.keyPath, ["id"])
@@ -740,10 +738,21 @@ final class ListOpsCoreTests: XCTestCase {
         _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "panel"), .record(LoomRecord(shape: panelShape, values: [.list([row1]), .string("three")])))
 
-        XCTAssertEqual(ListKeyExtractor.identity.keyPath, [])
-        XCTAssertEqual(ListKeyExtractor.field(LoomFieldSite.make("id")).keyPath, ["id"])
-        XCTAssertEqual(ListKeyExtractor.fieldPath([LoomFieldSite.make("a"), LoomFieldSite.make("b")]).keyPath, ["a", "b"])
-        XCTAssertNil(ListKeyExtractor.expr(0, 0).keyPath)
-        XCTAssertNil(ListKeyExtractor.constant(.int(1)).keyPath)
+        let paths = try LoomCompiler.compile("""
+        state rows = []
+        state keyed = []
+        state nested = []
+        state combined = []
+        state fixed = []
+        VStack {
+            List { for x in rows key x { Text(x) } }
+            List { for x in keyed key x.id { Text(x.id) } }
+            List { for x in nested key x.a.b { Text(x.a.b) } }
+            List { for x in combined key x.a + x.b { Text(x.a) } }
+            List { for x in fixed key 1 { Text(x.id) } }
+        }
+        """).keyedListSlots
+        XCTAssertEqual(paths.map(\.slotName), ["rows", "keyed", "nested", "combined"])
+        XCTAssertEqual(paths.map(\.keyPath), [[], ["id"], ["a", "b"], nil])
     }
 }

@@ -716,6 +716,7 @@ const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
 const CAPTURE: u32 = 51;
 const PIN_SCROLL: u32 = 52;
+const THUMB_LENS: u32 = 53;
 const LIST_CONTENT: u32 = 1 << 22;
 const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
@@ -1246,10 +1247,10 @@ impl Presenter {
                 });
             }
             let &(_, mut parent, mut plane) = groups.last()?;
-            if scene.lifted == Some(i) {
+            if !protected.get() && scene.lifted == Some(i) {
                 plane = lift?;
                 parent = plane;
-            } else if Some(plane) != lift && (!self.routes.is_empty() || (plane == 0 && self.keys.planes)) {
+            } else if !protected.get() && Some(plane) != lift && (!self.routes.is_empty() || (plane == 0 && self.keys.planes)) {
                 let inside = std::mem::replace(&mut plane, planes.rule.of(s.session, cmd.instance, &mut path));
                 if plane >= ROOTS.len() && plane != inside {
                     parent = plane;
@@ -1534,6 +1535,7 @@ impl Presenter {
                 None
             };
             let mut shape_fill = None;
+            let mut thumb_lens = None;
             let mut end = None;
             let chart_sweep = match cmd.step {
                 Step::Shade { shell, .. } if item.kind == Kind::Chart as u8 =>
@@ -1882,6 +1884,20 @@ impl Presenter {
                         }
                         style.args = shadow;
                         style.flags = 16 | state;
+                        let track = scene.commands[..i].iter().rev().take(2).find_map(|below| match below.step {
+                            Step::Fill { shell, .. } if below.instance == cmd.instance => Some(shell.frame),
+                            _ => None,
+                        });
+                        let raised = scene.raised_switches.iter().find(|look| look.command as usize + 1 == i);
+                        if let (Some(look), Some(track)) = (raised, track) {
+                            let glass = look.glass;
+                            let rise = track.height / 10.;
+                            let canvas = Frame { y: track.y - rise, height: track.height + 2. * rise, ..track };
+                            style.flags |= 32;
+                            style.args[4] = glass.opacity;
+                            let lens = [glass.frame.x - canvas.x, glass.frame.y - canvas.y, glass.frame.width, glass.frame.height, glass.lift, scale];
+                            thumb_lens = Some((canvas, lens));
+                        }
                     } else if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance && matches!(next.step, Step::Shadow { .. })
                     }) {
@@ -3330,6 +3346,16 @@ impl Presenter {
                     return Some(());
                 }
                 groups.push((end, inside.unwrap_or(tree.nodes.len()), plane));
+            }
+            if let Some((canvas, args)) = thumb_lens {
+                let (site, lens) = reserve(node.identity, THUMB_LENS)?;
+                let mut style = Style { kind: THUMB_LENS, args, ..Style::default() };
+                style.rect(canvas);
+                let raised = Node { identity: node.identity, instance: node.instance, style, ..Node::default() };
+                tree.nodes.get_mut(parent)?.1.children.push(lens);
+                tree.add(id, node, place);
+                tree.add(lens, raised, site);
+                return Some(());
             }
             tree.add(id, node, place);
             Some(())

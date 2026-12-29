@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-parser = argparse.ArgumentParser(description="Compare the Rust code editor with the Swift files of Sources/LoomTools/Portable on seeded edit scripts, byte for byte.")
+parser = argparse.ArgumentParser(description="Compare the Rust code editor with the Swift files it replaced, taken from the Git history, on seeded edit scripts, byte for byte.")
 parser.add_argument("out", type=Path, help="directory for the build products and the two answers")
 parser.add_argument("--scripts", type=int, default=400, help="edit scripts, each on a text of its own")
 parser.add_argument("--steps", type=int, default=120, help="edits in a script")
@@ -17,7 +17,7 @@ out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 here = Path(__file__).resolve().parent / "code_editor"
 repo = Path(__file__).resolve().parents[3]
-portable = repo / "Sources/LoomTools/Portable"
+REFERENCE = "c4b434d76a2a9b5847fd49352e8a6305efb226e7"
 swift_program = out / "swift-reference"
 rust_program = out / "target/release/examples/dump"
 rng = random.Random(args.seed)
@@ -116,16 +116,24 @@ def pure_cases():
     return cases
 
 
+def reference(path):
+    source = subprocess.run(["git", "-C", repo, "show", f"{REFERENCE}:{path}"], check=True, capture_output=True).stdout
+    file = out / "reference" / Path(path).name
+    file.parent.mkdir(exist_ok=True)
+    file.write_bytes(source)
+    return file
+
+
 def build():
     swiftc = os.environ.get("SWIFTC", "swiftc")
     modules = out / "modules"
     modules.mkdir(exist_ok=True)
     common = [swiftc, "-parse-as-library", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", str(out / "cache")]
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomCompiler.swiftmodule", "-module-name", "LoomCompiler", "-c", here / "stub.swift", "-o", modules / "stub.o"], check=True)
-    subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomGeometry.swiftmodule", "-module-name", "LoomGeometry", "-c", repo / "Sources/LoomGeometry/PrefixEnd.swift", "-o", modules / "geometry.o"], check=True)
+    subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomGeometry.swiftmodule", "-module-name", "LoomGeometry", "-c", reference("Sources/LoomGeometry/PrefixEnd.swift"), "-o", modules / "geometry.o"], check=True)
     # CodeBuffer uses the pure Swift character boundaries of LoomTextEdit, not its field editing or Rust bridge.
     # Take the original declarations through after(), omitting only the unused undoDepth (which needs pendingUndo).
-    edit = (repo / "Sources/LoomCore/LoomTextEdit.swift").read_text(encoding="utf-8")
+    edit = reference("Sources/LoomCore/LoomTextEdit.swift").read_text(encoding="utf-8")
     start = edit.index("public struct LoomTextEdit: ")
     undo_depth = edit.index("    public var undoDepth:", start)
     resume = edit.index("\n", undo_depth) + 1
@@ -135,7 +143,7 @@ def build():
                     "-module-name", "LoomCore", "-c", out / "LoomTextEdit.swift", "-o", modules / "core.o"], check=True)
     (out / "main.swift").write_text((here / "driver.swift").read_text())
     names = ["CodeBuffer", "CodeTyping", "CodeMarks", "CodeMatches", "LineOffsetIndex"]
-    sources = [portable / f"{name}.swift" for name in names] + [repo / "Sources/LoomCore/ExactEdits.swift"]
+    sources = [reference(f"Sources/LoomTools/Portable/{name}.swift") for name in names] + [reference("Sources/LoomCore/ExactEdits.swift")]
     subprocess.run([swiftc, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", *sources, modules / "stub.o", modules / "geometry.o", modules / "core.o", "-o", swift_program], check=True)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", repo / "rust/code-editor/Cargo.toml", "--example", "dump"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)

@@ -1,6 +1,7 @@
 use super::{Event, Input, LivePage, Session, Value, frame::Writer, list, number, text};
 use crate::{flight, mac_display, scroll::ControlRect};
 use loom_runtime::{
+    controls::field_capture::protected_group,
     layout::{
         style::flag,
         tree::{Kind, NIL},
@@ -157,17 +158,23 @@ pub(super) fn source(s: &Snapshot<'_, '_>, name: &str, mounted: bool, out: &mut 
         let Some(Value::String(id)) = props.iter().rev().find(|p| p.key == FLIGHT_SOURCE).map(|p| p.value) else {
             continue;
         };
-        if s.session.values().string(id).ok()? == name && place(s, at, None).is_some_and(|(frame, _)| flight::visible(frame)) {
-            write_route(s, at, mounted, out)?;
+        if s.session.values().string(id).ok()? == name
+            && let Some((frame, _)) = place(s, at, None)
+            && flight::visible(frame)
+        {
+            write_route(s, at, frame, mounted, out)?;
             return if mounted { Some(()) } else { super::queries::write_target(s.session, at as u32, out) };
         }
     }
     None
 }
 
-fn write_route(s: &Snapshot<'_, '_>, at: usize, mounted: bool, out: &mut Writer) -> Option<()> {
+fn write_route(s: &Snapshot<'_, '_>, at: usize, frame: ControlRect, mounted: bool, out: &mut Writer) -> Option<()> {
+    if protected_group(s, at) {
+        return None;
+    }
+    out.0.reserve(48);
     let items = s.session.instances();
-    let (frame, _) = place(s, at, None)?;
     if !mounted {
         out.u32(items[at].node.0)?;
         out.u32(mac_display::name(items, at))?;
@@ -179,7 +186,7 @@ fn write_route(s: &Snapshot<'_, '_>, at: usize, mounted: bool, out: &mut Writer)
 
 pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, mounted: bool, out: &mut Writer) -> Option<()> {
     let at = s.layout.mounted_instance(loom_runtime::identity::InstanceId(identity))? as usize;
-    write_route(s, at, mounted, out)
+    write_route(s, at, place(s, at, None)?.0, mounted, out)
 }
 
 fn union(a: ControlRect, b: ControlRect) -> ControlRect {
@@ -205,6 +212,7 @@ pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], mounted: bool, out
             let at = s.layout.mounted_instance(loom_runtime::identity::InstanceId(identity as u64))? as usize;
             let (_, inset, stand_in) = matches(s.session, at, None)?;
             let (frame, _) = place(s, at, None)?;
+            if protected_group(s, at) { return None; }
             if stand_in {
                 targets.insert(at as u32);
             }
@@ -333,6 +341,9 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         let Some((frame, exposed)) = place(&s, at, Some(&known)) else {
             continue;
         };
+        if protected_group(&s, at) {
+            return Delivery::Excluded.write(bounded, out);
+        }
         if !exposed || spots.len() == mac_display::MOST_ROUTES || !flight::accepts(frame, visible) {
             return Delivery::Pending.write(bounded, out);
         }

@@ -35,7 +35,7 @@ pub use fire_timer::{
 };
 pub use frame_source::{
     FRAME_RATES, FrameAsk, FrameInfo, FrameKey, FramePixels, FrameShown, FrameStore, MAX_BATCH_FRAMES, MAX_BATCH_STEP,
-    MAX_FRAME_BYTES, MAX_FRAME_INDEX, MAX_FRAME_SIDE, MAX_KEY_BYTES, frame_key, MAX_ROW_BYTES, SHOWN_RATE, STORE_BYTES,
+    MAX_FRAME_BYTES, MAX_FRAME_INDEX, MAX_FRAME_SIDE, MAX_KEY_BYTES, frame_key, Reel, MAX_ROW_BYTES, SHOWN_RATE, STORE_BYTES,
 };
 pub use geometry::{Insets, Point, Rect, Size};
 pub use gesture::{

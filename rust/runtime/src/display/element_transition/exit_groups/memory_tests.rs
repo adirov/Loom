@@ -5,6 +5,7 @@ use crate::binary::DecodeProfile;
 use crate::display::timing::MotionLimits;
 use crate::display::{Affine, Command, Effect, Effects, ExitSlides, Op, Scene, Step, Theme, motion::Motions};
 use crate::document::decode;
+use crate::identity::InstanceId;
 use crate::layout::box_model::Size;
 use crate::layout::engine::TextAnswer;
 use crate::layout::page::{TextHost, TextItem};
@@ -314,6 +315,32 @@ fn an_element_that_comes_back_and_two_that_leave_in_a_row_are_drawn_as_before() 
         assert!(pair.remembers.scene.exits.samples.is_empty());
         pair.go(&[Act::Row("hide", -1)]);
         pair.rest(60);
+    }
+}
+
+#[test]
+fn only_a_new_root_stops_the_transitions_that_play() {
+    let bytes = page();
+    for has_new_root in [false, true] {
+        let mut shown = Shown::open(&bytes, false);
+        for (time, acts) in [(0., &[Act::Rest][..]), (1., &[Act::Row("hide", 0)]), (3., &[]), (4., &[Act::Row("hide", 7)]), (4.05, &[])] {
+            acts.iter().for_each(|&act| shown.act(act));
+            shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+            shown.draw(time);
+        }
+        let running = |shown: &Shown| (shown.page.entrances.active.len(), shown.scene.exits.active.len());
+        let before = running(&shown);
+        assert!(before.0 > 0 && before.1 > 0, "{before:?}");
+        shown.act(Act::Fit(380., 360.));
+        if has_new_root {
+            let former = InstanceId(u64::MAX);
+            for (root, ..) in shown.page.entrances.screen.iter_mut().chain(&mut shown.scene.exits.screen) {
+                *root = former;
+            }
+        }
+        shown.session.show(&mut shown.page, &mut Lines, shown.size).unwrap();
+        shown.draw(4.1);
+        assert_eq!(running(&shown), if has_new_root { (0, 0) } else { before });
     }
 }
 

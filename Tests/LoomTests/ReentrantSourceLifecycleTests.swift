@@ -87,6 +87,10 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
         instance.activateSources()
         XCTAssertEqual(instance.activeSubscriptions, 2)
         XCTAssertEqual(instance.value(of: "first"), .string("published"))
+        let next = LoomRustSession(document: instance.document)
+        instance.replacement = next
+        XCTAssertEqual(instance.activeSubscriptions, 0)
+        XCTAssertEqual(cancels, ["drafts", "starred", "published", "starred"])
     }
 
     func testReactivatingInsideAnOlderSubscriptionKeepsOnlyTheNewCallbacks() throws {

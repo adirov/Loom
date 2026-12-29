@@ -3,6 +3,11 @@
 
 #include "loom_bridge.h"
 
+typedef struct { size_t columns, rows; double block; } LoomShaderGrid;
+LoomShaderGrid loom_shader_grid(double width, double height, double block, size_t limit);
+LoomShaderGrid loom_shader_scatter(double width, double height, double block, float requested, bool trusted);
+bool loom_shader_valid_name(const char *_Nonnull name, size_t length);
+
 typedef struct { float r, g, b, a; } LoomShaderColor;
 typedef LoomShaderColor (*LoomShaderSample)(uint64_t, uint32_t, float, float, bool, float);
 typedef struct { size_t start, width, count; } LoomShaderTile;
@@ -26,6 +31,8 @@ LoomGlyphGrid loom_shader_glyph_plan(const LoomGlyphMeasure *_Nonnull input, siz
 
 LoomBridgeAnswer loom_shader_program(const uint64_t *_Nonnull words, size_t count, uint8_t mode);
 LoomBridgeAnswer loom_shader_fields(uint64_t program);
+LoomBridgeAnswer loom_shader_source(uint64_t build, const uint8_t *_Nonnull input, size_t count);
+LoomBridgeAnswer loom_shader_diagnostic(uint64_t file_length, const uint8_t *_Nonnull input, size_t count);
 double loom_shader_work(uint64_t program);
 LoomBridgeAnswer loom_shader_metal(uint64_t program, const uint8_t *_Nonnull name, size_t count);
 LoomBridgeAnswer loom_shader_wgsl(uint64_t program);

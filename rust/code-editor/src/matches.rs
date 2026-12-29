@@ -117,13 +117,41 @@ impl CodeMatches {
 /// The first place at or after `from` where the composed character sequences of the text hold `wanted`. A search that
 /// begins with a mark may begin inside a character, after its base letter.
 fn search(text: &[u16], wanted: &str, inside: bool, from: usize, to: usize) -> Option<NsRange> {
+    let first = wanted.as_bytes()[0];
     (from..to).find_map(|at| {
+        let is_plain = text[at] < 128 && at + 1 < to && text[at + 1] < 0x300;
+        if is_plain && first < 128 && (text[at] as u8).to_ascii_lowercase() != first {
+            return None;
+        }
+        if text[at] != 10
+            && (at == from || text[at - 1] < 0x300)
+            && let Some(found) = plain_match(&text[at..to], wanted.as_bytes())
+        {
+            return found.then(|| NsRange::new(at, wanted.len()));
+        }
         let range = composed(&text[..to], at);
         if range.start < at && !inside && at > from {
             return None;
         }
         matches_at(text, wanted, at, to).map(|stop| NsRange::new(at, stop - at))
     })
+}
+
+fn plain_match(text: &[u16], wanted: &[u8]) -> Option<bool> {
+    let next = text.get(wanted.len()).copied().unwrap_or(0);
+    if next >= 0x300 {
+        return None;
+    }
+    for (index, &letter) in wanted.iter().enumerate() {
+        let Some(&unit) = text.get(index) else { return None };
+        if unit >= 128 || letter >= 128 || unit == 13 {
+            return None;
+        }
+        if (unit as u8).to_ascii_lowercase() != letter {
+            return text.get(index + 1).is_some_and(|&next| next < 0x300).then_some(false);
+        }
+    }
+    Some(true)
 }
 
 fn matches_at(text: &[u16], wanted: &str, at: usize, to: usize) -> Option<usize> {

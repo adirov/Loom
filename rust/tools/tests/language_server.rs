@@ -115,8 +115,11 @@ fn span(v: &Value) -> [i64; 4] {
     ]
 }
 fn at(u: &str, row: i64, col: i64) -> String {
+    position(u, row, col, true)
+}
+fn position(u: &str, row: i64, col: i64, include: bool) -> String {
     format!(
-        r#"{{"textDocument":{{"uri":{}}},"position":{{"line":{row},"character":{col}}},"context":{{"includeDeclaration":true}}}}"#,
+        r#"{{"textDocument":{{"uri":{}}},"position":{{"line":{row},"character":{col}}},"context":{{"includeDeclaration":{include}}}}}"#,
         quote(u)
     )
 }
@@ -402,6 +405,141 @@ fn editing_a_module_excludes_stale_diagnostics_from_its_importers() {
     assert!(published);
 }
 
+fn local_references(c: &mut Client, uri: &str, row: i64, col: i64, include: bool) -> Vec<[i64; 4]> {
+    let request = position(uri, row, col, include);
+    let response = c.ask("textDocument/references", &request);
+    response
+        .field("result")
+        .as_list()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            assert_eq!(r.string("uri"), Some(uri));
+            span(r.field("range"))
+        })
+        .collect()
+}
+
+#[test]
+fn module_aliases_open_the_module_and_only_count_uses_in_the_importer() {
+    let root = Folder::new(&[
+        (
+            "parts.loom",
+            "component Tile() { Text(\"Tile\") }\nlet caption = \"Hello\"",
+        ),
+        ("other.loom", "let parts = \"Other\""),
+        (
+            "second.loom",
+            "import parts from \"./parts.loom\"\nparts.Tile()",
+        ),
+    ]);
+    let mut c = Client::new();
+    let main = root.uri("one.loom");
+    let parts = root.uri("parts.loom");
+    c.open(&main, "import parts from \"./parts.loom\"\nimport \"./other.loom\"\nText(parts)\nparts.Tile()\nText(parts /* . */ .caption)");
+    assert!(c.issues()[&main].is_empty());
+    let uses = [[0, 7, 0, 12], [3, 0, 3, 5], [4, 5, 4, 10]];
+    for (row, col) in [(0, 8), (3, 1), (4, 6)] {
+        let reply = c.ask("textDocument/definition", &at(&main, row, col));
+        assert_eq!(reply.field("result").string("uri"), Some(parts.as_str()));
+        assert_eq!(span(reply.field("result").field("range")), [0; 4]);
+        assert_eq!(local_references(&mut c, &main, row, col, true), uses);
+        assert_eq!(local_references(&mut c, &main, row, col, false), uses[1..]);
+    }
+    let bare = c.ask("textDocument/definition", &at(&main, 2, 6));
+    assert_eq!(
+        bare.field("result").string("uri"),
+        Some(root.uri("other.loom").as_str())
+    );
+    let tile = c.ask("textDocument/definition", &at(&main, 3, 7));
+    assert_eq!(span(tile.field("result").field("range")), [0, 10, 0, 14]);
+}
+
+#[test]
+fn a_value_shadows_the_module_for_fields_but_not_qualified_calls() {
+    let root = Folder::new(&[(
+        "parts.loom",
+        "component Tile() { Text(\"Tile\") }\nlet caption = \"module\"\nfunc title() = \"title\"",
+    )]);
+    let mut c = Client::new();
+    let main = root.uri("main.loom");
+    c.open(&main, "import parts from \"./parts.loom\"\ncomponent Row(parts) {\nText(parts)\nText(parts.caption)\nparts.Tile()\nText(parts.title())\nparts.Tile\n}\nRow(parts: [\"caption\": \"local\"])\nText(parts.caption)");
+    assert!(c.issues()[&main].is_empty());
+    assert_eq!(
+        local_references(&mut c, &main, 0, 8, false),
+        [[4, 0, 4, 5], [5, 5, 5, 10], [6, 0, 6, 5], [9, 5, 9, 10]]
+    );
+    assert_eq!(
+        local_references(&mut c, &main, 3, 6, true),
+        [[1, 14, 1, 19], [2, 5, 2, 10], [3, 5, 3, 10]]
+    );
+    let import = r#"import parts from "./parts.loom""#;
+    let function = r#"func parts() = "value""#;
+    for (first, second) in [(import, function), (function, import)] {
+        let source = format!("{first}\n{second}\nText(parts.caption)\nText(parts())");
+        c.change(&main, &format!(r#"{{"text":{}}}"#, quote(&source)));
+        assert!(c.issues()[&main].is_empty());
+        assert_eq!(
+            local_references(&mut c, &main, 2, 6, false),
+            [[2, 5, 2, 10]]
+        );
+        assert_eq!(
+            local_references(&mut c, &main, 3, 6, false),
+            [[3, 5, 3, 10]]
+        );
+    }
+}
+
+#[test]
+fn a_module_type_and_a_local_field_can_share_the_same_qualifier() {
+    let root = Folder::new(&[(
+        "parts.loom",
+        "type Note { caption: string }\ncomponent Tile() { Text(\"tile\") }",
+    )]);
+    let mut c = Client::new();
+    let main = root.uri("main.loom");
+    c.open(
+        &main,
+        r#"import parts from "./parts.loom"
+state parts = ["Tile": "local"]
+let thing: parts.Note = ["caption": "hi"]
+func title(parts) { return
+parts.Tile }
+Text(text: parts.Tile)
+Text(title(parts))
+parts.Tile parts.Tile
+let things: [parts.Note] = [["caption": "item"]]"#,
+    );
+    assert!(c.issues()[&main].is_empty());
+    assert_eq!(
+        local_references(&mut c, &main, 0, 8, false),
+        [[2, 11, 2, 16], [7, 0, 7, 5], [7, 11, 7, 16], [8, 13, 8, 18]]
+    );
+    assert_eq!(
+        local_references(&mut c, &main, 3, 12, false),
+        [[4, 0, 4, 5]]
+    );
+    assert_eq!(
+        local_references(&mut c, &main, 1, 7, false),
+        [[5, 11, 5, 16], [6, 11, 6, 16]]
+    );
+}
+
+#[test]
+fn alias_references_keep_each_spelling_and_utf16_range() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(\"Tile\") }")]);
+    let mut c = Client::new();
+    let main = root.uri("main.loom");
+    c.open(
+        &main,
+        "import thé from \"./parts.loom\"\r\n/* 🙂 */ the\u{301}.Tile()\nText(\"thé.Tile\")",
+    );
+    assert_eq!(
+        local_references(&mut c, &main, 1, 10, true),
+        [[0, 7, 0, 10], [1, 9, 1, 13]]
+    );
+}
+
 #[test]
 fn cross_file_definitions_references_and_open_module_changes() {
     let root = Folder::new(&[
@@ -561,7 +699,7 @@ fn navigation_uses_the_profile_module_and_its_open_edits() {
     let one = root.uri("one.loom");
     let parts = profile.uri("shared tile.loom");
     c.open(&one, "import parts from \"notes:parts\"\nparts.Tile()");
-    for (row, col) in [(0, 21), (1, 8)] {
+    for (row, col) in [(0, 21), (1, 2), (1, 8)] {
         let result = c.ask("textDocument/definition", &at(&one, row, col));
         assert_eq!(result.field("result").string("uri"), Some(parts.as_str()));
     }
@@ -994,6 +1132,96 @@ fn a_new_file_in_a_linked_folder_finds_its_modules() {
     let place = found.field("result");
     assert_eq!(place.string("uri"), Some(root.uri("parts.loom").as_str()));
     assert_eq!(span(place.field("range")), [0, 10, 0, 14]);
+}
+fn answers_about_row(c: &mut Client, page: &str) -> (bool, Option<String>, usize, bool) {
+    let list = c.ask("textDocument/completion", &at(page, 1, 1));
+    let items = list.field("result").field("items").as_list().unwrap();
+    let is_offered = items.iter().any(|item| item.string("label") == Some("Row"));
+    let place = c.ask("textDocument/definition", &at(page, 1, 1));
+    let uri = place.field("result").string("uri").map(str::to_owned);
+    let uses = c.ask("textDocument/references", &at(page, 1, 1));
+    let count = uses.field("result").as_list().map_or(0, <[_]>::len);
+    let end = r#"{"line":2,"character":0}"#;
+    c.change(
+        page,
+        &format!(r#"{{"range":{{"start":{end},"end":{end}}},"text":" "}}"#),
+    );
+    (is_offered, uri, count, c.issues()[page].is_empty())
+}
+#[cfg(unix)]
+#[test]
+fn open_modules_follow_links_that_turn_without_a_message() {
+    let root = Folder::new(&[]);
+    for name in ["one", "two"] {
+        fs::create_dir(root.0.join(name)).unwrap();
+        fs::write(root.0.join(name).join("parts.loom"), "component Tile() {}").unwrap()
+    }
+    let turn = |target| {
+        let link = root.0.join("now");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(root.0.join(target), link).unwrap()
+    };
+    let outside = root.uri("outside.loom");
+    let inside = root.uri("now/inside.loom");
+    let direct = root.uri("direct.loom");
+    let parts = root.uri("now/parts.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Row() {}");
+    c.open(&outside, "import \"./now/parts.loom\"\nRow()\n");
+    c.open(&inside, "import \"./parts.loom\"\nRow()\n");
+    c.open(&direct, "import \"./one/parts.loom\"\nRow()\n");
+    c.ask("textDocument/references", &at(&parts, 0, 10));
+    let found = (true, Some(parts), 4, true);
+    turn("one");
+    for page in [&outside, &inside, &direct] {
+        assert_eq!(answers_about_row(&mut c, page), found, "one, {page}")
+    }
+    turn("two");
+    let found = (true, found.1, 3, true);
+    for page in [&outside, &inside] {
+        assert_eq!(answers_about_row(&mut c, page), found, "two, {page}")
+    }
+    let missing = (false, None, 0, false);
+    assert_eq!(answers_about_row(&mut c, &direct), missing);
+}
+#[test]
+fn an_open_module_is_found_when_its_file_appears_in_another_case() {
+    let root = Folder::new(&[]);
+    let main = root.uri("main.loom");
+    let parts = root.uri("Parts.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Row() {}");
+    c.open(&main, "import \"./parts.loom\"\nRow()\n");
+    c.ask("textDocument/references", &at(&parts, 0, 10));
+    fs::write(root.0.join("parts.loom"), "component Tile() {}").unwrap();
+    if root.0.join("Parts.loom").exists() {
+        let found = (true, Some(parts), 2, true);
+        assert_eq!(answers_about_row(&mut c, &main), found)
+    }
+}
+#[test]
+fn two_spellings_of_an_open_file_answer_in_their_order() {
+    let root = Folder::new(&[("parts.loom", "component Tile() {}")]);
+    let main = root.uri("main.loom");
+    let plain = root.uri("parts.loom");
+    let escaped = plain.replace("parts.loom", "p%61rts.loom");
+    let mut c = Client::new();
+    c.open(&main, "import \"./parts.loom\"\nRow()");
+    c.open(&plain, "\ncomponent Row() {}");
+    c.open(&escaped, "component Row() {}");
+    let place = |c: &mut Client| {
+        let found = c.ask("textDocument/definition", &at(&main, 1, 1));
+        let place = found.field("result");
+        (
+            place.string("uri").unwrap().to_owned(),
+            span(place.field("range"))[0],
+        )
+    };
+    assert_eq!(place(&mut c), (escaped.clone(), 0));
+    assert!(c.issues()[&main].is_empty());
+    c.tell("textDocument/didClose", &at(&escaped, 0, 0));
+    assert_eq!(place(&mut c), (plain, 1));
+    assert!(c.issues()[&main].is_empty());
 }
 #[test]
 fn oversized_documents_are_refused_until_reopened() {

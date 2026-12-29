@@ -54,8 +54,8 @@ struct Pointer {
 
 #[derive(Default)]
 struct State {
-    constraints: Option<ZwpPointerConstraintsV1>,
-    motions: Option<ZwpRelativePointerManagerV1>,
+    constraints: Option<(u32, ZwpPointerConstraintsV1)>,
+    motions: Option<(u32, ZwpRelativePointerManagerV1)>,
     seat: Option<(u32, WlSeat)>,
     pointer: Option<Pointer>,
     question: u32,
@@ -77,17 +77,29 @@ impl Dispatch<WlRegistry, ()> for State {
     fn event(state: &mut Self, registry: &WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
         match event {
             wl_registry::Event::Global { name, interface, .. } if interface == ZwpPointerConstraintsV1::interface().name => {
-                state.constraints = Some(registry.bind(name, 1, queue, ()));
+                if let Some((_, old)) = state.constraints.take() {
+                    old.destroy();
+                }
+                state.constraints = Some((name, registry.bind(name, 1, queue, ())));
             }
             wl_registry::Event::Global { name, interface, .. } if interface == ZwpRelativePointerManagerV1::interface().name => {
-                state.motions = Some(registry.bind(name, 1, queue, ()));
+                if let Some((_, old)) = state.motions.take() {
+                    old.destroy();
+                }
+                state.motions = Some((name, registry.bind(name, 1, queue, ())));
             }
             wl_registry::Event::Global { name, interface, version } if interface == WlSeat::interface().name && state.seat.is_none() => {
                 state.seat = Some((name, registry.bind(name, version.min(7), queue, ())));
             }
-            wl_registry::Event::GlobalRemove { name } if state.seat.as_ref().is_some_and(|(seat, _)| *seat == name) => {
-                state.drop_pointer();
-                state.seat = None;
+            wl_registry::Event::GlobalRemove { name } => {
+                if let Some((_, old)) = state.constraints.take_if(|(id, _)| *id == name) {
+                    old.destroy();
+                } else if let Some((_, old)) = state.motions.take_if(|(id, _)| *id == name) {
+                    old.destroy();
+                } else if state.seat.as_ref().is_some_and(|(seat, _)| *seat == name) {
+                    state.drop_pointer();
+                    state.seat = None;
+                }
             }
             _ => {}
         }
@@ -164,9 +176,9 @@ impl Client {
     }
 
     fn lock(&mut self, connection: &Connection, surface: &WlSurface, end: Instant) -> Option<()> {
-        self.state.constraints.as_ref().zip(self.state.motions.as_ref())?;
         self.sync(connection, end)?;
-        let State { constraints: Some(constraints), motions: Some(motions), pointer: Some(Pointer { pointer, entered }), .. } = &self.state else {
+        let State { constraints: Some((_, constraints)), motions: Some((_, motions)), pointer: Some(Pointer { pointer, entered }), .. } = &self.state
+        else {
             return None;
         };
         entered.as_ref().filter(|(_, entered)| entered.id().protocol_id() == surface.id().protocol_id())?;

@@ -511,7 +511,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 }
             }
             Kind::Toggle => {
-                if unnamed && let Some(&child) = self.page.layout.children(e).first() {
+                if unnamed && let Some(&child) = self.page.layout.children(e).first() && !self.hidden(child) {
                     let sensitive = self.string(child, key::ROLE)? == "sensitive";
                     if !sensitive || self.host.reads_sensitive() {
                         view.label = self.text(child)?;

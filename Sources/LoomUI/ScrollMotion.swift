@@ -18,18 +18,18 @@ extension LoomView {
                 completion(LoomScrollNavigationPlan.isSettled(e.scrollPosition, target: place.map { $0.target ?? e.scrollPosition } ?? target))
             }
         }
-        let decision = loomRustControls ? loom_scroll_decision(target, old, animated, duration) : nil
-        let by = decision.map { CGFloat($0.moveBy) } ?? (target - old), fly = decision?.fly ?? (animated && duration > 0 && target != old)
-        if decision?.wait ?? (animated && duration > 0 && target == old), let flight = scrollFlight(of: e) { return finish(after: flight.remaining) }
+        let decision = loom_scroll_decision(target, old, animated, duration)
+        let by = CGFloat(decision.moveBy)
+        if decision.wait, let flight = scrollFlight(of: e) { return finish(after: flight.remaining) }
         if let page = rustPage, page.isLive {
             let flight = page.jump(e, stop: true), height = e.frame.height, limit = e.maxScrollOffset
-            guard fly else { if position == nil { moveScroll(e, by: by) }; completion?(true); return }
+            guard decision.fly else { if position == nil { moveScroll(e, by: by) }; completion?(true); return }
             if position == nil { navigateScroll(e, by: by) }
             let shift = loom_scroll_jump_displacement(old, flight?.value ?? old, target, height, limit, flight != nil, e.scrollPosition, renderer.scale)
             if loom_scroll_install(shift, duration) { page.installJump(e, shift, duration, explicitTiming) }
             return finish(after: duration)
         }
-        guard fly, let layer = e.renderObject as? ScrollLayer else {
+        guard decision.fly, let layer = e.renderObject as? ScrollLayer else {
             if let layer = e.renderObject as? ScrollLayer, LoomScrollMotionPlan.shouldCancelActiveNavigation(animated: animated, duration: duration, hasActiveNavigation: layer.activeNavigation != nil) {
                 layer.cancelReveal(); layer.dropResiduals()
             }

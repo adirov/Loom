@@ -405,17 +405,20 @@ impl PageLayout {
         }
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
-        if screen != self.entrances.screen || stage.is_none_or(|s| s.rests) {
+        let former = std::mem::replace(&mut self.entrances.screen, screen);
+        let resets = stage.is_none_or(|s| s.rests) || former.map(|(root, ..)| root) != screen.map(|(root, ..)| root);
+        if resets || former != screen {
             self.entrances.pending.clear();
             self.entrances.realized.clear();
             self.entrances.gained.clear();
+            self.clear_row_moves();
+        }
+        if resets {
             self.entrances.active.clear();
             self.entrances.cached_loops.get_mut().clear();
-            self.clear_row_moves();
             if let Some(stage) = stage {
                 self.row_moves.start_ghosts(stage.time);
             }
-            self.entrances.screen = screen;
             return;
         }
         let Some(stage) = stage else { return };

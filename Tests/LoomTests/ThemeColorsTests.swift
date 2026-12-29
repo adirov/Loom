@@ -3,6 +3,18 @@ import XCTest
 @testable import LoomCore
 
 final class ThemeColorsTests: XCTestCase {
+    func testColorTransformsKeepPrecisionAndLiteralTokens() {
+        let fraction = 0.123456789012345
+        let base = ColorRef.token("a+b")
+        let pair = ColorRef.themed(base, .token("none"))
+        XCTAssertEqual(ColorRef.withAlpha(pair, fraction), .themed(.fixed(base, fraction), .fixed(.token("none"), fraction)))
+        XCTAssertEqual(ColorRef.mixedGenericRGB(base, .rgba(0), fraction, hsb: true), .mixHSB(base, .rgba(0), fraction))
+        XCTAssertEqual(ColorRef.hsl(.nan, .infinity, 50), 0x808080ff)
+        XCTAssertEqual(ColorRef.hsl(-120, 100, 50, 0.5), 0x0000ff80)
+        XCTAssertEqual(ColorRef.withOpacity(.token("a"), .nan), .token("a"))
+        XCTAssertNil(ColorRef.withAlpha(.token("a"), .infinity))
+    }
+
     private func hsb(_ red: Double, _ green: Double, _ blue: Double) -> [Double] {
         let color = LoomHSBColor(red: red, green: green, blue: blue)
         return [color.hue, color.saturation, color.brightness]

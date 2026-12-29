@@ -184,6 +184,10 @@ impl Output {
             op @ ("fixtures" | "expression" | "failure" | "evaluate" | "constant") => {
                 return self.fixture(source, request, op, ask, host);
             }
+            "catalog" => {
+                self.document = include_bytes!("../../tools/resources/entries.jsonl").to_vec();
+                return Ok(());
+            }
             "shader" => {
                 let name = text("name").ok_or_else(input)?;
                 let program = crate::shader::compile(source, name)

@@ -11,6 +11,18 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         return components
     }
 
+    private func mountedSwitchTrack(tint: String) throws -> [CGFloat] {
+        let view = try loomView("VStack { Toggle(value: true).tint(\"\(tint)\") }", width: 200, height: 100, encoded: true)
+        let window = makeWindow(view)
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
+        view.updateNow()
+        var found: Element?
+        view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
+        let track = try XCTUnwrap(MountedSwitch(view: view, toggle: XCTUnwrap(found)).track)
+        return rgba(try XCTUnwrap(track.backgroundColor)).map { ($0 * 255).rounded() }
+    }
+
     func testRasterSpaceContextAndChromaticDetection() throws {
         XCTAssertEqual(LoomRasterSpace.sRGB.name, CGColorSpace.sRGB)
         XCTAssertTrue(LoomRasterSpace.canonical(nil) === LoomRasterSpace.sRGB)
@@ -88,8 +100,8 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertTrue(TextLayer.sameInk(LoomTheme.rgb(0x112233), LoomTheme.rgb(0x112233)))
         XCTAssertFalse(TextLayer.sameInk(LoomTheme.rgb(0x112233), LoomTheme.rgb(0x112244)))
 
-        XCTAssertEqual(rgba(LoomSwitchMotion.onColor(LoomTheme.rgb(0xFFFFFF))), rgba(LoomTheme.rgb(0x8a8a8a)))
-        XCTAssertEqual(rgba(LoomSwitchMotion.onColor(LoomTheme.rgb(0x3390EC))), rgba(LoomTheme.rgb(0x3390EC)))
+        XCTAssertEqual(try mountedSwitchTrack(tint: "#FFFFFF"), rgba(LoomTheme.rgb(0x8a8a8a)).map { ($0 * 255).rounded() })
+        XCTAssertEqual(try mountedSwitchTrack(tint: "#3390EC"), rgba(LoomTheme.rgb(0x3390EC)).map { ($0 * 255).rounded() })
 
         XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0x000000)), 0, accuracy: 0.001)
         XCTAssertEqual(LoomGlassSpecPolicy.lightness(LoomTheme.rgb(0xFFFFFF)), 1, accuracy: 0.001)

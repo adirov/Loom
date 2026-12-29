@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomGeometry
 
@@ -775,275 +777,41 @@ public enum LoomSpans {
         return LoomRichText(string: string, runs: runs)
     }
 
-    private static func paintOnlySpan(_ span: LoomRecord) -> (text: String, color: String?)? {
-        let keys = span.shape.keys
-        let values = span.values
-        let count = keys.count
-        if count == 1 {
-            guard keys[0] == "text", case let .string(s) = values[0] else { return nil }
-            return (s, nil)
-        }
-        var text: String? = nil
-        var color: String? = nil
-        var hasBackground = false
-        var hasZeroPadding = false
-        var i = 0
-        while i < count {
-            let value = values[i]
-            switch keys[i] {
-            case "text":
-                guard case let .string(s) = value else { return nil }
-                text = s
-            case "color":
-                switch value {
-                case .null: break
-                case let .string(s): color = s.isEmpty ? nil : s
-                default: return nil
-                }
-            case "background":
-                switch value {
-                case .null: break
-                case let .string(s): if !s.isEmpty { hasBackground = true }
-                default: return nil
-                }
-            case "backgroundPadding":
-                switch value {
-                case .null: break
-                case .int(0), .double(0): hasZeroPadding = true
-                default: return nil
-                }
-            default:
-                return nil
-            }
-            i += 1
-        }
-        guard let text, !hasBackground || hasZeroPadding else { return nil }
-        return (text, color)
-    }
-
-    private static func isPlainColorTransition(_ a: String?, _ b: String?) -> Bool {
-        switch (a, b) {
-        case (nil, nil): return false
-        case let (x?, y?): return !LoomText.identical(x, y)
-        default: return true
-        }
-    }
-
-    @inline(__always)
-    private static func classifyUTF8Byte(_ b0: UInt8, _ b1: UInt8) -> (width: Int, utf16: Int, plain: Bool) {
-        if b0 < 0x80 {
-            return b0 >= 0x20 && b0 <= 0x7E ? (1, 1, true) : (0, 0, false)
-        }
-        if b0 == 0xC2 {
-            return (b1 >= 0xA0 && b1 <= 0xBF && b1 != 0xAD) ? (2, 1, true) : (0, 0, false)
-        }
-        if b0 == 0xC3 {
-            return (b1 >= 0x80 && b1 <= 0xBF) ? (2, 1, true) : (0, 0, false)
-        }
-        if b0 == 0xD0 {
-            return (b1 >= 0x90 && b1 <= 0xBF) ? (2, 1, true) : (0, 0, false)
-        }
-        if b0 == 0xD1 {
-            return (b1 >= 0x80 && b1 <= 0x8F) ? (2, 1, true) : (0, 0, false)
-        }
-        if b0 >= 0xE3 && b0 <= 0xEE {
-            return (3, 1, false)
-        }
-        if b0 == 0xF0 && b1 == 0x9F {
-            return (4, 2, false)
-        }
-        return (0, 0, false)
-    }
-
-    private static func validatePiece(_ s: String, utf16: inout Int, needsFirstPlain: Bool, lastPlain: inout Bool) -> Bool {
-        if #available(macOS 26, *) {
-            let bytes = s.utf8.span
-            let n = bytes.count
-            var i = 0
-            var first = true
-            while i < n {
-                let b0 = bytes[i]
-                if b0 < 0x80 {
-                    guard b0 >= 0x20 && b0 <= 0x7E else { return false }
-                    utf16 += 1
-                    guard utf16 <= 1_024 else { return false }
-                    lastPlain = true
-                    first = false
-                    i += 1
-                    continue
-                }
-                guard i + 1 < n else { return false }
-                let cls = classifyUTF8Byte(b0, bytes[i + 1])
-                guard cls.width > 0, i + cls.width <= n else { return false }
-                if first && needsFirstPlain && !cls.plain { return false }
-                utf16 += cls.utf16
-                guard utf16 <= 1_024 else { return false }
-                lastPlain = cls.plain
-                first = false
-                i += cls.width
-            }
-            return true
-        }
-        let view = s.utf8
-        var idx = view.startIndex
-        let end = view.endIndex
-        var first = true
-        while idx < end {
-            let b0 = view[idx]
-            if b0 < 0x80 {
-                guard b0 >= 0x20 && b0 <= 0x7E else { return false }
-                utf16 += 1
-                guard utf16 <= 1_024 else { return false }
-                lastPlain = true
-                first = false
-                view.formIndex(after: &idx)
-                continue
-            }
-            let nextIdx = view.index(after: idx)
-            guard nextIdx < end else { return false }
-            let cls = classifyUTF8Byte(b0, view[nextIdx])
-            guard cls.width > 0 else { return false }
-            if first && needsFirstPlain && !cls.plain { return false }
-            utf16 += cls.utf16
-            guard utf16 <= 1_024 else { return false }
-            lastPlain = cls.plain
-            first = false
-            var step = 0
-            while step < cls.width {
-                guard idx < end else { return false }
-                view.formIndex(after: &idx)
-                step += 1
-            }
-        }
-        return true
-    }
-
-    private static func sliceEquals(_ whole: String, at offset: Int, _ part: String) -> Bool {
-        if #available(macOS 26, *) {
-            let a = whole.utf8.span
-            let b = part.utf8.span
-            let n = b.count
-            guard offset + n <= a.count else { return false }
-            var i = 0
-            while i < n {
-                if a[offset + i] != b[i] { return false }
-                i += 1
-            }
-            return true
-        }
-        let av = whole.utf8
-        let bv = part.utf8
-        guard offset + bv.count <= av.count else { return false }
-        var ai = av.index(av.startIndex, offsetBy: offset)
-        var bi = bv.startIndex
-        while bi < bv.endIndex {
-            if av[ai] != bv[bi] { return false }
-            av.formIndex(after: &ai)
-            bv.formIndex(after: &bi)
-        }
-        return true
-    }
-
-    private static func partsMatchUTF8(_ oldParts: [(text: String, color: String?)], _ newParts: [(text: String, color: String?)], totalBytes: Int) -> Bool {
-        func matches(_ whole: String, _ parts: [(text: String, color: String?)]) -> Bool {
-            var off = 0
-            for p in parts {
-                guard sliceEquals(whole, at: off, p.text) else { return false }
-                off += p.text.utf8.count
-            }
-            return true
-        }
-        if oldParts.count == 1 { return matches(oldParts[0].text, newParts) }
-        if newParts.count == 1 { return matches(newParts[0].text, oldParts) }
-        if #available(macOS 26, *) {
-            var oi = 0, ni = 0, oo = 0, no = 0
-            var remaining = totalBytes
-            while remaining > 0 {
-                let a = oldParts[oi].text.utf8.span
-                let b = newParts[ni].text.utf8.span
-                let step = min(a.count - oo, b.count - no)
-                var k = 0
-                while k < step {
-                    if a[oo + k] != b[no + k] { return false }
-                    k += 1
-                }
-                oo += step
-                no += step
-                remaining -= step
-                if oo == a.count { oi += 1; oo = 0 }
-                if no == b.count { ni += 1; no = 0 }
-            }
-            return true
-        }
-        var oi = 0, ni = 0
-        var ov = oldParts[0].text.utf8, nv = newParts[0].text.utf8
-        var oIdx = ov.startIndex, nIdx = nv.startIndex
-        var remaining = totalBytes
-        while remaining > 0 {
-            if oIdx == ov.endIndex { oi += 1; ov = oldParts[oi].text.utf8; oIdx = ov.startIndex }
-            if nIdx == nv.endIndex { ni += 1; nv = newParts[ni].text.utf8; nIdx = nv.startIndex }
-            if ov[oIdx] != nv[nIdx] { return false }
-            ov.formIndex(after: &oIdx)
-            nv.formIndex(after: &nIdx)
-            remaining -= 1
-        }
-        return true
-    }
-
-    private static func validateBorders(_ parts: [(text: String, color: String?)]) -> Bool {
-        var utf16 = 0
-        var lastPlain = false
-        for i in 0..<parts.count {
-            let border = i > 0 && isPlainColorTransition(parts[i - 1].color, parts[i].color)
-            if border && !lastPlain { return false }
-            guard validatePiece(parts[i].text, utf16: &utf16, needsFirstPlain: border, lastPlain: &lastPlain) else { return false }
-        }
-        return true
-    }
-
     public static func isPaintOnlyHighlightChange(from old: Value, to new: Value) -> Bool {
-        guard case let .list(oldItems) = old, case let .list(newItems) = new,
-              !oldItems.isEmpty, !newItems.isEmpty else { return false }
-        func collect(_ items: [Value], limit: Int) -> (parts: [(text: String, color: String?)], bytes: Int)? {
-            var parts: [(text: String, color: String?)] = []
-            parts.reserveCapacity(items.count)
-            var bytes = 0
-            for item in items {
-                guard case let .record(span) = item, let part = paintOnlySpan(span) else { return nil }
-                let n = part.text.utf8.count
-                if n > 0 {
-                    bytes += n
-                    guard bytes <= limit else { return nil }
-                    parts.append(part)
-                }
-            }
-            return (parts, bytes)
-        }
-        guard let (oldParts, oldBytes) = collect(oldItems, limit: 4_096),
-              let (newParts, newBytes) = collect(newItems, limit: oldBytes), oldBytes == newBytes else { return false }
-        if oldBytes == 0 { return true }
-        guard partsMatchUTF8(oldParts, newParts, totalBytes: oldBytes) else { return false }
-        if oldParts.count > 1 {
-            guard validateBorders(oldParts) else { return false }
-        }
-        if newParts.count > 1 {
-            guard validateBorders(newParts) else { return false }
-        } else if oldParts.count == 1 {
-            var utf16 = 0
-            var lastPlain = false
-            guard validatePiece(newParts[0].text, utf16: &utf16, needsFirstPlain: false, lastPlain: &lastPlain) else { return false }
-        }
-        return true
+        guard case .list = old, case .list = new else { return false }
+        let input = LoomRustPacket(.list([old, new])).bytes
+        return (try? loom_spans_highlight(0, input, input.count).bytes()) == [1]
     }
 }
 
 public enum LoomRichMarkdown {
     public static let mode = "rich"
-
     public static let codeFill = ColorRef.alpha(.token("secondary"), 0.12)
 
     public static func parse(_ text: String) -> LoomRichText {
-        parse(text, inLinkLabel: false)
+        if hasMarker(text), let result = formatted(text) { return result }
+        let runs = text.isEmpty ? [] : [LoomRun(location: 0, length: text.utf16.count)]
+        return LoomRichText(string: text, runs: runs)
+    }
+
+    private static func formatted(_ text: String) -> LoomRichText? {
+        if let reply = try? loom_markdown_rich(0, text, text.utf8.count).bytes() {
+            var reader = LoomRustReader(reply)
+            if let string = reader.text(), let links = reader.items(minimum: 4, { $0.text() }),
+               let runs = reader.items(minimum: 13, { part -> LoomRun? in
+                   guard let location = part.count(), let length = part.count(), let style = part.byte(),
+                         let link = part.count(), link <= links.count else { return nil }
+                   var run = LoomRun(location: location, length: length)
+                   if style & 1 != 0 { run.weight = "bold" }
+                   if style & 2 != 0 { run.italic = true }
+                   if style & 4 != 0 { run.strike = true }
+                   if style & 8 != 0 { run.spoiler = true }
+                   if style & 16 != 0 { run.code = true; run.mono = true; run.background = codeFill }
+                   if link > 0 { run.link = links[link - 1] }
+                   return run
+               }), reader.isAtEnd { return LoomRichText(string: string, runs: runs) }
+        }
+        return nil
     }
 
     static func hasMarker(_ text: String) -> Bool {
@@ -1059,181 +827,5 @@ public enum LoomRichMarkdown {
             return false
         }
         return text.utf8.contains(where: isMarker)
-    }
-
-    private static func parse(_ text: String, inLinkLabel: Bool) -> LoomRichText {
-        let star = UInt16(42), tilde = UInt16(126), tick = UInt16(96), open = UInt16(91), backslash = UInt16(92), pipe = UInt16(124)
-        if !hasMarker(text) {
-            let runs = text.isEmpty ? [] : [LoomRun(location: 0, length: text.utf16.count)]
-            return LoomRichText(string: text, runs: runs)
-        }
-        let s = Array(text.utf16)
-        var out: [UInt16] = []
-        out.reserveCapacity(s.count)
-        var runs: [LoomRun] = []
-        var searchBudget = min(s.count, 1 << 20) * 8
-        var bold = 0, italic = 0
-        var strike = false, spoiler = false
-        let code = s.contains(tick) ? LoomMarkdownCode.spans(in: s) : []
-        let links = s.contains(open) ? LoomMarkdown.links(in: s, code: code) : []
-        func first<Item>(_ items: [Item], from i: Int, _ open: (Item) -> Int) -> Item? {
-            let lo = items.prefixEnd { open($0) < i }
-            return lo < items.count && open(items[lo]) == i ? items[lo] : nil
-        }
-        func codeAt(_ i: Int) -> LoomMarkdownCode? { first(code, from: i) { $0.open } }
-        func linkAt(_ i: Int) -> LoomMarkdownLink? { first(links, from: i) { $0.open } }
-
-        func style() -> LoomRun {
-            var r = LoomRun(location: out.count, length: 0)
-            if bold > 0 { r.weight = "bold" }
-            r.strike = strike
-            r.italic = italic > 0
-            r.spoiler = spoiler
-            return r
-        }
-        func emit(_ chars: ArraySlice<UInt16>, _ r: LoomRun) {
-            guard !chars.isEmpty else { return }
-            var run = r
-            run.location = out.count
-            run.length = chars.count
-            out.append(contentsOf: chars)
-            if var last = runs.last, last.sameStyle(run), last.location + last.length == run.location {
-                last.length += run.length
-                runs[runs.count - 1] = last
-            } else {
-                runs.append(run)
-            }
-        }
-        func isKeycap(at i: Int) -> Bool {
-            guard s[i] == star, i + 1 < s.count else { return false }
-            let enclosing = s[i + 1] == 0xFE0F ? i + 2 : i + 1
-            return enclosing < s.count && s[enclosing] == 0x20E3
-        }
-        func isSpace(at i: Int) -> Bool {
-            if i < 0 || i >= s.count { return true }
-            let u = s[i]
-            if u < 0x80 { return u == 32 || (u >= 9 && u <= 13) }
-            return Unicode.Scalar(u)?.properties.isWhitespace == true
-        }
-        func isWord(at i: Int) -> Bool {
-            guard s.indices.contains(i), let scalar = Unicode.Scalar(s[i]) else { return false }
-            return scalar.properties.isAlphabetic || scalar.properties.numericType != nil
-        }
-        func isEscapable(_ unit: UInt16) -> Bool {
-            if inLinkLabel { return LoomMarkdown.isASCIIPunctuation(unit) }
-            switch unit {
-            case star, tilde, tick, open, 93, backslash, 95, pipe: return true
-            default: return false
-            }
-        }
-        func skipped(at i: Int) -> Int? {
-            switch s[i] {
-            case backslash: return i + 2
-            case tick: return codeAt(i)?.end
-            case open: return linkAt(i).map { $0.end + 1 }
-            default: return nil
-            }
-        }
-        func runEnd(at i: Int) -> Int {
-            var end = i + 1
-            while end < s.count, s[end] == s[i] { end += 1 }
-            return end
-        }
-        func closes(_ mark: UInt16, longest: Int, from: Int) -> Bool {
-            var j = from
-            while searchBudget > 0, j < s.count - 1 {
-                searchBudget -= 1
-                if let next = skipped(at: j) { j = next; continue }
-                guard s[j] == mark else { j += 1; continue }
-                let end = runEnd(at: j)
-                if (2...longest).contains(end - j) { return true }
-                j = end
-            }
-            return false
-        }
-        func starMarks() -> [Int8] {
-            var found: [LoomMarkdownStars] = []
-            var j = 0
-            while j < s.count {
-                if let next = skipped(at: j) { j = next; continue }
-                guard s[j] == star, !isKeycap(at: j) else { j += 1; continue }
-                let start = j
-                while j < s.count, s[j] == star, !isKeycap(at: j) { j += 1 }
-                let opens = !isSpace(at: j) && !([41, 93, 125].contains(s[j]) && isWord(at: start - 1))
-                let closes = !isSpace(at: start - 1) && !([40, 91, 123].contains(s[start - 1]) && isWord(at: j))
-                found.append(LoomMarkdownStars(start: start, length: j - start, opens: opens, closes: closes))
-            }
-            return LoomMarkdownStars.marks(found, count: s.count)
-        }
-        let marks = s.contains(star) ? starMarks() : []
-
-        var i = 0
-        while i < s.count {
-            let c = s[i]
-            if c == backslash, i + 1 < s.count, isEscapable(s[i + 1]) {
-                emit(s[(i + 1)...(i + 1)], style())
-                i += 2
-                continue
-            }
-            if c == tick, let span = codeAt(i) {
-                var r = style()
-                r.mono = true
-                r.code = true
-                r.background = codeFill
-                emit(s[span.content], r)
-                i = span.end
-                continue
-            }
-            if c == star {
-                let mark = Int(marks[i])
-                switch abs(mark) {
-                case 2: bold += mark.signum()
-                case 1: italic += mark
-                default: emit(s[i...i], style())
-                }
-                i += max(1, abs(mark))
-                continue
-            }
-            if c == pipe || c == tilde, i + 1 < s.count, s[i + 1] == c {
-                let end = runEnd(at: i), longest = c == pipe ? 3 : 2
-                if end - i > longest {
-                    emit(s[i..<end], style())
-                    i = end
-                    continue
-                }
-                if (c == pipe ? spoiler : strike) || closes(c, longest: longest, from: i + 2) {
-                    if c == pipe { spoiler.toggle() } else { strike.toggle() }
-                } else {
-                    emit(s[i..<(i + 2)], style())
-                }
-                i += 2
-                continue
-            }
-            if c == open, let link = linkAt(i) {
-                let target = LoomMarkdown.unescape(String(utf16Units: s[link.target]))
-                let label = parse(String(utf16Units: s[(i + 1)..<link.close]), inLinkLabel: true)
-                let units = Array(label.string.utf16)
-                for inner in label.runs {
-                    var r = inner
-                    if bold > 0 { r.weight = "bold" }
-                    r.strike = r.strike || strike
-                    r.italic = r.italic || italic > 0
-                    r.spoiler = r.spoiler || spoiler
-                    r.link = target
-                    emit(units[inner.location..<(inner.location + inner.length)], r)
-                }
-                i = link.end + 1
-                continue
-            }
-            var j = i + 1
-            while j < s.count {
-                let u = s[j]
-                if u == star || u == tilde || u == tick || u == open || u == backslash || (u == pipe && j + 1 < s.count && s[j + 1] == pipe) { break }
-                j += 1
-            }
-            emit(s[i..<j], style())
-            i = j
-        }
-        return LoomRichText(string: String(utf16Units: out[...]), runs: runs)
     }
 }

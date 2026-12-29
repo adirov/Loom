@@ -64,6 +64,10 @@ impl<'a> MediaSource<'a> {
         self.has("loop") || !(self.is_data || self.is_cut() || ["once", "last", "manual"].iter().any(|flag| self.has(flag)))
     }
 
+    pub(crate) fn passes(&self) -> u32 {
+        u32::try_from(self.times.unwrap_or(1)).unwrap_or(u32::MAX)
+    }
+
     pub(crate) fn resting(&self, (first, last): (usize, usize)) -> Option<usize> {
         let is_unstarted = self.kind == "frames" && self.replay == Some("0");
         let is_still = self.has("still") || self.has("last") || self.has("manual") && self.replay.is_none();
@@ -140,6 +144,10 @@ pub struct MediaClock {
 }
 
 impl MediaClock {
+    pub(crate) fn elapsed(&self, now: f64) -> f64 {
+        self.held.unwrap_or((now - self.start).max(0.))
+    }
+
     pub fn show(&mut self, source: &MediaSource<'_>, timeline: &MediaTimeline, now: f64, in_active_window: bool) -> MediaShown {
         let frames = timeline.starts.len();
         let Some(range @ (first, last)) = source.range(frames) else {

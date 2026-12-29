@@ -1,3 +1,4 @@
+use super::bus::{self, BUS};
 use safer_ffi::prelude::*;
 use std::{
     collections::HashMap,
@@ -13,7 +14,6 @@ use zbus::{
     zvariant::{OwnedFd, Value},
 };
 
-const BUS: &str = "org.freedesktop.DBus";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const LOGIND: &str = "org.freedesktop.login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -187,7 +187,7 @@ impl State {
         let sent_by = |service| self.provider(service).is_some_and(|(_, owner)| owner == sender);
         let outcome = match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
             _ if !fits => None,
-            (Some(BUS), Some("NameOwnerChanged")) if sender == BUS && header.path().is_some_and(|path| path.as_str() == "/org/freedesktop/DBus") => {
+            (Some(BUS), Some("NameOwnerChanged")) => {
                 return self.owner_changed(message);
             }
             (Some(MANAGER), Some("PrepareForSleep")) if sent_by(Service::Login) => flag(message).map(Outcome::Sleep),
@@ -219,10 +219,10 @@ impl State {
     }
 
     fn owner_changed(&mut self, signal: &Message) -> Vec<Outcome> {
-        let Ok((name, old, owner)) = signal.body().deserialize::<(String, String, String)>() else { return Vec::new() };
+        let Some((name, old, owner)) = bus::owner_event(signal) else { return Vec::new() };
         let Some(service) = Service::ALL.into_iter().find(|service| service.names().contains(&name.as_str())) else { return Vec::new() };
         let current = self.owners.get(&name).map_or("", String::as_str);
-        if old != current || old == owner {
+        if !bus::is_current_change(current, &old, &owner) {
             return Vec::new();
         }
         let provider = |state: &Self| state.provider(service).map(|(name, owner)| (name, owner.to_owned()));
@@ -276,7 +276,7 @@ fn connect(link: usize) -> zbus::Result<(Link, MessageIterator)> {
     let mut state = State::default();
     for service in Service::ALL.into_iter().filter(|service| service.link() == link) {
         for name in service.names() {
-            let owner = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{name}'");
+            let owner = bus::owner_rule(name);
             bus.add_match_rule(owner.as_str().try_into()?)?;
             for signal in service.signals(name) {
                 bus.add_match_rule(format!("type='signal',sender='{name}',{signal}").as_str().try_into()?)?;

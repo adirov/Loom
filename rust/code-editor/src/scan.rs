@@ -1,4 +1,4 @@
-use loom_compiler::{Lexer, TokenKind};
+use loom_compiler::{SyntaxScan, TokenKind};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Region {
@@ -106,7 +106,7 @@ pub fn imports(library: &str, source: &str) -> bool {
     if !source.contains("import") {
         return false;
     }
-    let (tokens, _) = Lexer::new(source, 0, 1).tokens_and_errors();
+    let tokens = SyntaxScan::new(source, false).tokens;
     let mut depth = 0usize;
     let mut i = 0;
     while i < tokens.len() {
@@ -131,6 +131,14 @@ pub fn imports(library: &str, source: &str) -> bool {
                     i += 2;
                     continue;
                 }
+            }
+            TokenKind::Ident(word)
+                if depth == 0
+                    && matches!(word.as_str(), "state" | "let" | "var" | "component" | "on")
+                    && matches!(tokens.get(i + 1).map(|token| &token.kind), Some(TokenKind::Ident(_))) =>
+            {
+                i += 2;
+                continue;
             }
             _ => {}
         }

@@ -623,11 +623,15 @@ public final class LoomLibraries {
         pure.fallback != nil || actions.fallback != nil || asyncActions.fallback != nil || sources.fallback != nil
     }
 
+    private func violation(_ name: String, _ f: LoomFunction?, _ trust: LoomTrust) -> String? {
+        guard let f else { return "unknown function \(name)" }
+        guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
+        return refusal(name, f)
+    }
+
     public func violation(functionNames: [String], trust: LoomTrust) -> String? {
         for name in functionNames {
-            guard let f = functions[name] ?? asyncFunctions[name] else { return "unknown function \(name)" }
-            guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
-            if let refused = refusal(name, f) { return refused }
+            if let error = violation(name, functions[name] ?? asyncFunctions[name], trust) { return error }
         }
         return nil
     }
@@ -635,61 +639,14 @@ public final class LoomLibraries {
     public func violation(_ document: Document, trust: LoomTrust) -> String? {
         if !document.hasAsyncActions {
             for name in document.functions {
-                guard let f = functions[name] else { return "unknown function \(name)" }
-                guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
-                if let refused = refusal(name, f) { return refused }
+                if let error = violation(name, functions[name], trust) { return error }
             }
             return nil
         }
-        var checked = [UInt8](repeating: 0, count: document.functions.count)
-        func check(_ index: Int32, _ kind: LoomFunction.Kind) -> String? {
-            let i = Int(index)
-            guard i >= 0, i < document.functions.count else { return nil }
-            let bit: UInt8 = 1 << kind.rawValue
-            if (checked[i] & bit) != 0 { return nil }
-            checked[i] |= bit
-            let name = document.functions[i]
-            guard let f = function(name, kind: kind) ?? functions[name] else { return "unknown function \(name)" }
-            guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
-            return refusal(name, f)
-        }
-        for e in document.exprs {
-            for instr in e.code {
-                if case let .host(idx, _) = instr, let v = check(idx, .pure) { return v }
-            }
-        }
-        for s in document.sources {
-            if let v = check(s.function, .source) { return v }
-        }
-        func checkOps(_ ops: [ActionOp]) -> String? {
-            for op in ops {
-                switch op {
-                case let .host(f, _):
-                    if let v = check(f, .action) { return v }
-                case let .awaitHost(f, _, _, _, _, _, _):
-                    if let v = check(f, .async) { return v }
-                case let .awaitGroup(_, branches, _, _, _, _, _):
-                    for branch in branches {
-                        if let v = check(branch.function, .async) { return v }
-                    }
-                case let .animate(_, inner):
-                    if let v = checkOps(inner) { return v }
-                case let .ifElse(_, t, o):
-                    if let v = checkOps(t) ?? checkOps(o) { return v }
-                default:
-                    break
-                }
-            }
-            return nil
-        }
-        for a in document.actions {
-            if let v = checkOps(a.ops) { return v }
-        }
-        for i in document.functions.indices where checked[i] == 0 {
-            let name = document.functions[i]
-            guard let f = functions[name] ?? asyncFunctions[name] else { return "unknown function \(name)" }
-            guard trust.allows(f.access) else { return "\(name) needs \(f.access.name) access; this screen is \(trust.name)" }
-            if let refused = refusal(name, f) { return refused }
+        guard let uses = document.functionUses else { return "invalid document function references" }
+        for (name, kind) in uses {
+            let f = kind == .async ? asyncFunctions[name] ?? functions[name] : functions[name] ?? (kind == nil ? asyncFunctions[name] : nil)
+            if let error = violation(name, f, trust) { return error }
         }
         return nil
     }

@@ -1,5 +1,5 @@
 use loom_compiler::{Lexer, Token, TokenKind};
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 pub struct Units(Vec<u16>);
 
@@ -8,12 +8,47 @@ impl Units {
         Self(text.encode_utf16().collect())
     }
 
-    pub fn len(&self) -> usize {
-        self.0.len()
+    pub fn slice(&self, range: Range<usize>) -> &[u16] {
+        &self.0[range]
     }
 
-    pub fn at(&self, index: usize) -> u16 {
-        self.0[index]
+    pub fn callee_end(&self, mut end: usize, ignored: Option<&[Range<usize>]>) -> usize {
+        let opening = end;
+        let mut spans = ignored
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .skip_while(|c| c.end > opening)
+            .peekable();
+        while end > 0 {
+            if let Some(span) = spans.next_if(|c| c.end == end && self.is(c.start, '/')) {
+                end = span.start
+            } else if self.is(end - 1, ' ')
+                || ignored.is_some()
+                    && char::from_u32(self.0[end - 1].into()).is_some_and(char::is_whitespace)
+            {
+                end -= 1
+            } else {
+                break;
+            }
+        }
+        end
+    }
+
+    pub fn masked(&self, range: Range<usize>, ignored: &[Range<usize>]) -> Cow<'_, [u16]> {
+        let mut code = Cow::Borrowed(&self.0[range.clone()]);
+        for span in ignored.iter().rev().take_while(|c| c.end > range.start) {
+            let from = span.start.saturating_sub(range.start);
+            let to = span.end.min(range.end) - range.start;
+            if from < to {
+                code.to_mut()[from..to].fill(b' ' as u16)
+            }
+        }
+        code
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 
     pub fn is(&self, index: usize, letter: char) -> bool {

@@ -4929,6 +4929,97 @@ fn keyframes_and_flights_stand_still_with_reduced_motion_while_a_transition_play
 }
 
 #[test]
+fn a_transition_goes_on_when_the_page_gets_another_size_or_scale() {
+    use loom_runtime::{display::Grid, page::{Page, Surface}, session::{Event, Input}};
+    let old = ([200., 200.], 1.);
+    let changes: [[([f64; 2], f64); 3]; 5] = [
+        [([300., 260.], 1.); 3],
+        [([120., 140.], 1.); 3],
+        [([199., 200.], 1.), ([180., 190.], 1.), ([150., 170.], 1.)],
+        [([200., 200.], 2.); 3],
+        [([200., 200.], 1.), ([300., 260.], 2.), ([300., 260.], 2.)],
+    ];
+    for transition in ["fade/1/linear|fade/1/linear", "grow@0.5/1/linear|shrink@0.5/1/linear", "slide|fade/1/linear", "slideLeading|fade/1/linear", "slideTop/1/linear|slideBottom/1/linear", "fade/1/linear+x30|fade/1/linear+x30"] {
+        for place in [".topLeading", ".center", ".bottomTrailing"] {
+            let bytes = compiled(&format!(r##"
+meta structuralAnimation = 0
+state shown = false
+ZStack(alignment: {place}) {{
+    if shown {{ Rect().fill("#ff0000").frame(width: 40, height: 40).transition("{transition}") }}
+}}.fillWidth().fillHeight()
+"##));
+            let set = |surface: &mut Surface, ([width, height], scale): ([f64; 2], f64)| {
+                surface.viewport = Size { width, height };
+                surface.grid = Grid { factor: 1., backing: scale };
+            };
+            let frame = |page: &mut Page, surface: Surface, events: &[Event]| {
+                let next = page.step(events, &[], surface, &mut Room).unwrap();
+                let scene = next.display.drawing();
+                let commands = scene.map_or(Vec::new(), |scene| scene.commands.clone());
+                let leaving: Vec<_> = scene.iter().flat_map(|scene| &scene.exits.samples).map(|sample| (sample.frame, sample.pose)).collect();
+                (commands, leaving, next.moves_on)
+            };
+            let open = |start| {
+                let mut surface = Surface { now: 0., ..Surface::default() };
+                set(&mut surface, start);
+                (Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap(), surface)
+            };
+            let (show, hide) = ([Event::Set(SlotId(0), Input::Bool(true))], [Event::Set(SlotId(0), Input::Bool(false))]);
+            for change in changes {
+                let [(mut page, mut surface), (mut unchanged, mut steady)] = [open(old), open(old)];
+                (surface.now, steady.now) = (1., 1.);
+                frame(&mut page, surface, &show);
+                frame(&mut unchanged, steady, &show);
+                for (passed, next) in [0.0625, 0.125, 0.5].into_iter().zip(change) {
+                    surface.now = 1. + passed;
+                    set(&mut surface, next);
+                    let shown = frame(&mut page, surface, &[]);
+                    let (mut still, mut calm) = open(next);
+                    calm.now = 1.;
+                    frame(&mut still, calm, &show);
+                    (calm.now, steady.now) = (surface.now, surface.now);
+                    let mut expected = frame(&mut still, calm, &[]);
+                    let begun = frame(&mut unchanged, steady, &[]).0;
+                    if transition.starts_with("slideLeading") {
+                        let last = begun.len() - 1;
+                        expected.0[..last].clone_from_slice(&begun[..last]);
+                    }
+                    assert_eq!(shown, expected, "{transition} {place} {next:?} in");
+                }
+
+                let [(mut page, mut surface), (mut still, _)] = [open(old), open(old)];
+                for (now, event) in [(1., &show[..]), (2.5, &[]), (3., &hide)] {
+                    surface.now = now;
+                    assert_eq!(frame(&mut page, surface, event), frame(&mut still, surface, event));
+                }
+                for (passed, next) in [0.0625, 0.125, 0.5].into_iter().zip(change) {
+                    let mut calm = surface;
+                    set(&mut calm, old);
+                    (surface.now, calm.now) = (3. + passed, 3. + passed);
+                    set(&mut surface, next);
+                    let shown = frame(&mut page, surface, &[]);
+                    assert_eq!(shown.1.len(), 1, "{transition} {place} {next:?} out");
+                    assert_eq!(shown, frame(&mut still, calm, &[]), "{transition} {place} {next:?} out");
+                }
+                surface.now = 4.5;
+                assert_eq!(frame(&mut page, surface, &[]), (Vec::new(), Vec::new(), false), "{transition} {place}");
+
+                let changed = change.into_iter().find(|next| *next != old).unwrap();
+                let (mut page, mut surface) = open(old);
+                surface.now = 1.;
+                set(&mut surface, changed);
+                let shown = frame(&mut page, surface, &show);
+                surface.now = 3.;
+                assert_eq!(shown, frame(&mut page, surface, &[]), "{transition} {place} {changed:?} at once");
+                surface.now = 4.;
+                set(&mut surface, old);
+                assert_eq!(frame(&mut page, surface, &hide), (Vec::new(), Vec::new(), false), "{transition} {place} {changed:?} at once");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_growing_view_keeps_its_center_inside_moved_stacks_when_it_or_its_parent_leaves() {
     use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
     for (inner, outer, center) in [
@@ -7273,7 +7364,7 @@ fn a_search_field_slides_its_icon_and_prompt_when_the_focus_comes_or_goes() {
         })
         .unwrap();
         let icon = text.icons(&view.display.layers[0]).unwrap().last().unwrap().frame.x;
-        ([icon, prompt], view.display.drawing().and_then(|scene| scene.wake))
+        ([icon, prompt], view.display.drawing().and_then(|scene| scene.next_wake()))
     }
     let source = r##"
 state query = ""

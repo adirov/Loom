@@ -110,7 +110,7 @@ extension LoomHostedMediaHost {
         if change == .keepsPlayer { l.hostedKey = key }
         if change == .replaces {
             detachHosted(l)
-            l.hosted = offersHostedLayer(e) ? hostedLayers?(e) : nil
+            l.hosted = key.hasPrefix("frames:") ? LoomFramesLayer() : offersHostedLayer(e) ? hostedLayers?(e) : nil
             l.hostedKey = key
             if let h = l.hosted {
                 if (hostView as? LoomView)?.rustPage?.isLive != true { l.insertSublayer(h.layer, at: 0) }

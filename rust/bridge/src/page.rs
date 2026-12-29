@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod audio;
+pub(crate) mod color;
+pub(crate) mod document;
 pub(crate) mod expression;
 mod frame;
 pub(crate) mod flights;
@@ -124,6 +126,33 @@ fn answer(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) ->
 }
 
 impl LivePage {
+    #[inline(never)]
+    fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
+        Box::new(Self {
+            art: queries::Art::default(),
+            presented: None,
+            shown_rects: Vec::new(),
+            audio: audio::Audio::default(),
+            selection: None,
+            drag_revision: None,
+            editing: (None, 0),
+            pressed_search: None,
+            scrolls: ScrollPlaces::default(),
+            moves: Default::default(),
+            swipe_calls: Vec::new(),
+            key_calls: Vec::new(),
+            activation: None,
+            media: Default::default(),
+            element_scratch: Vec::new(),
+            control_resources: Vec::new(),
+            metrics,
+            library,
+            page: *page,
+            surface,
+            shown: (f64::NAN, 0.),
+        })
+    }
+
     fn stamp(&self, id: u64, revision: u64) -> frame::Writer {
         let mut out = Vec::with_capacity(36);
         for field in [id, revision, self.presented.unwrap_or_default()] { out.extend(field.to_le_bytes()); }
@@ -190,6 +219,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_transparency: flags & 32 != 0,
         flat_glass: flags & 65536 != 0,
         nests_glass: flags & 1024 != 0,
+        raises_thumbs: flags & 1048576 != 0,
         overflows_viewport: flags & 524288 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
         inactive: flags & 64 != 0,
@@ -1324,16 +1354,7 @@ fn environment(
     )?);
     let mut env = library.environment();
     if let Some(palette) = palette {
-        let colors = palette
-            .iter()
-            .map(|&(name, value)| {
-                let &[r, g, b, a] = list(value)? else {
-                    return None;
-                };
-                Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        env = env.with_palette(colors).ok()?;
+        env = input::appearance(env, palette)?;
     }
     if let Some(translations) = translations {
         env = env.with_translations(translations);
@@ -1393,27 +1414,7 @@ fn configured(
                 let requests = host.requests.take();
                 let missing = host.missing;
                 (
-                    Box::new(LivePage {
-                        art: queries::Art::default(),
-                        presented: None,
-                        shown_rects: Vec::new(),
-                        audio: audio::Audio::default(),
-                        selection: None,
-                        drag_revision: None, editing: (None, 0), pressed_search: None,
-                        scrolls: ScrollPlaces::default(),
-                        moves: Default::default(),
-                        media: Default::default(),
-                        element_scratch: Vec::new(),
-                        control_resources: Vec::new(),
-                        swipe_calls: Vec::new(),
-                        key_calls: Vec::new(),
-                        activation: None,
-                        page,
-                        surface,
-                        shown: (f64::NAN, 0.),
-                        metrics: host,
-                        library: library.clone(),
-                    }),
+                    LivePage::boxed(Box::new(page), surface, host, library.clone()),
                     missing,
                     requests,
                 )
@@ -1532,15 +1533,6 @@ pub(crate) fn open_hosted(
                 let Input::Record(colors) = colors else {
                     return None;
                 };
-                let colors = colors
-                    .iter()
-                    .map(|&(name, color)| {
-                        let &[r, g, b, a] = list(color)? else {
-                            return None;
-                        };
-                        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-                    })
-                    .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
                 let (backdrop, phase) = wallpaper(backdrop)?;
                 let library = std::sync::Arc::new(library::Library::hosted(asker, lookup));
                 let mut metrics = Measurements {
@@ -1557,7 +1549,7 @@ pub(crate) fn open_hosted(
                     req.extend_from_slice(&count.to_le_bytes());
                     asker.ask_into(kind, req, buf)
                 };
-                let mut env = library.environment().with_palette(colors).ok()?;
+                let mut env = input::appearance(library.environment(), colors)?;
                 env.eager_rows = eager;
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if !snapshots.is_empty() {
@@ -1604,27 +1596,7 @@ pub(crate) fn open_hosted(
                     out.profile(probe)?;
                     metrics.hosted.as_mut()?.opening_profile = out.0;
                 }
-                Some(page.map(|page| Box::new(LivePage {
-                    art: queries::Art::default(),
-                    presented: None,
-                    shown_rects: Vec::new(),
-                    audio: audio::Audio::default(),
-                    selection: None,
-                    drag_revision: None, editing: (None, 0), pressed_search: None,
-                    scrolls: ScrollPlaces::default(),
-                    moves: Default::default(),
-                    swipe_calls: Vec::new(),
-                    key_calls: Vec::new(),
-                    activation: None,
-                    media: Default::default(),
-                    element_scratch: Vec::new(),
-                    control_resources: Vec::new(),
-                    page,
-                    surface,
-                    shown: (f64::NAN, 0.),
-                    metrics,
-                    library,
-                })))
+                Some(page.map(|page| LivePage::boxed(page, surface, metrics, library)))
             });
             match opened {
                 None => {
@@ -2394,13 +2366,7 @@ pub fn with_painted_page<T>(
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
     page.ensure_drawn().ok()?;
-    let timed = loom_runtime::why::timed();
-    let snapshot = page.snapshot().ok()?;
-    let (revision, rows, id) = (snapshot.revision, snapshot.session.instances().len(), snapshot.session_id);
-    let answer = work(snapshot);
-    thread_local! { static PAINTED: std::cell::RefCell<std::collections::HashMap<u64, u64>> = std::cell::RefCell::default(); }
-    timed.note("paint", id, || format!("{} | {rows} instances", if PAINTED.with_borrow_mut(|all| all.insert(id, revision)) == Some(revision) { "unchanged" } else { "new" }));
-    Some(answer)
+    Some(work(page.snapshot().ok()?))
 }
 
 fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields: [f64; 4]) -> Option<()> {

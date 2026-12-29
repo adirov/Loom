@@ -2460,6 +2460,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.shadowColor = NSColor.blackColor.CGColor;
                 layer.shadowOpacity = s->args[3];
             }
+            if (s->flags & 16) {
+                float shown = s->flags & 32 ? (float)s->args[4] : 1.0f;
+                if (dl) dlSetOpacity(dl, shown);
+                else layer.opacity = shown;
+            }
+            break;
+        case 53:
+            if (dl) dl->_dirty |= LoomDirtyUnpoolable;
+            if (display.thumbLens) display.thumbLens(layer, CGRectMake(s->args[0], s->args[1], s->args[2], s->args[3]), s->args[4], s->args[5]);
             break;
         case 35:
             if (dl) dl->_dirty |= LoomDirtyUnpoolable;

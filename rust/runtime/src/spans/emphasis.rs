@@ -242,6 +242,12 @@ fn target(s: &[u16]) -> Result<String> {
 }
 
 impl Output {
+    fn read(units: &[u16]) -> Result<Self> {
+        let mut output = Self { units: Vec::with_capacity(units.len()), ..Self::default() };
+        output.parse(units, 0, None, 0)?;
+        Ok(output)
+    }
+
     fn emit(&mut self, s: &[u16], style: u8, link: Option<u32>) -> Result<()> {
         if s.is_empty() {
             return Ok(());
@@ -359,6 +365,31 @@ impl Output {
     }
 }
 
+pub fn rich_markdown(text: &str) -> Result<RichMarkdown> {
+    if text.len() > crate::values::STRING_BYTES {
+        return Err(Error::Limit("rich markdown text"));
+    }
+    let parsed = Output::read(&text.encode_utf16().collect::<Vec<_>>())?;
+    let text = String::from_utf16(&parsed.units).map_err(|_| Error::InvalidReference)?;
+    Ok(RichMarkdown { text, links: parsed.links, parts: parsed.parts, units: parsed.units.len() as u32 })
+}
+
+pub struct RichMarkdown {
+    pub text: String,
+    pub links: Vec<String>,
+    parts: Vec<Part>,
+    units: u32,
+}
+
+impl RichMarkdown {
+    pub fn runs(&self) -> impl ExactSizeIterator<Item = (Range<u32>, u8, Option<u32>)> {
+        self.parts.iter().enumerate().map(|(i, part)| {
+            let end = self.parts.get(i + 1).map_or(self.units, |next| next.location);
+            (part.location..end, part.style, part.link)
+        })
+    }
+}
+
 pub(crate) fn has_marker(text: &str) -> bool {
     fn marker(byte: u8) -> bool {
         (byte == 42) | (byte == 126) | (byte == 91) | (byte == 96) | (byte == 92) | (byte == 124)
@@ -382,11 +413,7 @@ pub(crate) fn parse(c: &Constants<'_>, a: &mut Arena, id: StringId) -> Result<Va
         return a.store_spans(c, id, &[], true);
     }
     let units: Vec<_> = text.encode_utf16().collect();
-    let mut output = Output {
-        units: Vec::with_capacity(units.len()),
-        ..Output::default()
-    };
-    output.parse(&units, 0, None, 0)?;
+    let output = Output::read(&units)?;
     let text = if units == output.units {
         id
     } else {

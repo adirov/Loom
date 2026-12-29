@@ -379,6 +379,16 @@ struct FrameState {
     arrange: row_windows::ArrangeScratch,
 }
 
+impl FrameState {
+    #[inline(never)]
+    fn opening(document: &Document<'_>) -> Box<Self> {
+        Box::new(Self {
+            slots: document.slots.iter().map(|s| s.initial).collect(),
+            ..Default::default()
+        })
+    }
+}
+
 #[derive(Default)]
 struct Tables {
     dependencies: crate::dependencies::Dependencies,
@@ -1503,7 +1513,7 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
-        Self::create(document.into(), trust, initial, None, &[], false, None)
+        Self::create(document.into(), trust, initial, None, &[], false, None).map(|session| *session)
     }
 
     pub fn open_with_host(
@@ -1512,7 +1522,7 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
     ) -> Result<Self> {
-        Self::create(document.into(), trust, initial, None, bindings, true, None)
+        Self::create(document.into(), trust, initial, None, bindings, true, None).map(|session| *session)
     }
 
     pub fn open_with_environment(
@@ -1542,6 +1552,7 @@ impl<'a> Session<'a> {
             true,
             Some(Box::new(environment)),
         )
+        .map(|session| *session)
     }
 
     #[cfg(test)]
@@ -1577,7 +1588,7 @@ impl<'a> Session<'a> {
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         live_sources: bool,
         environment: Option<Box<Environment<'a>>>,
-    ) -> Result<Self> {
+    ) -> Result<Box<Self>> {
         if trust != Trust::App {
             return Err(Error::AccessDenied);
         }
@@ -1600,7 +1611,7 @@ impl<'a> Session<'a> {
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         live_sources: bool,
         mut environment: Option<Box<Environment<'a>>>,
-    ) -> Result<Self> {
+    ) -> Result<Box<Self>> {
         let opening = environment
             .as_deref_mut()
             .and_then(|env| env.opening_sources.take());
@@ -1618,10 +1629,7 @@ impl<'a> Session<'a> {
         {
             return Err(Error::Unsupported("source bindings"));
         }
-        let mut frame = FrameState {
-            slots: document.slots.iter().map(|s| s.initial).collect(),
-            ..Default::default()
-        };
+        let mut frame = FrameState::opening(&document);
         let mut spare = Tables::default();
         if trust == Trust::App && streamed.is_some()
             && let Ok(Some(buffers)) = ROW_BUFFERS.try_with(std::cell::Cell::take)
@@ -1708,17 +1716,32 @@ impl<'a> Session<'a> {
         let next_identity = turn.ids.next();
         let calls = turn.budget.take_calls();
         frame.written.clear();
+        let settled = settle::Settled::new(&frame.arena, imported.0, imported.1);
+        Ok(Self::opened(document, trust, hosts, frame, spare, (settled, next_identity, calls), live_sources))
+    }
+
+    #[inline(never)]
+    fn opened(
+        document: Arc<Document<'a>>,
+        trust: Trust,
+        hosts: Hosts<'a>,
+        frame: Box<FrameState>,
+        spare: Tables,
+        opening: (settle::Settled, u64, crate::vm::Calls),
+        live_sources: bool,
+    ) -> Box<Self> {
+        let (settled, next_identity, calls) = opening;
         let facts = document.facts();
         let heard = facts.heard;
         let has_appearance = facts.has_appearance;
         let loads_more = facts.loads_more;
-        Ok(Self {
+        Box::new(Self {
             heard,
             has_appearance,
             loads_more,
             appeared: None,
             published_size: None,
-            settled: settle::Settled::new(&frame.arena, imported.0, imported.1),
+            settled,
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             projects_changes: false,
@@ -1733,7 +1756,7 @@ impl<'a> Session<'a> {
             next_identity,
             document,
             trust,
-            frame: Box::new(frame),
+            frame,
             spare,
             identities: Default::default(),
             places: HashMap::new(),
@@ -1796,11 +1819,12 @@ impl<'a> Session<'a> {
     }
 
     pub fn theme(&self, dark: bool) -> crate::display::Theme {
-        let theme = crate::display::Theme::standard(dark);
-        match &self.hosts.environment {
-            Some(env) => theme.with_palette(&env.palette),
-            None => theme,
-        }.with_desktop_defaults()
+        let mut theme = crate::display::Theme::standard(dark);
+        if let Some(env) = &self.hosts.environment {
+            theme = theme.with_palette(&env.palette);
+            theme.compact = env.compact;
+        }
+        theme.with_desktop_defaults()
     }
 
     pub(crate) fn game_queries(&self) -> Option<crate::host::GameLink> {

@@ -56,43 +56,12 @@ extension VM {
     }
 
     static func hostValue(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
-        let first = args.first ?? .null, second = args.at(1) ?? .null
+        let first = args.first ?? .null
         switch fn {
-        case .l10n:
-            if args.count > 1, let s = env?.formatted(first.text, Array(args.dropFirst())) { return string(s) }
-            let format = env?.localized(first.text) ?? first.text
-            if args.count == 1 { return string(format) }
-            let values = args.dropFirst().map { $0.text }
-            return fill(format, values).map(Value.string) ?? .null
         case .jsonEncode:
             return LoomJSON.encode(first).map(Value.string) ?? .null
         case .dateParse:
             return first.asString.map(LoomDate.parse) ?? .null
-        case .dateFormat, .dateDayRange:
-            guard let instant = LoomDate.instant(first), let zone = LoomDate.zone(second) else { return .null }
-            return fn == .dateFormat ? LoomDate.format(instant, in: zone) : LoomDate.dayRange(instant, in: zone)
-        case .oklch:
-            return oklch(first).map(Value.list) ?? .null
-        case .l10nPlural:
-            guard let key = first.asString, let count = second.asInt else { return .null }
-            let pluralKey = key.hasSuffix("_other") ? key : key + "_other"
-            let values = [.int(count)] + Array(args.dropFirst(2))
-            if let translated = env?.formatted(pluralKey, values) { return string(translated) }
-            let singularKey = String(pluralKey.dropLast(6)) + "_one"
-            let fallback = count.magnitude == 1 ? singularKey : pluralKey
-            var template = env?.localized(fallback) ?? fallback
-            if template == fallback, fallback != pluralKey { template = env?.localized(pluralKey) ?? pluralKey }
-            return fill(template, values.map(\.text)).map(Value.string) ?? .null
-        case .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration:
-            return localizedFormat(fn, args, env)
-        case .symbolAvailable:
-            guard let name = first.asString else { return .bool(false) }
-            return .bool(LoomSymbolAvailability.isAvailable(name, host: env))
-        case .imageSize:
-            guard let name = first.asString, !name.isEmpty else { return .null }
-            return imageSizeValue(env?.imageSize(name))
-        case .dateParts, .shortTime, .uses12HourClock, .datePattern, .formatPercent, .currencyName, .formatUnits, .formatCompactNumber, .formatDatePattern:
-            return formatBuiltin(fn, args, env)
         case .keyLabel: return first.asString.map { VM.string(LoomKeyNames.label($0)) } ?? .null
         default: return .null
         }

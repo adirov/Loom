@@ -193,9 +193,21 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         guard let id = expectAppearance(reply) else { return reply(nil) }
         loom_portal_appearance(id) { id, found, appearance in
             guard let bus = HostPortalBus.current else { return }
-            bus.follow(contrast: found && appearance.high_contrast)
-            bus.readers.answer(id, found ? PortalAppearanceSnapshot(appearance) : nil)
+            bus.finishAppearance(id: id, found: found, snapshot: found ? PortalAppearanceSnapshot(appearance) : nil, highContrast: appearance.high_contrast)
         }
+    }
+
+    func finishAppearance(id: UInt32, found: Bool, snapshot: PortalAppearanceSnapshot?, highContrast: Bool) {
+        let finished: ((PortalAppearanceSnapshot?) -> Void, Bool)? = lock.withLock {
+            guard isConnected, let reply = readers.remove(id) else { return nil }
+            let contrast = found && highContrast
+            let changed = hasHighContrast != contrast
+            hasHighContrast = contrast
+            return (reply, changed)
+        }
+        guard let (reply, changed) = finished else { return }
+        if changed { contrastObservers.notify() }
+        reply(found ? snapshot : nil)
     }
 
     func expectAppearance(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) -> UInt32? {

@@ -219,6 +219,40 @@ fn write_bounded_marks(text: &[u16], pairs: &[[usize; 2]], out: &mut Output<'_>)
     Some(count)
 }
 
+pub(crate) fn rich(_: u64, input: &[u8]) -> LoomBridgeAnswer {
+    bytes(|| {
+        let parsed = loom_runtime::span_storage::rich_markdown(text(input)?).ok()?;
+        let runs = parsed.runs();
+        let mut data = Vec::with_capacity(12 + parsed.text.len() + 13 * runs.len());
+        fn string(data: &mut Vec<u8>, value: &str) {
+            data.extend((value.len() as u32).to_le_bytes());
+            data.extend_from_slice(value.as_bytes());
+        }
+        string(&mut data, &parsed.text);
+        data.extend((parsed.links.len() as u32).to_le_bytes());
+        for target in &parsed.links {
+            string(&mut data, target);
+        }
+        data.extend((runs.len() as u32).to_le_bytes());
+        for (range, flags, link) in runs {
+            data.extend(range.start.to_le_bytes());
+            data.extend((range.end - range.start).to_le_bytes());
+            data.push(flags);
+            data.extend(link.map_or(0, |n| n + 1).to_le_bytes());
+        }
+        Some(data)
+    })
+}
+
+pub(crate) fn highlight(_: u64, input: &[u8]) -> LoomBridgeAnswer {
+    use loom_runtime::session::{Input, packet};
+    bytes(|| packet::page(input, |input| {
+        let Input::List([before, after]) = input else { return None };
+        let result = loom_runtime::span_storage::highlight_change(*before, *after).ok()?;
+        Some(vec![u8::from(result)])
+    })?)
+}
+
 pub(crate) fn template(options: u64, input: &[u8]) -> LoomBridgeAnswer {
     keep(
         |_| 0,

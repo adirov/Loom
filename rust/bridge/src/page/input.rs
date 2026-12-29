@@ -119,3 +119,24 @@ fn text_size_reads_optional_broke_flag() {
     bytes.push(3);
     assert_eq!(text_size(&bytes), None);
 }
+
+pub(super) fn appearance<'a>(
+    mut env: loom_runtime::environment::Environment<'a>,
+    entries: &[(&str, Input<'_>)],
+) -> Option<loom_runtime::environment::Environment<'a>> {
+    let mut colors = Vec::with_capacity(entries.len());
+    for &(name, value) in entries {
+        match *list(value)? {
+            [r, g, b, a] => colors.push((name, [number(r)?, number(g)?, number(b)?, number(a)?])),
+            [h, f, m, i, s, d, rtl] if name == "segments.compact" => {
+                let metrics = [h, f, m, i, s, d, rtl].map(number);
+                if metrics.contains(&None) {
+                    return None;
+                }
+                env = env.with_compact_segments(metrics.map(Option::unwrap_or_default));
+            }
+            _ => return None,
+        }
+    }
+    env.with_palette(colors).ok()
+}

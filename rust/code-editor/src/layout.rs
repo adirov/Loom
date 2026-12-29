@@ -5,6 +5,7 @@ use crate::text::{composed, string};
 use std::ops::Range;
 
 /// The text of a layout in UTF-16 units, kept up to date with the changes of the buffer.
+#[derive(Clone)]
 struct CodeUnits {
     units: Vec<u16>,
 }
@@ -32,6 +33,7 @@ pub struct Row {
 }
 
 /// How lines of code are broken into rows and where a point or an offset falls in them.
+#[derive(Clone)]
 pub struct CodeLayout {
     pub advance: f64,
     rows: Vec<Row>,

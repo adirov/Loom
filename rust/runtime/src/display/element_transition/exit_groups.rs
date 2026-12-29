@@ -872,9 +872,12 @@ impl ExitGroups {
         };
         let now = stage.time;
         let screen = Some((page.identity(page.root()), size, grid));
-        if self.screen != screen || now < self.time {
-            self.active.clear();
+        let resets = now < self.time || self.screen.map(|(root, ..)| root) != screen.map(|(root, ..)| root);
+        if resets || self.screen != screen {
             self.sources.clear();
+        }
+        if resets {
+            self.active.clear();
             self.places = Vec::new();
             self.places_sorted = true;
             self.taken.clear();

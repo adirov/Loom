@@ -15,7 +15,6 @@ public struct LoomMarkdown {
     }()
 
     private static let star = UInt8(ascii: "*")
-    private static let backslash = UInt8(ascii: "\\")
 
     public static func needsParsing(_ text: String, bold: Bool = true) -> Bool {
         guard mayHoldMarkers(text, rich: false, bold: bold) else { return false }
@@ -111,21 +110,6 @@ public struct LoomMarkdown {
         }
     }
 
-    static func links(in units: [UInt16], code: [LoomMarkdownCode]) -> [LoomMarkdownLink] {
-        guard UInt32(exactly: units.count) != nil else { return [] }
-        let edges = code.flatMap { [$0.open, $0.end] }
-        var result = MarkdownResult(capacity: 4 + units.count * 5)
-        guard loom_markdown_marks(units, units.count, edges, edges.count, &result.bytes, result.bytes.count) == LOOM_BRIDGE_DONE else { return [] }
-        let count = result.number()
-        var links: [LoomMarkdownLink] = []
-        links.reserveCapacity(count)
-        for _ in 0..<count {
-            let open = result.number(), close = result.number(), target = result.range()
-            links.append(LoomMarkdownLink(open: open, close: close, target: target.location..<target.upperBound, end: result.number()))
-        }
-        return links
-    }
-
     package static func appendLink(_ target: String, range: NSRange, to links: inout [(range: NSRange, target: String)]) {
         guard range.length > 0 else { return }
         if let last = links.last, last.range.upperBound == range.location, LoomText.identical(last.target, target) {
@@ -133,33 +117,6 @@ public struct LoomMarkdown {
         } else {
             links.append((range, target))
         }
-    }
-
-    static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
-        switch unit {
-        case 33...47, 58...64, 91...96, 123...126: return true
-        default: return false
-        }
-    }
-
-    static func unescape(_ text: String) -> String {
-        guard text.utf8.contains(backslash) else { return text }
-        var result: [UInt8] = []
-        result.reserveCapacity(text.utf8.count)
-        var escaped = false
-        for byte in text.utf8 {
-            if !escaped, byte == backslash {
-                escaped = true
-                continue
-            }
-            if escaped {
-                escaped = false
-                if !isASCIIPunctuation(UInt16(byte)) { result.append(backslash) }
-            }
-            result.append(byte)
-        }
-        if escaped { result.append(backslash) }
-        return String(decoding: result, as: UTF8.self)
     }
 }
 

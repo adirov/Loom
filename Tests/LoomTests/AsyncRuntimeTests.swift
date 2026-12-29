@@ -1,4 +1,5 @@
 import XCTest
+import LoomBridge
 @testable import LoomCompiler
 @testable import LoomCore
 
@@ -865,6 +866,22 @@ final class AsyncRuntimeTests: XCTestCase {
         spin(0.05)
         XCTAssertEqual(rt1.value(of: "value"), .string("initial"))
         XCTAssertEqual(rt2.value(of: "value"), .string("initial"))
+
+        rt2.handle("run")
+        let queued = try XCTUnwrap(held.last)
+        queued.reply("old")
+        rt2.trust = .user
+        rt2.handle("run")
+        let fresh = try XCTUnwrap(held.last)
+        XCTAssertEqual(queued.id, fresh.id)
+        awaitMain()
+        XCTAssertEqual(rt2.failure as? LoomPageFailure, .stale)
+        XCTAssertEqual(rt2.value(of: "value"), .string("initial"))
+        XCTAssertEqual(rt2.pendingAwaitCount, 1)
+        fresh.reply("new")
+        awaitMain()
+        XCTAssertEqual(rt2.value(of: "value"), .string("new"))
+        XCTAssertEqual(rt2.pendingAwaitCount, 0)
     }
 
     func testTimeoutsPerCallDefaultAndNonPositive() throws {

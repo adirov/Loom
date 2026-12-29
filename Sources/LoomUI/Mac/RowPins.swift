@@ -92,7 +92,7 @@ final class LoomRowPins: LoomViewPlugin {
             announcing = true; view.updateNow(); announcing = false
         }
         var result: (moved: Bool, changes: [LoomRowPinHeldChange]) = (false, [])
-        let glide = (live ? nil : source.glidePath(of: scroll)) ?? Self.flightPath(of: scroll, page: live && loomRustControls ? source.rustPage : nil)
+        let glide = (live ? nil : source.glidePath(of: scroll)) ?? Self.flightPath(of: scroll, page: live ? source.rustPage : nil)
         let allowHop = view.window != nil && !reducesMotion && glide == nil && !source.isGliding(scroll) && offset == scroll.clampedScrollOffset(offset)
         LoomLayerTransaction.still {
             if scrolling, !releasing, glide == nil, follower.isEmpty, view.rustPage?.slidePins([.string("scrollPins"), .double(offset)], state) == true { return }

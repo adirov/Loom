@@ -1,11 +1,11 @@
 import Foundation
 import LoomCore
 
-extension LoomScrollPaths: LoomPageScene { var usesPageScene: Bool { loomRustControls } }
+extension LoomScrollPaths: LoomPageScene { var usesPageScene: Bool { true } }
 
 extension LoomView {
     func scrollPathFollowers() -> (elements: [(element: Element, path: LoomScrollPath)], contents: [LoomScrollPathContent]) {
-        if loomRustControls, let page = rustPage, page.isLive { return ([], page.hostedPaths) }
+        if let page = rustPage, page.isLive { return ([], page.hostedPaths) }
         var contents: [LoomScrollPathContent] = []
         runtime.root.forEachDescendant { element in
             guard element.kind == .media, let content = (element.renderObject as? LoomLayer)?.hosted as? LoomScrollPathContent else { return }
@@ -27,7 +27,7 @@ struct LoomScrollPathRide {
     let stepped: Bool
 
     init(_ scroll: Element, in view: LoomView) {
-        (glide, offset) = (view.glidePath(of: scroll), loomRustControls ? scroll.scrollPosition : scroll.scrollOffset.y)
+        (glide, offset) = (view.glidePath(of: scroll), scroll.scrollPosition)
         stepped = !view.rustScrollSurface && glide != nil && (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
     }
 

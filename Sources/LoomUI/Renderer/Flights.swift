@@ -288,8 +288,7 @@ extension Screen {
     }
 
     func protects(around e: Element, subtree: Bool = false, upTo stage: Screen? = nil) -> Bool {
-        guard captureAllowed(e, subtree: subtree) == true else { return true }
-        return hosting.map { $0.parent !== stage && $0.parent.protects(around: $0.element, upTo: stage) } == true
+        captureAllowed(e, subtree: subtree) != true || hosting.map { $0.parent !== stage && $0.parent.protects(around: $0.element, upTo: stage) } == true
     }
 
     func leavingOutProtected<T>(_ draw: () -> T) -> T {

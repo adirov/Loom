@@ -1,4 +1,4 @@
-use super::actions::{acts, last, offered_actions, properties, waits};
+use super::actions::{acts, identified_actions, last, properties, waits};
 use super::allowed::{Allowed, allowed};
 use super::links::linked_text;
 use super::segments::segments;
@@ -68,7 +68,7 @@ pub struct Told {
     pub range: Option<[f64; 3]>,
     pub scroll: Option<(f64, bool)>,
     pub allowed: Allowed,
-    pub actions: Vec<String>,
+    pub actions: Vec<(String, Option<String>)>,
 }
 
 pub(crate) trait ToldPlaces {
@@ -388,7 +388,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             let selected = self.value(instance, key::SELECTED)?;
             row.is_selected = if selected == Value::Null { None } else { Some(self.session.values().truth(selected)?) };
             row.range = self.range(node, kind)?;
-            row.actions = offered_actions(self.session, self.layout, instance)?.into_iter().map(|action| action.name).collect();
+            row.actions = identified_actions(self.session, self.layout, instance)?.into_iter().map(|(action, id)| (action.name, id)).collect();
         }
         if role == ToldRole::Text && !row.value.is_empty() {
             let value = std::mem::take(&mut row.value);

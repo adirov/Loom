@@ -777,6 +777,34 @@ fn props_have_text(values: crate::values::Values<'_>, props: &[EvaluatedProperty
     })
 }
 
+fn reuse_idle_effects(
+    t: &mut NodeTemplate,
+    fx_keys: &mut [u8],
+    needle: &[u8],
+    hash: u64,
+    next: Effects,
+) -> Arc<Effects> {
+    for entry in t
+        .dyn_effects
+        .iter_mut()
+        .rev()
+        .chain(&mut t.dyn_effects_first)
+    {
+        if usize::from(entry.key_len) == needle.len()
+            && let Some(own) = entry.effects.as_mut()
+            && Arc::strong_count(own) == 1
+            && let Some(slot) = Arc::get_mut(own)
+        {
+            *slot = next;
+            let start = entry.key_start as usize;
+            fx_keys[start..start + needle.len()].copy_from_slice(needle);
+            entry.hash = hash;
+            return Arc::clone(own);
+        }
+    }
+    Arc::new(next)
+}
+
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn read_template_effects(
@@ -837,12 +865,16 @@ fn read_template_effects(
                     return Ok(entry.effects.clone());
                 }
             }
-            let effects = Effects::read(values, theme, t.kind, props, limits)?.map(Arc::new);
-            let can_store = (t.dyn_effects_first.is_none() || t.dyn_effects.len() < DYN_EFFECTS_CAP - 1)
+            let effects = Effects::read(values, theme, t.kind, props, limits)?;
+            let can_store = (t.dyn_effects_first.is_none()
+                || t.dyn_effects.len() < DYN_EFFECTS_CAP - 1)
                 && fx_keys.len().saturating_add(needle.len()) <= DYN_EFFECTS_KEY_BUDGET;
-            if can_store
-                && let (Ok(key_start), Ok(key_len)) =
-                    (u32::try_from(fx_keys.len()), u16::try_from(needle.len()))
+            if !can_store {
+                return Ok(effects.map(|next| reuse_idle_effects(t, fx_keys, needle, hash, next)));
+            }
+            let effects = effects.map(Arc::new);
+            if let (Ok(key_start), Ok(key_len)) =
+                (u32::try_from(fx_keys.len()), u16::try_from(needle.len()))
             {
                 fx_keys.extend_from_slice(needle);
                 let entry = CachedEffects {
@@ -1084,6 +1116,15 @@ fn eval_template(
 mod tests {
     use super::*;
 
+    fn parse_hex(hex: &str) -> Vec<u8> {
+        hex.as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+            .collect()
+    }
+
     #[test]
     fn layout_style_handles_matches_apply_for_all_keys() {
         for key in 0..512u16 {
@@ -1129,10 +1170,7 @@ mod tests {
         use crate::layout::page::describe;
         use crate::model::{Node, NodeTable, Property, SlotId, TableRange, Trust};
 
-        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
-        let data: Vec<u8> = (0..hex.len() / 2)
-            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
-            .collect();
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
         let mut flipped = Vec::new();
         for kind in (0..=u8::MAX).filter_map(Kind::from_code) {
             let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
@@ -1175,14 +1213,6 @@ mod tests {
         use crate::layout::page::describe;
         use crate::model::Trust;
 
-        let parse_hex = |hex: &str| -> Vec<u8> {
-            hex.as_bytes()
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
-                .collect()
-        };
         let scroll_pages = include_str!("../../tests/fixtures/scroll-requests.txt");
         let nested = include_str!("../../tests/fixtures/nested-lists.txt");
         let fixtures: Vec<Vec<u8>> = scroll_pages
@@ -1278,10 +1308,7 @@ mod tests {
         use crate::document::decode;
         use crate::model::{Node, NodeTable, Property, TableRange, Trust};
 
-        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
-        let data: Vec<u8> = (0..hex.len() / 2)
-            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
-            .collect();
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
         let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
         (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
         doc.tree = NodeTable {
@@ -1354,10 +1381,7 @@ mod tests {
         use crate::document::decode;
         use crate::model::{ExprId, Node, NodeTable, Property, TableRange, Trust};
 
-        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
-        let data: Vec<u8> = (0..hex.len() / 2)
-            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
-            .collect();
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
         let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
         (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
         doc.tree = NodeTable {
@@ -1422,6 +1446,98 @@ mod tests {
         assert!(!Arc::ptr_eq(r1.effects.as_ref().unwrap(), r2.effects.as_ref().unwrap()));
         assert_eq!(r1.effects.as_ref().unwrap().blur, 6.0);
         assert_eq!(r2.effects.as_ref().unwrap().blur, 14.0);
+        templates.clear(&mut tree);
+    }
+
+    #[test]
+    fn a_full_template_cache_reuses_only_idle_gradient_slots() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::model::{Node, NodeTable, Property, SlotId, TableRange, Trust};
+        use crate::session::{Event, Input};
+
+        let data = parse_hex(include_str!("../../tests/fixtures/nested-lists.txt").trim_end());
+        let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+        (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+        doc.tree = NodeTable {
+            nodes: vec![Node {
+                kind: Kind::Circle as u8,
+                locals: 0,
+                properties: TableRange { start: 0, count: 1 },
+                children: TableRange { start: 0, count: 0 },
+            }],
+            children: Vec::new(),
+            properties: vec![Property {
+                key: 75,
+                value: PropertyValue::Binding(SlotId(0)),
+            }],
+        };
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        let (mut theme, mut inks) = (Theme::standard(false), Vec::new());
+        let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+        let limits = &MotionLimits::TRUSTED;
+        let mut read = |angle: usize, color: &str| {
+            let colors = [Input::Text(color), Input::Text("#ff0000")];
+            let fields = [
+                ("angle", Input::Int(angle as i64)),
+                ("colors", Input::List(&colors)),
+            ];
+            session
+                .step(&[Event::Set(SlotId(0), Input::Record(&fields))])
+                .unwrap();
+            let props = session.instances()[0]
+                .properties
+                .slice(session.properties())
+                .unwrap();
+            let expected =
+                Effects::read(session.values(), &mut theme, Kind::Circle, props, limits).unwrap();
+            let effects = templates
+                .describe_fast(
+                    &session,
+                    &mut theme,
+                    &mut inks,
+                    &mut tree,
+                    NodeId(0),
+                    Kind::Circle,
+                    props,
+                    limits,
+                )
+                .unwrap()
+                .unwrap()
+                .effects
+                .unwrap();
+            assert!(effects.gradient.is_some());
+            assert_eq!(Some(effects.as_ref()), expected.as_ref());
+            effects
+        };
+        let mut active: Vec<_> = (0..DYN_EFFECTS_CAP).map(|i| read(i, "#00ff00")).collect();
+        let first = active.remove(0);
+        let hot = Arc::as_ptr(&first);
+        drop(first);
+        let weak = Arc::downgrade(&active.pop().unwrap());
+        let idle = active.pop().unwrap();
+        let address = Arc::as_ptr(&idle);
+        drop(idle);
+        for i in 0..DYN_EFFECTS_CAP * 2 {
+            read(100 + i, "#00ff00");
+            assert_eq!(Arc::as_ptr(&read(0, "#00ff00")), hot);
+        }
+        let another_size = read(75, "accent");
+        let replacement = read(90, "#00ff00");
+        assert_eq!(Arc::as_ptr(&replacement), address);
+        assert!(Arc::ptr_eq(&replacement, &read(90, "#00ff00")));
+        assert!(Arc::ptr_eq(&active[0], &read(1, "#00ff00")));
+        assert!(Arc::ptr_eq(
+            &weak.upgrade().unwrap(),
+            &read(DYN_EFFECTS_CAP - 1, "#00ff00")
+        ));
+        assert!(!Arc::ptr_eq(&another_size, &read(75, "accent")));
+        assert!(!Arc::ptr_eq(
+            &replacement,
+            &read(DYN_EFFECTS_CAP - 2, "#00ff00")
+        ));
+        let key_size = templates.fx_scratch.len();
+        assert_eq!(templates.fx_keys.len(), key_size * DYN_EFFECTS_CAP);
         templates.clear(&mut tree);
     }
 }

@@ -19,6 +19,18 @@ final class FormatBuiltinTests: XCTestCase {
         }
     }
 
+    func testStandaloneExpressionsUsePageLocaleAndTranslations() throws {
+        let env = FixedEnvironment(locale: "de_DE", zone: "Asia/Kolkata")
+        XCTAssertEqual(VM.call(.formatUnits, [123456, 2], env), "1.234,56")
+        XCTAssertEqual(VM.call(.formatCompactNumber, [1234], env), "1,2K")
+        XCTAssertEqual(VM.call(.uses12HourClock, [], env), .bool(false))
+        XCTAssertEqual(VM.call(.formatDatePattern, [0, "HH:mm"], env), "05:30")
+        let translations = DefaultEnvironment(strings: ["hello": "Hi, %@!", "files_one": "%d file", "files_other": "%d files"])
+        XCTAssertEqual(VM.call(.l10n, ["hello", "Ada"], translations), "Hi, Ada!")
+        XCTAssertEqual(VM.call(.l10nPlural, ["files", -1], translations), "-1 file")
+        XCTAssertEqual(VM.call(.l10nPlural, ["files", 3], translations), "3 files")
+    }
+
     func testDateFunctionsFormatInZonesMissingFromWindows() throws {
         let zones = [("Asia/Kolkata", "05:30", "+05:30"), ("Asia/Kathmandu", "05:45", "+05:45"), ("Asia/Samarkand", "05:00", "+05:00"),
                      ("Asia/Ho_Chi_Minh", "07:00", "+07:00"), ("Australia/Melbourne", "11:00", "+11:00"),

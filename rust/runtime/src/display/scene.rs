@@ -312,6 +312,7 @@ pub struct Scene {
     composed: f64,
     pub(crate) clock: f64,
     pub(super) native_loops: bool,
+    pub(super) raises_thumbs: bool,
     pure: std::ops::Range<usize>,
     due: f64,
     drawn: f64,
@@ -649,8 +650,6 @@ impl Scene {
     pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
         style.shown_tint(self.glass_tints)
     }
-
-    pub(crate) fn shown_stamp(&self) -> Option<[u64; 5]> { self.shown.map(|shown| shown.0) }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
         let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
@@ -1198,23 +1197,28 @@ impl Pen<'_> {
     }
 
     pub(super) fn toggle_position(&mut self, id: InstanceId, value: bool, disabled: bool, unit: f64, now: Option<f64>) -> super::toggle::Shown {
-        let lens_time = now.filter(|_| self.into.allows_lenses());
+        let native = self.native_cycle();
+        let lenses = self.into.allows_lenses() && (!native || self.into.raises_thumbs);
         let held = self.into.held_switch.filter(|held| held.0 == id);
         let preview = held.and_then(|held| held.1);
         let chosen = self.into.chosen_switches.iter().find(|chosen| chosen.0 == id);
         let on = preview.map(|preview| preview.0).or_else(|| chosen.map(|chosen| chosen.1)).unwrap_or(value);
-        let native = self.native_cycle();
         let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
         let offset = preview.map_or(0.0, |preview| preview.1);
         let pressed = held.is_some() && !disabled;
-        let (glass, raising) = position.glass(pressed, unit, lens_time);
         let cancelled = std::mem::take(&mut position.cancelled);
+        let lens_time = now.filter(|_| lenses && !(native && cancelled));
+        let (glass, raising) = position.glass(pressed, unit, lens_time);
         position.native = native.then_some((on, pressed, now.is_some() && !cancelled, offset));
         if native {
             let playing = now.filter(|_| !cancelled);
-            position.update(on, playing);
-            position.hold(pressed, offset, playing);
-            if raising { self.again(FRAME); }
+            let (place, moving) = position.update(on, playing);
+            let (_, pull, pulled) = position.hold(pressed, offset, playing);
+            let glass = glass.map(|glass| {
+                let x = glass.frame.x + 14. * (place - f64::from(on)) * unit + pull - offset;
+                super::ThumbGlass { frame: Frame { x, ..glass.frame }, ..glass }
+            });
+            if raising || glass.is_some() && (moving || pulled) { self.again(FRAME); }
             return super::toggle::Shown {
                 source: playing.map(|time| (id, time)), place: f64::from(on), lift: f64::from(pressed), offset, glass,
             };
@@ -1460,6 +1464,7 @@ impl PageLayout {
         let allow_keep = true;
         into.turn_over(allow_keep && same && !was_overflow);
         into.native_loops = self.native_loops;
+        into.raises_thumbs = self.raises_thumbs;
         self.follow_page();
         self.refresh_defaults();
         self.movers.time = stage.map(|stage| stage.time);

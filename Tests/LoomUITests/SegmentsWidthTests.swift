@@ -14,63 +14,63 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["A", "B"], selected: 0, compact: true, overlapping: true).id("tabs")
         }
         """
+        func style(rightToLeft: Bool) -> LoomCompactSegmentStyle {
+            LoomCompactSegmentStyle(height: 26, fontSize: 12, minimumSlotWidth: 62, titleInset: 11, selectionInset: 2, springDuration: 0.35, track: .token("surface"), selection: .token("card"), inactiveText: .token("secondary"), rightToLeft: rightToLeft)
+        }
         var theme = LoomTheme.dark
-        theme.compactSegmentStyle = LoomCompactSegmentStyle(
-            height: 26, fontSize: 12, minimumSlotWidth: 62, titleInset: 11, selectionInset: 2, springDuration: 0.35,
-            track: .token("surface"), selection: .token("card"), inactiveText: .token("secondary")
-        )
-        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }),
-                            frame: NSRect(x: 0, y: 0, width: 400, height: 150))
+        theme.compactSegmentStyle = style(rightToLeft: false)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 150))
+        let page = try XCTUnwrap(view.rustPage), root = try XCTUnwrap(view.layer)
+        page.reducesMotion = false
         view.updateNow()
-        let styled = try XCTUnwrap(view.element(id: "styled"))
-        let segments = try XCTUnwrap(styled.renderObject as? SegmentsLayer)
-        let tabs = try XCTUnwrap(view.element(id: "tabs"))
-        XCTAssertEqual(view.rect(of: tabs).height, 30)
-        XCTAssertEqual(view.rect(of: styled).height, 26)
-        XCTAssertEqual(segments.slotFrames[0], CGRect(x: 0, y: 0, width: 62, height: 26))
-        XCTAssertEqual(segments.selectionLayer.frame, CGRect(x: 2, y: 2, width: 58, height: 22))
-        XCTAssertGreaterThan(segments.slotFrames[1].width, segments.slotFrames[2].width)
-        XCTAssertEqual(view.rect(of: styled).width, segments.slotFrames[2].maxX)
-        XCTAssertEqual(segments.backgroundColor, theme.colors["surface"])
-        XCTAssertEqual(segments.selectionLayer.backgroundColor, theme.colors["card"])
-        XCTAssertNil(segments.surface?.glass)
-        XCTAssertNil(segments.lens.layers)
-
-        let previousColor = try XCTUnwrap(segments.labelLayers[1].contents)
-        let segmentBoundary = CGPoint(x: segments.slotFrames[0].maxX + 1, y: 8)
-        segments.press(at: segmentBoundary)
-        XCTAssertEqual(segments.selectionLayer.frame, segments.slotFrames[1].insetBy(dx: 2, dy: 2))
-        XCTAssertFalse((segments.labelLayers[1].contents as AnyObject?) === (previousColor as AnyObject))
-        XCTAssertNil(segments.release(at: CGPoint(x: segmentBoundary.x, y: 70)))
-        XCTAssertEqual(segments.selectedIndex, 0)
-
-        hold(LoomSelectionLens.reduceMotion, { false }) { LoomSelectionLens.reduceMotion = $0 }
-        segments.press(at: segmentBoundary)
-        XCTAssertEqual(segments.release(at: segmentBoundary)?.index, 1)
-        view.runtime.set("selected", .int(1))
-        view.updateNow()
-        let spring = try XCTUnwrap(segments.selectionLayer.animation(forKey: "position") as? CASpringAnimation)
-        XCTAssertEqual(spring.duration / Double(spring.speed), 0.35, accuracy: 0.0001)
-
-        LoomSelectionLens.reduceMotion = { true }
-        view.runtime.set("selected", .int(0))
-        view.updateNow()
-        XCTAssertNil(segments.selectionLayer.animation(forKey: "position"))
-
-        theme.compactSegmentStyle = LoomCompactSegmentStyle(
-            height: 26, fontSize: 12, minimumSlotWidth: 62, titleInset: 11, selectionInset: 2, springDuration: 0.35,
-            track: .token("surface"), selection: .token("card"), inactiveText: .token("secondary"), rightToLeft: true
-        )
+        let frame = view.rect(of: try XCTUnwrap(view.element(id: "styled"))), tabs = view.rect(of: try XCTUnwrap(view.element(id: "tabs")))
+        func all(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(all) }
+        func mounted(_ area: CGRect) -> [(layer: CALayer, frame: CGRect)] {
+            all(root).map { ($0, $0.convert($0.bounds, to: root)) }.filter { $0.1.width > 0 && area.contains($0.1) }.map { ($0.0, $0.1.offsetBy(dx: -area.minX, dy: -area.minY)) }
+        }
+        func fills() -> [(layer: CALayer, frame: CGRect)] { page.flushPendingSync(); return mounted(frame).filter { $0.layer.backgroundColor != nil } }
+        func bytes(_ color: CGColor?) -> [UInt8] { (color?.components ?? []).map { UInt8(($0 * 255).rounded()) } }
+        func inks() -> [[UInt8]] {
+            mounted(frame).compactMap(\.layer.contents).map { pixels($0 as! CGImage) }.map { image in stride(from: 0, to: image.count, by: 4).map { Array(image[$0..<$0 + 4]) }.max { $0[3] < $1[3] } ?? [] }
+        }
+        let text = bytes(theme.colors["text"]), secondary = bytes(theme.colors["secondary"]), labels = mounted(frame).filter { $0.layer.sublayers?.first?.contents != nil }.map(\.frame)
+        var slots = view.segmentFrames(id: "styled"), picks: [Int] = []
+        view.onSegmentPick = { _, index in picks.append(index) }
+        guard slots.count == 3, labels.count == 3, fills().count == 2 else { return XCTFail("\(frame) \(slots) \(labels) \(fills().map(\.frame))") }
+        XCTAssertEqual([tabs.height, frame.height], [30, 26])
+        XCTAssertEqual(slots[0], CGRect(x: 0, y: 0, width: 62, height: 26))
+        XCTAssertEqual(slots.map(\.width), [62, labels[1].width + 22, labels[2].width + 22])
+        XCTAssertGreaterThan(slots[1].width, slots[2].width)
+        XCTAssertEqual(frame.width, slots[2].maxX)
+        XCTAssertEqual(fills().map(\.frame), [CGRect(origin: .zero, size: frame.size), CGRect(x: 2, y: 2, width: 58, height: 22)])
+        XCTAssertEqual(try segmentSelection(view, "styled").frame, fills()[1].frame)
+        XCTAssertEqual(fills().map { bytes($0.layer.backgroundColor) }, [bytes(theme.colors["surface"]), bytes(theme.colors["card"])])
+        XCTAssertEqual(inks(), [text, secondary, secondary])
+        XCTAssertEqual([frame, tabs].map { area in mounted(area).contains { $0.layer is LoomGlassLayer } }, [false, true])
+        let boundary = CGPoint(x: frame.minX + slots[0].maxX + 1, y: frame.minY + 8)
+        view.mouseDown(with: event(view, .leftMouseDown, boundary))
+        XCTAssertEqual(fills()[1].frame, slots[1].insetBy(dx: 2, dy: 2))
+        XCTAssertEqual(inks(), [secondary, text, secondary])
+        view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: boundary.x, y: frame.minY + 70)))
+        XCTAssertEqual(try segmentSelection(view, "styled").index, 0)
+        click(view, boundary)
+        XCTAssertEqual(picks, [1])
+        set(view, "selected", .int(1))
+        XCTAssertEqual(try XCTUnwrap(fills()[1].layer.animation(forKey: "transform.translation.x")).duration, 0.35, accuracy: 0.0001)
+        page.reducesMotion = true
+        set(view, "selected", .int(0))
+        XCTAssertEqual(fills()[1].frame, slots[0].insetBy(dx: 2, dy: 2))
+        XCTAssertNil(fills()[1].layer.animationKeys())
+        theme.compactSegmentStyle = style(rightToLeft: true)
         view.update(theme: LoomUIContext(theme: theme, localize: { $0 }))
         view.updateNow()
-        let mirrored = try XCTUnwrap(styled.renderObject as? SegmentsLayer)
-        let slots = mirrored.slotFrames
-        XCTAssertEqual(slots[0].maxX, mirrored.bounds.width)
-        XCTAssertEqual(slots[2].minX, 0)
-        mirrored.press(at: CGPoint(x: slots[0].midX, y: 13))
-        let point = CGPoint(x: slots[2].midX, y: 13)
-        mirrored.drag(to: point)
-        XCTAssertEqual(mirrored.release(at: point)?.index, 2)
+        slots = view.segmentFrames(id: "styled")
+        XCTAssertEqual(slots.map(\.minX), [212, 86, 0])
+        view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: frame.minX + slots[0].midX, y: frame.minY + 13)))
+        let point = CGPoint(x: frame.minX + slots[2].midX, y: frame.minY + 13)
+        view.mouseDragged(with: event(view, .leftMouseDragged, point))
+        view.mouseUp(with: event(view, .leftMouseUp, point))
+        XCTAssertEqual(picks, [1, 2])
     }
 
     func testRightToLeftViewsStartSegmentsAtTheTrailingEdge() throws {

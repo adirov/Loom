@@ -445,14 +445,18 @@ fn find(name: &str, folder: &Path, windows: Option<PathBuf>) -> Result<Option<Zo
     if let Ok(file) = fs::read(folder.join(name)) {
         return Ok(Rules::read(&file).map(|rules| Zone::Rules(Arc::new(rules))));
     }
-    if folder.join("Etc").is_dir() {
-        if name.contains('/') && !name.starts_with("SystemV/") {
-            return Ok(None);
-        }
-    } else if let Some(file) = windows.and_then(|path| fs::read(path).ok())
-        && let Some(rules) = bundle::read(&file, name)
+    let mut complete = folder.join("Etc").is_dir();
+    if !complete
+        && let Some(file) = windows.and_then(|path| fs::read(path).ok())
+        && let Some(found) = bundle::read(&file, name)
     {
-        return Ok(Some(Zone::Rules(Arc::new(rules))));
+        if let Some(rules) = found {
+            return Ok(Some(Zone::Rules(Arc::new(rules))));
+        }
+        complete = true;
+    }
+    if complete && name.contains('/') && !name.starts_with("SystemV/") {
+        return Ok(None);
     }
     Err(Error::Unsupported("time zone without a file"))
 }
@@ -646,6 +650,16 @@ mod tests {
         ));
         assert!(matches!(find("/etc/passwd", &empty, None), Ok(None)));
         assert!(matches!(find("right/UTC", &empty, None), Ok(None)));
+        #[cfg(windows)]
+        {
+            let zones = || icu("zoneinfo64.res");
+            assert!(matches!(find("Asia/Tokyo", &empty, zones()), Ok(Some(_))));
+            assert!(matches!(find("Asia/Nowhere", &empty, zones()), Ok(None)));
+            assert!(matches!(
+                find("Nowhere", &empty, zones()),
+                Err(Error::Unsupported(_))
+            ));
+        }
     }
 
     #[test]

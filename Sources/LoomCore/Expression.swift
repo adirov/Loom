@@ -1,26 +1,3 @@
-enum Operand: Hashable {
-    case constant(Value)
-    case slot(Int)
-    case slotField(Int, LoomFieldSite)
-    case local(Int)
-    case localField(Int, LoomFieldSite)
-
-    init?(_ i: Instr) {
-        switch i {
-        case let .push(v): self = .constant(v)
-        case let .slot(s): self = .slot(Int(s))
-        case let .local(l): self = .local(Int(l))
-        default: return nil
-        }
-    }
-}
-
-enum FastPath: Hashable {
-    case none
-    case operand(Operand)
-    indirect case binary(Operand, Operand, BinaryOp)
-}
-
 public struct SlotField: Hashable {
     public let slot: Int
     public let name: String
@@ -43,7 +20,6 @@ final class ExprFieldDeps: Hashable {
 }
 
 public struct Expr: Hashable {
-    var fast: FastPath = .none
     public var usesLocals: Bool
     public private(set) var calls = false
     private(set) var refinable = false
@@ -250,32 +226,6 @@ public struct Expr: Hashable {
         self.refinable = refinable
         return true
     }
-
-    static func operand(_ code: [Instr], _ i: inout Int, _ end: Int) -> Operand? {
-        guard i < end else { return nil }
-        if case let .local(l) = code[i], i + 1 < end, case let .field(f) = code[i + 1] {
-            i += 2
-            return .localField(Int(l), f)
-        }
-        if case let .slot(s) = code[i], i + 1 < end, case let .field(f) = code[i + 1] {
-            i += 2
-            return .slotField(Int(s), f)
-        }
-        guard let o = Operand(code[i]) else { return nil }
-        i += 1
-        return o
-    }
-
-    static func fastPath(_ code: [Instr]) -> FastPath {
-        guard code.count <= 5 else { return .none }
-        var i = 0
-        if let o = operand(code, &i, code.count), i == code.count { return .operand(o) }
-        guard case let .binary(op)? = code.last else { return .none }
-        let end = code.count - 1
-        i = 0
-        guard let a = operand(code, &i, end), let b = operand(code, &i, end), i == end else { return .none }
-        return .binary(a, b, op)
-    }
 }
 
 extension Expr {
@@ -292,6 +242,6 @@ extension Expr {
         let deps = facts.deps, usesLocals = facts.usesLocals
         let refinable = facts.applies && !facts.whole.isEmpty
         facts.finish(calls: calls)
-        return Expr(fast: fastPath(code), usesLocals: usesLocals, calls: calls, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
+        return Expr(usesLocals: usesLocals, calls: calls, refinable: refinable, code: code, depSet: deps, fieldInfo: fieldInfo)
     }
 }

@@ -315,6 +315,117 @@ final class HostPortalBusTests: XCTestCase {
         XCTAssertEqual(contrastChanges, 1)
     }
 
+    func testLateAppearanceReplyAfterDisconnectLeavesHighContrastFalseAndDoesNotNotifyOrReply() {
+        let bus = connected()
+        var contrastChanges = 0
+        var answers: [PortalAppearanceSnapshot?] = []
+        let contrastObs = bus.observeContrast { contrastChanges += 1 }
+        defer { contrastObs.cancel() }
+
+        guard let id = bus.expectAppearance({ answers.append($0) }) else { return XCTFail("not connected") }
+        let snapshot = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.25, green: 0.5, blue: 1.0), enableAnimations: true)
+
+        bus.receive(4, id: 1, code: 0, text: "")
+        XCTAssertEqual(answers, [nil])
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 0)
+
+        bus.finishAppearance(id: id, found: true, snapshot: snapshot, highContrast: true)
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 0)
+        XCTAssertEqual(answers, [nil])
+        XCTAssertEqual(bus.appearanceReaderCount, 0)
+    }
+
+    func testDuplicateAndUnknownAppearanceRepliesDoNotChangeHighContrastOrNotify() {
+        let bus = connected()
+        var contrastChanges = 0
+        var answers: [PortalAppearanceSnapshot?] = []
+        let contrastObs = bus.observeContrast { contrastChanges += 1 }
+        defer { contrastObs.cancel() }
+
+        guard let id = bus.expectAppearance({ answers.append($0) }) else { return XCTFail("not connected") }
+        let snapshot = PortalAppearanceSnapshot(colorScheme: 2, accentColor: nil, enableAnimations: false)
+
+        bus.finishAppearance(id: id, found: true, snapshot: snapshot, highContrast: false)
+        XCTAssertEqual(answers, [snapshot])
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 0)
+
+        bus.finishAppearance(id: id, found: true, snapshot: snapshot, highContrast: true)
+        XCTAssertEqual(answers, [snapshot])
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 0)
+
+        bus.finishAppearance(id: id + 99, found: true, snapshot: snapshot, highContrast: true)
+        XCTAssertEqual(answers, [snapshot])
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 0)
+
+        guard let highID = bus.expectAppearance({ answers.append($0) }) else { return XCTFail("not connected") }
+        bus.finishAppearance(id: highID, found: true, snapshot: snapshot, highContrast: true)
+        XCTAssertTrue(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 1)
+
+        bus.finishAppearance(id: highID, found: true, snapshot: snapshot, highContrast: false)
+        bus.finishAppearance(id: highID + 99, found: false, snapshot: nil, highContrast: false)
+        XCTAssertTrue(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 1)
+        XCTAssertEqual(answers, [snapshot, snapshot])
+    }
+
+    func testPendingAppearanceReplyAfterRestartUpdatesHighContrastNotifiesAndDeliversSnapshot() {
+        let bus = connected()
+        var events: [String] = []
+        var answers: [PortalAppearanceSnapshot?] = []
+        let contrastObs = bus.observeContrast { [weak bus] in
+            events.append("contrast:\(bus?.highContrast == true ? "true" : "false")")
+        }
+        defer { contrastObs.cancel() }
+
+        guard let id = bus.expectAppearance({ snapshot in
+            answers.append(snapshot)
+            events.append("reply:\(snapshot == nil ? "nil" : "value")")
+        }) else { return XCTFail("not connected") }
+        let snapshot = PortalAppearanceSnapshot(colorScheme: 1, accentColor: PortalRGB(red: 0.1, green: 0.2, blue: 0.3), enableAnimations: true)
+
+        bus.receive(4, id: 0, code: 0, text: "")
+        XCTAssertEqual(bus.appearanceReaderCount, 1)
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertTrue(events.isEmpty)
+
+        bus.finishAppearance(id: id, found: true, snapshot: snapshot, highContrast: true)
+        XCTAssertTrue(bus.highContrast)
+        XCTAssertEqual(bus.appearanceReaderCount, 0)
+        XCTAssertEqual(answers, [snapshot])
+        XCTAssertEqual(events, ["contrast:true", "reply:value"])
+    }
+
+    func testOnTimeAppearanceReplyWithFoundFalseResetsHighContrastAndDeliversNil() {
+        let bus = connected()
+        bus.follow(contrast: true)
+        XCTAssertTrue(bus.highContrast)
+
+        var events: [String] = []
+        var answers: [PortalAppearanceSnapshot?] = []
+        let contrastObs = bus.observeContrast { [weak bus] in
+            events.append("contrast:\(bus?.highContrast == true ? "true" : "false")")
+        }
+        defer { contrastObs.cancel() }
+
+        guard let id = bus.expectAppearance({ snapshot in
+            answers.append(snapshot)
+            events.append("reply:\(snapshot == nil ? "nil" : "value")")
+        }) else { return XCTFail("not connected") }
+        let snapshot = PortalAppearanceSnapshot(colorScheme: 1, accentColor: nil, enableAnimations: true)
+
+        bus.finishAppearance(id: id, found: false, snapshot: snapshot, highContrast: true)
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(bus.appearanceReaderCount, 0)
+        XCTAssertEqual(answers, [nil])
+        XCTAssertEqual(events, ["contrast:false", "reply:nil"])
+    }
+
     private final class Answers: @unchecked Sendable {
         private let lock = NSLock()
         private var answers: [PortalProxyReply] = []

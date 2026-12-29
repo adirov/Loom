@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 import LoomGeometry
 
@@ -21,241 +23,104 @@ public enum ColorRef: Hashable {
         self.init(string: s)
     }
 
-    static func fits(_ s: String) -> Bool {
-        s.utf8.count <= maxLength || (s.utf8.count <= maxMixedLength && (s.hasPrefix("mix") || s.contains("|mix")))
+    public init?(string s: String) {
+        guard let color = Self.parse(s, 0) else { return nil }
+        self = color
     }
 
     public static func hexRGBA(_ text: String) -> UInt32? {
-        let count = text.utf8.count
-        guard count == 7 || count == 9 else { return nil }
-        return packedHex(text)
-    }
-
-    private static func packedHex(_ text: String) -> UInt32? {
-        let count = text.utf8.count
-        guard count == 9 || count == 7 || count == 4 else { return nil }
-        var bytes = text.utf8.makeIterator()
-        guard bytes.next() == UInt8(ascii: "#") else { return nil }
-        var packed: UInt32 = 0
-        while let byte = bytes.next() {
-            let digit: UInt8
-            switch byte {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"): digit = byte - UInt8(ascii: "0")
-            case UInt8(ascii: "A")...UInt8(ascii: "F"): digit = byte - UInt8(ascii: "A") + 10
-            case UInt8(ascii: "a")...UInt8(ascii: "f"): digit = byte - UInt8(ascii: "a") + 10
-            default: return nil
-            }
-            packed = packed << 4 | UInt32(digit)
-        }
-        return count == 9 ? packed : opaque(packed, digits: count - 1)
-    }
-
-    private static func opaque(_ hex: UInt32, digits: Int) -> UInt32 {
-        guard digits == 3 else { return hex << 8 | 0xff }
-        let red = (hex >> 8) & 0xf, green = (hex >> 4) & 0xf, blue = hex & 0xf
-        return (red * 17) << 24 | (green * 17) << 16 | (blue * 17) << 8 | 0xff
-    }
-
-    private static func isClear(_ text: String) -> Bool {
-        text.utf8.count <= 5 && (text == "clear" || text == "none")
-    }
-
-    private static func number(_ text: Substring) -> Double? {
-        var digits: UInt64 = 0, scale: UInt64 = 1, count = 0, dotted = false
-        for byte in text.utf8 {
-            switch byte {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"):
-                digits = digits &* 10 &+ UInt64(byte - UInt8(ascii: "0"))
-                if dotted { scale = scale &* 10 }
-                count += 1
-            case UInt8(ascii: ".") where count > 0 && !dotted: dotted = true
-            default: return Double(text)
-            }
-        }
-        guard count > 0, count <= 15, dotted == (scale > 1) else { return Double(text) }
-        return Double(digits) / Double(scale)
-    }
-
-    private struct Marks: OptionSet {
-        let rawValue: UInt8
-
-        static let bar = Marks(rawValue: 1 << 0)
-        static let bracket = Marks(rawValue: 1 << 1)
-        static let plus = Marks(rawValue: 1 << 2)
-        static let at = Marks(rawValue: 1 << 3)
-        static let equals = Marks(rawValue: 1 << 4)
-        static let star = Marks(rawValue: 1 << 5)
-        static let hash = Marks(rawValue: 1 << 6)
-
-        init(rawValue: UInt8) { self.rawValue = rawValue }
-
-        init(of text: String) {
-            var found: Marks = []
-            for byte in text.utf8 {
-                switch byte {
-                case UInt8(ascii: "|"): found.insert(.bar)
-                case UInt8(ascii: "("): found.insert(.bracket)
-                case UInt8(ascii: "+"): found.insert(.plus)
-                case UInt8(ascii: "@"): found.insert(.at)
-                case UInt8(ascii: "="): found.insert(.equals)
-                case UInt8(ascii: "*"): found.insert(.star)
-                case UInt8(ascii: "#"): found.insert(.hash)
-                default: break
-                }
-            }
-            self = found
-        }
-    }
-
-    public init?(string s: String) {
-        if let packed = ColorRef.packedHex(s) {
-            self = .rgba(packed)
-            return
-        }
-        guard !s.isEmpty, !ColorRef.isClear(s), ColorRef.fits(s) else { return nil }
-        let marks = Marks(of: s)
-        if marks.isEmpty {
-            self = .token(s)
-            return
-        }
-        if marks.contains(.bar), let bar = s.utf8.firstIndex(of: UInt8(ascii: "|")) {
-            let rest = s[s.utf8.index(after: bar)...]
-            guard !rest.utf8.contains(UInt8(ascii: "|")), let light = ColorRef(side: s[..<bar], marks), let dark = ColorRef(side: rest, marks) else { return nil }
-            self = .themed(light, dark)
-            return
-        }
-        guard let side = ColorRef(side: Substring(s), marks) else { return nil }
-        self = side
-    }
-
-    private init?(side: Substring, _ marks: Marks) {
-        let hsb = marks.contains(.bracket) && side.hasPrefix("mixhsb(")
-        if hsb || marks.contains(.bracket) && side.hasPrefix("mix(") {
-            var arguments = side.dropFirst(hsb ? 7 : 4)
-            func nextColor() -> ColorRef? {
-                var depth = 0
-                for index in arguments.utf8.indices {
-                    switch arguments.utf8[index] {
-                    case UInt8(ascii: "("): depth += 1
-                    case UInt8(ascii: ")"):
-                        guard depth > 0 else { return nil }
-                        depth -= 1
-                    case UInt8(ascii: ",") where depth == 0:
-                        let part = arguments[..<index]
-                        arguments = arguments[arguments.utf8.index(after: index)...]
-                        return ColorRef(side: part, marks)
-                    default: break
-                    }
-                }
-                return nil
-            }
-            guard let from = nextColor(), let to = nextColor(), let close = arguments.utf8.firstIndex(of: UInt8(ascii: ")")),
-                  let fraction = ColorRef.number(arguments[..<close]), fraction.isFinite else { return nil }
-            let rest = arguments[arguments.utf8.index(after: close)...]
-            let clamped = Swift.max(0, Swift.min(1, fraction))
-            let mixed = hsb ? ColorRef.mixHSB(from, to, clamped) : ColorRef.mixColors(from, to, clamped)
-            if rest.isEmpty {
-                self = mixed
-                return
-            }
-            guard rest.hasPrefix("@"), let made = ColorRef.faded(mixed, rest.dropFirst(), marks) else { return nil }
-            self = made
-            return
-        }
-        if marks.contains(.plus), let plus = side.utf8.firstIndex(of: UInt8(ascii: "+")) {
-            let rest = side[side.utf8.index(after: plus)...]
-            guard !rest.utf8.contains(UInt8(ascii: "+")), let tilde = rest.utf8.lastIndex(of: UInt8(ascii: "~")),
-                  let a = ColorRef(operand: side[..<plus], marks), let b = ColorRef(operand: rest[..<tilde], marks),
-                  !a.isMix, !b.isMix,
-                  let t = ColorRef.number(rest[rest.utf8.index(after: tilde)...]), t.isFinite,
-                  let mixed = ColorRef.mixed(a, b, t) else { return nil }
-            self = mixed
-            return
-        }
-        guard let operand = ColorRef(operand: side, marks) else { return nil }
-        self = operand
-    }
-
-    private init?(operand: Substring, _ marks: Marks) {
-        if marks.contains(.at), let at = operand.utf8.firstIndex(of: UInt8(ascii: "@")) {
-            guard let base = ColorRef(shaded: operand[..<at], marks), let made = ColorRef.faded(base, operand[operand.utf8.index(after: at)...], marks) else { return nil }
-            self = made
-            return
-        }
-        guard let base = ColorRef(shaded: operand, marks) else { return nil }
-        self = base
-    }
-
-    private init?(shaded: Substring, _ marks: Marks) {
-        guard marks.contains(.star), let star = shaded.utf8.firstIndex(of: UInt8(ascii: "*")) else {
-            guard let base = ColorRef(base: shaded, marks) else { return nil }
-            self = base
-            return
-        }
-        guard let base = ColorRef(base: shaded[..<star], marks), let k = ColorRef.number(shaded[shaded.utf8.index(after: star)...]),
-              let made = ColorRef.shaded(base, k) else { return nil }
-        self = made
-    }
-
-    var isMix: Bool {
-        switch self {
-        case .mix, .mixColors, .mixHSB: return true
-        case let .alpha(base, _), let .fixed(base, _), let .shade(base, _): return base.isMix
-        case let .themed(l, d): return l.isMix || d.isMix
-        case .rgba, .token: return false
-        }
+        guard case let .rgba(value) = parse(text, 2) else { return nil }
+        return value
     }
 
     public static func operand(_ v: Value) -> ColorRef? {
-        guard case let .string(s) = v else { return nil }
-        return ColorRef(string: s) ?? (isClear(s) ? .rgba(0) : nil)
+        guard case let .string(text) = v else { return nil }
+        return parse(text, 1)
+    }
+
+    private static func parse(_ text: String, _ mode: UInt64) -> ColorRef? {
+        let size = text.utf8.count
+        guard size <= maxMixedLength else { return nil }
+        var bytes = [UInt8](repeating: 0, count: 8 * size + 8)
+        guard loom_color_parse(mode, text, size, &bytes, bytes.count) == LOOM_BRIDGE_DONE else { return nil }
+        if bytes[0] == 9 { return .token(text) }
+        var reader = LoomRustReader(bytes)
+        return read(&reader)
+    }
+
+    private static func read(_ r: inout LoomRustReader, _ depth: Int = 0) -> ColorRef? {
+        guard depth < 64, let tag = r.byte() else { return nil }
+        switch tag {
+        case 0: return r.text().map(ColorRef.token)
+        case 1: return r.count().map { .rgba(UInt32($0)) }
+        case 2:
+            guard let a = read(&r, depth + 1), let b = read(&r, depth + 1) else { return nil }
+            return .themed(a, b)
+        case 3...8:
+            guard let n = r.double(), let a = read(&r, depth + 1) else { return nil }
+            if tag == 3 { return .shade(a, n) }
+            if tag == 4 { return .alpha(a, n) }
+            if tag == 5 { return .fixed(a, n) }
+            guard let b = read(&r, depth + 1) else { return nil }
+            return tag == 6 ? .mix(a, b, n) : tag == 7 ? .mixColors(a, b, n) : .mixHSB(a, b, n)
+        default: return nil
+        }
+    }
+
+    private var packet: Value {
+        switch self {
+        case let .token(t): return .string(t)
+        case let .rgba(v): return .int(Int(v))
+        case let .themed(a, b): return .list([a.packet, b.packet])
+        case let .shade(a, n): return .list(["shade", a.packet, .double(n)])
+        case let .alpha(a, n): return .list(["alpha", a.packet, .double(n)])
+        case let .fixed(a, n): return .list(["fixed", a.packet, .double(n)])
+        case let .mix(a, b, n): return .list(["mix", a.packet, b.packet, .double(n)])
+        case let .mixColors(a, b, n): return .list(["rgb", a.packet, b.packet, .double(n)])
+        case let .mixHSB(a, b, n): return .list(["hsb", a.packet, b.packet, .double(n)])
+        }
+    }
+
+    private static func answer(_ args: [Value]) -> [UInt8]? {
+        let bytes = LoomRustPacket(.list(args)).bytes
+        return try? loom_color_transform(0, bytes, bytes.count).bytes()
+    }
+
+    private static func transform(_ args: Value...) -> ColorRef? {
+        guard let bytes = answer(args) else { return nil }
+        var reader = LoomRustReader(bytes)
+        guard let color = read(&reader), reader.isAtEnd else { return nil }
+        return color
     }
 
     public static func shaded(_ c: ColorRef, _ factor: Double) -> ColorRef? {
-        guard factor.isFinite else { return nil }
-        let k = Swift.max(0, Swift.min(4, factor))
-        if k == 1 { return c }
-        switch c {
-        case let .rgba(v): return .rgba(packed(scaledBrightness(components(v), k)))
-        case .token: return .shade(c, k)
-        case let .shade(base, existing): return shaded(base, existing * k)
-        case let .alpha(base, o): return shaded(base, k).map { withOpacity($0, o) }
-        case let .fixed(base, o): return shaded(base, k).flatMap { withAlpha($0, o) }
-        case let .themed(l, d):
-            guard let light = shaded(l, k), let dark = shaded(d, k) else { return nil }
-            return .themed(light, dark)
-        case let .mix(a, b, t):
-            guard let a = shaded(a, k), let b = shaded(b, k) else { return nil }
-            return mixed(a, b, t)
-        case let .mixColors(a, b, t):
-            guard let a = shaded(a, k), let b = shaded(b, k) else { return nil }
-            return .mixColors(a, b, t)
-        case let .mixHSB(a, b, t):
-            guard let a = shaded(a, k), let b = shaded(b, k) else { return nil }
-            return .mixHSB(a, b, t)
-        }
+        transform("shade", c.packet, .double(factor))
     }
 
     public static func mixed(_ a: ColorRef, _ b: ColorRef, _ amount: Double) -> ColorRef? {
-        guard amount.isFinite else { return nil }
-        let t = Swift.max(0, Swift.min(1, amount))
-        switch (a, b) {
-        case let (.themed(al, ad), .themed(bl, bd)):
-            guard let light = mixed(al, bl, t), let dark = mixed(ad, bd, t) else { return nil }
-            return .themed(light, dark)
-        case let (.themed(al, ad), _):
-            guard let light = mixed(al, b, t), let dark = mixed(ad, b, t) else { return nil }
-            return .themed(light, dark)
-        case let (_, .themed(bl, bd)):
-            guard let light = mixed(a, bl, t), let dark = mixed(a, bd, t) else { return nil }
-            return .themed(light, dark)
-        default: break
-        }
-        if t == 0 { return a }
-        if t == 1 { return b }
-        if case let .rgba(x) = a, case let .rgba(y) = b { return .rgba(packed(mixedComponents(components(x), components(y), t))) }
-        guard !a.isMix, !b.isMix else { return nil }
-        return .mix(a, b, t)
+        transform("mix", a.packet, b.packet, .double(amount))
+    }
+
+    public static func withAlpha(_ c: ColorRef, _ alpha: Double) -> ColorRef? {
+        transform("fixed", c.packet, .double(alpha))
+    }
+
+    public static func withOpacity(_ c: ColorRef, _ opacity: Double) -> ColorRef {
+        transform("alpha", c.packet, .double(opacity)) ?? c
+    }
+
+    public static func mixedGenericRGB(_ from: ColorRef, _ to: ColorRef, _ fraction: Double, hsb: Bool = false) -> ColorRef {
+        transform(hsb ? "hsb" : "rgb", from.packet, to.packet, .double(fraction)) ?? from
+    }
+
+    public static func hsl(_ h: Double, _ s: Double, _ l: Double, _ a: Double = 1) -> UInt32 {
+        guard case let .rgba(value) = transform("hsl", .double(h), .double(s), .double(l), .double(a)) else { return 0 }
+        return value
+    }
+
+    public var string: String {
+        if case let .token(token) = self { return token }
+        return String(decoding: Self.answer([packet]) ?? [], as: UTF8.self)
     }
 
     public static func mixedComponents(_ a: SIMD4<Double>, _ b: SIMD4<Double>, _ t: Double) -> SIMD4<Double> {
@@ -284,109 +149,6 @@ public enum ColorRef: Hashable {
         return byte(c.x) << 24 | byte(c.y) << 16 | byte(c.z) << 8 | byte(c.w)
     }
 
-    private init?(base: Substring, _ marks: Marks) {
-        guard !base.isEmpty else { return nil }
-        if marks.contains(.hash), base.hasPrefix("#") {
-            let hex = base.dropFirst()
-            guard let value = UInt32(hex, radix: 16) else { return nil }
-            switch hex.count {
-            case 3, 6: self = .rgba(ColorRef.opaque(value, digits: hex.count))
-            case 8: self = .rgba(value)
-            default: return nil
-            }
-        } else {
-            self = .token(String(base))
-        }
-    }
-
-    private static func faded(_ base: ColorRef, _ text: Substring, _ marks: Marks) -> ColorRef? {
-        if marks.contains(.equals), text.hasPrefix("=") { return number(text.dropFirst()).flatMap { withAlpha(base, $0) } }
-        guard let o = number(text), o.isFinite else { return nil }
-        return withOpacity(base, o)
-    }
-
-    public static func withAlpha(_ c: ColorRef, _ alpha: Double) -> ColorRef? {
-        guard alpha.isFinite else { return nil }
-        let a = Swift.max(0, Swift.min(1, alpha))
-        switch c {
-        case let .rgba(v):
-            let byte = a * 255
-            return byte == byte.rounded() ? .rgba(v & 0xffffff00 | UInt32(byte)) : .fixed(c, a)
-        case let .alpha(base, _), let .fixed(base, _): return withAlpha(base, a)
-        case let .themed(l, d):
-            guard let light = withAlpha(l, a), let dark = withAlpha(d, a) else { return nil }
-            return .themed(light, dark)
-        case .token, .shade, .mixColors, .mixHSB: return .fixed(c, a)
-        case .mix: return nil
-        }
-    }
-
-    public static func withOpacity(_ c: ColorRef, _ opacity: Double) -> ColorRef {
-        let o = opacity.isFinite ? Swift.max(0, Swift.min(1, opacity)) : 1
-        switch c {
-        case let .rgba(v):
-            let a = (Double(v & 0xff) * o).rounded()
-            return .rgba(v & 0xffffff00 | UInt32(a))
-        case let .alpha(base, existing): return o == 1 ? c : .alpha(base, existing * o)
-        case let .fixed(base, existing): return o == 1 ? c : .fixed(base, existing * o)
-        case let .themed(l, d): return .themed(withOpacity(l, o), withOpacity(d, o))
-        case .token, .shade, .mixColors, .mixHSB: return o == 1 ? c : .alpha(c, o)
-        case let .mix(a, b, t): return .mix(withOpacity(a, o), withOpacity(b, o), t)
-        }
-    }
-
-    public static func mixedGenericRGB(_ from: ColorRef, _ to: ColorRef, _ fraction: Double, hsb: Bool = false) -> ColorRef {
-        let f = fraction.isFinite ? Swift.max(0, Swift.min(1, fraction)) : 0
-        switch (from, to) {
-        case let (.themed(light, dark), _):
-            let other = to
-            if case let .themed(otherLight, otherDark) = other { return .themed(mixedGenericRGB(light, otherLight, f, hsb: hsb), mixedGenericRGB(dark, otherDark, f, hsb: hsb)) }
-            return .themed(mixedGenericRGB(light, other, f, hsb: hsb), mixedGenericRGB(dark, other, f, hsb: hsb))
-        case let (_, .themed(light, dark)): return .themed(mixedGenericRGB(from, light, f, hsb: hsb), mixedGenericRGB(from, dark, f, hsb: hsb))
-        default: return f == 0 ? from : (f == 1 ? to : (hsb ? .mixHSB(from, to, f) : .mixColors(from, to, f)))
-        }
-    }
-
-    public var string: String {
-        switch self {
-        case let .token(t): return t
-        case let .rgba(v): return ColorRef.hex(v)
-        case let .themed(l, d): return l.string + "|" + d.string
-        case let .alpha(base, o): return base.string + "@" + ColorRef.format(o)
-        case let .fixed(base, o): return base.string + "@=" + ColorRef.format(o)
-        case let .shade(base, k): return base.string + "*" + ColorRef.format(k)
-        case let .mix(a, b, t): return a.string + "+" + b.string + "~" + ColorRef.format(t)
-        case let .mixColors(from, to, f): return "mix(" + from.string + "," + to.string + "," + ColorRef.format(f) + ")"
-        case let .mixHSB(from, to, f): return "mixhsb(" + from.string + "," + to.string + "," + ColorRef.format(f) + ")"
-        }
-    }
-
-    static func hex(_ v: UInt32) -> String {
-        let digits = String(v, radix: 16)
-        return "#" + String(repeating: "0", count: 8 - digits.utf8.count) + digits
-    }
-
-    static func format(_ o: Double) -> String {
-        let r = (o * 10000).rounded() / 10000
-        return r == r.rounded() ? String(Int(r)) : String(r)
-    }
-
-    public static func hsl(_ h: Double, _ s: Double, _ l: Double, _ a: Double = 1) -> UInt32 {
-        func clamp(_ x: Double) -> Double { x.isFinite ? Swift.max(0, Swift.min(1, x)) : 0 }
-        let hue = h.isFinite ? (h.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360 : 0
-        let sat = clamp(s / 100), lig = clamp(l / 100)
-        let q = lig < 0.5 ? lig * (1 + sat) : lig + sat - lig * sat
-        let p = 2 * lig - q
-        func channel(_ t0: Double) -> UInt32 {
-            var t = t0
-            if t < 0 { t += 1 }
-            if t > 1 { t -= 1 }
-            let v: Double
-            if t < 1.0 / 6 { v = p + (q - p) * 6 * t } else if t < 0.5 { v = q } else if t < 2.0 / 3 { v = p + (q - p) * (2.0 / 3 - t) * 6 } else { v = p }
-            return UInt32((clamp(v) * 255).rounded())
-        }
-        return channel(hue + 1.0 / 3) << 24 | channel(hue) << 16 | channel(hue - 1.0 / 3) << 8 | UInt32((clamp(a) * 255).rounded())
-    }
 }
 
 public enum Align: UInt8 {

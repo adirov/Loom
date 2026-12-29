@@ -12,6 +12,63 @@ use std::{
     },
 };
 
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct ParsedCurve {
+    duration: f64,
+    delay: f64,
+    points: [f64; 4],
+    kind: u32,
+}
+
+impl ParsedCurve {
+    fn timing(timing: loom_motion::Timing) -> Self {
+        use loom_motion::{Preset, Timing};
+        let kind = match timing {
+            Timing::Preset(Preset::Linear) => 1,
+            Timing::Preset(Preset::EaseIn) => 2,
+            Timing::Preset(Preset::EaseOut) => 3,
+            Timing::Preset(Preset::EaseInOut) => 4,
+            Timing::Preset(Preset::Default) => 5,
+            Timing::Bezier(_) => 6,
+        };
+        Self { points: timing.control_points(), kind, ..Self::default() }
+    }
+
+    fn curve((duration, curve): (f64, Option<loom_motion::Curve>)) -> Self {
+        use loom_motion::{CurveKind, Timing};
+        let Some(curve) = curve else { return Self { duration, ..Self::default() } };
+        let value = match curve.kind {
+            CurveKind::Preset(p) => Self::timing(Timing::Preset(p)),
+            CurveKind::Bezier(points) => Self::timing(Timing::Bezier(points)),
+            CurveKind::Spring { mass, stiffness, damping, spring_duration } => Self {
+                points: [mass, stiffness, damping, spring_duration], kind: 7, ..Self::default()
+            },
+        };
+        Self { duration, delay: curve.delay, ..value }
+    }
+
+    pub(crate) fn name(bytes: Option<&[u8]>, timing: bool) -> Self {
+        let Some(name) = bytes.and_then(|s| str::from_utf8(s).ok()) else { return Self::default() };
+        if timing {
+            loom_runtime::display::named_timing(name).map(Self::timing).unwrap_or_default()
+        } else {
+            Self::curve(loom_runtime::display::named_curve(name))
+        }
+    }
+
+    pub(crate) fn value(bytes: Option<&[u8]>) -> Self {
+        let Some(data) = bytes else { return Self::default() };
+        loom_runtime::session::packet::page(data, |input| {
+            Self::curve(loom_runtime::display::input_curve(input))
+        }).unwrap_or_default()
+    }
+
+    pub(crate) fn bezier(points: [f64; 4]) -> Self {
+        loom_runtime::display::bezier_timing(points).map(Self::timing).unwrap_or_default()
+    }
+}
+
 static LAST: AtomicU64 = AtomicU64::new(0);
 
 const HEADER: usize = 5;

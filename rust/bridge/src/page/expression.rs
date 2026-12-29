@@ -48,7 +48,7 @@ pub(crate) fn evaluate(
                 super::library::input(&mut out, value)?;
                 return Some(out.0);
             }
-            let environment = Arc::new(Library::hosted(asker, false)).environment();
+            let environment = Arc::new(Library::hosted(asker, true)).environment();
             expression::evaluate(
                 &program,
                 ExprId(expr),
@@ -90,7 +90,9 @@ mod tests {
     }
 
     extern "C" fn ask(_: u64, kind: u32, request: u64, _: usize) {
-        if kind == host::BUILTIN || kind == host::FUNCTION {
+        if kind == host::TRANSLATION {
+            host::answer(request, Some(b"translated"));
+        } else if kind == host::FUNCTION {
             let mut reply = Writer(b"LPI1".to_vec());
             library::input(&mut reply, Text("translated")).unwrap();
             host::answer(request, Some(&reply.0));
@@ -153,6 +155,23 @@ mod tests {
             Asker::new(program.id, ask),
         ));
         assert_eq!(&bytes[4..], &input(&[Text("translated")])[9..]);
+        assert!(free(program.id));
+    }
+
+    #[test]
+    fn standalone_amounts_use_the_same_locale_fields_as_pages() {
+        extern "C" fn separators(_: u64, kind: u32, request: u64, _: usize) {
+            if kind == host::LOCALE_FIELDS
+                && host::with_fast_request(request, |bytes| bytes == [87, 0, 0, 0, 0]) == Some(true)
+            {
+                host::answer(request, Some(&input(&[Text(","), Text(" ")])));
+            }
+        }
+        let source = test_document("state n = 0\nText(text: formatUnits(n, 2))");
+        let program = prepare(0, &source);
+        let args = input(&[List(&[Int(123456)]), List(&[])]);
+        let bytes = take(evaluate(program.id, 0, false, Some(&args), Asker::new(program.id, separators)));
+        assert_eq!(&bytes[4..], &input(&[Text("1 234,56")])[9..]);
         assert!(free(program.id));
     }
 

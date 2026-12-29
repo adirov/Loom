@@ -6,12 +6,15 @@ mod expr;
 const MAX_SOURCE: usize = 16 << 20;
 
 impl Program {
+    pub fn valid_name(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= 64
+            && !name.as_bytes()[0].is_ascii_digit()
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    }
+
     pub fn metal_source(&self, name: &str) -> Result<String> {
-        if name.is_empty()
-            || name.len() > 64
-            || name.as_bytes()[0].is_ascii_digit()
-            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        {
+        if !Self::valid_name(name) {
             return Err("bad shader name".into());
         }
         self.check(true)?;

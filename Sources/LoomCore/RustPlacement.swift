@@ -1,4 +1,3 @@
-import Foundation
 import LoomGeometry
 
 public final class LoomHostLayout {
@@ -7,13 +6,6 @@ public final class LoomHostLayout {
     var leftPlaces: [(element: Element, frame: CGRect)]?
     var leftOffsets: [(element: Element, offset: CGPoint)]?
     package weak var hostedSession: LoomRustSession?
-    private static let whyLog = ProcessInfo.processInfo.environment["TG_WHY"].flatMap { fopen($0, "a") }
-    package static func why(_ kind: String) {
-        guard let whyLog else { return }
-        let names = Thread.callStackSymbols.dropFirst(2).prefix(14).map { line in line.split(whereSeparator: { " ()".contains($0) }).first { $0.contains("$s") || $0.hasPrefix("+0x") }.map(String.init) ?? "?" }
-        fputs("SWIFT \(kind) \(names.joined(separator: " "))\n", whyLog)
-        fflush(whyLog)
-    }
     public let measurer: TextMeasurer
     public internal(set) var measureCount = 0
     package internal(set) var alternativeSwitchCount = 0
@@ -60,7 +52,6 @@ public final class LoomHostLayout {
 
     @discardableResult
     public func placePage(_ runtime: LoomRustSession, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
-        Self.why("place-kept\(keeping.map { Int($0.node) })-lazy\(runtime.lazyAllowed)-res\(runtime.hasLazyRowResources)-keep\(rowKeep ?? -1)".replacingOccurrences(of: " ", with: ""))
         guard runtime.prepareLayout(self) else { return false }
         defer { runtime.measuring = nil }
         var surface: [Value] = [.double(size.width), .double(size.height), .double(runtime.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale / interfaceScale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(runtime.layoutRevision &+ mediaGeneration)]

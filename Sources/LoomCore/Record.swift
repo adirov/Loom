@@ -225,10 +225,18 @@ public struct LoomShapeBuilder {
     let identity: Bool
 
     public init(_ keys: [String]) {
-        let literal = LoomRecordLiteral(keys)
-        shape = literal.shape
-        source = literal.source
-        identity = literal.isPlain
+        let shape = LoomShape.of(keys)
+        self.shape = shape
+        identity = shape.keys == keys
+        if identity {
+            source = Array(keys.indices)
+        } else {
+            var order = [Int](repeating: 0, count: shape.count)
+            for (i, key) in keys.enumerated() {
+                if let index = shape.index(of: key) { order[index] = i }
+            }
+            source = order
+        }
     }
 
     public func make(_ values: [Value]) -> Value {
@@ -240,62 +248,14 @@ public struct LoomShapeBuilder {
 
     public func record(_ values: [Value]) -> LoomRecord {
         if identity, values.count == shape.count { return LoomRecord(shape: shape, values: values) }
-        return LoomRecord(shape: shape, values: LoomRecordLiteral.permuted(values, 0, source))
+        return LoomRecord(shape: shape, values: source.map { $0 < values.count ? values[$0] : .null })
     }
 }
 
 public final class LoomRecordLiteral: Hashable {
     public let keys: [String]
-    public let shape: LoomShape
-    let source: [Int]
-    let isPlain: Bool
 
-    public init(_ keys: [String]) {
-        self.keys = keys
-        let shape = LoomShape.of(keys)
-        self.shape = shape
-        if keys == shape.keys {
-            self.source = Array(keys.indices)
-            self.isPlain = true
-            return
-        }
-        var source = [Int](repeating: -1, count: shape.count)
-        for (i, k) in keys.enumerated() {
-            if let index = shape.index(of: k) { source[index] = i }
-        }
-        self.source = source
-        self.isPlain = false
-    }
-
-    static func permuted(_ values: [Value], _ base: Int, _ source: [Int]) -> [Value] {
-        var out: [Value] = []
-        out.reserveCapacity(source.count)
-        let end = values.count
-        for j in source {
-            let i = base + j
-            out.append(i < end ? values[i] : .null)
-        }
-        return out
-    }
-
-    @inline(__always)
-    func make(_ values: ValueBuffer, from base: Int) -> LoomRecord {
-        let end = Swift.min(values.count, base + shape.count)
-        if isPlain { return LoomRecord(shape: shape, values: base < end ? Array(values[base..<end]) : []) }
-        var out: [Value] = []
-        out.reserveCapacity(source.count)
-        for j in source {
-            out.append(values.at(base + j) ?? .null)
-        }
-        return LoomRecord(shape: shape, values: out)
-    }
-
-    @inline(__always)
-    func make(_ values: [Value], from base: Int) -> LoomRecord {
-        if isPlain, base == 0, values.count == shape.count { return LoomRecord(shape: shape, values: values) }
-        if isPlain { return LoomRecord(shape: shape, values: Array(values[base..<Swift.min(values.count, base + shape.count)])) }
-        return LoomRecord(shape: shape, values: LoomRecordLiteral.permuted(values, base, source))
-    }
+    public init(_ keys: [String]) { self.keys = keys }
 
     public static func == (a: LoomRecordLiteral, b: LoomRecordLiteral) -> Bool { a.keys == b.keys }
     public func hash(into h: inout Hasher) { h.combine(keys) }
@@ -324,15 +284,6 @@ public class LoomFieldSite: Hashable, CustomDebugStringConvertible {
             let i = Int(UInt32(truncatingIfNeeded: c))
             return i < r.values.count ? r.values[i] : .null
         }
-        return miss(r)
-    }
-
-    @inline(__always)
-    func read(value: Value) -> Value? {
-        let c = cache
-        guard let id = value.recordShapeID else { return nil }
-        if UInt32(truncatingIfNeeded: c >> 32) == id { return value.recordField(Int(UInt32(truncatingIfNeeded: c))) }
-        guard case let .record(r) = value else { return nil }
         return miss(r)
     }
 
@@ -516,20 +467,6 @@ public struct LoomRecord: Hashable, Sequence {
 extension LoomRecord: ExpressibleByDictionaryLiteral {
     public init(dictionaryLiteral elements: (String, Value)...) {
         self.init(pairs: elements)
-    }
-}
-
-extension Value {
-    @inline(__always)
-    var recordShapeID: UInt32? {
-        if case let .record(r) = self { return r.shape.id }
-        return nil
-    }
-
-    @inline(__always)
-    func recordField(_ i: Int) -> Value {
-        if case let .record(r) = self { return i < r.values.count ? r.values[i] : .null }
-        return .null
     }
 }
 

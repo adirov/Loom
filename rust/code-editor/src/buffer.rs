@@ -1,7 +1,7 @@
 use crate::lines::LineOffsetIndex;
 use crate::range::NsRange;
 use crate::text::{CR, character_at, composed, string, units};
-use crate::typing::{CodeEdit, CodeTyping, Syntax};
+use crate::typing::{BracketSearch, CodeEdit, CodeTyping, Syntax};
 use std::ops::Range;
 
 /// What one run of edits did to the text: the place, the units removed and the units inserted.
@@ -81,6 +81,9 @@ fn is_trail(unit: u16) -> bool {
 }
 
 fn count_characters(segment: &[u16]) -> usize {
+    if segment.iter().all(|&unit| unit < 128) {
+        return segment.len() - segment.windows(2).filter(|pair| *pair == [CR, 10]).count();
+    }
     loom_strings::characters(&string(segment)).count()
 }
 
@@ -380,6 +383,13 @@ impl CodeBuffer {
             return None;
         }
         CodeTyping::new(&self.text, self.syntax).matching_brackets(self.head(), is_ignored)
+    }
+
+    pub fn brackets(&self, search: BracketSearch, is_ignored: bool) -> BracketSearch {
+        if self.selection.length != 0 {
+            return BracketSearch::Missing;
+        }
+        CodeTyping::new(&self.text, self.syntax).brackets(self.head(), search, is_ignored)
     }
 
     pub fn take_change(&mut self) -> Option<CodeChange> {

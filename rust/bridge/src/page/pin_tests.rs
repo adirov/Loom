@@ -30,7 +30,7 @@ fn photos(draws: bool) -> (Page<'static>, Vec<InstanceId>) {
             }
         }.fillWidth().fillHeight()
     "##);
-    let page = Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(),
+    let page = *Page::prepare_hosted(&data, Trust::App, &[], None, &[], Default::default(), surface(),
         None, Vec::new(), (HostWallpaper::Plain, 0), false, draws, false, LoopPause::FollowWindow, &mut Host).unwrap();
     let session = page.snapshot().unwrap().session;
     let ids: Vec<_> = session.instances().iter().filter(|inst| inst.properties.slice(session.properties()).unwrap().iter().any(|p| p.key == 292)).map(|item| item.identity).collect();

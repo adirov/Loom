@@ -36,7 +36,7 @@ fn least(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
-fn clamped([a, b, c, d]: [f64; 4]) -> Option<Timing> {
+pub fn clamped([a, b, c, d]: [f64; 4]) -> Option<Timing> {
     if ![a, b, c, d].iter().all(|v| v.is_finite()) {
         return None;
     }
@@ -51,8 +51,7 @@ fn space(c: char) -> bool {
 fn cubic(name: &str) -> Option<Timing> {
     let inside = name.strip_suffix(')')?;
     let (function, arguments) = inside.split_at_checked(inside.find('(')?)?;
-    let function = function.to_ascii_lowercase();
-    if function != "cubicbezier" && function != "cubic-bezier" {
+    if !function.eq_ignore_ascii_case("cubicbezier") && !function.eq_ignore_ascii_case("cubic-bezier") {
         return None;
     }
     let mut points = [0.0; 4];
@@ -64,13 +63,13 @@ fn cubic(name: &str) -> Option<Timing> {
     if count == 4 { clamped(points) } else { None }
 }
 
-fn preset(name: &str) -> Option<Timing> {
-    Preset::named(name).map(Timing::Preset)
+pub fn named_timing(name: &str) -> Option<Timing> {
+    Preset::named(name).map(Timing::Preset).or_else(|| cubic(name))
 }
 
 pub(crate) fn timing(values: Values<'_>, value: Value) -> Option<Timing> {
     match value {
-        Value::String(_) => text(values, value).and_then(|name| preset(name).or_else(|| cubic(name))),
+        Value::String(_) => text(values, value).and_then(named_timing),
         Value::List(range) => {
             let &[a, b, c, d] = values.list(range).ok()? else { return None };
             clamped([values.double(a)?, values.double(b)?, values.double(c)?, values.double(d)?])
@@ -119,20 +118,26 @@ fn spread<'a>(values: Values<'a>, mut found: Found<'a>) -> Found<'a> {
     found
 }
 
+pub fn named_curve(name: &str) -> (f64, Option<Curve>) {
+    let curve = sprung(name, 0.0, 0.0).or_else(|| named_timing(name).map(|t| timed(t, 0.25, 0.0)));
+    match curve {
+        Some(curve) => (curve.duration, Some(curve)),
+        None => (crate::number::parse_double(name).unwrap_or(0.0), None),
+    }
+}
+
+pub fn input_curve(input: crate::session::Input<'_>) -> (f64, Option<Curve>) {
+    let constants = crate::binary::Constants::default();
+    let mut arena = crate::values::Arena::default();
+    let Ok(value) = input.value(&constants, &mut arena) else { return (0.0, None) };
+    curve(Values { constants: &constants, arena: &arena }, value)
+}
+
 pub(crate) fn curve(values: Values<'_>, value: Value) -> (f64, Option<Curve>) {
     let whole = |curve: Curve| (curve.duration, Some(curve));
     match value {
         Value::List(_) => timing(values, value).map_or((0.0, None), |t| whole(timed(t, 0.25, 0.0))),
-        Value::String(_) => {
-            let Some(name) = text(values, value) else { return (0.0, None) };
-            if let Some(curve) = sprung(name, 0.0, 0.0) {
-                return whole(curve);
-            }
-            match preset(name).or_else(|| cubic(name)) {
-                Some(timing) => whole(timed(timing, 0.25, 0.0)),
-                None => (crate::number::parse_double(name).unwrap_or(0.0), None),
-            }
-        }
+        Value::String(_) => text(values, value).map_or((0.0, None), named_curve),
         Value::Record(_) => match fields(values, value) {
             Some(found) => described(values, &spread(values, found)),
             None => (0.0, None),

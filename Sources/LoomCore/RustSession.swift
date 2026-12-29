@@ -88,7 +88,7 @@ public class LoomRule {
         session.schedule(deadline)
         return value
     }
-    public func cancelScheduledActions() { pageSession?.control("cancel", nil) }
+    public func cancelScheduledActions() { pageSession?.cancelScheduledActions() }
 }
 
 public final class LoomTestPage: LoomRule {
@@ -171,7 +171,7 @@ public final class LoomTestPage: LoomRule {
     public var actionTimerClock: ((LoomTimerKind, Double, @escaping () -> Void) -> (() -> Void)?)?
     public func activateSources() { pageSession?.activateSources() }
     public func stopSources() { pageSession?.stopSources() }
-    public func cancelPendingAwaits() { pageSession?.control("cancelAwaits", nil); pageSession?.cancelPageCalls() }
+    public func cancelPendingAwaits() { pageSession?.cancelPendingAwaits() }
     public var slots: [Value] { pageSession?.snapshot() ?? refusedState ?? [] }
     @discardableResult public func set(slot: Int, _ value: Value) -> Bool { pageSession?.send([.int(0), .int(slot), value]).contains(slot) == true }
     public func writeBinding(_ element: Element, _ value: Value, newValue: Value? = nil) {
@@ -231,14 +231,14 @@ public final class LoomRustSession {
         if animation != (pendingAnimation * 1000).rounded() / 1000 { animateNextFlush(animation) }
         guard !changed.isEmpty else { return }
         changeCount &+= 1
-        let clean = changedSlots.isEmpty
-        for slot in changed {
-            #if DEBUG || LOOM_DIAGNOSTICS
-            if let previous { observeState(slot, slotValue(slot), replacing: previous[slot]) }
-            #endif
-            changedSlots.insert(slot)
+        #if DEBUG || LOOM_DIAGNOSTICS
+        if let previous {
+            for slot in changed { observeState(slot, slotValue(slot), replacing: previous[slot]) }
         }
-        if clean { delegate?.loomRuntimeNeedsFlush(self) }
+        #endif
+        guard !stateChanged else { return }
+        stateChanged = true
+        delegate?.loomRuntimeNeedsFlush(self)
     }
     func pageEvent(_ kind: UInt8, _ name: String, _ args: [Value]) {
         #if DEBUG || LOOM_DIAGNOSTICS
@@ -260,8 +260,7 @@ public final class LoomRustSession {
             let oldValue = storedTrust
             if oldValue != newValue, let session = pageSession {
                 openingSlots = session.snapshot()
-                pageSession?.cancelPageCalls()
-                pageSession?.stopSources()
+                retire()
                 handle = nil
             }
             storedTrust = newValue
@@ -312,8 +311,8 @@ public final class LoomRustSession {
     }
 
     public func cancelPendingAwaits() {
-        pageSession?.control("cancelAwaits", nil)
-        pageSession?.cancelPageCalls()
+        _ = request([.string("cancelAwaits")])
+        cancelPageCalls()
         #if DEBUG || LOOM_DIAGNOSTICS
         diagnostics?.actionDebugger?.reset()
         #endif
@@ -325,8 +324,8 @@ public final class LoomRustSession {
             let function = Int(source.function), slot = Int(source.slot)
             guard document.functions.indices.contains(function), document.state.indices.contains(slot) else { return nil }
             let name = document.state[slot].name
-            let entry = pageSession?.subscription(index)
-            let args = entry?.args ?? []
+            let entry = subscriptions.indices.contains(index) ? subscriptions[index] : nil
+            let args = entry?.cancel == nil && sourcesStarted ? source.args.map { evaluate($0, []) } : entry?.args ?? []
             return (document.functions[function], name, args.map(redactor.value), redactor.slot(name, slotValue(slot)), entry?.cancel != nil)
         }
     }
@@ -350,22 +349,15 @@ public final class LoomRustSession {
 
     @_spi(LoomTools) public var developerAwaitClock: ((Double, @escaping () -> Void) -> (() -> Void)?)?
 
-    @_spi(LoomTools) public var developerAwaits: [(id: UInt64, exclusive: Bool, timed: Bool)] { suspendedActions.map { ($0.id, $0.exclusive, $0.timed) } }
-
-    private var suspendedActions: [(id: UInt64, exclusive: Bool, timed: Bool, target: String)] {
-        guard pendingAwaitCount != 0, var reader = pageSession?.request([.string("awaits")]), let count = reader.count() else { return [] }
+    @_spi(LoomTools) public var developerAwaits: [(id: UInt64, exclusive: Bool, timed: Bool)] {
+        guard pendingAwaitCount != 0, var reader = request([.string("awaits")]), let count = reader.count() else { return [] }
         return (0 ..< count).compactMap { _ in
-            guard let id = reader.integer(8), let exclusive = reader.byte(), let timed = reader.byte(),
-                  let target = reader.text() else { return nil }
-            return (id, exclusive != 0, timed != 0, target)
+            guard let id = reader.integer(8), let exclusive = reader.byte(), let timed = reader.byte(), reader.text() != nil else { return nil }
+            return (id, exclusive != 0, timed != 0)
         }.sorted { $0.0 < $1.0 }
     }
 
-    public func suspendSources() {
-        guard sourcesStarted else { return }
-        sourcesStarted = false
-        pageSession?.stopSources(suspending: true)
-    }
+    public func suspendSources() { if sourcesStarted { stopSources(suspending: true) } }
 
     public func adopt(libraries new: LoomLibraries?) {
         guard new !== libraries else { return }
@@ -419,17 +411,13 @@ public final class LoomRustSession {
         #if DEBUG
         if let libraries { bindings = libraries.fillingStubs(bindings, document: document, trust: trust) }
         #endif
-        if !LoomStandardLibrary.scopedPluginQueries.isEmpty {
-            for (index, name) in document.functions.enumerated() where bindings.pure[index] != nil {
-                guard let query = LoomStandardLibrary.scopedPluginQueries[name] else { continue }
+        for (index, name) in document.functions.enumerated() where bindings.pure[index] != nil {
+            if let query = LoomStandardLibrary.environmentQueries[name] {
+                bindings.pure[index] = { [weak self] args in query(args, self?.environment) }
+            } else if let query = LoomStandardLibrary.scopedPluginQueries[name] {
                 bindings.pure[index] = { [weak self] args in query(args, self?.delegate) }
             }
-        }
-        for (index, name) in document.functions.enumerated() where bindings.pure[index] != nil {
-            guard let query = LoomStandardLibrary.environmentQueries[name] else { continue }
-            bindings.pure[index] = { [weak self] args in query(args, self?.environment) }
-        }
-        for (index, name) in document.functions.enumerated() where name == "text.measure" || name == "text.size" || name == "text.drawingSize" {
+            guard name == "text.measure" || name == "text.size" || name == "text.drawingSize" else { continue }
             let asksEnvironment = LoomStandardLibrary.environmentQueries[name] == nil
             guard let fallback = bindings.pure[index], spanTextLayout != nil || asksEnvironment else { continue }
             bindings.pure[index] = { [weak self, given = spanTextLayout] args in
@@ -451,7 +439,7 @@ public final class LoomRustSession {
         let resolved = bindings
         #endif
         self.bindings = resolved
-        pageSession?.control("bindings", nil)
+        if handle != nil { _ = request([.string("bindings"), Self.bindings(document, trust, libraries)]) }
         if sourcesStarted { pageSession?.activateSources() }
     }
     public var profiler: LoomProfiler?
@@ -464,15 +452,20 @@ public final class LoomRustSession {
     }
 
     private var rustCurve: LoomCurve?
-    public weak var replacement: LoomRustSession? {
-        didSet {
-            guard replacement != nil else { return }
-            pageSession?.cancelPageCalls()
-            cancelScheduledActions()
-        }
+    public weak var replacement: LoomRustSession? { didSet { if replacement != nil { retire() } } }
+
+    private func retire() {
+        pageRefused = true
+        stopPageRows()
+        schedule(.infinity)
+        cancelScheduledActions()
+        timers = nil
+        stopSources(suspending: false, restart: sourcesStarted)
+        suspended.removeAll()
+        cancelPendingAwaits()
     }
 
-    public func cancelScheduledActions() { pageSession?.control("cancel", nil) }
+    public func cancelScheduledActions() { _ = request([.string("cancel")]); timers?.cancelAll() }
 
     private var successor: LoomRustSession? {
         var next = replacement
@@ -652,9 +645,7 @@ public final class LoomRustSession {
     @discardableResult
     public func set(slot: Int, _ value: Value) -> Bool {
         guard !pageRefused, !isPreparingLazyRowResource, document.state.indices.contains(slot) else { return false }
-        guard let pageSession = pageSession else { return false }
-        let event: [Value] = [.int(0), .int(slot), value]
-        return pageSession.send(event + (askedCurve?.event ?? [])).contains(slot)
+        return send([.int(0), .int(slot), value] + (askedCurve?.event ?? [])).contains(slot)
     }
 
     @discardableResult
@@ -669,14 +660,13 @@ public final class LoomRustSession {
 
     func applyListOps(slot: Int, field: String? = nil, _ ops: [LoomListOp], request: UInt64? = nil) -> Bool {
         guard !pageRefused, !isPreparingLazyRowResource, document.state.indices.contains(slot), !ops.isEmpty else { return false }
-        guard let pageSession = pageSession else { return false }
         if collectingHeights {
             for list in lazyForEaches where document.nodes[Int(list.node)].prop(.rowHeight) != nil {
                 list.lazyState.readFacts()
             }
         }
         let moves = captureMoves(slot: slot, field: field, ops)
-        guard pageSession.send(Self.listEvent(slot, field, ops, request) + (askedCurve?.event ?? [])).contains(slot) else { return false }
+        guard send(Self.listEvent(slot, field, ops, request) + (askedCurve?.event ?? [])).contains(slot) else { return false }
         pending.lazyRowMoves += moves
         return true
     }
@@ -809,7 +799,7 @@ public final class LoomRustSession {
     }
 
     package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || hasPendingChanges }
-    public var hasPendingChanges: Bool { !changedSlots.isEmpty || pending.needsLayout || !pending.changed.isEmpty }
+    public var hasPendingChanges: Bool { stateChanged || pending.needsLayout || !pending.changed.isEmpty }
     package func takeRustCurve() -> LoomCurve? { defer { rustCurve = nil }; return rustCurve }
     private var askedCurve: LoomCurve? {
         guard pendingAnimation > 0 else { return nil }
@@ -841,18 +831,15 @@ public final class LoomRustSession {
         dispatchAction(a, on: e, locals: locals)
     }
 
-
     private let hasWatches: Bool
     private var projectsChanges = false
     private var collectingHeights = false
 
     fileprivate func flushWatches() {
-        if projectsChanges, !changedSlots.isEmpty || page != nil && dirty {
-            _ = accept([.string("projectChanges"), .list([])])
-        }
+        if projectsChanges, stateChanged || page != nil && dirty { _ = accept([.string("projectChanges"), .list([])]) }
     }
 
-    private var changedSlots = SlotSet()
+    private var stateChanged = false
     private var treeRevision: UInt64?
     private var instances: [UInt64: Element] = [:]
     private var needsTree = false
@@ -862,9 +849,9 @@ public final class LoomRustSession {
 
     package func deferFlushForRust() {
         _ = takeAnimation()
-        if !changedSlots.isEmpty || needsTree { hasDeferredRust = true }
+        if stateChanged || needsTree { hasDeferredRust = true }
         needsTree = false
-        changedSlots = SlotSet()
+        stateChanged = false
     }
 
     package func restoreDeferredFlush() {
@@ -947,7 +934,7 @@ public final class LoomRustSession {
     func moveRow(_ list: Element, from: Int, to: Int, holding: Bool, tellsPage: Bool) -> Bool {
         guard !isPreparingLazyRowResource, let id = list.scrollInstance, from != to else { return false }
         if !tellsPage { return readElements() && instances[id] === list }
-        if !changedSlots.isEmpty {
+        if stateChanged {
             func item(at index: Int) -> Element? {
                 if let rows = list.lazyRows { return rows.indices.contains(index) ? rows[index] : nil }
                 return list.children.indices.contains(index) ? list.children[index] : nil
@@ -1159,8 +1146,8 @@ public final class LoomRustSession {
         guard !isPreparingLazyRowResource else { return UpdateResult() }
         stats.flushes &+= 1
         flushWatches()
-        if !changedSlots.isEmpty || needsTree {
-            changedSlots = SlotSet()
+        if stateChanged || needsTree {
+            stateChanged = false
             readElements()
             if let hint = rowHeightHint, !collectingHeights {
                 collectingHeights = true
@@ -1181,26 +1168,16 @@ public final class LoomRustSession {
         return result
     }
 
-
     private struct Host { weak var session: LoomRustSession? }
     private static var hosts: [UInt64: Host] = [:], next: UInt64 = 0
     private static let lock = NSRecursiveLock()
     package static var owners: [LoomRustSessionHost] { lock.withLock { hosts.values.compactMap { $0.session?.owner } } }
     private let id: UInt64
-    fileprivate weak var runtime: LoomRustSession?
+    private var runtime: LoomRustSession? { opening == .borrowed ? nil : self }
     private(set) var directInput = false
     private struct PageCallKey: Hashable { let request: UInt64, branch: Int }
     private var pageCalls: [PageCallKey: LoomCallToken] = [:]
-    final class Subscription {
-        let id: UInt64, args: [Value]
-        var cancel: (() -> Void)?
-        init(_ id: UInt64, _ args: [Value]) { self.id = id; self.args = args }
-        func stop() {
-            let body = cancel
-            cancel = nil
-            body?()
-        }
-    }
+    private typealias Subscription = (id: UInt64, args: [Value], cancel: (() -> Void)?)
     private var subscriptions: [Subscription?] = []
     private var suspended: [[Value]] = []
     private var generation = 0
@@ -1221,7 +1198,6 @@ public final class LoomRustSession {
         defer { projection = nil }
         return handle?.observe([.string(leaves ? "findRow" : "findRowTree"), .int(Int(list.node)), .int(index), width.map { .double($0) } ?? .null, .int(limit)])
     }
-    private let measurementEnvironment: LoomEnvironment?
     private let thread = ObjectIdentifier(Thread.current)
     private weak var rule: LoomRule?
     package weak var owner: LoomRustSessionHost?
@@ -1275,10 +1251,7 @@ public final class LoomRustSession {
         self.init(document: document, environment: measurementEnvironment, initialState: initialState, libraries: libraries, trust: trust, text: text, mode: .borrowed)
         self.rule = rule
         guard open(settings, initialState) else { return nil }
-        if hasWatches, rule is LoomTestPage {
-            projectsChanges = request([.string("projectChanges"), .list([])]) != nil
-        }
-        openingSlots = []
+        projectsChanges = hasWatches && rule is LoomTestPage && request([.string("projectChanges"), .list([])]) != nil
     }
 
     package enum Opening { case borrowed, hosted, platform }
@@ -1291,7 +1264,6 @@ public final class LoomRustSession {
 
     package init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], lazy: Bool = true, libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, profiler: LoomProfiler? = nil, spanTextLayout: LoomSpanTextLayout? = nil, imageSizes: ((String) -> CGSize?)? = nil, text: TextMeasurer? = nil, drawsPins: Bool = false, mode: Opening) {
         id = Self.lock.withLock { Self.next += 1; return Self.next }
-        self.measurementEnvironment = mode == .borrowed ? environment : nil
         self.text = text
         let prepared = LoomDocumentCache.prepared(document)
         self.maximumElements = min(max(1, maximumElements), LoomRuntimeLimits.elements)
@@ -1311,11 +1283,10 @@ public final class LoomRustSession {
         self.environment = environment
         self.imageSizes = imageSizes
         self.spanTextLayout = spanTextLayout
-        self.openingSlots = document.state.map { initialState[$0.name] ?? $0.initial }
+        openingSlots = mode == .borrowed ? [] : document.state.map { initialState[$0.name] ?? $0.initial }
         guard mode != .borrowed else { return }
         (hoverHandlers, scrubHandlers, pressHandlers, dropTargets) = (scan.hover, scan.scrub, scan.press, scan.drops)
         (pinchHandlers, scrollHandlers, lookHandlers) = (scan.pinch, scan.scroll, scan.look)
-        runtime = self
         if trust < .app { resetSlotLimits() }
         resolveHost()
         openHost()
@@ -1323,13 +1294,13 @@ public final class LoomRustSession {
 
     private func openHost() {
         let platform = opening == .platform
+        pageRefused = false
         guard permitsPageSession, open(nil, [:]) else {
             handle = nil
             pageRefused = true
             root = Element(node: document.root, kind: .spacer)
             return
         }
-        pageRefused = false
         projectsChanges = !platform && hasWatches && request([.string("projectChanges"), .list([])]) != nil
         openingSlots = []
         treeRevision = nil
@@ -1343,17 +1314,16 @@ public final class LoomRustSession {
     }
 
     private func open(_ settings: Value?, _ initialState: [String: Value]) -> Bool {
-        let displayOnly = settings != nil
         Self.lock.withLock { Self.hosts[id] = Host(session: self) }
-        let bytes = displayOnly ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) } : [UInt8](document.encoded())
+        let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) } : [UInt8](document.encoded())
         let settings = settings ?? Self.initialSurface
-        let initial = runtime?.slots.enumerated().map { slot, value -> Value in
+        let initial = runtime?.openingSlots.enumerated().map { slot, value -> Value in
             if case let .list(items) = value, items.count >= 256 { return .list([.int(slot), .null, .int(items.count)]) }
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
-        var mode: [Value] = drawsPins ? [.bool(true), .string("drawsPins")] : [.bool(!displayOnly || measurementEnvironment != nil), .string("rawInputs")]
-        if let runtime, trust < .app, runtime.maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(runtime.maximumElements)] }
-        if runtime?.lazyAllowed == false { mode.append(.string("eagerRows")) }
+        var mode: [Value] = [.bool(true), .string(drawsPins ? "drawsPins" : "rawInputs")]
+        if trust < .app, maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(maximumElements)] }
+        if !lazyAllowed { mode.append(.string("eagerRows")) }
         if profiler != nil { mode.append(.string("profile")) }
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), .record([:]), .null] + mode), compact: true)
         let opened = loom_page_open_hosted(bytes, bytes.count, UInt32(trust.rawValue), config.bytes, config.bytes.count, id, Self.ask)
@@ -1364,9 +1334,8 @@ public final class LoomRustSession {
         catch LoomPageFailure.timeLimit { runtime?.exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"; return false }
         catch { return false }
         if let profiler, var reply = request([.string("openingProfile")]) { profiler.probe.read(&reply) }
-        if let runtime, runtime.defaultAwaitTimeout != LoomRuntimeLimits.defaultAwaitTimeout, !setAwaitTimeout(runtime.defaultAwaitTimeout) { return false }
-        if !displayOnly, runtime != nil || rule != nil, deliver([.int(2), .int(0)]) == nil { return false }
-        return true
+        if defaultAwaitTimeout != LoomRuntimeLimits.defaultAwaitTimeout, !setAwaitTimeout(defaultAwaitTimeout) { return false }
+        return runtime == nil && rule == nil || deliver([.int(2), .int(0)]) != nil
     }
     deinit { stopSources(); cancelPageCalls(); cancelWake?(); Self.lock.withLock { Self.hosts[id] = nil } }
     package private(set) var measuringMedia: UInt64?
@@ -1375,7 +1344,7 @@ public final class LoomRustSession {
     private static func handleAsk(_ host: UInt64, _ kind: UInt32, _ request: UInt64, _ length: Int) {
         guard let session = lock.withLock({ hosts[host]?.session }) else { return }
         let runtime = session.runtime
-        let environment: LoomEnvironment? = session.projection?.environment ?? session.measurementEnvironment ?? runtime?.environment ?? session.rule?.environment
+        let environment: LoomEnvironment? = session.projection?.environment ?? session.environment ?? session.rule?.environment
         var bytes = [UInt8](repeating: 0, count: length)
         guard loom_bridge_read(request, &bytes, length) else { return }
         var reader = LoomRustReader(bytes), answer: [UInt8]?
@@ -1466,6 +1435,10 @@ public final class LoomRustSession {
         } catch { failure = error; return false }
     }
 
+    package func editingField(_ editor: Value) -> Element? {
+        guard var reply = request([.string("editing"), editor, .string("owner")], observing: true), let id = reply.integer(8), reply.isAtEnd else { return nil }
+        return instances[id]
+    }
     package func request(_ command: [Value], observing: Bool = false) -> LoomRustReader? {
         guard let handle else { failure = LoomPageFailure.stale; return nil }
         failure = nil
@@ -1504,6 +1477,12 @@ public final class LoomRustSession {
         stats.elements &+= current.count
         return true
     }
+    package func stateChanges(since cursor: inout Value) -> [String]? {
+        guard var reader = request([.string("stateChanges"), cursor]), let page = reader.integer(8), let revision = reader.integer(8),
+              let slots = reader.counts(), reader.isAtEnd, slots.allSatisfy(document.state.indices.contains) else { return nil }
+        cursor = .list([.int(Int(truncatingIfNeeded: page)), .int(Int(truncatingIfNeeded: revision))])
+        return slots.map { document.state[$0].name }
+    }
     package func snapshot() -> [Value] {
         let count = document.state.count
         var reader = request([.string("read"), .null])
@@ -1539,12 +1518,6 @@ public final class LoomRustSession {
         return (head, tail ?? rest)
     }
     func setAwaitTimeout(_ seconds: Double) -> Bool { request([.string("awaitTimeout"), .double(seconds)]) != nil }
-    package func control(_ name: String, _ id: UInt64?) {
-        if name == "cancel" { _ = request([.string(name)]); timers?.cancelAll() }
-        else if name == "bindings", let runtime { _ = request([.string(name), Self.bindings(runtime.document, runtime.trust, runtime.libraries)]) }
-        else if name == "resume" { _ = accept([.string(name)]) }
-        else { _ = request([.string(name)] + (id.map { [.int(Int($0))] } ?? [])) }
-    }
     private var leasedLists: [Int32] = [], rowMotion: Double?, usesHeightHints = false
     package func moveRows(_ duration: Double) { rowMotion = duration; dirty = true }
     package func stopPageRows() {
@@ -1688,10 +1661,14 @@ public final class LoomRustSession {
         failure = nil
         if command.first != .string("send"), activated || !changed.isEmpty && command.dropFirst().first?.asList?.first?.asInt.map({ $0 == 0 || $0 == 1 }) == true { runtime?.countUserAction() }
         if !changed.isEmpty { dirty = true; changesFromRender = command.first == .string("render") }
+        let pageID = actions.isEmpty ? nil : handle?.id
         if ms > 0 { onAnimation?(Double(ms) / 1000) }
         schedule(deadline)
         runtime?.pageChanged(changed, animation: Double(ms) / 1000, previous: previous)
-        for action in actions { action() }
+        for action in actions {
+            guard accepts(pageID) else { return nil }
+            action()
+        }
         if ranAction, command.first == .string("projectChanges"), currentBindings?.pure.contains(where: { $0 != nil }) == true {
             send([.int(10)])
         }
@@ -1726,47 +1703,51 @@ extension LoomRustSession {
         for token in calls { token.cancel() }
     }
 
-    func subscription(_ index: Int) -> Subscription? {
-        guard subscriptions.indices.contains(index), document.sources.indices.contains(index) else { return nil }
-        let source = document.sources[index]
-        if let entry = subscriptions[index], entry.cancel != nil { return entry }
-        return Subscription(0, source.args.map { evaluate($0, []) })
-    }
-
     public func stopSources() { if !isPreparingLazyRowResource { stopSources(suspending: false) } }
 
-    private func stopSources(suspending: Bool) {
+    private func stopSources(suspending: Bool, restart: Bool = false) {
+        sourcesStarted = restart
         generation &+= 1
         guard !subscriptions.isEmpty else { return }
         if suspending { suspended = subscriptions.map { $0?.args ?? [] } }
-        control("suspend", nil)
+        _ = request([.string("suspend")])
         let old = subscriptions
         subscriptions = []
-        for entry in old { entry?.stop() }
+        for entry in old { entry?.cancel?() }
     }
 
     public func activateSources() {
-        guard !isPreparingLazyRowResource else { return }
-        sourcesStarted = true
+        guard !pageRefused, !isPreparingLazyRowResource else { return }
         let next = generation &+ 1
-        stopSources()
+        stopSources(suspending: false, restart: true)
         guard next == generation, !document.sources.isEmpty else { return }
         subscriptions = Array(repeating: nil, count: document.sources.count)
-        control("resume", nil)
+        _ = accept([.string("resume")])
         if generation == next { suspended.removeAll() }
     }
 
-    private func sendHandler(_ name: String, _ args: [Value]) {
-        if let runtime { runtime.handle(name, args) } else { page?.handle(name, args) }
+    private func accepts(_ id: UInt64?) -> Bool {
+        guard !pageRefused, let id, handle?.id == id else { failure = LoomPageFailure.stale; return false }
+        return true
     }
 
     private func effect(_ kind: UInt8, _ name: String, _ args: [Value], _ slot: Int, _ request: UInt64, _ branch: Int) {
+        let pageID = handle?.id
+        func sender(_ token: LoomCallToken? = nil) -> (String, [Value]) -> Void {
+            { [weak self] name, values in
+                DispatchQueue.main.async {
+                    guard let self, self.accepts(pageID), token?.isCancelled != true else { return }
+                    let event: [Value] = kind == 4 ? [.int(8), .int(slot), .int(Int(request))] : [.int(1)]
+                    self.send(event + [.string(name), .list(values)])
+                }
+            }
+        }
         switch kind {
         case 0:
             let key = PageCallKey(request: request, branch: branch)
             let token = LoomCallToken { [weak self] result in
                 DispatchQueue.main.async {
-                    guard let self, self.runtime?.replacement == nil, self.pageCalls.removeValue(forKey: key) != nil else { return }
+                    guard let self, self.accepts(pageID), self.pageCalls.removeValue(forKey: key) != nil else { return }
                     let answer: [Value] = switch result {
                     case let .success(value): [.bool(true), value]
                     case let .failure(error): [.bool(false), error.value]
@@ -1776,47 +1757,39 @@ extension LoomRustSession {
             }
             pageCalls[key] = token
             guard let index = document.functions.firstIndex(of: name), let bindings = currentBindings, bindings.asyncActions.indices.contains(index), let body = bindings.asyncActions[index] else { return token.fail(.string("unimplemented")) }
-            body(args, LoomCall(id: request, origin: origin, trust: trust, token: token) { [weak self] name, values in
-                DispatchQueue.main.async { if !token.isCancelled { self?.sendHandler(name, values) } }
-            })
-            if token.waivesTimeout { control("waive", request) }
+            body(args, LoomCall(id: request, origin: origin, trust: trust, token: token, send: sender(token)))
+            if token.waivesTimeout, accepts(pageID) { _ = self.request([.string("waive"), .int(Int(request))]) }
         case 2:
             guard let index = document.functions.firstIndex(of: name), let body = currentBindings?.actions[index] else { return }
-            body(args, LoomCall(origin: origin, trust: trust) { [weak self] name, values in
-                DispatchQueue.main.async { self?.sendHandler(name, values) }
-            })
+            body(args, LoomCall(origin: origin, trust: trust, send: sender()))
         case 4:
             guard let i = document.sources.firstIndex(where: { Int($0.slot) == slot }), subscriptions.indices.contains(i),
                   request > (subscriptions[i]?.id ?? 0) else { return }
-            let old = subscriptions[i], entry = Subscription(request, args)
-            let previous = old?.args ?? (suspended.indices.contains(i) ? suspended[i] : nil)
-            subscriptions[i] = entry
-            old?.stop()
-            guard live(i, entry), let subscribe = currentBindings?.sources[Int(document.sources[i].function)] else { return }
+            let old = subscriptions[i], previous = old?.args ?? (suspended.indices.contains(i) ? suspended[i] : nil)
+            subscriptions[i] = (request, args, nil)
+            old?.cancel?()
+            guard live(i, request, pageID), let subscribe = currentBindings?.sources[Int(document.sources[i].function)] else { return }
             let slotName = document.state[slot].name
             let call = LoomCall(origin: origin, current: read(slot), previous: previous, trust: trust, listOps: { [weak self] field, ops in
-                guard Thread.isMainThread, let self, self.live(i, entry), !ops.isEmpty else { return false }
-                return self.runtime?.applyListOps(slot: slot, field: field, ops, request: request)
-                    ?? self.send(Self.listEvent(slot, field, ops, request)).contains(slot)
-            }, send: { [weak self] name, values in
-                DispatchQueue.main.async { if let self, self.live(i, entry) { self.sendHandler(name, values) } }
-            })
+                guard Thread.isMainThread, let self, self.live(i, request, pageID), !ops.isEmpty else { return false }
+                return self.applyListOps(slot: slot, field: field, ops, request: request)
+            }, send: sender())
             let cancel = subscribe(args, call) { [weak self] value in
                 let send = { [weak self] in
-                    guard let self, self.live(i, entry) else { return }
+                    guard let self, self.live(i, request, pageID) else { return }
                     self.runtime?.traceInput?("source", slotName, [value])
                     self.send([.int(4), .int(slot), .int(Int(request)), value])
                 }
                 if Thread.isMainThread { send() } else { DispatchQueue.main.async(execute: send) }
             }
-            if live(i, entry) { entry.cancel = cancel } else { cancel() }
+            if live(i, request, pageID) { subscriptions[i]?.cancel = cancel } else { cancel() }
         default:
             if kind == 3 { rule?.onEmit?(name, args) }
             runtime?.pageEvent(kind, name, args)
         }
     }
 
-    private func live(_ index: Int, _ entry: Subscription) -> Bool {
-        subscriptions.indices.contains(index) && subscriptions[index] === entry
+    private func live(_ index: Int, _ request: UInt64, _ pageID: UInt64?) -> Bool {
+        accepts(pageID) && subscriptions.indices.contains(index) && subscriptions[index]?.id == request
     }
 }

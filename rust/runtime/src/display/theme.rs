@@ -79,6 +79,7 @@ impl Ink {
 #[derive(Clone)]
 pub struct Theme {
     pub dark: bool,
+    pub compact: Option<crate::controls::segments::Compact>,
     tokens: Map<String, Rgba>,
     names: HashMap<String, Ink>,
     colors: HashMap<[u64; 4], Ink>,
@@ -224,6 +225,7 @@ impl Theme {
         }
         Self {
             dark,
+            compact: None,
             tokens,
             names: HashMap::new(),
             colors: HashMap::new(),
@@ -236,6 +238,7 @@ impl Theme {
     pub fn new(dark: bool, tokens: HashMap<String, Rgba>) -> Self {
         Self {
             dark,
+            compact: None,
             tokens: tokens.into_iter().collect(),
             names: HashMap::new(),
             colors: HashMap::new(),

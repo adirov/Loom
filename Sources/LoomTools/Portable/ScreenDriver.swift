@@ -27,7 +27,8 @@ import LoomUI
     public static func run(_ session: LoomTestScreen, inspect: () -> LoomElementInspector, sample: () -> [String: [Double]], covered: (Element) -> Bool) throws {
         try session.playScenario()
         let test = session.test, runtime = session.runtime, document = runtime.document
-        var previous = runtime.slots, calls = test.mocks.calls.count, events = test.events.count
+        var cursor = Value.null, calls = test.mocks.calls.count, events = test.events.count
+        guard runtime.stateChanges(since: &cursor) != nil else { throw LoomToolError("unable to read state revision") }
         let missing = document.sources.compactMap { source -> String? in
             guard document.state.indices.contains(Int(source.slot)), document.functions.indices.contains(Int(source.function)) else { return nil }
             let name = document.state[Int(source.slot)].name, function = document.functions[Int(source.function)]
@@ -48,7 +49,7 @@ import LoomUI
             }
             count = 0
             let inspector = inspect(), rows = inspector.inspectionOfEverything()
-            let changes = previous.indices.filter { previous[$0] != runtime.slots[$0] }.map { document.state[$0].name }
+            guard let changes = runtime.stateChanges(since: &cursor) else { throw LoomToolError("unable to read state changes") }
             let report: [String: Any] = ["rows": rows, "changed": changes, "missing": missing, "sample": sample(), "frames": frames,
                 "calls": test.mocks.calls.dropFirst(calls).map(\.name), "events": test.events.dropFirst(events).map(\.name),
                 "findings": LoomElementIndex(rows).validate(safeArea: inspector.bounds, dark: test.scenario.theme == "dark")]
@@ -56,7 +57,6 @@ import LoomUI
             guard let line = readLine() else { return }
             let step = try request(line)
             guard let verb = step["action"]?.asString else { throw LoomToolError("expected an action") }
-            previous = runtime.slots
             (calls, events) = (test.mocks.calls.count, test.events.count)
             func resolve(_ key: String) throws -> Element {
                 guard let path = step[key]?.asString, path.hasPrefix("@0") else { throw LoomToolError("missing \(key)") }

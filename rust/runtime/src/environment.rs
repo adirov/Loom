@@ -39,7 +39,7 @@ pub struct Query<'a> {
     pub arguments: &'a [Value],
 }
 
-pub use crate::builtins::color::cube_root_inputs;
+pub use crate::builtins::color::{Adjustment, Blend, Color, cube_root_inputs, hsl};
 pub use crate::builtins::format_batch::FormatBatch;
 pub use crate::builtins::locale_integer::LocaleInteger;
 
@@ -99,6 +99,7 @@ pub struct Environment<'a> {
     pub eager_rows: bool,
     pub(crate) element_limit: Option<usize>,
     pub(crate) palette: HashMap<String, crate::display::Rgba>,
+    pub(crate) compact: Option<crate::controls::segments::Compact>,
     integers: Option<&'a LocaleInteger>,
     symbols: Option<&'a (dyn Fn(&str) -> bool + Sync)>,
     pub(crate) source_host: Option<&'a dyn crate::host::SourceHost>,
@@ -185,6 +186,11 @@ impl<'a> Environment<'a> {
         }
         self.palette = palette;
         Ok(self)
+    }
+
+    pub fn with_compact_segments(mut self, metrics: [f64; 7]) -> Self {
+        self.compact = crate::controls::segments::Compact::read(metrics);
+        self
     }
 
     pub fn with_translations(mut self, translations: std::sync::Arc<Translations>) -> Self {

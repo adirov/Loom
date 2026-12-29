@@ -147,11 +147,29 @@ fn ends(command: &Command, source: u32) -> bool {
     }
 }
 
+fn close_recording(microphone: Arc<Microphone>) {
+    let connection = {
+        let mut recording = lock(&microphone.recording);
+        recording.closed = true;
+        recording.connection.take()
+    };
+    if let Some(connection) = connection {
+        let _ = connection.shutdown(Shutdown::Both);
+    }
+}
+
+fn replace(id: u32, microphone: Arc<Microphone>) {
+    let previous = lock(&OPEN).insert(id, microphone);
+    if let Some(previous) = previous {
+        close_recording(previous);
+    }
+}
+
 fn start(id: u32, number: Option<u32>, changed: Changed) -> Result<(), ProtocolError> {
     let input = open(number)?;
     let connection = if let Input::Server(server, ..) = &input { Some(server.connection.get_ref().try_clone()?) } else { None };
     let microphone = Arc::new(Microphone { id, changed, recording: Mutex::new(Recording { connection, ..Default::default() }) });
-    lock(&OPEN).insert(id, microphone.clone());
+    replace(id, microphone.clone());
     thread::Builder::new().name("microphone".into()).spawn(move || microphone.run(input)).inspect_err(|_| drop(lock(&OPEN).remove(&id)))?;
     Ok(())
 }
@@ -271,11 +289,7 @@ pub fn loom_microphone_read(id: u32, mut samples: slice::Mut<'_, u8>) -> isize {
 #[ffi_export]
 pub fn loom_microphone_close(id: u32) {
     let Some(microphone) = lock(&OPEN).remove(&id) else { return };
-    let mut recording = lock(&microphone.recording);
-    recording.closed = true;
-    if let Some(connection) = recording.connection.take() {
-        let _ = connection.shutdown(Shutdown::Both);
-    }
+    close_recording(microphone);
 }
 
 #[cfg(test)]
@@ -451,5 +465,47 @@ mod tests {
         assert_eq!((CALLS.load(Ordering::Relaxed), lock(&microphone.recording).samples.len()), (1, 2));
         lock(&microphone.recording).closed = true;
         assert!(!microphone.hear([].into_iter()));
+    }
+
+    #[test]
+    fn reusing_an_active_id_closes_the_previous_recording() {
+        use std::io::Read;
+
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn count(_: u32) {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+
+        let id = 4242;
+        let (server_side, mut peer) = UnixStream::pair().unwrap();
+        server_side.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let connection = server_side.try_clone().unwrap();
+        let previous = Arc::new(Microphone { id, changed: count, recording: Mutex::new(Recording { connection: Some(connection), ..Default::default() }) });
+        let next = Arc::new(Microphone { id, changed: ignore, recording: Mutex::default() });
+
+        replace(id, previous.clone());
+        let worker_mic = previous.clone();
+        let worker = thread::spawn(move || {
+            let server = Server { connection: BufReader::new(server_side), version: protocol::MAX_VERSION };
+            worker_mic.run(Input::Server(server, 5, 7));
+        });
+        replace(id, next.clone());
+
+        assert!(lock(&previous.recording).closed);
+        assert!(lock(&previous.recording).connection.is_none());
+        let mut byte = [0u8; 1];
+        assert_eq!(peer.read(&mut byte).unwrap(), 0);
+        assert!(!previous.hear([1, 2].into_iter()));
+        worker.join().unwrap();
+        assert!(!lock(&previous.recording).lost);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+        assert!(lock(&previous.recording).samples.is_empty());
+        assert!(!lock(&next.recording).closed);
+        assert!(next.hear([3, 4].into_iter()));
+        assert_eq!(lock(&next.recording).samples, [3, 4]);
+
+        loom_microphone_close(id);
+        assert!(lock(&next.recording).closed);
     }
 }

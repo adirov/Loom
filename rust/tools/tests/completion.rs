@@ -258,6 +258,64 @@ fn argument_help_matches_equivalent_labels_out_of_order() {
 }
 
 #[test]
+fn argument_help_ignores_comments_between_arguments_and_labels() {
+    let mut client = Client::new(Host::default());
+    let plain = client.help(r#"Text("x").frame(width: 100, height: ‸24)"#);
+    assert!(plain.ends_with(" #1"));
+    let edge = format!(
+        r#"Text("x").frame /* ) */ {}(width: 100, /*{}*/ height: ‸24)"#,
+        " ".repeat(16),
+        "x".repeat(4070)
+    );
+    for source in [
+        &edge[..],
+        "Text(\"x\").frame(height // a, (\n\n: ‸24)",
+        r#"Text("x").frame /* note, ( */ (width: 100, height: ‸24)"#,
+        "Text(\"x\").frame // note, ( \r\n (width: 100, height: ‸24)",
+        "Text(\"x\").frame /* ( */\n/* ) */(width: 100, height: ‸24)",
+        r#"Text("x").frame(width: 100, /* before, a */ height: ‸24)"#,
+        r#"Text("x").frame(width: 100, /* ( */ height: ‸24)"#,
+        "Text(\"x\").frame(width: 100, // before, a\r\n height: ‸24)",
+        r#"Text("x").frame(/* 🙂 */ height: ‸24, width: 100)"#,
+        r#"Text("x").frame(/* ) */ height /* : */ : ‸"#,
+        r#"Text("/* ) */").frame(width: 100, /* " */ height: ‸24)"#,
+    ] {
+        assert_eq!(client.help(source), plain, "{source}");
+    }
+}
+
+#[test]
+fn argument_help_keeps_quoted_comment_markers_and_stays_out_of_comments() {
+    let mut client = Client::new(Host::default());
+    let call = "func pair(a, b) = a + b\nText(pair(";
+    for arg in [r#""a // b""#, r#""a /* (, */""#, r#""a \" // b""#] {
+        let source = format!("{call}{arg}, ‸");
+        assert_eq!(client.help(&source), "func pair(a, b) #1", "{source}");
+    }
+    assert_eq!(client.help("Text(\"x\").frame(/* height: ‸ */)"), "");
+    assert_eq!(client.help("Text(\"x\").frame(// height: ‸"), "");
+}
+
+#[test]
+fn argument_help_keeps_nested_literals_inside_their_string() {
+    let mut client = Client::new(Host::default());
+    let expected = client.help(r#"Text(replace("names", ‸"Ada", "B"))"#);
+    assert!(expected.starts_with("replace(") && expected.ends_with(" #1"));
+    for source in [
+        r#"Text(replace("🏷 \(join(["Ada", "Lin"], ", "))", ‸"Ada", "B"))"#,
+        r#"Text(replace("\(")")", ‸"Ada", "B"))"#,
+        r#"Text(replace("\("(")", /* ) */ ‸"Ada", "B"))"#,
+        r#"Text(replace("""a ")" b""", ‸"Ada", "B"))"#,
+        r#"Text("\(replace("\(",")", ‸"b", "c"))")"#,
+        r#"Text(replace("🏷 \(join(["Ada", "Lin"], // )
+        ", "))", ‸"Ada", "B"))"#,
+        r#"Text(replace("a", "prefix \(join(["x"], ",")) tail‸", "c"))"#,
+    ] {
+        assert_eq!(client.help(source), expected, "{source}");
+    }
+}
+
+#[test]
 fn argument_help_knows_libraries_modules_and_physics() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [

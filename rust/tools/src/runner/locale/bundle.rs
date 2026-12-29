@@ -249,19 +249,27 @@ fn yearly(standard: i64, rule: &[i64]) -> Option<Yearly> {
     })
 }
 
-pub(super) fn read(file: &[u8], name: &str) -> Option<Rules> {
+pub(super) fn read(file: &[u8], name: &str) -> Option<Option<Rules>> {
     let bundle = Bundle::new(file)?;
     let root = word(bundle.root, 0)?;
     let names = bundle.items(bundle.named(root, "Names")?)?;
     let zones = bundle.items(bundle.named(root, "Zones")?)?;
-    let index = names
-        .iter()
-        .position(|&item| bundle.text(item).as_deref() == Some(name))?;
+    let mut complete = names.len() == zones.len() && !names.is_empty();
+    let index = names.iter().position(|&item| match bundle.text(item) {
+        Some(text) => text == name,
+        None => {
+            complete = false;
+            false
+        }
+    });
+    let Some(index) = index else {
+        return complete.then_some(None);
+    };
     let mut zone = *zones.get(index)?;
     if let Some(target) = bundle.integer(zone) {
         zone = *zones.get(usize::try_from(target).ok()?)?;
     }
-    bundle.rules(root, zone)
+    bundle.rules(root, zone).map(Some)
 }
 
 #[cfg(any(windows, test))]
@@ -352,6 +360,15 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_name_cannot_rule_out_a_zone() {
+        let mut out = Writer(vec![0; 12]);
+        let names = out.list(&[u32::MAX]);
+        let zones = out.list(&[7 << 28]);
+        let root = out.table(&[("Names", names), ("Zones", zones)]);
+        assert!(read(&file(root, &mut out), "Test/Zone").is_none());
+    }
+
+    #[test]
     fn a_bundle_gives_a_zone_and_its_other_name() {
         let mut out = Writer(vec![0; 12]);
         let offsets = out.numbers(&[3_600, 0, 3_600, 3_600]);
@@ -374,7 +391,7 @@ mod tests {
         let root = out.table(&[("Names", names), ("Rules", rules), ("Zones", zones)]);
         let mut file = file(root, &mut out);
         for name in ["Test/Zone", "Test/Same"] {
-            let rules = read(&file, name).unwrap();
+            let rules = read(&file, name).unwrap().unwrap();
             for (at, offset) in [
                 (99, 3_600),
                 (100, 7_200),
@@ -386,7 +403,7 @@ mod tests {
                 assert_eq!(rules.offset(at), offset, "{name} at {at}");
             }
         }
-        assert!(read(&file, "Test/Other").is_none());
+        assert!(matches!(read(&file, "Test/Other"), Some(None)));
         assert!(read(&file[..file.len() / 2], "Test/Zone").is_none());
         file[12] = 0;
         assert!(read(&file, "Test/Zone").is_none());

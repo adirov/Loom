@@ -17,7 +17,7 @@ final class Reorder: RowDrag {
     private let scrollPaths: ScrollPaths?
     private let pressedContent: Affine
     private var pointer: CGPoint?
-    private var isMovedByPage = false
+    private(set) var isMovedByPage = false
     private var settling: Slide?
     private var gapSliding: Slide?
     private var cornersSliding: Slide?

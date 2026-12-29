@@ -4,7 +4,7 @@ use super::{
 };
 use crate::controls::{
     Point,
-    segments::{Layout, Style},
+    segments::{Compact, Layout, Style},
     widgets::SegmentSelection,
 };
 use crate::identity::InstanceId;
@@ -13,6 +13,7 @@ use crate::layout::page::{PageLayout, input};
 use crate::layout::style::LayoutStyle;
 use crate::layout::tree::bit;
 use crate::model::{Frame, Value};
+use super::theme::{Rgba, Theme};
 use crate::session::EvaluatedProperty;
 use crate::values::{Result, Values};
 
@@ -32,6 +33,7 @@ pub struct SegmentTitles {
     pub disabled: bool,
     pub value: f64,
     pub position: Option<f64>,
+    pub custom: Option<Compact>,
 }
 
 pub(super) fn icons_width(count: usize) -> f64 {
@@ -39,9 +41,10 @@ pub(super) fn icons_width(count: usize) -> f64 {
 }
 
 impl SegmentTitles {
-    pub(crate) fn read(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<Self> {
+    pub(crate) fn read(values: Values<'_>, props: &[EvaluatedProperty], themed: Option<Compact>) -> Result<Self> {
         let mut output = Self::default();
         let mut opacity = 1.;
+        let mut plain = true;
         for p in props.iter().filter(|p| p.action.is_none()) {
             let v = input(values, p.value)?;
             match p.key {
@@ -87,6 +90,7 @@ impl SegmentTitles {
                     }
                 }
                 87 => {
+                    plain = p.value == Value::Null;
                     let fields = Fields {
                         values,
                         record: p.value,
@@ -105,8 +109,11 @@ impl SegmentTitles {
                 _ => {}
             }
         }
+        plain &= output.compact && !output.overlapping && output.glass.is_none();
         if output.disabled || opacity < 1. { output.glass = None; }
-        output.fit |= output.icons.iter().any(|icons| !icons.is_empty());
+        let has_icons = output.icons.iter().any(|icons| !icons.is_empty());
+        output.custom = themed.filter(|_| plain && !has_icons);
+        output.fit |= has_icons;
         Ok(output)
     }
 
@@ -154,7 +161,30 @@ impl SegmentTitles {
     }
 
     pub fn font_size(&self) -> f32 {
-        if self.compact { 13. } else { 14. }
+        self.custom.map_or(if self.compact { 13. } else { 14. }, |c| c.font)
+    }
+
+    pub fn track(&self, theme: &Theme) -> Option<Rgba> {
+        self.custom.map(|_| theme.token("segments.track"))
+    }
+
+    pub fn pill_color(&self, theme: &Theme, white: Rgba) -> Rgba {
+        if self.custom.is_some() {
+            return theme.token("segments.selection");
+        }
+        let mut wash = self.ink(theme, true, white);
+        wash[3] = self.pill_alpha(theme.dark);
+        wash
+    }
+
+    pub fn ink(&self, theme: &Theme, selected: bool, white: Rgba) -> Rgba {
+        if self.white {
+            white
+        } else if self.custom.is_some() && !selected {
+            theme.token("segments.inactiveText")
+        } else {
+            theme.token("text")
+        }
     }
 
     pub(crate) fn measure(
@@ -163,6 +193,16 @@ impl SegmentTitles {
         max_width: f64,
         mut width: impl FnMut(&str, f32) -> Option<f64>,
     ) -> Option<Size> {
+        if let Some(custom) = self.custom {
+            let mut sum = 0.;
+            for label in &self.labels {
+                sum += (width(label, custom.font)?.ceil() + custom.inset * 2.).max(custom.minimum);
+            }
+            return Some(Size {
+                width: sum.min(max_width),
+                height: custom.height,
+            });
+        }
         let height = if self.compact { 30. } else { 40. };
         if self.overlapping {
             let mut sum = 0.;
@@ -211,9 +251,9 @@ impl SegmentTitles {
             },
             compact: self.compact,
             overlapping: self.overlapping,
-            rtl,
+            rtl: rtl || self.custom.is_some_and(|c| c.rtl),
             fills_height: true,
-            custom: None,
+            custom: self.custom,
         }
     }
 
@@ -269,6 +309,38 @@ impl PageLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themed_compact_titles_take_the_theme_height_slot_widths_pill_inset_and_direction() {
+        let metrics = [26., 12., 62., 11., 2., 0.35, 0.];
+        let titles = SegmentTitles {
+            labels: vec!["Auto".into(), "Chat Completions".into(), "Responses".into()],
+            compact: true,
+            custom: Compact::read(metrics),
+            ..SegmentTitles::default()
+        };
+        let widths = [26.4, 103.2, 63.5];
+        let mut measured = widths.iter().copied();
+        let size = titles.measure(&LayoutStyle::default(), 400., |_, font| measured.next().filter(|_| font == 12.)).unwrap();
+        assert_eq!((size.width, size.height), (274., 26.));
+        let frame = Frame { x: 0., y: 0., width: 274., height: 26. };
+        let layout = titles.layout(frame, false, &widths);
+        let slots: Vec<_> = layout.slots(0.).map(|slot| [slot.x, slot.y, slot.width, slot.height]).collect();
+        assert_eq!(slots, [[0., 0., 62., 26.], [62., 0., 126., 26.], [188., 0., 86., 26.]]);
+        let pill = titles.selected(&layout).unwrap();
+        assert_eq!([pill.x, pill.y, pill.width, pill.height], [2., 2., 58., 22.]);
+        let mirrored = SegmentTitles { custom: Compact::read([26., 12., 62., 11., 2., 0.35, 1.]), ..titles.clone() };
+        let slots: Vec<_> = mirrored.layout(frame, false, &widths).slots(0.).map(|slot| slot.x).collect();
+        assert_eq!(slots, [212., 86., 0.]);
+        let theme = Theme::standard(true);
+        assert_eq!(titles.ink(&theme, true, [1.; 4]), theme.token("text"));
+        assert_eq!(titles.ink(&theme, false, [1.; 4]), theme.token("segments.inactiveText"));
+        assert_eq!(titles.track(&theme), Some(theme.token("segments.track")));
+        assert_eq!(SegmentTitles { custom: None, ..titles.clone() }.track(&theme), None);
+        for broken in [[f64::NAN, 12., 62., 11., 2., 0.35, 0.], [26., 12., 62., 11., 13., 0.35, 0.], [26., 0., 62., 11., 2., 0.35, 0.], [26., 12., -1., 11., 2., 0.35, 0.]] {
+            assert_eq!(Compact::read(broken), None);
+        }
+    }
 
     #[test]
     fn fitted_titles_measure_and_follow_the_fractional_selection() {
@@ -570,6 +642,15 @@ impl super::Scene {
             tracks.sample(19, start, end - start, 1., |t| [sample(t).width, target.height]);
         }
         Some((target, tracks.play(super::LoopPart::Turn)))
+    }
+
+    pub fn shown_segment(&self, page: &PageLayout, element: u32) -> Option<usize> {
+        let (titles, _) = page.segment_titles(element)?;
+        let position = match self.strips.get(page.identity(element)) {
+            Some(strip) => strip.state.position?,
+            None => titles.position.or_else(|| titles.picked().map(|i| i as f64))?,
+        };
+        (position.round() >= 0.).then_some(position.round() as usize)
     }
 
     pub fn selection_pill(

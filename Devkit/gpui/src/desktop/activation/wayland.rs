@@ -58,13 +58,13 @@ struct Seat {
 
 #[derive(Default)]
 struct State {
-    activation: Option<XdgActivationV1>,
+    activation: Option<(u32, XdgActivationV1)>,
     seat: Option<Seat>,
     press: Option<Press>,
     question: u32,
     answer: Option<String>,
-    gestures: Option<ZwpPointerGesturesV1>,
-    idle: Option<ZwpIdleInhibitManagerV1>,
+    gestures: Option<(u32, ZwpPointerGesturesV1)>,
+    idle: Option<(u32, ZwpIdleInhibitManagerV1)>,
     awake: bool,
     inhibitor: Option<ZwpIdleInhibitorV1>,
     turns: Turns,
@@ -146,7 +146,7 @@ impl State {
         let focused = self.seat.as_ref().and_then(|seat| seat.focused.as_ref());
         let pressed = self.press.as_ref().map(|press| &press.surface);
         let surface = focused.into_iter().chain(pressed).find(|surface| self.awake && surface.is_alive());
-        let inhibitor = self.idle.as_ref().zip(surface).map(|(idle, surface)| idle.create_inhibitor(surface, queue, ()));
+        let inhibitor = self.idle.as_ref().zip(surface).map(|((_, idle), surface)| idle.create_inhibitor(surface, queue, ()));
         if let Some(old) = std::mem::replace(&mut self.inhibitor, inhibitor) {
             old.destroy();
         }
@@ -169,22 +169,50 @@ impl Dispatch<WlRegistry, ()> for State {
     fn event(state: &mut Self, registry: &WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, queue: &QueueHandle<Self>) {
         match event {
             wl_registry::Event::Global { name, interface, .. } if interface == XdgActivationV1::interface().name => {
-                state.activation = Some(registry.bind(name, 1, queue, ()));
+                if let Some((_, old)) = state.activation.take() {
+                    old.destroy();
+                }
+                state.activation = Some((name, registry.bind(name, 1, queue, ())));
             }
             wl_registry::Event::Global { name, interface, .. } if interface == ZwpIdleInhibitManagerV1::interface().name => {
-                state.idle = Some(registry.bind(name, 1, queue, ()));
+                if let Some((_, old)) = state.idle.take() {
+                    old.destroy();
+                }
+                state.idle = Some((name, registry.bind(name, 1, queue, ())));
             }
             wl_registry::Event::Global { name, interface, version } if interface == ZwpPointerGesturesV1::interface().name => {
-                state.gestures = Some(registry.bind(name, version.min(3), queue, ()));
+                if let Some((_, old)) = state.gestures.take()
+                    && old.version() >= zwp_pointer_gestures_v1::REQ_RELEASE_SINCE
+                {
+                    old.release();
+                }
+                state.gestures = Some((name, registry.bind(name, version.min(3), queue, ())));
             }
             wl_registry::Event::Global { name, interface, version } if interface == WlSeat::interface().name && state.seat.is_none() => {
                 let seat = registry.bind(name, version.min(7), queue, ());
                 state.seat = Some(Seat { global: name, seat, pointer: None, keyboard: None, pinch: None, pointed: None, focused: None });
             }
             wl_registry::Event::GlobalRemove { name } => {
+                if let Some((_, activation)) = state.activation.take_if(|(id, _)| *id == name) {
+                    activation.destroy();
+                    return;
+                }
+                if let Some((_, idle)) = state.idle.take_if(|(id, _)| *id == name) {
+                    idle.destroy();
+                    return;
+                }
+                if let Some((_, gestures)) = state.gestures.take_if(|(id, _)| *id == name) {
+                    if gestures.version() >= zwp_pointer_gestures_v1::REQ_RELEASE_SINCE {
+                        gestures.release();
+                    }
+                    return;
+                }
                 if let Some(mut seat) = state.seat.take_if(|seat| seat.global == name) {
                     seat.drop_pointer();
                     seat.drop_keyboard();
+                    if seat.seat.version() >= wl_seat::REQ_RELEASE_SINCE {
+                        seat.seat.release();
+                    }
                     state.press = None;
                     state.turns = Turns::default();
                 }
@@ -202,7 +230,7 @@ impl Dispatch<WlSeat, ()> for State {
             state.turns = Turns::default();
         } else if seat.pointer.is_none() {
             let pointer = seat.seat.get_pointer(queue, ());
-            seat.pinch = state.gestures.as_ref().map(|gestures| gestures.get_pinch_gesture(&pointer, queue, ()));
+            seat.pinch = state.gestures.as_ref().map(|(_, gestures)| gestures.get_pinch_gesture(&pointer, queue, ()));
             seat.pointer = Some(pointer);
         }
         if !capabilities.contains(Capability::Keyboard) {
@@ -306,7 +334,7 @@ impl Shell {
         self.catch_up()?;
         let press = self.state.press.as_ref().filter(|press| press.received.elapsed() < LIFETIME && press.surface.is_alive())?;
         let (serial, surface) = (press.serial, press.surface.clone());
-        let (activation, seat) = (self.state.activation.clone()?, self.state.seat.as_ref()?.seat.clone());
+        let (activation, seat) = (self.state.activation.as_ref()?.1.clone(), self.state.seat.as_ref()?.seat.clone());
         let request = activation.get_activation_token(&self.queue.handle(), self.state.ask());
         request.set_serial(serial, &seat);
         request.set_surface(&surface);
@@ -324,7 +352,7 @@ impl Shell {
 
     fn activate(&mut self, surface: &WlSurface, token: &str) {
         if self.catch_up().is_some()
-            && let Some(activation) = &self.state.activation
+            && let Some((_, activation)) = &self.state.activation
         {
             activation.activate(token.into(), surface);
             _ = self.connection.flush();
@@ -833,5 +861,151 @@ mod tests {
             assert_eq!(unclaimed.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
         }
         assert!(unclaimed.shell.state.turns.gestures.is_empty());
+    }
+
+    #[test]
+    fn removed_or_replaced_globals_are_destroyed_and_released() {
+        let mut desktop = Desktop::start_after(Duration::ZERO);
+        let seen = |desktop: &mut Desktop| -> Vec<Request> {
+            desktop.sync();
+            desktop.sync();
+            desktop.requests.try_iter().collect()
+        };
+        let bound_id = |requests: &[Request], registry: u32, global: u32| -> u32 {
+            requests
+                .iter()
+                .rfind(|(target, opcode, args)| *target == registry && *opcode == wl_registry::REQ_BIND_OPCODE && args.first() == Some(&global))
+                .unwrap()
+                .2
+                .last()
+                .copied()
+                .unwrap()
+        };
+        let sent_to = |requests: &[Request], object: u32, opcode: u16| -> bool {
+            requests.iter().any(|(target, op, _)| *target == object && *op == opcode)
+        };
+
+        desktop.sync();
+        desktop.sync();
+        let initial: Vec<Request> = desktop.requests.try_iter().collect();
+        let (registry, _, bound) = initial.iter().rfind(|(_, _, a)| a.len() > 3 && a[1..].starts_with(&text("wl_seat"))).unwrap();
+        (desktop.registry, desktop.seat) = (*registry, *bound.last().unwrap());
+        let first_activation = bound_id(&initial, desktop.registry, ACTIVATION);
+        let first_idle = bound_id(&initial, desktop.registry, IDLE);
+        let first_gestures = bound_id(&initial, desktop.registry, GESTURES);
+        let first_seat = desktop.seat;
+
+        announce(&desktop.socket, desktop.registry, ACTIVATION + 10, "xdg_activation_v1", 1);
+        let replaced = seen(&mut desktop);
+        let second_activation = bound_id(&replaced, desktop.registry, ACTIVATION + 10);
+        assert!(sent_to(&replaced, first_activation, xdg_activation_v1::REQ_DESTROY_OPCODE));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[ACTIVATION]);
+        assert!(desktop.shell.state.activation.is_some());
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[ACTIVATION + 10]);
+        let removed_activation = seen(&mut desktop);
+        assert!(desktop.shell.state.activation.is_none());
+        assert!(sent_to(&removed_activation, second_activation, xdg_activation_v1::REQ_DESTROY_OPCODE));
+
+        announce(&desktop.socket, desktop.registry, IDLE + 10, "zwp_idle_inhibit_manager_v1", 1);
+        let replaced = seen(&mut desktop);
+        let second_idle = bound_id(&replaced, desktop.registry, IDLE + 10);
+        assert!(sent_to(&replaced, first_idle, zwp_idle_inhibit_manager_v1::REQ_DESTROY_OPCODE));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[IDLE]);
+        assert!(desktop.shell.state.idle.is_some());
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[IDLE + 10]);
+        let removed_idle = seen(&mut desktop);
+        assert!(desktop.shell.state.idle.is_none());
+        assert!(sent_to(&removed_idle, second_idle, zwp_idle_inhibit_manager_v1::REQ_DESTROY_OPCODE));
+        assert!(!desktop.shell.keep_awake(true));
+
+        announce(&desktop.socket, desktop.registry, GESTURES + 10, "zwp_pointer_gestures_v1", 3);
+        let replaced = seen(&mut desktop);
+        let second_gestures = bound_id(&replaced, desktop.registry, GESTURES + 10);
+        assert!(sent_to(&replaced, first_gestures, zwp_pointer_gestures_v1::REQ_RELEASE_OPCODE));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[GESTURES]);
+        assert!(desktop.shell.state.gestures.is_some());
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[GESTURES + 10]);
+        let removed_gestures = seen(&mut desktop);
+        assert!(desktop.shell.state.gestures.is_none());
+        assert!(sent_to(&removed_gestures, second_gestures, zwp_pointer_gestures_v1::REQ_RELEASE_OPCODE));
+
+        announce(&desktop.socket, desktop.registry, SEAT + 10, "wl_seat", 7);
+        let extra_seat = seen(&mut desktop);
+        assert!(!sent_to(&extra_seat, first_seat, wl_seat::REQ_RELEASE_OPCODE));
+        assert_eq!(desktop.shell.state.seat.as_ref().map(|seat| seat.global), Some(SEAT));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[SEAT + 10]);
+        assert_eq!(desktop.shell.state.seat.as_ref().map(|seat| seat.global), Some(SEAT));
+        desktop.emit(desktop.registry, wl_registry::EVT_GLOBAL_REMOVE_OPCODE, &[SEAT]);
+        let removed_seat = seen(&mut desktop);
+        assert!(desktop.shell.state.seat.is_none());
+        assert!(sent_to(&removed_seat, first_seat, wl_seat::REQ_RELEASE_OPCODE));
+    }
+
+    #[test]
+    fn old_gestures_and_seat_versions_skip_release() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue();
+        let handle = queue.handle();
+        let registry = connection.display().get_registry(&handle, ());
+        let mut state = State::default();
+        let drain = |server: &mut UnixStream| -> Vec<Request> {
+            connection.flush().unwrap();
+            std::iter::from_fn(|| receive(server)).collect()
+        };
+        let dispatch = |state: &mut State, event| {
+            <State as Dispatch<WlRegistry, ()>>::event(state, &registry, event, &(), &connection, &handle);
+        };
+        let registry_id = registry.id().protocol_id();
+        let bound_id = |requests: &[Request], global: u32| -> u32 {
+            requests
+                .iter()
+                .rfind(|(target, opcode, args)| *target == registry_id && *opcode == wl_registry::REQ_BIND_OPCODE && args.first() == Some(&global))
+                .unwrap()
+                .2
+                .last()
+                .copied()
+                .unwrap()
+        };
+        let sent_to = |requests: &[Request], object: u32, opcode: u16| -> bool {
+            requests.iter().any(|(target, op, _)| *target == object && *op == opcode)
+        };
+
+        dispatch(&mut state, wl_registry::Event::Global { name: 1, interface: "zwp_pointer_gestures_v1".into(), version: 1 });
+        let gestures_v1 = bound_id(&drain(&mut server), 1);
+        dispatch(&mut state, wl_registry::Event::Global { name: 2, interface: "zwp_pointer_gestures_v1".into(), version: 2 });
+        let after_replace = drain(&mut server);
+        let gestures_v2 = bound_id(&after_replace, 2);
+        assert!(!sent_to(&after_replace, gestures_v1, zwp_pointer_gestures_v1::REQ_RELEASE_OPCODE));
+        let (_, gestures_v2_proxy) = state.gestures.as_ref().cloned().unwrap();
+        dispatch(&mut state, wl_registry::Event::GlobalRemove { name: 2 });
+        let after_remove_v2 = drain(&mut server);
+        assert!(state.gestures.is_none());
+        assert!(!gestures_v2_proxy.is_alive());
+        assert!(sent_to(&after_remove_v2, gestures_v2, zwp_pointer_gestures_v1::REQ_RELEASE_OPCODE));
+
+        dispatch(&mut state, wl_registry::Event::Global { name: 3, interface: "zwp_pointer_gestures_v1".into(), version: 1 });
+        let gestures_v1_again = bound_id(&drain(&mut server), 3);
+        dispatch(&mut state, wl_registry::Event::GlobalRemove { name: 3 });
+        let after_remove_v1 = drain(&mut server);
+        assert!(state.gestures.is_none());
+        assert!(!sent_to(&after_remove_v1, gestures_v1_again, zwp_pointer_gestures_v1::REQ_RELEASE_OPCODE));
+
+        dispatch(&mut state, wl_registry::Event::Global { name: 4, interface: "wl_seat".into(), version: 4 });
+        let seat_v4 = bound_id(&drain(&mut server), 4);
+        dispatch(&mut state, wl_registry::Event::GlobalRemove { name: 4 });
+        let after_remove_seat_v4 = drain(&mut server);
+        assert!(state.seat.is_none());
+        assert!(!sent_to(&after_remove_seat_v4, seat_v4, wl_seat::REQ_RELEASE_OPCODE));
+
+        dispatch(&mut state, wl_registry::Event::Global { name: 5, interface: "wl_seat".into(), version: 5 });
+        let seat_v5 = bound_id(&drain(&mut server), 5);
+        let seat_v5_proxy = state.seat.as_ref().unwrap().seat.clone();
+        dispatch(&mut state, wl_registry::Event::GlobalRemove { name: 5 });
+        let after_remove_seat_v5 = drain(&mut server);
+        assert!(state.seat.is_none());
+        assert!(!seat_v5_proxy.is_alive());
+        assert!(sent_to(&after_remove_seat_v5, seat_v5, wl_seat::REQ_RELEASE_OPCODE));
     }
 }

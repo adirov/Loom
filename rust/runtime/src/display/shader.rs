@@ -1035,6 +1035,26 @@ fn scatter_grid(
     requested_limit: f32,
     trusted: bool,
 ) -> Option<[f32; 4]> {
+    let limit = scatter_limit(requested_limit, trusted);
+    let (columns, rows, block) = scatter_dimensions(width, height, requested, limit)?;
+    Some([columns as f32, rows as f32, block as f32, 0.0])
+}
+
+pub fn scatter_limit(requested_limit: f32, trusted: bool) -> usize {
+    let most = if trusted { MAX_APP_SCATTER_BLOCKS } else { MAX_SCATTER_BLOCKS };
+    if requested_limit >= 1.0 && requested_limit.is_finite() {
+        requested_limit.min(most as f32) as usize
+    } else {
+        most
+    }
+}
+
+pub fn scatter_dimensions(
+    width: f64,
+    height: f64,
+    requested: f64,
+    limit: usize,
+) -> Option<(usize, usize, f64)> {
     if !width.is_finite()
         || !height.is_finite()
         || width <= 0.0
@@ -1044,12 +1064,6 @@ fn scatter_grid(
     {
         return None;
     }
-    let most = if trusted { MAX_APP_SCATTER_BLOCKS } else { MAX_SCATTER_BLOCKS };
-    let limit = if requested_limit >= 1.0 && requested_limit.is_finite() {
-        requested_limit.min(most as f32) as usize
-    } else {
-        most
-    };
     if limit == 0 {
         return None;
     }
@@ -1082,7 +1096,7 @@ fn scatter_grid(
         step = low;
     }
     let (columns, rows) = dimensions(step);
-    Some([columns as f32, rows as f32, (base + step) as f32, 0.0])
+    Some((columns, rows, base + step))
 }
 
 pub fn effect_reach(name: &str, arguments: &ShaderArguments, blurs: &[super::FillBlur], [width, height]: [f64; 2]) -> f64 {

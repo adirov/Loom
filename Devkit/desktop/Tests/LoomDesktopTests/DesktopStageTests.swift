@@ -1570,6 +1570,41 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
+    func testTheAppHearsOnceOfADroppedRow() throws {
+        let source = """
+        state rows = ["a", "b", "c"]
+        state moves = []
+        VStack(spacing: 0) {
+            for row in rows key row { HStack { Media(row).frame(width: 30, height: 30).id(row) }.frame(width: 200, height: 40) }
+                .onMove { rows = ["b", "c", "a"]; moves = moves + [str(from) + str(to)] }
+        }
+        """
+        for (inRust, isBack) in [(false, false), (false, true), (true, false), (true, true)] {
+            hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
+            var hosts: [String: LoomHostView] = [:], heard: [Value?] = []
+            let moves: Value = .list(isBack ? [] : ["02"]), name = "in Rust: \(inRust), back: \(isBack)"
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), media: { element, _ in
+                let host = LoomHostView(frame: .zero)
+                hosts[element.style.image] = host
+                return LoomViewSlot(host)
+            }, trust: .app)
+            try show(view)
+            settle()
+            let start = view.convert(view.rect(of: try XCTUnwrap(view.element(id: "a"))).origin, to: nil)
+            view.onUpdate = { [unowned view] _ in heard.append(view.value(of: "moves")) }
+            mouse(1, Float(start.x), Float(start.y), 0, 1, 0)
+            for step in (1...12).map({ Float($0) * 7 }) + (isBack ? [30, 15] : []) {
+                mouse(0, Float(start.x), Float(start.y) + step, 1, 1, 0)
+                draw()
+            }
+            mouse(2, Float(start.x), Float(start.y) + (isBack ? 15 : 84), 0, 1, 0)
+            settle()
+            XCTAssertEqual(view.value(of: "moves"), moves, name)
+            XCTAssertEqual(heard.last, moves, name)
+            for (id, host) in hosts { XCTAssertEqual(host.frame.minY, view.rect(of: try XCTUnwrap(view.element(id: id))).minY, accuracy: 0.5, "\(id) \(name)") }
+        }
+    }
+
     func testEscapeAndASwipeGoBackAndAShortSwipeDoesNot() throws {
         let root = try startList()
         try click("first", in: root.document)

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 enum TextCheckingToggle: String, CaseIterable {
@@ -45,15 +46,7 @@ extension TextEditorSpellingChoice {
 }
 
 extension LoomTextCheckingSession.Mark {
-    init?(state: Int) {
-        if state & Self.spelling.rawValue != 0 {
-            self = .spelling
-        } else if state & Self.grammar.rawValue != 0 {
-            self = .grammar
-        } else {
-            return nil
-        }
-    }
+    init?(state: Int) { self.init(rawValue: loom_checking_mark(state)) }
 }
 
 extension LoomTextCheckingSession {

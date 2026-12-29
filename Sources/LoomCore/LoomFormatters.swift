@@ -1,42 +1,5 @@
 import Foundation
 
-extension VM {
-    static func localizedFormat(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
-        guard let input = args.first, let value = input.asDouble, value.isFinite else { return .null }
-        let option = args.count > 1 ? args[1] : .null
-        let locale = env?.loomLocale ?? LoomEnvironmentDefaults.locale
-        let timeZone = env?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
-        switch fn {
-        case .formatNumber, .formatCurrency:
-            let currencyCode = fn == .formatCurrency ? option.asString : nil
-            if fn == .formatCurrency {
-                guard let code = currencyCode, code.utf8.count == 3, code.utf8.allSatisfy({ (65...90).contains($0) }) else { return .null }
-            }
-            let maxFractionDigits = currencyCode == nil ? option.asInt.map { max(0, min($0, 12)) } : nil
-            if currencyCode == nil, let whole = LoomFormatters.wholeNumber(input),
-               let text = LoomFormatters.formatInteger(whole, locale: locale) { return string(text) }
-            let number: NSNumber
-            if case let .int(integer) = input { number = LoomFormatters.exactNumber(Int64(integer)) } else { number = NSNumber(value: value) }
-            return LoomFormatters.formatNumber(number, locale: locale, currencyCode: currencyCode, maxFractionDigits: maxFractionDigits).map(string) ?? .null
-        case .formatDate, .relativeDate:
-            return LoomFormatters.dateLabel(fn, value: value, args: args, locale: locale, timeZone: timeZone)
-        case .formatFileSize:
-            guard value >= 0 else { return .null }
-            if #available(macOS 10.15, *) {
-                return LoomFormatters.formatFileSize(value, locale: locale).map(string) ?? .null
-            }
-            return string(ByteCountFormatter.string(fromByteCount: input.asInt.map(Int64.init) ?? Int64.max, countStyle: .file))
-        case .formatDuration:
-            if option.asString == "full" {
-                guard value >= 0, value <= 253_402_300_799 else { return .null }
-                return LoomFormatters.formatFullDuration(value, locale: locale).map(string) ?? .null
-            }
-            return LoomFormatters.durationLabel(value, locale: locale)
-        default: return .null
-        }
-    }
-}
-
 struct FormatterKey<Context: Hashable, Option: Hashable>: Hashable {
     let context: Context
     let option: Option

@@ -1,6 +1,10 @@
 use crate::media_clock::{MediaClock, MediaEvent, MediaShown, MediaSource, MediaTimeline};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[path = "reel.rs"]
+mod reel;
+pub use reel::Reel;
+
 pub const MAX_FRAME_SIDE: u32 = 16_384;
 pub const MAX_FRAME_BYTES: usize = 256 << 20;
 pub const MAX_ROW_BYTES: usize = MAX_FRAME_SIDE as usize * 4 + 4096;
@@ -109,6 +113,7 @@ struct Element {
     ahead: Vec<usize>,
     turn: u64,
     told: Option<String>,
+    has_failed: bool,
 }
 
 pub struct FrameStore<P = FramePixels> {
@@ -124,6 +129,7 @@ pub struct FrameStore<P = FramePixels> {
     now: f64,
     is_active: bool,
     is_reduced: bool,
+    playing: HashMap<(u64, u64), reel::Playing>,
 }
 
 impl<P> Default for FrameStore<P> {
@@ -141,6 +147,7 @@ impl<P> Default for FrameStore<P> {
             now: 0.,
             is_active: false,
             is_reduced: false,
+            playing: HashMap::new(),
         }
     }
 }
@@ -154,6 +161,14 @@ pub fn frame_key(name: &str) -> Option<&str> {
             || part.split_once('=').is_some_and(|(name, _)| ["count", "end", "from", "to", "rate", "play", "at"].contains(&name))
     };
     parts.all(is_option).then_some(key)
+}
+
+fn end_frame(source: &MediaSource<'_>, (first, last): (usize, usize)) -> usize {
+    if source.has("end=first") { first } else { last }
+}
+
+fn is_over(source: &MediaSource<'_>, (first, last): (usize, usize), rate: u32, elapsed: f64) -> bool {
+    !source.repeats() && elapsed >= (last - first + 1) as f64 / f64::from(rate) * f64::from(source.passes())
 }
 
 fn batch_capacity(frame: &FrameKey) -> usize {
@@ -228,6 +243,7 @@ impl<P> FrameStore<P> {
         let previous = self.elements.get(&element).filter(|known| known.frame == frame && known.clock == id);
         let mut index = previous.and_then(|known| known.index);
         let mut told = self.elements.get(&element).and_then(|known| known.told.clone());
+        let mut has_failed = self.elements.get(&element).is_some_and(|known| known.has_failed && known.frame.key == frame.key);
         let mut ahead = Vec::new();
         let mut total = None;
         if let SourceState::Ready(info, timeline) = &opened.state
@@ -255,12 +271,21 @@ impl<P> FrameStore<P> {
                 };
                 shown.events = media.events;
                 shown.events.retain(|event| !matches!(event, MediaEvent::Loaded { .. }));
-                let wanted = if holds { first } else { first + (media.frame - first) / every * every };
+                let is_done = is_over(&source, range, info.rate, clock.clock.elapsed(now)) || source.resting(range).is_some();
+                let wanted = match () {
+                    _ if holds => first,
+                    _ if is_done => media.frame,
+                    _ => first + (media.frame - first) / every * every,
+                };
                 (wanted, media.moves && !holds)
             };
             let capacity = if plays { batch_capacity(&frame) } else { 1 };
             let depth = if plays { capacity + capacity / 2 + 1 } else { 1 };
             ahead = upcoming(wanted, every, range, source.repeats(), depth);
+            let end = end_frame(&source, range);
+            if plays && !source.repeats() && ahead.len() < depth && !ahead.contains(&end) {
+                ahead.push(end);
+            }
             if pictures.frames.contains_key(&wanted) {
                 (index, shown.moves) = (Some(wanted), plays);
             } else {
@@ -290,6 +315,7 @@ impl<P> FrameStore<P> {
         }
         pictures.on_screen = index.or(pictures.on_screen);
         let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed && pictures.frames.is_empty();
+        let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
             let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
@@ -299,18 +325,25 @@ impl<P> FrameStore<P> {
         if let Some((old, _)) = &picture {
             shown.tintable = self.pictures.get(old).is_some_and(|pictures| pictures.tintable);
         }
-        if is_gone && told.as_deref() != Some(&frame.key) {
-            shown.events.push(MediaEvent::Failed);
-            told = Some(frame.key.clone());
+        if !is_broken && picture.as_ref().is_some_and(|picture| picture.0 == frame) {
+            has_failed = false;
         }
         if let Some(frames) = total
             && picture.as_ref().is_some_and(|picture| picture.0.key == frame.key)
             && told.as_deref() != Some(&frame.key)
+            && !has_failed
         {
             shown.events.insert(0, MediaEvent::Loaded { frames });
             told = Some(frame.key.clone());
         }
-        self.elements.insert(element, Element { clock: id, frame, picture, index, ahead, turn, told });
+        if is_broken && !has_failed {
+            shown.events.push(MediaEvent::Failed);
+            has_failed = true;
+        }
+        if is_broken {
+            shown.events.retain(|event| !matches!(event, MediaEvent::Ended { .. }));
+        }
+        self.elements.insert(element, Element { clock: id, frame, picture, index, ahead, turn, told, has_failed });
         shown
     }
 
@@ -466,11 +499,20 @@ impl<P> FrameStore<P> {
         }
     }
 
-    pub fn deliver_with(
+    pub fn deliver_with(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
+        self.deliver_counted(request, row_bytes, bytes, false, make)
+    }
+
+    pub fn deliver_tight(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
+        self.deliver_counted(request, row_bytes, bytes, true, make)
+    }
+
+    fn deliver_counted(
         &mut self,
         request: u64,
         row_bytes: usize,
         bytes: &[u8],
+        is_tight: bool,
         mut make: impl FnMut(&FrameKey, &[u8]) -> Option<P>,
     ) -> bool {
         let Some((frame, batch)) = self.pictures.iter_mut().find_map(|(frame, pictures)| {
@@ -492,12 +534,13 @@ impl<P> FrameStore<P> {
             }
             return false;
         }
+        let kept = if is_tight { frame.width as usize * 4 * frame.height as usize } else { size };
         for (number, pixels) in bytes.chunks_exact(size).enumerate() {
-            if self.bytes + size > STORE_BYTES {
-                self.make_room(size * (batch.count - number));
+            if self.bytes + kept > STORE_BYTES {
+                self.make_room(kept * (batch.count - number));
             }
             let Some(pictures) = self.pictures.get_mut(&frame) else { return false };
-            if self.bytes + size > STORE_BYTES && number > 0 {
+            if self.bytes + kept > STORE_BYTES && number > 0 {
                 break;
             }
             let index = batch.first + number * batch.step;
@@ -505,8 +548,8 @@ impl<P> FrameStore<P> {
                 pictures.failed = true;
                 return false;
             };
-            self.bytes += size;
-            if let Some((_, old)) = pictures.frames.insert(index, (made, size)) {
+            self.bytes += kept;
+            if let Some((_, old)) = pictures.frames.insert(index, (made, kept)) {
                 self.bytes -= old;
             }
             if number == 0 {

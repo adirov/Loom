@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep};
-use loom_spelling::{Checker, Dictionary, Script, Word};
+use loom_spelling::{Checker, Dictionary, QuoteMarks, Script, Word};
 use std::{collections::HashMap, ffi::c_char};
 
 #[repr(C)]
@@ -196,6 +196,45 @@ pub(crate) fn choice(word: Option<&[u16]>, candidates: Option<&[u16]>) -> LoomBr
         }
         Some(out)
     })
+}
+
+pub(crate) fn substitutions(letters: Option<&[u16]>, shift: usize, quotes: bool, dashes: bool, marks: Option<&[u16]>) -> LoomBridgeAnswer {
+    bytes_or_empty(|| {
+        let letters = letters.filter(|letters| u32::try_from(letters.len()).is_ok())?;
+        let table = quote_marks(marks?)?;
+        let marks = |script: Option<Script>| {
+            let code = script.map_or(0, |script| u16::from(script_code(script)) + 1);
+            table.iter().find(|entry| entry.0 == code).or(table.first()).map_or(PLAIN_MARKS, |entry| entry.1)
+        };
+        let mut found = if quotes { loom_spelling::quotes(letters, marks) } else { Vec::new() };
+        if dashes {
+            found.extend(loom_spelling::dashes(letters));
+        }
+        let mut out = Vec::new();
+        for change in found.iter().filter(|change| change.location >= shift) {
+            let head = [change.is_dash.into(), change.location as u32, change.length as u32, change.replacement.len() as u32];
+            let units = change.replacement.iter().map(|&unit| u32::from(unit));
+            out.extend(head.into_iter().chain(units).flat_map(u32::to_le_bytes));
+        }
+        Some(out)
+    })
+}
+
+const PLAIN_MARKS: QuoteMarks<'static> = QuoteMarks { open: &[0x201C], close: &[0x201D], inner_open: &[0x2018], inner_close: &[0x2019] };
+
+fn quote_marks(mut data: &[u16]) -> Option<Vec<(u16, QuoteMarks<'_>)>> {
+    let mut table = Vec::new();
+    while let Some((&code, rest)) = data.split_first() {
+        data = rest;
+        let mut next = || {
+            let (&count, rest) = data.split_first()?;
+            let (mark, rest) = rest.split_at_checked(count.into())?;
+            data = rest;
+            Some(mark)
+        };
+        table.push((code, QuoteMarks { open: next()?, close: next()?, inner_open: next()?, inner_close: next()? }));
+    }
+    Some(table)
 }
 
 fn bytes_or_empty(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {

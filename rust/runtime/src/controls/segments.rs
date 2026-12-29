@@ -10,7 +10,27 @@ pub struct Compact {
     pub height: f64,
     pub minimum: f64,
     pub inset: f64,
+    pub selection: f64,
     pub spring: f64,
+    pub font: f32,
+    pub rtl: bool,
+}
+
+impl Compact {
+    pub fn read(values: [f64; 7]) -> Option<Self> {
+        let [height, font, minimum, inset, selection, spring, rtl] = values;
+        let sized = |v: f64, least: f64| v.is_finite() && v >= least && v <= 1000.;
+        let fits = sized(height, 1.) && sized(font, 1.) && sized(minimum, 0.) && sized(inset, 0.);
+        (fits && sized(selection, 0.) && selection * 2. < height && sized(spring, 0.)).then_some(Self {
+            height,
+            minimum,
+            inset,
+            selection,
+            spring,
+            font: font as f32,
+            rtl: rtl != 0.,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -169,14 +189,16 @@ impl Layout {
 
     pub(crate) fn pill(&self, offset: f64, position: f64) -> Option<Frame> {
         let slot = self.selection(offset, position)?;
-        if !self.style.overlapping {
-            return Some(slot);
-        }
+        let inset = match self.style.custom {
+            Some(compact) => compact.selection,
+            None if self.style.overlapping => 3.,
+            None => return Some(slot),
+        };
         Some(Frame {
-            x: slot.x + 3.,
-            y: slot.y + 3.,
-            width: slot.width - 6.,
-            height: slot.height - 6.,
+            x: slot.x + inset,
+            y: slot.y + inset,
+            width: slot.width - inset * 2.,
+            height: slot.height - inset * 2.,
         })
     }
 

@@ -83,7 +83,7 @@ final class CodeHighlightTests: XCTestCase {
     func testAnExistingImportIsFoundByItsWholeLine() {
         let typing = CodeTyping("  import charts  \nimport uikit\n", syntax: .loom)
 
-        XCTAssertTrue(typing.imports("charts"))
-        XCTAssertFalse(typing.imports("ui"))
+        XCTAssertNil(typing.libraryImport("charts", preserving: NSRange()).text)
+        XCTAssertEqual(typing.libraryImport("ui", preserving: NSRange()).text, "import ui\n")
     }
 }

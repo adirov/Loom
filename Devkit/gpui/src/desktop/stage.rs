@@ -265,6 +265,7 @@ struct Frame {
     cycles: Vec<cycle::Cycling>,
     arcs: Vec<arc::Arc>,
     places: Vec<Bounds<Pixels>>,
+    hidden: usize,
     specks: usize,
 }
 
@@ -279,6 +280,7 @@ impl Frame {
         self.cycles.clear();
         self.arcs.clear();
         self.places.clear();
+        self.hidden = 0;
         self.specks = 0;
     }
 }
@@ -488,6 +490,7 @@ pub fn end() -> Scene {
                 s.low_frames = 0;
             }
         }
+        s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
         s.frame.measure(s.frame.viewport, s.scale);
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         s.layers.forget(0);

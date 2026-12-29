@@ -27,6 +27,14 @@ pub enum Syntax {
     Plain,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BracketSearch {
+    Start,
+    Asks { index: usize, at: usize, depth: usize },
+    Found(usize, usize),
+    Missing,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
     Code,
@@ -44,6 +52,18 @@ fn pair_of(opener: char) -> Option<char> {
         '(' => Some(')'),
         '[' => Some(']'),
         '{' => Some('}'),
+        _ => None,
+    }
+}
+
+fn bracket(unit: u16) -> Option<(u16, u16, bool)> {
+    match unit {
+        40 => Some((40, 41, true)),
+        91 => Some((91, 93, true)),
+        123 => Some((123, 125, true)),
+        41 => Some((41, 40, false)),
+        93 => Some((93, 91, false)),
+        125 => Some((125, 123, false)),
         _ => None,
     }
 }
@@ -279,46 +299,49 @@ impl<'a> CodeTyping<'a> {
 
     /// The two places of the brackets that go together, looked up for the characters next to the caret.
     pub fn matching_brackets(&self, caret: usize, is_ignored: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
-        let length = self.units.len();
-        if length <= 1 {
-            return None;
+        let mut search = self.brackets(caret, BracketSearch::Start, false);
+        while let BracketSearch::Asks { at, .. } = search {
+            search = self.brackets(caret, search, is_ignored(at));
         }
-        for index in [caret.checked_sub(1), Some(caret)].into_iter().flatten() {
-            if index >= length {
-                continue;
-            }
-            let unit = self.units[index];
-            let (forward, partner) = match unit {
-                40 => (true, 41),
-                91 => (true, 93),
-                123 => (true, 125),
-                41 => (false, 40),
-                93 => (false, 91),
-                125 => (false, 123),
-                _ => continue,
-            };
-            if is_ignored(index) {
-                continue;
-            }
-            let mut depth = 1;
-            let others: Box<dyn Iterator<Item = usize>> = if forward {
-                Box::new(index + 1..=(length - 1).min(index + Self::BRACKET_SCAN_LIMIT))
-            } else {
-                Box::new((index.saturating_sub(Self::BRACKET_SCAN_LIMIT)..index).rev())
-            };
-            for other in others {
-                let current = self.units[other];
-                if current == unit && !is_ignored(other) {
-                    depth += 1;
-                } else if current == partner && !is_ignored(other) {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((index.min(other), index.max(other)));
-                    }
-                }
-            }
+        if let BracketSearch::Found(open, close) = search { Some((open, close)) } else { None }
+    }
+
+    pub fn brackets(&self, caret: usize, search: BracketSearch, is_ignored: bool) -> BracketSearch {
+        let BracketSearch::Asks { index, at, depth } = search else {
+            return if search == BracketSearch::Start { self.anchor(caret.saturating_sub(1), caret) } else { search };
+        };
+        let Some((unit, partner, forward)) = self.units.get(index).and_then(|&unit| bracket(unit)) else {
+            return BracketSearch::Missing;
+        };
+        if at >= self.units.len() || index.abs_diff(at) > Self::BRACKET_SCAN_LIMIT
+            || depth > index.abs_diff(at) || (forward && at < index) || (!forward && at > index)
+            || (self.units[at] != unit && self.units[at] != partner)
+        {
+            return BracketSearch::Missing;
         }
-        None
+        let depth = match (is_ignored, self.units.get(at)) {
+            (true, _) if depth == 0 => return self.anchor(index + 1, caret),
+            (true, _) => depth,
+            (false, Some(&current)) if current == unit => depth + 1,
+            (false, _) if depth <= 1 => return BracketSearch::Found(index.min(at), index.max(at)),
+            (false, _) => depth - 1,
+        };
+        let is_wanted = |other: &usize| self.units[*other] == unit || self.units[*other] == partner;
+        let next = if forward {
+            (at + 1..self.units.len().min(index + Self::BRACKET_SCAN_LIMIT + 1)).find(is_wanted)
+        } else {
+            (index.saturating_sub(Self::BRACKET_SCAN_LIMIT)..at).rfind(is_wanted)
+        };
+        next.map_or_else(|| self.anchor(index + 1, caret), |at| BracketSearch::Asks { index, at, depth })
+    }
+
+    fn anchor(&self, from: usize, caret: usize) -> BracketSearch {
+        if self.units.len() <= 1 {
+            return BracketSearch::Missing;
+        }
+        (from..=caret)
+            .find(|&index| self.units.get(index).is_some_and(|&unit| bracket(unit).is_some()))
+            .map_or(BracketSearch::Missing, |index| BracketSearch::Asks { index, at: index, depth: 0 })
     }
 
     fn context(&self, offset: usize) -> Context {

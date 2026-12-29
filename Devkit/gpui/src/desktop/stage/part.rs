@@ -255,6 +255,10 @@ impl Stage {
 }
 
 impl Part {
+    fn visible(&self, hidden: usize) -> bool {
+        hidden == 0 || self.items.end > hidden
+    }
+
     pub(super) fn limited(&self, room: &Bounds<Pixels>, above: impl IntoIterator<Item = Bounds<Pixels>>) -> Self {
         let mut part = self.clone();
         part.room = Some(part.room.map_or(*room, |old| old.intersect(room)));
@@ -324,8 +328,13 @@ impl Scene {
         self.parts.iter().filter(is_in).filter_map(|part| Some((&part.items, part.shown.as_ref()?)))
     }
 
+    pub(super) fn visible_parts(&self) -> impl Iterator<Item = &Part> {
+        let hidden = self.hidden();
+        self.parts.iter().filter(move |part| part.visible(hidden))
+    }
+
     pub fn has_parts(&self) -> bool {
-        !self.parts.is_empty()
+        self.visible_parts().next().is_some()
     }
 
     pub(super) fn parts_alike(&self, other: &Self) -> bool {
@@ -337,7 +346,7 @@ impl Scene {
     }
 
     pub(super) fn next_part(&self, follows: bool) -> Option<f64> {
-        self.parts.iter().filter(|part| part.follows == follows && part.due.is_finite()).map(|part| part.due).reduce(f64::min)
+        self.visible_parts().filter(|part| part.follows == follows && part.due.is_finite()).map(|part| part.due).reduce(f64::min)
     }
 
     pub fn next_look(&self) -> Option<f64> {
@@ -347,7 +356,7 @@ impl Scene {
     pub fn step(&self, time: f64) -> Option<Self> {
         let mut scene = self.clone();
         scene.time = time;
-        scene.parts.iter_mut().filter(|part| part.due <= time).all(|part| part.play(time)).then_some(scene)
+        scene.parts.iter_mut().filter(|part| part.due <= time && part.visible(self.hidden())).all(|part| part.play(time)).then_some(scene)
     }
 }
 

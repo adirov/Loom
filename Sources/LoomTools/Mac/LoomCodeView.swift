@@ -344,7 +344,7 @@ final class LoomCodeTextView: NSTextView {
         }
     }
 
-    private var typing: CodeTyping { CodeTyping(string, syntax: editingLanguage.syntax) }
+    private var typing: CodeTyping { CodeTyping(textStorage?.mutableString ?? "", syntax: editingLanguage.syntax) }
 
     func findMatchingBrackets() -> (Int, Int)? {
         let selection = selectedRange()

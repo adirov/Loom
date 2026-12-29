@@ -9,27 +9,17 @@ import LoomCore
 public enum LoomScrollElasticity { case automatic, none }
 
 public enum LoomLayerScrolling {
-    static let lineScroll: CGFloat = 24, stripLineScroll: CGFloat = 12
     static let liveEndDelay: Double = 0.05
     static let scrollSettle = LoomScrollNavigationPlan.settle
     static let logsMomentum = ProcessInfo.processInfo.environment["LOOM_MOMENTUM_LOG"] == "1"
     public static var glideLookahead: CGFloat = 0.25
-    static var projectionInterval: TimeInterval { loomRustControls ? loom_course_interval(glideLookahead) : max(1.0 / 60, glideLookahead.isFinite ? glideLookahead : 0.25) }
+    static var projectionInterval: TimeInterval { loom_course_interval(glideLookahead) }
     static let glideRampStart: Double = 0.1, glideRampStep: Double = 0.1
 
     @_spi(LoomTools) public static func wheelDistance(_ event: LoomInputEvent, strip: Element? = nil) -> CGFloat {
-        let dx = event.scrollingDeltaX, precise = event.hasPreciseScrollingDeltas
-        var delta = event.scrollingDeltaY
-        if loomRustControls {
-            return loom_wheel_distance(dx, delta, precise, strip != nil, Double(strip?.scrollPosition ?? 0), Double(strip?.furthestScrollOffset ?? 0),
-                                       strip?.style.stripWheel ?? false, strip?.style.stripPassesWheel ?? false, strip?.rightToLeft ?? false, strip?.isPager ?? false)
-        }
-        if let strip {
-            if !precise, abs(delta) >= abs(dx), let distance = strip.passingWheelDistance(delta) { return distance * stripLineScroll }
-            if !strip.mapsVerticalWheelToStrip || delta == 0 { delta = dx }
-            else if !precise { return strip.plainWheelDistance(delta) * stripLineScroll }
-        }
-        return -(precise ? delta : delta * (strip == nil ? lineScroll : stripLineScroll))
+        loom_wheel_distance(event.scrollingDeltaX, event.scrollingDeltaY, event.hasPreciseScrollingDeltas, strip != nil,
+                            Double(strip?.scrollPosition ?? 0), Double(strip?.furthestScrollOffset ?? 0), strip?.style.stripWheel ?? false,
+                            strip?.style.stripPassesWheel ?? false, strip?.rightToLeft ?? false, strip?.isPager ?? false)
     }
 }
 
@@ -45,30 +35,9 @@ enum LoomScrollCourse {
     }
 
     func stay(from top: CGFloat, to bottom: CGFloat, in clipHeight: CGFloat, at now: TimeInterval) -> TimeInterval {
-        if loomRustControls {
-            switch self {
-            case let .drag(from, velocity): return loom_course_time(0, from, velocity, top, bottom, clipHeight, now)
-            case let .glide(plan): if let stay = plan.stay(top, bottom, clipHeight, now) { return stay }
-            }
-        }
-        let above = top - clipHeight
-        let enters = max(now, time(reaching: isForward ? above : bottom, at: now)), leaves = max(now, time(reaching: isForward ? bottom : above, at: now))
-        return leaves.isFinite ? leaves - enters : .infinity
-    }
-
-    private var isForward: Bool {
         switch self {
-        case let .drag(_, velocity): return velocity >= 0
-        case let .glide(plan): return plan.rest >= plan.anchor
-        }
-    }
-
-    private func time(reaching offset: CGFloat, at now: TimeInterval) -> TimeInterval {
-        switch self {
-        case let .drag(from, velocity):
-            let distance = isForward ? offset - from : from - offset
-            return distance <= 0 ? now : velocity == 0 ? .infinity : now + Double(distance / abs(velocity))
-        case let .glide(plan): return plan.time(reaching: offset)
+        case let .drag(from, velocity): return loom_course_time(0, from, velocity, top, bottom, clipHeight, now)
+        case let .glide(plan): return plan.stay(top, bottom, clipHeight, now) ?? .infinity
         }
     }
 }
@@ -79,37 +48,18 @@ struct LoomTrackingBlend {
     var end: TimeInterval { begin + duration }
 
     func remaining(at t: TimeInterval) -> CGFloat {
-        if loomRustControls { return loom_tracking_blend(from, begin, duration, t) }
-        guard duration > 0 else { return 0 }
-        return from * CGFloat(1 - min(max((t - begin) / duration, 0), 1))
+        loom_tracking_blend(from, begin, duration, t)
     }
 }
 
 struct LoomGlideTrack {
     var times: [TimeInterval], offsets: [CGFloat], position: CGFloat, translation: CGFloat = 0
 
-    func offset(at t: TimeInterval) -> CGFloat {
-        if loomRustControls {
-            let i = loom_glide_index(times, times.count, offsets.count, t)
-            return loom_glide_value(i < 0 ? .nan : Double(offsets[i]), translation, position, .nan)
-        }
-        guard let first = times.first, let last = offsets.last else { return -position }
-        if t < first { return offsets[0] + translation }
-        if t >= times[times.count - 1] { return last + translation }
-        var lo = 0, hi = times.count - 1
-        while hi - lo > 1 {
-            let mid = (lo + hi) / 2
-            if times[mid] <= t { lo = mid } else { hi = mid }
-        }
-        return translation + offsets[lo]
-    }
+    func offset(at t: TimeInterval) -> CGFloat { residualPositionY(at: t, lead: .nan) }
 
     func residualPositionY(at t: TimeInterval, lead: CGFloat) -> CGFloat {
-        if loomRustControls {
-            let i = loom_glide_index(times, times.count, offsets.count, t)
-            return loom_glide_value(i < 0 ? .nan : Double(offsets[i]), translation, position, lead)
-        }
-        return lead - offset(at: t) - position
+        let i = loom_glide_index(times, times.count, offsets.count, t)
+        return loom_glide_value(i < 0 ? .nan : Double(offsets[i]), translation, position, lead)
     }
 }
 

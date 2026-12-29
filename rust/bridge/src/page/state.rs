@@ -70,9 +70,8 @@ fn changed(out: &mut frame::Writer, session: &Session<'_>, slot: SlotId, known: 
     shared(out, values, value)
 }
 
-pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
-    out.u32(session.animation_ms())?;
-    out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+fn changed_slots(out: &mut frame::Writer, session: &Session<'_>, before: u64) -> Option<()> {
+    if before == session.revision() { return out.u32(0) }
     let start = out.0.len();
     out.u32(0)?;
     let mut count = 0u32;
@@ -84,6 +83,13 @@ pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer
         }
     }
     out.0[start..start + 4].copy_from_slice(&count.to_le_bytes());
+    Some(())
+}
+
+pub(super) fn outcome(session: &Session<'_>, before: u64, mut out: frame::Writer) -> Option<Vec<u8>> {
+    out.u32(session.animation_ms())?;
+    out.floats(&[session.next_deadline().unwrap_or(f64::INFINITY)])?;
+    changed_slots(&mut out, session, before)?;
     frame::effects(&mut out, session, true)?;
     Some(out.0)
 }
@@ -121,11 +127,7 @@ fn glass_press(page: &mut Page<'_>, glass: loom_runtime::controls::page::GlassPr
 fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<()> {
     let Input::Record(entries) = colors else { return None };
     let (backdrop, phase) = wallpaper(backdrop)?;
-    let colors = entries.iter().map(|&(name, color)| {
-        let &[r, g, b, a] = list(color)? else { return None };
-        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
-    }).collect::<Option<Vec<_>>>()?;
-    let env = live.library.environment().with_palette(colors).ok()?;
+    let env = input::appearance(live.library.environment(), entries)?;
     live.page.defer_environment(env).ok()?;
     live.page.set_wallpaper(backdrop, phase);
     if let Some(hosted) = &mut live.metrics.hosted { hosted.context = None; }
@@ -193,6 +195,25 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     } else {
                         shared(&mut out, session.values(), value)?;
                     }
+                    return Some(out.0);
+                }
+                [Input::Text("stateChanges"), cursor] => {
+                    let since = match cursor {
+                        Input::Null => before,
+                        Input::List([generation, revision]) => {
+                            let revision = integer(*revision)?;
+                            if integer::<u64>(*generation)? != id || revision > before {
+                                *reason = Reason::Stale;
+                                return None;
+                            }
+                            revision
+                        }
+                        _ => return None,
+                    };
+                    let mut out = frame::Writer(Vec::with_capacity(20));
+                    out.u64(id)?;
+                    out.u64(before)?;
+                    changed_slots(&mut out, session, since)?;
                     return Some(out.0);
                 }
                 [Input::Text("changed"), index, Input::List(known)] => {

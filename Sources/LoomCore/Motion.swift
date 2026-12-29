@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCoreAnimation
 
@@ -8,105 +9,34 @@ public enum LoomTiming: Hashable, Sendable {
     public static func parse(_ v: Value?) -> LoomTiming? {
         switch v {
         case let .string(name)?:
-            if LoomCurve.Preset(rawValue: name) != nil { return .named(name) }
-            return parseCubicBezier(name)
-        case let .list(l)?:
-            guard l.count == 4,
-                  let a = l[0].asDouble,
-                  let b = l[1].asDouble,
-                  let c = l[2].asDouble,
-                  let d = l[3].asDouble else { return nil }
-            return clampedBezier(a, b, c, d)
-        default:
-            return nil
+            return loom_curve_name(name, name.utf8.count, true).timing
+        case let .list(values)?:
+            guard values.count == 4, let a = values[0].asDouble, let b = values[1].asDouble,
+                  let c = values[2].asDouble, let d = values[3].asDouble else { return nil }
+            return loom_curve_bezier(a, b, c, d).timing
+        default: return nil
+        }
+    }
+}
+
+private extension LoomParsedCurve {
+    var timing: LoomTiming? {
+        switch kind {
+        case 1: return .named("linear")
+        case 2: return .named("easeIn")
+        case 3: return .named("easeOut")
+        case 4: return .named("easeInOut")
+        case 5: return .named("default")
+        case 6: return .bezier(a, b, c, d)
+        default: return nil
         }
     }
 
-    static func parseCubicBezier(_ name: String) -> LoomTiming? {
-        let utf8 = name.utf8
-        guard utf8.count >= 13, utf8.last == 0x29 else { return nil }
-        var index = utf8.startIndex
-        let cubic: (UInt8, UInt8, UInt8, UInt8, UInt8) = (0x63, 0x75, 0x62, 0x69, 0x63)
-        guard matchASCII(utf8, &index, cubic.0),
-              matchASCII(utf8, &index, cubic.1),
-              matchASCII(utf8, &index, cubic.2),
-              matchASCII(utf8, &index, cubic.3),
-              matchASCII(utf8, &index, cubic.4) else { return nil }
-        if index < utf8.endIndex && utf8[index] == 0x2d {
-            utf8.formIndex(after: &index)
+    var curve: LoomCurve? {
+        if kind == 7 {
+            return LoomCurve(kind: .spring(mass: a, stiffness: b, damping: c, springDuration: d), duration: duration, delay: delay)
         }
-        guard matchASCII(utf8, &index, 0x62),
-              matchASCII(utf8, &index, 0x65),
-              matchASCII(utf8, &index, 0x7a),
-              matchASCII(utf8, &index, 0x69),
-              matchASCII(utf8, &index, 0x65),
-              matchASCII(utf8, &index, 0x72),
-              index < utf8.endIndex,
-              utf8[index] == 0x28 else { return nil }
-        utf8.formIndex(after: &index)
-        let end = utf8.index(before: utf8.endIndex)
-        var a = 0.0, b = 0.0, c = 0.0, d = 0.0
-        var count = 0
-        var segmentStart = index
-        while segmentStart < end {
-            var segmentEnd = segmentStart
-            while segmentEnd < end && utf8[segmentEnd] != 0x2c {
-                utf8.formIndex(after: &segmentEnd)
-            }
-            if segmentStart < segmentEnd {
-                guard count < 4, let value = parseTrimmedDouble(name, utf8, from: segmentStart, to: segmentEnd) else { return nil }
-                switch count {
-                case 0: a = value
-                case 1: b = value
-                case 2: c = value
-                default: d = value
-                }
-                count += 1
-            }
-            if segmentEnd < end {
-                segmentStart = utf8.index(after: segmentEnd)
-            } else {
-                break
-            }
-        }
-        guard count == 4 else { return nil }
-        return clampedBezier(a, b, c, d)
-    }
-
-    @inline(__always)
-    private static func matchASCII(_ utf8: String.UTF8View, _ index: inout String.UTF8View.Index, _ lower: UInt8) -> Bool {
-        guard index < utf8.endIndex, (utf8[index] | 0x20) == lower else { return false }
-        utf8.formIndex(after: &index)
-        return true
-    }
-
-    private static func parseTrimmedDouble(_ source: String, _ utf8: String.UTF8View, from start: String.UTF8View.Index, to end: String.UTF8View.Index) -> Double? {
-        var lo = start
-        var hi = end
-        while lo < hi && (utf8[lo] == 0x20 || utf8[lo] == 0x09) {
-            utf8.formIndex(after: &lo)
-        }
-        while lo < hi {
-            let prev = utf8.index(before: hi)
-            if utf8[prev] == 0x20 || utf8[prev] == 0x09 {
-                hi = prev
-            } else {
-                break
-            }
-        }
-        var cursor = lo
-        while cursor < hi {
-            if utf8[cursor] >= 0x80 {
-                return Double(source[lo..<hi].trimmingCharacters(in: .whitespaces))
-            }
-            utf8.formIndex(after: &cursor)
-        }
-        return Double(source[lo..<hi])
-    }
-
-    static func clampedBezier(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> LoomTiming? {
-        guard a.isFinite, b.isFinite, c.isFinite, d.isFinite else { return nil }
-        return .bezier(min(1, max(0, a)), min(10, max(-10, b)), min(1, max(0, c)), min(10, max(-10, d)))
+        return timing.map { .timed($0, duration: duration, delay: delay) }
     }
 }
 
@@ -120,91 +50,15 @@ extension LoomCurve {
         }
     }
 
-    private static func spread(_ arguments: LoomRecord) -> LoomRecord {
-        for key in ["curve", "value"] {
-            guard case let .record(call)? = arguments[key] else { continue }
-            var rest = arguments
-            rest[key] = nil
-            return spread(call.merging(rest))
-        }
-        return arguments
-    }
-
     public static func parse(_ v: Value) -> (Double, LoomCurve?) {
-        switch v {
-        case .list:
-            guard let t = LoomTiming.parse(v) else { return (0, nil) }
-            return (0.25, timed(t, duration: 0.25, delay: 0))
-        case let .string(name):
-            switch name {
-            case "spring", "smooth": let c = spring(response: 0.5, bounce: 0); return (c.duration, c)
-            case "bouncy": let c = spring(response: 0.5, bounce: 0.3); return (c.duration, c)
-            case "snappy": let c = spring(response: 0.3, bounce: 0.15); return (c.duration, c)
-            case "interactive": let c = spring(response: 0.15, bounce: 0); return (c.duration, c)
-            default:
-                if Preset(rawValue: name) != nil { return (0.25, LoomCurve(kind: .timing(name), duration: 0.25, delay: 0)) }
-                if let t = LoomTiming.parseCubicBezier(name) { return (0.25, timed(t, duration: 0.25, delay: 0)) }
-                return (Double(name) ?? 0, nil)
-            }
-        case let .record(given):
-            let r = spread(given)
-            let delay = max(0, r["delay"]?.asDouble ?? 0)
-            if let response = r["spring"]?.asDouble ?? r["response"]?.asDouble {
-                var c = spring(response: response, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
-                if let duration = r["duration"]?.asDouble {
-                    let given = r["springDuration"]?.asDouble
-                    guard duration.isFinite, duration > 0, given.map({ $0.isFinite && $0 > 0 }) ?? true else { return (0, nil) }
-                    if case let .spring(mass, stiffness, damping, _) = c.kind {
-                        c.kind = .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: given.map { min(10, max(0.001, $0)) } ?? c.duration)
-                    }
-                    c.duration = min(10, duration)
-                }
-                return (c.duration, c)
-            }
-            if let stiffness = r["stiffness"]?.asDouble {
-                let mass = min(maximumMass, max(0.01, r["mass"]?.asDouble ?? 1))
-                let k = max(0.01, stiffness)
-                let damping = max(0, r["damping"]?.asDouble ?? 2 * sqrt(k * mass))
-                if let springDuration = r["springDuration"]?.asDouble, let duration = r["duration"]?.asDouble {
-                    guard springDuration.isFinite, duration.isFinite, springDuration > 0, duration > 0 else { return (0, nil) }
-                    let playback = min(10, max(0.001, duration))
-                    let curve = LoomCurve(kind: .spring(mass: mass, stiffness: k, damping: damping,
-                                                            springDuration: min(10, max(0.001, springDuration))),
-                                          duration: playback, delay: delay)
-                    return (playback, curve)
-                }
-                let d = settling(mass: mass, stiffness: k, damping: damping)
-                return (d, LoomCurve(kind: .spring(mass: mass, stiffness: k, damping: damping), duration: d, delay: delay))
-            }
-            let first = r["value"] ?? r["_0"]
-            let durationValue = r["duration"]?.asDouble ?? first?.asDouble
-            let duration = durationValue.map { max(0, min(10, $0)) }
-            let curveValue = r["curve"] ?? (first?.asDouble == nil ? first : nil) ?? r["case"]
-            if let name = curveValue?.asString {
-                let preset: LoomCurve?
-                switch name {
-                case "spring", "smooth": preset = spring(response: 0.5, bounce: r["bounce"]?.asDouble ?? 0, delay: delay)
-                case "bouncy": preset = spring(response: 0.5, bounce: 0.3, delay: delay)
-                case "snappy": preset = spring(response: 0.3, bounce: 0.15, delay: delay)
-                case "interactive": preset = spring(response: 0.15, bounce: 0, delay: delay)
-                default: preset = nil
-                }
-                if var preset {
-                    if let duration {
-                        guard duration > 0 else { return (0, nil) }
-                        if case let .spring(mass, stiffness, damping, _) = preset.kind {
-                            preset.kind = .spring(mass: mass, stiffness: stiffness, damping: damping, springDuration: preset.duration)
-                        }
-                        preset.duration = duration
-                    }
-                    return (preset.duration, preset)
-                }
-            }
-            let timedDuration = duration ?? 0.25
-            return (timedDuration, timed(LoomTiming.parse(curveValue) ?? .named("default"), duration: timedDuration, delay: delay))
-        default:
-            return (v.asDouble ?? (v.isTruthy ? 0.25 : 0), nil)
+        let parsed: LoomParsedCurve
+        if case let .string(name) = v {
+            parsed = loom_curve_name(name, name.utf8.count, false)
+        } else {
+            let input = LoomRustPacket(v).bytes
+            parsed = loom_curve_value(input, input.count)
         }
+        return (parsed.duration, parsed.curve)
     }
 }
 

@@ -17,8 +17,12 @@ fn source(doc: &Document, file: &str) -> Option<String> {
         return None;
     }
     blocks.sort_unstable_by_key(|b| b.0);
+    metal_source(file, blocks.into_iter().map(|(_, line, s)| (line, s)))
+}
+
+pub fn metal_source<'a>(file: &str, blocks: impl Iterator<Item = (i64, &'a str)>) -> Option<String> {
     let mut text = include_str!("header.metal").to_owned();
-    for (_, line, s) in blocks {
+    for (line, s) in blocks {
         writeln!(text, "#line {line} \"{file}\"\n{s}").ok()?;
     }
     Some(text)
@@ -33,12 +37,17 @@ pub fn embed_library(doc: &mut Document, file: &str) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn build(_: &str, _: &str) -> Result<Vec<u8>, String> {
+pub fn build(_: &str, _: &str) -> Result<Vec<u8>, String> {
     Err("Embedding Metal shaders requires the macOS Metal toolchain".into())
 }
 
 #[cfg(any(target_os = "macos", test))]
 fn first_error(log: &str, file: &str) -> Option<String> {
+    let (line, column, message) = diagnostic(log, file)?;
+    Some(format!("{line}:{column}: Metal: {message}"))
+}
+
+pub fn diagnostic<'a>(log: &'a str, file: &str) -> Option<(i64, i64, &'a str)> {
     for (start, _) in log.match_indices(file) {
         let Some(at) = log[start + file.len()..].strip_prefix(':') else { continue };
         let Some((line, rest)) = at.split_once(':') else { continue };
@@ -46,14 +55,14 @@ fn first_error(log: &str, file: &str) -> Option<String> {
         if [line, column].iter().all(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())) {
             let line = line.parse::<i64>().unwrap_or(0);
             let column = column.parse::<i64>().unwrap_or(0);
-            return Some(format!("{line}:{column}: Metal: {}", message.split('\n').next().unwrap_or_default()));
+            return Some((line, column, message.split('\n').next().unwrap_or_default()));
         }
     }
     None
 }
 
 #[cfg(target_os = "macos")]
-fn build(text: &str, file: &str) -> Result<Vec<u8>, String> {
+pub fn build(text: &str, file: &str) -> Result<Vec<u8>, String> {
     use std::{
         fs,
         os::unix::fs::DirBuilderExt,

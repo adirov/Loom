@@ -901,7 +901,7 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
             |_, _, _| unreachable!(),
         )
         .unwrap();
-    assert_eq!(view.display.drawing().unwrap().wake, Some(0.51));
+    assert_eq!(view.display.drawing().unwrap().next_wake(), Some(0.51));
     let revision = view.revision;
     surface.now = 1.4;
     assert_eq!(
@@ -911,7 +911,7 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
     surface.now = 1.62;
     let next = page.step(&[], &[], surface, &mut host).unwrap();
     assert!(next.revision > revision);
-    assert!((next.display.drawing().unwrap().wake.unwrap() - 0.49).abs() < 1e-10);
+    assert!((next.display.drawing().unwrap().next_wake().unwrap() - 0.49).abs() < 1e-10);
     let (blur, _) = page
         .step_inputs(
             &[],
@@ -925,7 +925,7 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
         )
         .unwrap();
     assert!(blur.layout.active_field(instance).is_none());
-    assert_eq!(blur.display.drawing().unwrap().wake, None);
+    assert_eq!(blur.display.drawing().unwrap().next_wake(), None);
 }
 
 #[test]
@@ -990,21 +990,21 @@ fn an_offscreen_or_empty_viewport_focused_field_does_not_schedule_caret_wakes() 
             |_, _, _| unreachable!(),
         )
         .unwrap();
-    assert_eq!(view.display.drawing().unwrap().wake, Some(0.51));
+    assert_eq!(view.display.drawing().unwrap().next_wake(), Some(0.51));
     surface.viewport = Size {
         width: 0.0,
         height: 0.0,
     };
     surface.now = 1.1;
     let hidden = page.step(&[], &[], surface, &mut host).unwrap();
-    assert_eq!(hidden.display.drawing().unwrap().wake, None);
+    assert_eq!(hidden.display.drawing().unwrap().next_wake(), None);
     surface.viewport = Size {
         width: 320.0,
         height: 240.0,
     };
     surface.now = 1.2;
     let restored = page.step(&[], &[], surface, &mut host).unwrap();
-    assert!(restored.display.drawing().unwrap().wake.is_some());
+    assert!(restored.display.drawing().unwrap().next_wake().is_some());
 }
 
 #[test]

@@ -81,10 +81,6 @@ impl Text {
         }
     }
 
-    pub(super) fn byte_at(&self, offset: usize) -> usize {
-        self.boundary(offset, self.lines[self.line(offset)]).0
-    }
-
     fn boundary(&self, offset: usize, line: Line) -> (usize, bool) {
         let mut units = line.start;
         for (byte, c) in self.text[line.byte..].char_indices() {

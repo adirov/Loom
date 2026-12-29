@@ -59,24 +59,6 @@ final class CoreEfficiencyTests: XCTestCase {
         }
     }
 
-    func testFastPathShapes() {
-        let site = LoomFieldSite.make("a")
-        XCTAssertEqual(Expr(code: [.local(0), .field(site)]).fast, .operand(.localField(0, site)))
-        XCTAssertEqual(Expr(code: [.slot(1)]).fast, .operand(.slot(1)))
-        XCTAssertEqual(Expr(code: [.slot(1), .local(2), .binary(.eq)]).fast, .binary(.slot(1), .local(2), .eq))
-        XCTAssertEqual(Expr(code: [.local(0), .field(site), .local(1), .field(site), .binary(.add)]).fast, .binary(.localField(0, site), .localField(1, site), .add))
-        XCTAssertEqual(Expr(code: [.slot(1), .field(site)]).fast, .operand(.slotField(1, site)))
-        XCTAssertEqual(Expr(code: [.slot(1), .field(site), .local(0), .field(site), .binary(.eq)]).fast, .binary(.slotField(1, site), .localField(0, site), .eq))
-        XCTAssertEqual(Expr(code: [.slot(1), .field(site), .slot(2), .field(site), .binary(.add)]).fast, .binary(.slotField(1, site), .slotField(2, site), .add))
-        XCTAssertEqual(Expr(code: [.slot(1), .field(site), .field(site)]).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: [.slot(1), .slot(2)]).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: [.slot(1), .binary(.add)]).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: [.slot(1), .slot(2), .slot(3), .binary(.add)]).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: [.local(0), .field(site), .field(site)]).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: []).fast, FastPath.none)
-        XCTAssertEqual(Expr(code: [.slot(0), .slot(1), .slot(2), .slot(3), .slot(4), .binary(.add)]).fast, FastPath.none)
-    }
-
     func testColourParsingKeepsItsResults() {
         XCTAssertEqual(ColorRef(string: "accent"), .token("accent"))
         XCTAssertEqual(ColorRef(string: "#ff0000"), .rgba(0xff0000ff))

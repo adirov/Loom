@@ -92,6 +92,27 @@ double loom_label_cut_width(double width, double limit, double measured, size_t 
 LoomLabelClip loom_label_clip(const LoomShapedCluster *_Nonnull clusters, size_t count, const intptr_t *_Nonnull levels,
                               size_t length, double room, uint8_t truncation, bool rtl);
 
+typedef struct {
+    intptr_t location, length, style, logical;
+    double x, advance;
+    bool isRightToLeft, isToken, hasColor;
+} LoomPlacedGlyph;
+typedef struct { double primary, secondary; } LoomLabelCaret;
+typedef struct { double min, max; bool found; } LoomLabelExtent;
+typedef struct { intptr_t location, length; double min, max; bool isRightToLeft, isToken; } LoomLabelRun;
+typedef struct { intptr_t location; bool found; } LoomLabelHit;
+typedef struct { double y; intptr_t location, length; } LoomLabelRow;
+intptr_t loom_label_place(const LoomShapedCluster *_Nonnull clusters, size_t count, bool rtl, const intptr_t *_Nonnull levels,
+                          size_t directions, const size_t *_Nonnull order, double start, LoomPlacedGlyph *_Nonnull placed);
+LoomLabelCaret loom_label_caret(const LoomPlacedGlyph *_Nonnull placed, size_t count, size_t logical,
+                                intptr_t location, intptr_t length, intptr_t index);
+intptr_t loom_label_character(const LoomPlacedGlyph *_Nonnull placed, size_t count, double x, intptr_t fallback);
+LoomLabelHit loom_label_glyph(const LoomPlacedGlyph *_Nonnull placed, size_t count, double x);
+LoomLabelExtent loom_label_extent(const LoomPlacedGlyph *_Nonnull placed, size_t count, intptr_t location, intptr_t length);
+intptr_t loom_label_runs(const LoomPlacedGlyph *_Nonnull placed, size_t count, LoomLabelRun *_Nonnull runs);
+intptr_t loom_label_row_at(const LoomLabelRow *_Nonnull rows, size_t count, double y);
+intptr_t loom_label_row_of(const LoomLabelRow *_Nonnull rows, size_t count, intptr_t index, intptr_t length);
+
 #define LOOM_TEXT_SAVE 1u
 #define LOOM_TEXT_CONFIGURE 2u
 #define LOOM_TEXT_SELECT 3u

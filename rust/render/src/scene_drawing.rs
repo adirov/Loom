@@ -934,10 +934,11 @@ impl SceneDrawing {
                         return Err(Error::Limit);
                     }
                     let mut commands = drawing.embed(list)?.into_iter();
-                    let first = if let Some(back) = page.paint(item.element).background.shown() {
+                    let back = page.paint(item.element).background.shown().map(|back| page.theme.rgba(back));
+                    let first = if let Some(back) = titles.track(&page.theme).or(back) {
                         drawing.quad(Quad {
                             shape: BoxShape::segment(frame),
-                            color: packed(page.theme.rgba(back), 1.),
+                            color: packed(back, 1.),
                             ..Quad::default()
                         })
                     } else {

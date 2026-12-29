@@ -1,1 +1,1 @@
-4 | tools/src/process_clock.rs | read the platform process CPU clock without dependencies
+4 | tools/src/process_clock.rs | read process CPU time and the Windows system directory without dependencies

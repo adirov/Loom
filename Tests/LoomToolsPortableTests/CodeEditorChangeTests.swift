@@ -110,7 +110,11 @@ final class CodeEditorChangeTests: XCTestCase {
                 if hasFailed { return XCTFail("\(query), step \(step)") }
             }
         }
-        var code = CodeBuffer(String(repeating: "a", count: CodeMatches.limit - 1)), matches = CodeMatches("a", in: code)
+        var code = CodeBuffer(String(repeating: "a", count: 5002)), matches = CodeMatches("a", in: code)
+        XCTAssertEqual(matches.ranges.count, 5000)
+        code.insert("", replacing: NSRange(location: 0, length: 3))
+        if let change = code.takeChange() { matches.replace(change, in: code) }
+        XCTAssertEqual(matches.ranges.count, 4999)
         for (range, text) in [(NSRange(location: 0, length: 0), "aaa"), (NSRange(location: 3, length: 1), ""), (NSRange(location: 9, length: 7), "b")] {
             code.insert(text, replacing: range)
             if let change = code.takeChange() { matches.replace(change, in: code) }

@@ -107,15 +107,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         }
     }
     var navigating = false
-    private(set) var rowShifts: [ObjectIdentifier: CGFloat] = [:]
-
-    func rowShift(_ id: ObjectIdentifier) -> CGFloat? { rowShifts[id] }
-    func addRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id, default: 0] += d }
-    func setRowShift(_ id: ObjectIdentifier, _ d: CGFloat) { rowShifts[id] = d }
-    func clearRowShifts() { rowShifts.removeAll(keepingCapacity: true) }
-
-    var compensateShifts = false, holdsRowPlacement = false, quietAppears = false
-    var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
+    var quietAppears = false
     var restingRows = LoomRestingRows()
     var scrolls: [ObjectIdentifier: Element] = [:]
     var textSystem: TextSystem?

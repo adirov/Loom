@@ -430,7 +430,10 @@ fn compact() -> Segments {
                 height: 28.,
                 minimum: 50.,
                 inset: 5.,
+                selection: 0.,
                 spring: 0.2,
+                font: 12.,
+                rtl: false,
             }),
             ..s.layout.style
         },

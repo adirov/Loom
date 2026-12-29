@@ -1,5 +1,5 @@
 use super::{
-    navigation,
+    navigation::{self, ByPath},
     server::{Host, Local, Open, range},
     text::Text,
 };
@@ -53,7 +53,7 @@ fn module_path<'a>(host: &'a Host, id: &'a str) -> &'a Path {
 
 pub(super) fn resolve(
     file: Option<&Path>,
-    docs: &BTreeMap<String, Rc<Open>>,
+    docs: &ByPath<'_>,
     env: &Environment,
     host: &Host,
     name: &str,
@@ -62,10 +62,7 @@ pub(super) fn resolve(
     let root = files::module_root(file.unwrap_or(Path::new("")));
     let mut module = env.resolve(root, name, from)?;
     let target = module_path(host, &module.id);
-    if let Some((_, open)) = docs
-        .iter()
-        .find(|(u, _)| navigation::file(u).as_deref() == Some(target))
-    {
+    if let Some((_, open)) = docs.find(target) {
         module.text = open.text.as_str().into();
     }
     Ok(module)
@@ -89,6 +86,7 @@ pub(super) fn check(
     prelude_error: Option<&CompileError>,
 ) -> (Found, bool) {
     let file = navigation::file(uri);
+    let docs = &ByPath::new(docs);
     let name = file
         .as_deref()
         .and_then(Path::file_name)
@@ -166,10 +164,7 @@ pub(super) fn check(
             .filter(|&f| Some(Path::new(f)) != file.as_deref() && f != name);
         let (uri, text) = if let Some(target) = target {
             let target = module_path(host, target);
-            if let Some((u, d)) = docs
-                .iter()
-                .find(|(u, _)| navigation::file(u).as_deref() == Some(target))
-            {
+            if let Some((u, d)) = docs.find(target) {
                 (u.to_owned(), &d.text)
             } else {
                 let u = navigation::uri(target);

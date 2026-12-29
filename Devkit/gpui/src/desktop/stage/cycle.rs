@@ -122,6 +122,20 @@ fn next_turn(cycles: &[Cycling], time: f64) -> Option<f64> {
     cycles.iter().map(|Cycling { cycle, .. }| (cycle.turn(time) + 1.) * cycle.every - cycle.ahead).reduce(f64::min)
 }
 
+impl Frame {
+    pub(super) fn covered_prefix(&self, parts: &[super::part::Part], scale: f32) -> usize {
+        if self.cycles.is_empty() && self.arcs.is_empty() && parts.is_empty() && !damage::SHOWS_DAMAGE.get() {
+            return 0;
+        }
+        let shown = visible_tail(&self.items, self.viewport, scale);
+        let start = self.items.len() - shown.len();
+        if start == 0 || !shown[0].covers_viewport(self.viewport, scale) || parts.iter().any(|part| part.items.contains(&start)) {
+            return 0;
+        }
+        start
+    }
+}
+
 impl Scene {
     pub(super) fn now(&self) -> Self {
         let mut scene = self.clone();
@@ -163,16 +177,26 @@ impl Scene {
             && self.cycles().iter().all(|Cycling { cycle, .. }| cycle.turn(self.time) == cycle.turn(other.time))
     }
 
+    pub(super) fn hidden(&self) -> usize {
+        self.frame.as_deref().map_or(0, |frame| frame.hidden)
+    }
+
+    fn visible_cycles(&self) -> &[Cycling] {
+        let cycles = self.cycles();
+        let hidden = self.hidden();
+        if hidden == 0 { cycles } else { &cycles[cycles.partition_point(|cycle| cycle.item < hidden)..] }
+    }
+
     pub fn is_still(&self) -> bool {
-        self.cycles().is_empty() && self.arcs().is_empty() && !self.has_parts()
+        self.visible_cycles().is_empty() && self.arcs().iter().all(|arc| arc.item < self.hidden()) && !self.has_parts()
     }
 
     pub fn next_turn(&self) -> Option<f64> {
-        next_turn(self.cycles(), self.time).into_iter().chain(self.next_part(false)).reduce(f64::min)
+        next_turn(self.visible_cycles(), self.time).into_iter().chain(self.next_part(false)).reduce(f64::min)
     }
 
     pub fn turns_by(&self, time: f64) -> bool {
-        self.cycles().iter().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
+        self.visible_cycles().iter().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
             || [true, false].into_iter().filter_map(|follows| self.next_part(follows)).any(|due| due <= time)
     }
 
@@ -182,7 +206,7 @@ impl Scene {
 
     fn turning(&self) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
-        let mut moving: Vec<_> = self.cycles().iter().map(|cycling| cycling.item..cycling.item + 1).chain(self.parts.iter().map(|part| part.items.clone())).collect();
+        let mut moving: Vec<_> = self.visible_cycles().iter().map(|cycling| cycling.item..cycling.item + 1).chain(self.visible_parts().map(|part| part.items.clone())).collect();
         moving.sort_by_key(|items| items.start);
         for items in moving {
             match turning.last_mut() {
@@ -684,4 +708,133 @@ pub(super) fn cycle_path(colors: &[u32], ahead: f64, every: f64) -> Option<u32> 
         s.cycle = Some(cycle);
         Some(cycle.color(&s.frame.colors, staged_at()))
     })
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod covers {
+    use super::super::*;
+    use crate::desktop::media::tests::exclusive;
+
+    fn start() {
+        begin(rect(0., 0., 120., 90.), 1.);
+        loom_path_begin();
+        loom_path_move(2., 2.);
+        loom_path_line(12., 12.);
+        let colors = [0xff0000ff, 0x00ff00ff, 0x0000ffff];
+        assert!(loom_path_cycle(colors.as_slice().into(), 0., 0.125));
+        loom_path_stroke(colors[0], 2., 1, 1);
+    }
+
+    fn cover(width: f32, radius: f32, color: u32) {
+        loom_quad(0., 0., width, 90., radius, radius, radius, radius, color, 0., 0);
+    }
+
+    #[test]
+    fn covered_cycle_needs_no_frame() {
+        let _guard = exclusive();
+        reset();
+        start();
+        cover(120., 0., 0x203040ff);
+        let scene = end();
+        assert_eq!(scene.next_turn(), None);
+        assert!(scene.is_still());
+        assert!(!scene.turns_by(scene.time + 1.));
+    }
+
+    extern "C" fn stop(_: u32, _: f64) -> f64 {
+        -1.
+    }
+
+    #[test]
+    fn only_motion_above_the_cover_runs() {
+        let _guard = exclusive();
+        reset();
+        start();
+        loom_part_begin();
+        cover(20., 0., 0xffffffff);
+        assert_ne!(loom_part_end(0., stop), 0);
+        cover(120., 0., 0x203040ff);
+        loom_part_begin();
+        cover(10., 0., 0xffffffff);
+        assert_ne!(loom_part_end(1., stop), 0);
+        let scene = end();
+        assert_eq!(scene.next_look(), None);
+        assert_eq!(scene.next_turn(), Some(scene.time + 1.));
+        assert!(!scene.turns_by(scene.time + 0.5));
+        assert!(scene.step(scene.time + 0.5).is_some());
+        assert!(scene.turns_by(scene.time + 1.));
+    }
+
+    #[test]
+    fn an_uncovered_cycle_uses_the_elapsed_time() {
+        let _guard = exclusive();
+        reset();
+        start();
+        cover(120., 0., 0x203040ff);
+        let covered = end();
+        let later = covered.time + 0.625;
+        assert!(!covered.turns_by(later));
+        start();
+        let shown = end().step(later).unwrap();
+        assert_eq!(shown.cycles()[0].color(shown.colors(), later), rgba(0x0000ffff).into());
+        assert_eq!(shown.next_turn(), Some(later + 0.125));
+    }
+
+    #[test]
+    fn a_cover_that_can_show_the_cycle_keeps_it_running() {
+        let _guard = exclusive();
+        reset();
+        for draw in [
+            (|| cover(120., 24., 0x203040ff)) as fn(),
+            || cover(120., 0., 0x203040aa),
+            || cover(114., 0., 0x203040ff),
+            || {
+                assert!(loom_fade_begin());
+                cover(120., 0., 0x203040ff);
+                cover(15., 0., 0xffffff88);
+                assert!(loom_fade_end(0.5));
+            },
+            || {
+                assert!(loom_group_begin(0., 0., 120., 90., true));
+                cover(120., 0., 0x203040ff);
+                assert!(loom_group_end(1, 0.5));
+            },
+            || {
+                loom_clip_push(8., 0., 112., 90.);
+                cover(120., 0., 0x203040ff);
+                loom_clip_pop();
+            },
+            || {
+                assert!(soft::loom_turn_begin());
+                cover(120., 0., 0x203040ff);
+                assert!(soft::loom_turn_end(1., 0., 0., 1., 8., 0., 1.));
+            },
+            || {
+                loom_part_begin();
+                cover(120., 0., 0x203040ff);
+                assert_ne!(loom_part_end(1., stop), 0);
+            },
+        ] {
+            start();
+            draw();
+            let scene = end();
+            assert!(scene.turns_by(scene.time + 0.125));
+        }
+    }
+
+    #[test]
+    fn a_removed_item_below_the_cover_leaves_no_mark() {
+        let _guard = exclusive();
+        reset();
+        let old = SHOWS_DAMAGE.replace(true);
+        begin(rect(0., 0., 120., 90.), 1.);
+        cover(16., 0., 0xabcdefff);
+        cover(120., 0., 0x203040ff);
+        let scene = end();
+        let gone = scene.places_outside(std::iter::once(1..2));
+        let visible = scene.places_outside(std::iter::once(0..1));
+        SHOWS_DAMAGE.set(old);
+        assert!(gone.is_empty());
+        assert_eq!(visible.len(), 1);
+    }
 }

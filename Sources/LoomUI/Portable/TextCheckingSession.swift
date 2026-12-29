@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -69,22 +70,11 @@ public struct LoomTextCheckingSession: Equatable {
     }
 
     public static func clamp(_ range: NSRange, length: Int) -> NSRange {
-        let bound = max(0, length)
-        let location = range.location == NSNotFound ? bound : min(max(0, range.location), bound)
-        return NSRange(location: location, length: min(max(0, range.length), bound - location))
+        NSRange(loom_checking_clamp(range.checking, length))
     }
 
     public mutating func recordEdit(range editedRange: NSRange, delta: Int, textLength: Int) {
-        var range = editedRange
-        if let pending = pendingRange {
-            let shifted = pending.location >= editedRange.location
-                ? NSRange(location: max(0, pending.location + delta), length: pending.length)
-                : pending
-            range = NSUnionRange(shifted, editedRange)
-        }
-        let bound = max(0, textLength)
-        let location = min(max(0, range.location), bound)
-        pendingRange = NSRange(location: location, length: min(max(0, range.length), bound - location))
+        pendingRange = NSRange(loom_checking_record(pendingRange != nil, (pendingRange ?? NSRange()).checking, editedRange.checking, delta, textLength))
     }
 
     public mutating func takePendingRange(isComposing: Bool) -> NSRange? {
@@ -94,82 +84,47 @@ public struct LoomTextCheckingSession: Equatable {
     }
 
     public mutating func takeRecheckSkippedRange(selection: NSRange) -> NSRange? {
-        guard let skipped = skippedRange else { return nil }
-        let caret = selection.location
-        if selection.length == 0, caret >= skipped.location, caret <= NSMaxRange(skipped) {
-            return nil
-        }
+        guard let skipped = skippedRange, loom_checking_rechecks(skipped.checking, selection.checking) else { return nil }
         skippedRange = nil
         return skipped
     }
 
     public mutating func classifyResults(_ results: [CheckResult], activeCaret: Int?, textLength: Int) -> [Flag] {
-        var flags: [Flag] = []
-        for result in results {
+        var rows = results.flatMap { result -> [Int] in
             switch result {
-            case let .spelling(range):
-                if let activeCaret, range.location <= activeCaret, NSMaxRange(range) >= activeCaret {
-                    skippedRange = range
-                    continue
-                }
-                let clamped = Self.clamp(range, length: textLength)
-                if clamped.length > 0 {
-                    flags.append(Flag(range: clamped, mark: .spelling))
-                }
-            case let .grammar(outer, details):
-                for local in details {
-                    let clamped = Self.clamp(NSRange(location: outer.location + local.location, length: local.length), length: textLength)
-                    if clamped.length > 0 {
-                        flags.append(Flag(range: clamped, mark: .grammar))
-                    }
-                }
+            case let .spelling(range): return [Mark.spelling.rawValue, 0, range.location, range.length]
+            case let .grammar(outer, details): return details.flatMap { [Mark.grammar.rawValue, outer.location, $0.location, $0.length] }
             }
         }
-        return flags
+        let found = loom_checking_classify(&rows, rows.count / 4, activeCaret != nil, activeCaret ?? 0, textLength)
+        if found.skips { skippedRange = NSRange(found.skipped) }
+        return (0 ..< found.count).compactMap { at in
+            Mark(rawValue: rows[at * 4]).map { Flag(range: NSRange(location: rows[at * 4 + 1], length: rows[at * 4 + 2]), mark: $0) }
+        }
     }
 
     public static func nextMisspelling(in ranges: [NSRange], after selection: NSRange) -> NSRange? {
-        let start = NSMaxRange(selection)
-        return ranges.first(where: { $0.location >= start }) ?? ranges.first
+        let found = loom_checking_next(ranges.map(\.location), ranges.count, selection.checking)
+        return ranges.indices.contains(found) ? ranges[found] : nil
     }
 
     public static func typingSubstitutionKinds(for typed: String, settings: SubstitutionSettings) -> SubstitutionKinds {
         guard let last = typed.unicodeScalars.last else { return [] }
-        let boundary = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters).contains(last) && typed != "'" && typed != "\""
-        var kinds: SubstitutionKinds = []
-        if settings.quote, typed == "\"" || typed == "'" { kinds.insert(.quote) }
-        if settings.dash { kinds.insert(.dash) }
-        if boundary, settings.correction { kinds.insert(.correction) }
-        if boundary, settings.replacement { kinds.insert(.replacement) }
-        return kinds
+        let separates = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters).contains(last)
+        let kinds = loom_typing_kinds(typed == "\"" || typed == "'", separates, settings.quote, settings.dash, settings.correction, settings.replacement)
+        return SubstitutionKinds(rawValue: Int(kinds))
     }
 
     public static func planSubstitutions(_ candidates: [SubstitutionCandidate], caret: Int, typedLength: Int) -> [SubstitutionCandidate] {
-        var accepted: [SubstitutionCandidate] = []
-        for candidate in candidates {
-            let range = candidate.range
-            switch candidate.kind {
-            case .quote:
-                guard range.location <= caret - 1, NSMaxRange(range) >= caret else { continue }
-            case .dash:
-                guard NSMaxRange(range) >= caret - typedLength else { continue }
-            case .correction, .replacement:
-                guard NSMaxRange(range) == caret - typedLength else { continue }
-            }
-            if accepted.contains(where: { NSIntersectionRange($0.range, range).length > 0 }) { continue }
-            accepted.append(candidate)
-        }
-        return accepted.sorted(by: { $0.range.location > $1.range.location })
+        let kinds: [SubstitutionKind] = [.quote, .dash, .correction, .replacement]
+        let rows = candidates.flatMap { [kinds.firstIndex(of: $0.kind) ?? 0, $0.range.location, $0.range.length] }
+        var order = [Int](repeating: 0, count: candidates.count)
+        let count = loom_typing_plan(rows, candidates.count, caret, typedLength, &order)
+        return order.prefix(count).map { candidates[$0] }
     }
 
     public static func adjustedCaret(from caret: Int, applied: [AppliedSubstitution], finalTextLength: Int) -> Int {
-        var position = caret
-        for edit in applied {
-            if NSMaxRange(edit.range) <= position {
-                position += edit.replacementLength - edit.range.length
-            }
-        }
-        return min(position, finalTextLength)
+        loom_typing_caret(caret, applied.flatMap { [$0.range.location, $0.range.length, $0.replacementLength] }, applied.count, finalTextLength)
     }
 
     public static func underlineDotRects(
@@ -181,13 +136,14 @@ public struct LoomTextCheckingSession: Equatable {
         insetX: Double,
         originY: Double
     ) -> [LoomRect] {
-        let y = min(lineMinY + baselineOffsetY + 2, lineMaxY - 2.5) + originY
-        var x = boundsMinX + insetX
-        var rects: [LoomRect] = []
-        while x + 2.5 <= boundsMaxX + insetX {
-            rects.append(LoomRect(x: x, y: y, width: 2.5, height: 2.5))
-            x += 4
-        }
-        return rects
+        var places = [Double](repeating: 0, count: loom_checking_dots(lineMinY, lineMaxY, baselineOffsetY, boundsMinX, boundsMaxX, insetX, originY, nil, 0).count)
+        let dots = loom_checking_dots(lineMinY, lineMaxY, baselineOffsetY, boundsMinX, boundsMaxX, insetX, originY, &places, places.count)
+        return places.map { LoomRect(x: $0, y: dots.y, width: dots.size, height: dots.size) }
     }
+}
+
+private extension NSRange {
+    var checking: LoomCheckingRange { LoomCheckingRange(location: location, length: length) }
+
+    init(_ range: LoomCheckingRange) { self.init(location: range.location, length: range.length) }
 }

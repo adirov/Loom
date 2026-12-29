@@ -25,7 +25,7 @@ pub use marks::{CodeDiagnosticMark, CodeDiagnosticMarks, CodeJsonCompletion, Cod
 pub use matches::CodeMatches;
 pub use range::NsRange;
 pub use scan::{imports, is_in_string};
-pub use typing::{CodeEdit, CodeTyping, Syntax};
+pub use typing::{BracketSearch, CodeEdit, CodeTyping, Syntax};
 pub use geometry::{Point, Rect, Size};
 pub use layout::{CodeLayout, Row};
 pub use minimap::{DEFAULT_WIDTH, Layout as MinimapLayout, Raster, Role};

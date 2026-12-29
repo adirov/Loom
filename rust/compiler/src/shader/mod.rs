@@ -1,5 +1,5 @@
 mod embed;
-pub use embed::embed_library;
+pub use embed::{build as build_metal, diagnostic, embed_library, metal_source};
 mod check;
 mod lexer;
 mod parser;

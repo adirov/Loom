@@ -160,15 +160,15 @@ extension LoomHostLayout {
     @discardableResult
     func probe(_ runtime: LoomRustSession, _ element: Element, _ proposal: CGSize, at origin: CGPoint? = nil) -> CGSize {
         var paths: [ObjectIdentifier: [Value]] = [:]
-        guard let session = page(runtime), let path = runtime.pagePath(to: element, &paths) else { XCTFail("Missing page element"); return .zero }
-        defer { session.measuring = nil }
+        guard runtime.prepareLayout(self), let path = runtime.pagePath(to: element, &paths) else { XCTFail("Missing page element"); return .zero }
+        defer { runtime.measuring = nil }
         var request: [Value] = [.string("hostElement"), .list(path), .double(proposal.width), .double(proposal.height), .bool(element.kind == .text && element.textMeasureWidth.isNaN)]
         if let origin { request += [.double(origin.x), .double(origin.y)] }
-        guard var reply = session.handle?.observe(request), let size = reply.size(), let frame = reply.rect(), let measured = reply.size(), let count = reply.count(),
+        guard var reply = runtime.handle?.observe(request), let size = reply.size(), let frame = reply.rect(), let measured = reply.size(), let count = reply.count(),
               let range = reply.byte().flatMap(MeasureWidthRange.init(rawValue:)), reply.isAtEnd else { XCTFail("Missing element layout"); return .zero }
         measureCount += count
         if origin != nil {
-            _ = session.adoptFrames(runtime, placed: true)
+            _ = runtime.adoptFrames(runtime, placed: true)
             element.frame = frame
         } else { element.setMeasurement(measured, size, range) }
         return size

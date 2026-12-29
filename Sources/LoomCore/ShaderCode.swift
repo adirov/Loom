@@ -1,3 +1,5 @@
+import CLoomBridge
+import LoomBridge
 import Foundation
 
 public struct LoomShaderInfo: Equatable {
@@ -42,7 +44,7 @@ public enum LoomShaderCode {
     public static let maxAppInstances = 16384
 
     public static func program(_ info: LoomShaderInfo) -> LoomShaderProgram? {
-        guard isIdentifier(info.name), let value = info.program, let program = try? LoomShaderProgram(value: value), program.kind.rawValue == info.kind else { return nil }
+        guard loom_shader_valid_name(info.name, info.name.utf8.count), let value = info.program, let program = try? LoomShaderProgram(value: value), program.kind.rawValue == info.kind else { return nil }
         return program
     }
 
@@ -54,12 +56,6 @@ public enum LoomShaderCode {
         return checked
     }
 
-    static func isIdentifier(_ name: String) -> Bool {
-        let b = Array(name.utf8)
-        guard let first = b.first, b.count <= 64, first == 95 || (first | 32) >= 97 && (first | 32) <= 122 else { return false }
-        return b.allSatisfy { $0 == 95 || ($0 | 32) >= 97 && ($0 | 32) <= 122 || $0 >= 48 && $0 <= 57 }
-    }
-
     public static func shaders(in meta: LoomRecord) -> [LoomShaderInfo] {
         guard case let .record(r)? = meta["shaders"] else { return [] }
         return r.keys.sorted().compactMap { name in
@@ -67,303 +63,27 @@ public enum LoomShaderCode {
         }
     }
 
+    package static func metal(_ shaders: [LoomShaderInfo], file: String, build: Bool) throws -> [UInt8] {
+        let blocks = shaders.map { Value.list([.int($0.line), .string($0.source)]) }
+        let input = LoomRustPacket(.list([.string(file), .list(blocks)])).bytes
+        return try loom_shader_source(build ? 1 : 0, input, input.count).bytes()
+    }
+
     public static func program(_ shaders: [LoomShaderInfo], file: String = "screen.loom") -> String {
-        var out = header + "\n"
-        for s in shaders { out += "#line \(s.line) \"\(file)\"\n" + s.source + "\n" }
-        return out
+        guard let bytes = try? metal(shaders, file: file, build: false) else { return "" }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     public static func firstError(_ log: String, file: String = "screen.loom") -> (line: Int, column: Int, message: String)? {
-        let scanner = ShaderScanner(log)
-        let fileUTF8 = file.utf8
-        let firstFileByte = fileUTF8.first
-        var i = scanner.startIndex
-        while true {
-            if let firstFileByte {
-                guard i < scanner.endIndex else { return nil }
-                if scanner.utf8[i] != firstFileByte {
-                    scanner.utf8.formIndex(after: &i)
-                    continue
-                }
-            }
-            if let parsed = scanner.matchError(at: i, file: fileUTF8) {
-                return parsed
-            }
-            guard i < scanner.endIndex else { return nil }
-            scanner.utf8.formIndex(after: &i)
-        }
+        let input = Array(file.utf8) + log.utf8
+        guard let reply = try? loom_shader_diagnostic(UInt64(file.utf8.count), input, input.count).bytes() else { return nil }
+        let parts = reply.split(separator: 10, maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let line = Int(String(decoding: parts[0], as: UTF8.self)),
+              let column = Int(String(decoding: parts[1], as: UTF8.self)) else { return nil }
+        return (line, column, String(decoding: parts[2], as: UTF8.self))
     }
 
-    private struct ShaderScanner {
-        typealias Index = String.UTF8View.Index
-        let utf8: String.UTF8View
-        let startIndex: Index
-        let endIndex: Index
-
-        init(_ source: String) {
-            utf8 = source.utf8
-            startIndex = utf8.startIndex
-            endIndex = utf8.endIndex
-        }
-
-        private func match(_ literal: String.UTF8View, at index: Index) -> Index? {
-            var i = index
-            var j = literal.startIndex
-            let literalEnd = literal.endIndex
-            while j < literalEnd {
-                guard i < endIndex, utf8[i] == literal[j] else { return nil }
-                utf8.formIndex(after: &i)
-                literal.formIndex(after: &j)
-            }
-            return i
-        }
-
-        private func matchByte(_ byte: UInt8, at index: Index) -> Index? {
-            guard index < endIndex, utf8[index] == byte else { return nil }
-            return utf8.index(after: index)
-        }
-
-        private func scanDigits(at index: Index) -> (value: Int, next: Index)? {
-            var i = index
-            var value = 0
-            var overflow = false
-            while i < endIndex {
-                let b = utf8[i]
-                guard b >= 48 && b <= 57 else { break }
-                if !overflow {
-                    let (mul, o1) = value.multipliedReportingOverflow(by: 10)
-                    let (add, o2) = mul.addingReportingOverflow(Int(b - 48))
-                    if o1 || o2 { overflow = true } else { value = add }
-                }
-                utf8.formIndex(after: &i)
-            }
-            guard i > index else { return nil }
-            return (overflow ? 0 : value, i)
-        }
-
-        private static let errorMarker = ": error: ".utf8
-
-        func matchError(at index: Index, file: String.UTF8View) -> (line: Int, column: Int, message: String)? {
-            guard let afterFile = match(file, at: index) else { return nil }
-            guard let afterColon1 = matchByte(58, at: afterFile) else { return nil }
-            guard let line = scanDigits(at: afterColon1) else { return nil }
-            guard let afterColon2 = matchByte(58, at: line.next) else { return nil }
-            guard let column = scanDigits(at: afterColon2) else { return nil }
-            guard let msgStart = match(Self.errorMarker, at: column.next) else { return nil }
-            var msgEnd = msgStart
-            while msgEnd < endIndex, utf8[msgEnd] != 10 { utf8.formIndex(after: &msgEnd) }
-            return (line.value, column.value, String(decoding: utf8[msgStart ..< msgEnd], as: UTF8.self))
-        }
-    }
-
-    public static let header = """
-#ifndef LOOM_SHADER_HEADER
-#define LOOM_SHADER_HEADER
-
-#include <metal_stdlib>
-using namespace metal;
-
-struct LoomUniforms {
-    float2 size;
-    float time;
-    float scale;
-    float4 args[8];
-    float contentScale;
-    float sourceScale;
-    float2 targetSize;
-};
-
-struct LoomContent {
-    texture2d<half> texture;
-    float scale;
-
-    half4 sample(float2 position) const {
-        constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_zero);
-        return texture.sample(s, position * scale);
-    }
-};
-
-struct LoomShaderInputs {
-    texture2d<half> first;
-    texture2d<half> second;
-    sampler firstSampler;
-    sampler secondSampler;
-
-    texture2d<half> sourceTexture;
-    float sourceScale;
-
-    half4 sample0(float2 uv) const { return first.sample(firstSampler, uv); }
-    half4 sample1(float2 uv) const { return second.sample(secondSampler, uv); }
-    half4 sample0(float2 uv, float lod) const { return first.sample(firstSampler, uv, level(lod)); }
-    half4 sample1(float2 uv, float lod) const { return second.sample(secondSampler, uv, level(lod)); }
-    half4 source(float2 position) const {
-        constexpr sampler s(coord::pixel, filter::linear, address::clamp_to_zero);
-        return sourceTexture.sample(s, position * sourceScale);
-    }
-};
-
-struct LoomInstanceData {
-    float2 center;
-    float2 size;
-    float scale;
-    float rotation;
-    float opacity;
-    float cell;
-    float4 cellRect;
-    float4 args;
-    float4 cellBox;
-};
-
-struct LoomInstanceVertex {
-    float4 position [[position]];
-    float2 uv;
-    float2 cellUV;
-    float opacity [[flat]];
-    float cell [[flat]];
-    float index [[flat]];
-    float4 args [[flat]];
-    float4 cellRect [[flat]];
-    float4 cellBox [[flat]];
-};
-
-struct LoomInstance {
-    float2 uv;
-    float2 cellUV;
-    float opacity;
-    float cell;
-    float index;
-    float4 args;
-    float4 cellRect;
-    float4 cellBox;
-};
-
-struct LoomSceneVertex {
-    float4 position [[position]];
-    float3 world;
-    float3 normal;
-    float4 color;
-    float4 lightPos;
-    uint params [[flat]];
-    float3 local;
-    float3 localNormal;
-    float3 localCamera [[flat]];
-    float3 modelX [[flat]];
-    float3 modelY [[flat]];
-    float3 modelZ [[flat]];
-};
-
-struct LoomSceneUniforms {
-    float4 camera;
-    float4 light;
-    float2 viewport;
-    float time;
-    float scale;
-    float4 args[8];
-};
-
-struct LoomSurface {
-    float3 world;
-    float3 normal;
-    float4 color;
-    float3 view;
-    float2 screen;
-    float3 local;
-    float3 localNormal;
-    float3 localView;
-    float3x3 model;
-};
-
-#define LOOM_INPUTS LoomShaderInputs{loom_first, loom_second, loom_sampler0, loom_sampler1, loom_source, u.sourceScale}
-
-static inline __attribute__((unused)) half4 loom_color(float4 c) {
-    return half4(half3(c.rgb * c.a), half(c.a));
-}
-
-static inline __attribute__((unused)) float loom_arg(constant LoomUniforms &u, int i, float fallback) {
-    return u.args[i].x != 0 ? u.args[i].x : fallback;
-}
-
-static inline __attribute__((unused)) float loom_arg(constant LoomSceneUniforms &u, int i, float fallback) {
-    return u.args[i].x != 0 ? u.args[i].x : fallback;
-}
-
-#define LOOM_FRAGMENT(NAME) \\
-fragment half4 NAME(float4 loom_frag [[position]], constant LoomUniforms &u [[buffer(0)]], texture2d<half> loom_texture [[texture(0)]], texture2d<half> loom_first [[texture(1)]], texture2d<half> loom_second [[texture(2)]], texture2d<half> loom_source [[texture(3)]], sampler loom_sampler0 [[sampler(0)]], sampler loom_sampler1 [[sampler(1)]])
-
-#define LOOM_COLOR_EFFECT(NAME) \\
-static half4 NAME##_body(float2 position, half4 color, constant LoomUniforms &u, LoomShaderInputs inputs); \\
-LOOM_FRAGMENT(NAME) { \\
-    LoomContent c = { loom_texture, u.contentScale }; \\
-    float2 p = loom_frag.xy / u.scale; \\
-    return NAME##_body(p, c.sample(p), u, LOOM_INPUTS); \\
-} \\
-static half4 NAME##_body(float2 position, half4 color, constant LoomUniforms &u, LoomShaderInputs inputs)
-
-#define LOOM_DISTORTION_EFFECT(NAME) \\
-static float2 NAME##_body(float2 position, constant LoomUniforms &u, LoomShaderInputs inputs); \\
-LOOM_FRAGMENT(NAME) { \\
-    LoomContent c = { loom_texture, u.contentScale }; \\
-    return c.sample(NAME##_body(loom_frag.xy / u.scale, u, LOOM_INPUTS)); \\
-} \\
-static float2 NAME##_body(float2 position, constant LoomUniforms &u, LoomShaderInputs inputs)
-
-#define LOOM_LAYER_EFFECT(NAME) \\
-static half4 NAME##_body(float2 position, LoomContent layer, constant LoomUniforms &u, LoomShaderInputs inputs); \\
-LOOM_FRAGMENT(NAME) { \\
-    LoomContent c = { loom_texture, u.contentScale }; \\
-    return NAME##_body(loom_frag.xy / u.scale, c, u, LOOM_INPUTS); \\
-} \\
-static half4 NAME##_body(float2 position, LoomContent layer, constant LoomUniforms &u, LoomShaderInputs inputs)
-
-#define LOOM_FILL(NAME) \\
-static half4 NAME##_body(float2 position, constant LoomUniforms &u, LoomShaderInputs inputs); \\
-LOOM_FRAGMENT(NAME) { \\
-    return NAME##_body(loom_frag.xy / u.scale, u, LOOM_INPUTS); \\
-} \\
-static half4 NAME##_body(float2 position, constant LoomUniforms &u, LoomShaderInputs inputs)
-
-
-#define LOOM_INSTANCE(NAME) \\
-static half4 NAME##_body(float2 position, LoomInstance instance, constant LoomUniforms &u, LoomShaderInputs inputs); \\
-fragment half4 NAME(LoomInstanceVertex loom_in [[stage_in]], constant LoomUniforms &u [[buffer(0)]], texture2d<half> loom_first [[texture(1)]], texture2d<half> loom_second [[texture(2)]], texture2d<half> loom_source [[texture(3)]], sampler loom_sampler0 [[sampler(0)]], sampler loom_sampler1 [[sampler(1)]]) { \\
-    LoomInstance i = { loom_in.uv, loom_in.cellUV, loom_in.opacity, loom_in.cell, loom_in.index, loom_in.args, loom_in.cellRect, loom_in.cellBox }; \\
-    return NAME##_body(loom_in.position.xy / u.scale, i, u, LOOM_INPUTS); \\
-} \\
-static half4 NAME##_body(float2 position, LoomInstance instance, constant LoomUniforms &u, LoomShaderInputs inputs)
-
-#define LOOM_PLACE(NAME) \\
-static float4x4 NAME##_body(constant LoomUniforms &u, LoomInstance instance); \\
-vertex LoomInstanceVertex NAME(uint vid [[vertex_id]], uint iid [[instance_id]], constant LoomUniforms &u [[buffer(0)]]) { \\
-    LoomInstance i = { float2(0), float2(0), 1.0, 0.0, float(iid), float4(0), float4(0, 0, 1, 1), float4(0) }; \\
-    float4x4 p = NAME##_body(u, i); \\
-    float2 corner = float2(float(vid & 1), float(vid >> 1)); \\
-    float side = p[3].x > 0 && p[0].z > 0 && all(isfinite(p[0])) ? p[0].z : 0.0; \\
-    float2 local = (corner - 0.5) * side; \\
-    float c = cos(p[0].w), s = sin(p[0].w); \\
-    float2 q = p[0].xy + float2(local.x * c - local.y * s, local.x * s + local.y * c); \\
-    LoomInstanceVertex out; \\
-    out.position = float4(q.x / u.size.x * 2.0 - 1.0, 1.0 - q.y / u.size.y * 2.0, 0, 1); \\
-    out.uv = corner; \\
-    out.cellUV = corner; \\
-    out.opacity = saturate(p[3].x); \\
-    out.cell = p[3].y; \\
-    out.index = float(iid); \\
-    out.args = p[1]; \\
-    out.cellRect = float4(0, 0, 1, 1); \\
-    out.cellBox = p[2]; \\
-    return out; \\
-} \\
-static float4x4 NAME##_body(constant LoomUniforms &u, LoomInstance instance)
-
-#define LOOM_MATERIAL(NAME) \\
-static half4 NAME##_body(LoomSurface surface, constant LoomSceneUniforms &u, LoomShaderInputs inputs); \\
-fragment half4 NAME(LoomSceneVertex loom_in [[stage_in]], constant LoomSceneUniforms &u [[buffer(4)]], texture2d<half> loom_first [[texture(5)]], texture2d<half> loom_second [[texture(6)]], texture2d<half> loom_source [[texture(7)]], sampler loom_sampler0 [[sampler(4)]], sampler loom_sampler1 [[sampler(5)]]) { \\
-    LoomSurface s = { loom_in.world, normalize(loom_in.normal), loom_in.color, normalize(u.camera.xyz - loom_in.world), loom_in.position.xy / u.viewport, loom_in.local, normalize(loom_in.localNormal), normalize(loom_in.localCamera - loom_in.local), float3x3(loom_in.modelX, loom_in.modelY, loom_in.modelZ) }; \\
-    return NAME##_body(s, u, LoomShaderInputs{loom_first, loom_second, loom_sampler0, loom_sampler1, loom_source, 1.0}); \\
-} \\
-static half4 NAME##_body(LoomSurface surface, constant LoomSceneUniforms &u, LoomShaderInputs inputs)
-#endif
-"""
+    public static let header = String(program([]).dropLast())
 }
 
 public struct LoomScatterGrid: Equatable {
@@ -374,31 +94,17 @@ public struct LoomScatterGrid: Equatable {
     public var count: Int { columns * rows }
     public var slot: [Float] { [Float(columns), Float(rows), Float(block), 0] }
 
-    public init?(width: Double, height: Double, block requested: Double, limit: Int) {
-        guard width.isFinite, height.isFinite, width > 0, height > 0, width <= 65536, height <= 65536, limit > 0 else { return nil }
-        let base = requested.isFinite && requested >= 1 ? min(requested, 4096) : 2
-        func dimensions(_ step: Double) -> (Int, Int) {
-            let side = base + step
-            return (max(1, Int((width / side).rounded(.up))), max(1, Int((height / side).rounded(.up))))
-        }
-        var step = 0.0
-        if dimensions(0).0 * dimensions(0).1 > limit {
-            var low = 0.0, high = max(width, height).rounded(.up)
-            while low < high {
-                let middle = ((low + high) / 2).rounded(.down)
-                let (x, y) = dimensions(middle)
-                if x * y > limit { low = middle + 1 } else { high = middle }
-            }
-            step = low
-        }
-        (columns, rows) = dimensions(step)
-        block = base + step
+    private init?(_ grid: LoomShaderGrid) {
+        guard grid.columns > 0 else { return nil }
+        (columns, rows, block) = (grid.columns, grid.rows, grid.block)
+    }
+
+    public init?(width: Double, height: Double, block: Double, limit: Int) {
+        self.init(loom_shader_grid(width, height, block, max(0, limit)))
     }
 
     public init?(name: String, width: Double, height: Double, block: Double, requestedLimit: Float, trusted: Bool) {
         guard LoomShaderCode.scattered.contains(name) else { return nil }
-        let most = trusted ? LoomShaderCode.maxAppScatterBlocks : LoomShaderCode.maxScatterBlocks
-        let asked = requestedLimit >= 1 && requestedLimit.isFinite ? Int(min(requestedLimit, Float(most))) : most
-        self.init(width: width, height: height, block: block, limit: asked)
+        self.init(loom_shader_scatter(width, height, block, requestedLimit, trusted))
     }
 }

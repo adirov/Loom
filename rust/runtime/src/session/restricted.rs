@@ -75,7 +75,7 @@ impl<'a> Session<'a> {
         let doc =
             decode_with_vector_limits(bytes, DecodeProfile::Standard, VectorLimits::UNTRUSTED)
                 .map_err(OpenError::Decode)?;
-        Self::start_restricted(doc, trust, initial, bindings, environment)
+        Self::start_restricted(doc, trust, initial, bindings, environment).map(|session| *session)
     }
 
     pub(crate) fn start_restricted(
@@ -84,7 +84,7 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
-    ) -> std::result::Result<Self, OpenError> {
+    ) -> std::result::Result<Box<Self>, OpenError> {
         Self::start_restricted_with_chunks(doc, trust, initial, None, bindings, environment)
     }
 
@@ -95,7 +95,7 @@ impl<'a> Session<'a> {
         streamed: Option<StreamedSlots<'_>>,
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
-    ) -> std::result::Result<Self, OpenError> {
+    ) -> std::result::Result<Box<Self>, OpenError> {
         let doc = doc.into();
         if doc.sources.len() > 32 {
             return Err(OpenError::Runtime(Error::Limit("source subscriptions")));

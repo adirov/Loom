@@ -1697,10 +1697,11 @@ impl Effects {
             motions.scrub = scrub;
         }
         if kind == Kind::Segments {
-            let segments = Box::new(super::SegmentTitles::read(values, props)?);
+            let segments = Box::new(super::SegmentTitles::read(values, props, theme.compact)?);
+            let themed = segments.custom.is_some();
             let extra = found.extra_mut();
             extra.segments = Some(segments);
-            if extra.glass.is_none() && extra.backdrop.is_none() && extra.path.is_none() {
+            if !themed && extra.glass.is_none() && extra.backdrop.is_none() && extra.path.is_none() {
                 extra.implicit_segment_panel = true;
                 let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
                 panel.radius = Some(999.);

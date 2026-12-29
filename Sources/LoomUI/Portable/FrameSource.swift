@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 public struct LoomFrameInfo: Sendable {
     public let width, height, frames, rate: Int
     public let tintable: Bool
@@ -26,4 +25,3 @@ public protocol LoomFrameSource: AnyObject {
 public enum LoomFrames {
     public static var source: LoomFrameSource?
 }
-#endif
