@@ -64,6 +64,11 @@ pub(crate) struct Tilts {
     states: Map<u32, State>,
     aims: Map<u32, [f64; 3]>,
     point: Option<[f64; 2]>,
+    rolls: Map<u32, f64>,
+    frozen: bool,
+    suspended: bool,
+    changed: bool,
+    running: bool,
 }
 
 fn within(session: &Session<'_>, mut index: usize, name: &str) -> Result<bool> {
@@ -302,12 +307,68 @@ impl Tilts {
     }
 
     pub fn point_at(&mut self, point: Option<[f64; 2]>) -> bool {
+        let point = point.filter(|_| !self.suspended);
         let changed = self.point != point;
         self.point = point;
-        changed && !self.states.is_empty()
+        changed && !self.frozen && !self.states.is_empty()
+    }
+
+    pub fn apply_roll(&self, tilt: &mut Arc<Tilt>) {
+        let roll = self.roll(tilt);
+        if tilt.roll != roll { Arc::make_mut(tilt).roll = roll; }
+    }
+
+    fn roll(&self, tilt: &Tilt) -> f64 {
+        let offset = tilt.reference.and_then(|key| self.rolls.get(&key)).copied().unwrap_or_default();
+        (tilt.roll + offset).clamp(-PI, PI)
+    }
+
+    pub fn pose(&self, e: u32, tilt: &Tilt) -> Option<[f64; 6]> {
+        let [x, y, hover] = self.states.get(&e)?.pose.at;
+        let roll = self.roll(tilt);
+        let yaw = if tilt.yaw == 0. { 0. } else { tilt.yaw * x * hover + roll };
+        Some([x * hover, y * hover, hover, roll, -tilt.pitch * y * hover, yaw])
+    }
+
+    pub fn flags(&self) -> (bool, bool) { (self.frozen, self.suspended) }
+
+    pub fn control(&mut self, action: crate::page::PointerTransform<'_>) -> (bool, bool) {
+        use crate::page::PointerTransform;
+        match action {
+            PointerTransform::Frame => (std::mem::take(&mut self.changed), self.running),
+            PointerTransform::Roll(name, roll) => {
+                let Some(key) = label(name) else { return (false, false) };
+                let roll = if roll.is_finite() { roll.clamp(-PI, PI) } else { 0. };
+                let old = if roll == 0. { self.rolls.remove(&key) } else { self.rolls.insert(key, roll) };
+                let changed = old.unwrap_or_default() != roll && self.states.values().any(|s| s.reference == Some(key));
+                (changed, changed)
+            }
+            PointerTransform::Freeze(value) => {
+                self.frozen = value;
+                if value {
+                    self.running = false;
+                    for state in self.states.values_mut() { state.seen = None; }
+                }
+                (false, !value && (self.point.is_some() || self.states.values().any(State::moves)))
+            }
+            PointerTransform::Suspend(value) => {
+                self.suspended = value;
+                (false, value && self.point_at(None))
+            }
+            PointerTransform::Reset => {
+                let moved = self.states.values().any(|s| s.pose != Pose::default());
+                self.point = None;
+                self.running = false;
+                for state in self.states.values_mut() {
+                    *state = State { reference: state.reference, ..State::default() };
+                }
+                (moved, moved)
+            }
+        }
     }
 
     pub fn begin(&mut self) {
+        self.running = false;
         self.aims.clear();
     }
 
@@ -347,7 +408,9 @@ impl Tilts {
             *state = State { reference: tilt.reference, ..State::default() };
             return false;
         };
-        if tilt.frozen || !state.moves() {
+        let frozen = self.frozen || tilt.frozen;
+        let previous = state.pose.at;
+        if frozen || !state.moves() {
             state.seen = None;
         } else {
             if let Some(seen) = state.seen.filter(|&seen| stage.time > seen) {
@@ -355,7 +418,9 @@ impl Tilts {
             }
             state.seen = Some(stage.time);
         }
-        let moves = !tilt.frozen && state.moves();
+        let moves = !frozen && state.moves();
+        self.changed |= previous != state.pose.at;
+        self.running |= moves;
         if tilt.argument.is_some() && (state.is_due(tilt.interval, moves) || state.argument.is_none()) {
             state.argument = Some(tilt.argument(state.pose.at));
         }
@@ -413,6 +478,44 @@ mod tests {
             tilts.follow(1, &tilt, Some(Stage::at(f64::from(frame) / 60.)), CARD, place);
         }
         assert!(tilts.look(1, &tilt, [100.; 2], 2., [0.5; 2]).matrix.is_none());
+    }
+
+    #[test]
+    fn a_host_observes_the_rendered_pose_and_continues_from_a_freeze() {
+        use crate::page::PointerTransform::*;
+        let mut tilt = Arc::new(Tilt { pitch: 0.6, yaw: 0.4, reference: label("card"), roll: 0.1, ..still() });
+        let mut tilts = Tilts::default();
+        let frame = |tilts: &mut Tilts, n: i32| {
+            tilts.begin();
+            tilts.aim(label("card").unwrap(), CARD, Affine::moved(0., 0.));
+            tilts.follow(1, &tilt, Some(Stage::at(f64::from(n) / 60.)), CARD, Affine::moved(0., 0.))
+        };
+        assert!(!frame(&mut tilts, 0));
+        assert!(tilts.point_at(Some([75., 25.])));
+        for n in 1..200 { frame(&mut tilts, n); }
+        assert_eq!(tilts.control(Frame), (true, false));
+        assert_eq!(tilts.control(Frame), (false, false));
+        let held = tilts.pose(1, &tilt).unwrap();
+        assert_eq!(&held[..5], &[0.5, -0.5, 1., 0.1, 0.3]);
+        tilts.control(Freeze(true));
+        assert!(!tilts.point_at(Some([25., 75.])));
+        assert!(!frame(&mut tilts, 200));
+        assert_eq!(tilts.pose(1, &tilt), Some(held));
+        assert_eq!(tilts.control(Freeze(false)), (false, true));
+        for n in 201..400 { frame(&mut tilts, n); }
+        assert_eq!(&tilts.pose(1, &tilt).unwrap()[..3], &[-0.5, 0.5, 1.]);
+        assert_eq!(tilts.control(Suspend(true)), (false, true));
+        for n in 401..600 { frame(&mut tilts, n); }
+        assert_eq!(&tilts.pose(1, &tilt).unwrap()[..3], &[0.; 3]);
+        assert!(!tilts.point_at(Some([75., 25.])));
+        tilts.control(Suspend(false));
+        assert!(!frame(&mut tilts, 600));
+        assert_eq!(tilts.control(Roll("card", 0.2)), (true, true));
+        assert_eq!(tilts.control(Roll("card", 0.2)), (false, false));
+        let yaw = tilts.pose(1, &tilt).unwrap()[5];
+        tilts.apply_roll(&mut tilt);
+        assert_eq!(tilt.roll, yaw);
+        assert!((yaw - 0.3).abs() < 1e-12);
     }
 
     fn settled(tilt: &Tilt, point: [f64; 2]) -> Tilts {

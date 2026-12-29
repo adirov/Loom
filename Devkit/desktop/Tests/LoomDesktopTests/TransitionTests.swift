@@ -14,9 +14,8 @@ final class TransitionTests: ScreenTestCase {
 
     private func checkRemoval(animation: Double, drawn: Bool) throws {
         let effect = animation == 0 ? fades : ""
-        let document = try LoomCompiler.compile("state items = [] ScrollView { LazyVStack { for item in items key item { Text(item)\(effect) } } }")
-        let runtime = LoomRuntime(document: document, trust: .app)
-        let transitions = Transitions(document, nil)
+        let runtime = try PaintStage("state items = [] ScrollView { LazyVStack { for item in items key item { Text(item)\(effect) } } }", visibleRowsOnly: true).session.runtime
+        let transitions = Transitions(runtime.document, nil)
         runtime.set("items", .list([.string("row")]))
         _ = runtime.flush()
         let list = try XCTUnwrap(runtime.lazyForEaches.first)

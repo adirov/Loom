@@ -4,20 +4,20 @@ import LoomCompiler
 import XCTest
 
 final class RenderCullingTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
     private let window = LoomDrawnRows(createMargin: 100, keepMargin: 300, prefetchSlack: 50, deferredDetach: 2)
     private let screen = CGRect(x: 0, y: 1000, width: 200, height: 400)
 
     private func load(_ source: String) throws {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        for rows in runtime.lazyForEaches { for index in 0..<rows.rowCount { runtime.realize(rows, row: index) } }
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 400))
+        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        for rows in session.runtime.lazyForEaches { for index in 0..<rows.rowCount { session.runtime.realize(rows, row: index) } }
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 400), realizedRowsOnly: true)
     }
 
     private func view(_ id: String) throws -> Element {
-        func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-        return try XCTUnwrap(find(runtime.root), id)
+        let root = try XCTUnwrap(session.runtime.root)
+        return try XCTUnwrap(root.style.id == id ? root : root.descendant(id: id), id)
     }
 
     private func bare(_ kind: NodeKind, _ children: [Element] = []) -> Element {
@@ -38,12 +38,14 @@ final class RenderCullingTests: XCTestCase {
         """)
         let row = try view("row"), views = LoomPlainViews(hosting: [.toggle])
         for on in [false, true, false] {
-            runtime.set("on", .bool(on))
-            _ = runtime.flush()
-            if on { XCTAssertEqual(runtime.root.boundaryCount, 1) }
+            session.runtime.set("on", .bool(on))
+            _ = session.runtime.flush()
+            var toggles = 0
+            session.runtime.root.forEachDescendant { if $0.kind == .toggle { toggles += 1 } }
+            XCTAssertEqual(toggles, on ? 1 : 0)
             XCTAssertEqual(views.isPlain(row), !on)
             XCTAssertEqual(Flattener.hasFlatKinds(row), !on)
-            LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 400))
+            session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 400), realizedRowsOnly: true)
         }
     }
 
@@ -209,7 +211,7 @@ final class RenderCullingTests: XCTestCase {
         tilted.updateStyle { $0.rotation = 4 }
         XCTAssertTrue(LoomStillViews.mayRest(tilted))
         try load("ScrollView { List { for n in range(3) key n { Rect().frame(width: 10, height: 10) } } }")
-        XCTAssertFalse(LoomStillViews.mayRest(try XCTUnwrap(runtime.lazyForEaches.first)))
+        XCTAssertFalse(LoomStillViews.mayRest(try XCTUnwrap(session.runtime.lazyForEaches.first)))
     }
 
     private let runtimeStandIn = NSObject()
@@ -230,10 +232,7 @@ final class RenderCullingTests: XCTestCase {
         let views = LoomPlainViews(hosting: []), column = try view("column")
         let rows = try (0..<40).map { try view("r\($0)") }
         var visits = 0
-        func drop(_ e: Element) {
-            e.rendered = false
-            e.children.forEach(drop)
-        }
+        func drop(_ e: Element) { e.forEachInSubtree { $0.rendered = false } }
         func walk(_ e: Element, in visible: CGRect, culls: Bool) {
             if LoomCulling.isCandidate(e) || (culls && !LoomCulling.touches(e.frame, visible) && views.isPlain(e)) {
                 switch window.place(of: e.frame, drawn: e.rendered, in: visible) {
@@ -247,6 +246,7 @@ final class RenderCullingTests: XCTestCase {
             let inside = LoomCulling.placesChildren(e) && LoomCulling.cullsChildren(e, in: visible, chained: culls)
             for child in e.children { walk(child, in: visible.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY), culls: inside) }
         }
+        drop(column)
         var expected = Set<Int>()
         for y: CGFloat in [0, 120, 270, 900, 1000, 1320, 1600, 1200, 600, 0] {
             let visible = CGRect(x: 0, y: y, width: 200, height: 400)

@@ -455,7 +455,11 @@ impl PageLayout {
         };
         let update = update.filter(|u| u.identity == identity);
         let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
-        let holds = |edit: &TextEdit| edit.committed_text() == typed || edit.text() == typed;
+        let search = !secure && node.kind == Element::SearchField as u8;
+        let holds = |edit: &TextEdit| {
+            edit.committed_text() == typed || edit.text() == typed
+                || search && crate::controls::search::query(edit.text()) == typed
+        };
         let source = update.map(|u| u.edit).filter(|edit| holds(edit));
         let shown = old.map(|f| &f.edit);
         let known = source.or(shown.filter(|edit| holds(edit)));

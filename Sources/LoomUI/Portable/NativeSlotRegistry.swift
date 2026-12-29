@@ -242,7 +242,7 @@ struct LoomPageSlots {
     }
 
     mutating func invalidate() { cursor = 0 }
-    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, controls: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
+    mutating func update(_ page: LoomBridgeObject, _ kinds: [Value], _ document: Document, _ children: [String: LoomChildDocument], controls: Bool = false, follows: (Element) -> Bool, remove: (Element) -> Void) -> Bool? {
         let same = page === source
         guard var data = page.observe([.string("mediaSlots"), .list(kinds), .int(same ? cursor : 0), .bool(controls)]),
               let next = data.integer(8), let count = data.count(), let released = data.count() else { return nil }
@@ -289,7 +289,6 @@ struct LoomPageSlots {
                 pathOpacity = fade
                 style.apply(.scale, .double(scale))
             }
-            let former = mounts[id]?.element
             guard let still = r.double(), let level = r.double(), let locals = r.values(), let size = r.count(), var props = r.slice(size),
                   let leaf = props.readLeaf(into: &style, keepsRounding: true), leaf.kind == kind else { return nil }
             if !r.isAtEnd {
@@ -298,6 +297,11 @@ struct LoomPageSlots {
             }
             if document.hasScrollPaths { style.apply(.scrollPath, .null) }
             if flags & 16 != 0 { style.disabled = true }
+            var former = mounts[id]?.element
+            if kind == .media, let old = former, old.style.image != style.image, children[old.style.image] != nil || children[style.image] != nil {
+                remove(old)
+                former = nil
+            }
             style.opacity = former.map(follows) == true ? level : still
             let e = Element.hostedTarget(former, node: Int32(index), props: document.nodes[index].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
             e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))

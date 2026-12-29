@@ -82,11 +82,10 @@ final class VectorBoundsTests: XCTestCase {
     }
 
     func testAViewKeepsItsOutlineUntilThePathChanges() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state other = false
         VStack { Path(other ? "M0 0H80V20Z" : "M10 20C40 -20 80 90 60 30").fill(other ? .red : .green).frame(width: 60, height: 40).id("shape") }
         """))
-        _ = runtime.flush()
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.id == "shape" { found = $0 } }
         let view = try XCTUnwrap(found), size = CGSize(width: 60, height: 40)
@@ -94,7 +93,7 @@ final class VectorBoundsTests: XCTestCase {
         let painter = Painter(type: type, images: type.images, document: runtime.document)
         for other in [false, true, false] {
             runtime.set("other", .bool(other))
-            _ = runtime.flush()
+            runtime.flush()
             let content = try XCTUnwrap(Images.compilePath(other ? "M0 0H80V20Z" : "M10 20C40 -20 80 90 60 30")?.content)
             let box = try XCTUnwrap(content.box(XCTUnwrap(content.nodes.first { !$0.group && $0.verbCount > 0 })))
             for _ in 0..<2 {

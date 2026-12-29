@@ -28,10 +28,9 @@ public final class LoomRowMotion {
         let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }
         captured = Dictionary(uniqueKeysWithValues: rows.map { id, row in (id, view.rowCapture(of: row, reshapes: reshaping.contains(id))) })
         guard !removing.isEmpty else { return }
-        let raised = view.raisedLayers(in: rows)
         for id in removing {
             guard let row = rows[id] else { continue }
-            let hosted = view.hostedViews(in: row) + (raised[ObjectIdentifier(row)] ?? []).map { $0.view }
+            let hosted = view.hostedViews(in: row)
             ghosts[id] = (view.surface.ghost(of: row), view.hostedGhost(of: hosted, in: view.surface.shownFrame(of: row).frame))
         }
     }
@@ -47,10 +46,9 @@ public final class LoomRowMotion {
         surface.removeGhosts(Set(rows.keys))
         for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
         guard !motion.isEmpty else { return }
-        let targets = rows.mapValues(view.rect), raised = view.raisedLayers(in: rows)
+        let targets = rows.mapValues(view.rect)
         let held = motion.anchor.flatMap { anchor in rows[anchor].flatMap { row in captured[anchor]?.heldShift(to: view.rect(of: row), drawnBy: row.needsLayer ? nil : view.drawnParts(of: row), settled: view.rect) } } ?? 0
         var slides: [(part: Element, offset: CGPoint)] = []
-        var riders: [(element: Element, view: LoomHostView, shifts: Bool, fades: Bool)] = []
         for (id, element) in rows {
             guard let target = targets[id]?.offsetBy(dx: 0, dy: held) else { continue }
             let previous = captured[id], step = policy.step(of: id, in: motion, captured: previous, target: target, hosted: false, down: 1), fades = step.entry.contains(.fades)
@@ -74,15 +72,10 @@ public final class LoomRowMotion {
                 let settled = view.settledFrame(of: hosted), own = step.entry.nativeStart(of: hosted, in: previous).map { CGPoint(x: $0.minX - settled.minX, y: $0.minY - settled.minY - held) }
                 hosted.ride(from: own ?? shift.map { CGPoint(x: hosted.slid?.x ?? 0, y: $0) }, fades: fades, along: policy)
             }
-            for layer in raised[ObjectIdentifier(element)] ?? [] { riders.append((layer.element, layer.view, shift != nil, fades)) }
         }
-        // Ask once for the whole change, before raised views read their parts' shifts.
         let moving = surface.movingParts(slides.map(\.part))
         for (part, offset) in slides where !moving.contains(ObjectIdentifier(part)) {
             surface.moveRow(part, by: offset, fades: false, from: nil, duration: policy.duration, curve: policy.preset)
-        }
-        for rider in riders {
-            rider.view.ride(from: rider.shifts ? surface.rowShift(of: rider.element) : nil, fades: rider.fades, along: policy)
         }
         for id in motion.fadeOut where rows[id] == nil {
             guard let ghost = ghosts[id], let frame = captured[id]?.frame else { continue }
@@ -113,9 +106,6 @@ public final class LoomRowMotion {
             host.stopFading()
         }
         view.hostedViews(in: element).forEach(stop)
-        for layer in view.hostedLayersInPlace where sequence(first: layer.element, next: \.parent).contains(where: { $0 === element }) {
-            stop(layer.view)
-        }
         if cancelled { LoomHostMotion.requestFrame(in: view.window) }
     }
 }
@@ -126,18 +116,10 @@ private extension LoomRowMotionPolicy {
 
 private extension LoomView {
     func hostedViews(in row: Element) -> [LoomHostView] {
-        LoomRowLayers.hosted(in: row, outside: [], parent: \.superview, layer: nativeView(for:)).filter { $0.superview === self }
+        LoomRowLayers.hosted(in: row, outside: [], parent: \.superview, layer: rowHost).filter { $0.superview === self }
     }
 
     func settledFrame(of hosted: LoomHostView) -> CGRect { element(mounting: hosted).map(rect) ?? hosted.frame }
-
-    func raisedLayers(in rows: [AnyHashable: Element]) -> [ObjectIdentifier: [(element: Element, view: LoomHostView)]] {
-        let ids = Set(rows.values.map { ObjectIdentifier($0) })
-        return hostedLayersInPlace.filter { !surface.drawsLayer(of: $0.element) }.reduce(into: [:]) { raised, layer in
-            guard let row = sequence(first: layer.element, next: \.parent).first(where: { ids.contains(ObjectIdentifier($0)) }) else { return }
-            raised[ObjectIdentifier(row), default: []].append((layer.element, layer.view))
-        }
-    }
 
     func hostedGhost(of views: [LoomHostView], in frame: CGRect) -> SimpleLayer? {
         let ghost = SimpleLayer()

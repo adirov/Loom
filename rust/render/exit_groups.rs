@@ -1423,6 +1423,12 @@ pub(super) fn clipped(
 }
 
 impl Groups {
+    pub(super) fn include(&mut self, mut child: Self) {
+        let refreshed: std::collections::HashSet<_> = child.previous.iter().map(|(src, _)| (src.session, src.id)).collect();
+        self.previous.retain(|(src, _)| !refreshed.contains(&(src.session, src.id)));
+        self.previous.append(&mut child.previous);
+    }
+
     pub(super) fn texts(&self) -> impl Iterator<Item = u32> {
         self.previous
             .iter()

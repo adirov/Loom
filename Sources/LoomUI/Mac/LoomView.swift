@@ -1288,6 +1288,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if resized { placedForInput = nil; renderer.resizeRoot(CGRect(origin: .zero, size: bounds.size)); raisedView?.fit(bounds); belowView?.fit(bounds) }
             syncRustPage(.update)
             for p in plugins where listens(p) { p.didRender(self) }
+            traceFrame?(self)
             if changed && rustDeferredLayout { onUpdate?(metrics) }
             return
         }
@@ -1373,7 +1374,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         renderer.slideCurve = nil
         if !plugins.isEmpty { for p in plugins where !presentsPageScenes || (p as? LoomPageScene)?.usesPageScene != true { p.didRender(self) } }
         if !rowPinFollowers.isEmpty { notePinnedRowsRendered() }
-        traceFrame?(self)
         if hasTooltips, !isLiveResizing { syncTooltips() }
         placeFocusRing()
         if raisedView != nil { syncRaisedView(animation: animation) }
@@ -1409,6 +1409,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         anchoredPopover?.refreshAnchor(settled: !contentResized)
         updating = wasUpdating
         syncRustPage(first ? .open : .update, swift: (t3 - t0) * 1000)
+        traceFrame?(self)
         onUpdate?(metrics)
         checkLoadMore()
     }
@@ -1530,7 +1531,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return parent is LoomMediaScrollContainer.Document ? .scrolledDocument : .screen
     }
 
-    func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false) {
+    func syncFields(animation: Double = 0, resizeOnly: Bool = false, allowFollowedMediaSkip: Bool = false, reordered: Bool = false) {
         defer { (accessibilityGroupContext, retiredSlots) = (nil, []) }
         let holdsStill: Bool = renderer.suppressesLayoutAnimations
         syncSprites()
@@ -1550,11 +1551,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             mediaRects.reserveCapacity(count)
         }
         var placedContainers = Set<ObjectIdentifier>()
-        if nativesFollowPaintOrder, !resizeOnly {
-            let order = nativePaintOrder()
-            orderNatives(order, in: self)
-            nativeOrder = order
-        } else if natives.isEmpty, rustDeferredLayout { nativeOrder = rustPage?.mediaOrder }
+        nativeOrder = rustDeferredLayout ? rustPage?.mediaOrder : nil
+        if nativeOrder == nil, nativesFollowPaintOrder, !resizeOnly { nativeOrder = nativePaintOrder() }
+        if let nativeOrder, !resizeOnly, reordered || nativesFollowPaintOrder { orderNatives(nativeOrder, in: self) }
         defer { nativeOrder = nil }
         var presentedChanged = !resizeOnly
         if !renderer.scrollRaised.isEmpty || mediaContainers.values.contains(where: { $0.document.raised != nil }) { syncScrollRaised(animation: animation) }
@@ -2059,8 +2058,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func orderNatives(_ order: [ObjectIdentifier: Int], in parent: NSView) {
         var hosted: [(rank: Int, view: NSView)] = []
         forEachPlacedNative(order, in: parent) { hosted.append(($0, $1)) }
-        guard hosted.count > 1, let ordered = HostedPaintOrder.restacked(parent.subviews, hosted: hosted) else { return }
-        parent.subviews = ordered
+        if let ordered = HostedPaintOrder.restacked(parent.subviews, hosted: hosted) { parent.subviews = ordered }
     }
 
     private func showPreview(_ e: Element) -> Bool {

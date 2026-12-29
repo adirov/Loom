@@ -167,9 +167,11 @@ extension Screen {
         if name == "tab" {
             if Self.rustTypist === self, Self.typesCode, sendRust([[.int(11), .string(name), .null, .int(Int(flags))]]) { return }
             if composing { sendRust([[.int(15)]]) }
+            let back = modifiers & 1 != 0
+            if hostedPage?.observe([.string("tabBoundary"), .bool(back)])?.firstFlag == true, handOverTab(back: back) { return }
             takeRustKeys(except: self)
             Self.rustTypingScreen = self
-            sendRust([[.int(5), .bool(modifiers & 1 == 0)], [.int(19)]])
+            sendRust([[.int(5), .bool(!back)], [.int(19)]])
             return _ = sendRust([[.int(15)]], followsTab: true)
         }
         if Self.rustTypist === self, Self.rustField.identity != nil {

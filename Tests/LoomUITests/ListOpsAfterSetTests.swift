@@ -1,10 +1,11 @@
 import XCTest
 import LoomCompiler
 import LoomCore
+import LoomUI
 
 final class ListOpsAfterSetTests: XCTestCase {
     func testUnhintedOpsFollowFullSetAndKeepOtherRecordFields() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = LoomView(document: try LoomCompiler.compile("""
         state data = ["rows": [], "other": []]
         ScrollView {
             List {
@@ -12,11 +13,11 @@ final class ListOpsAfterSetTests: XCTestCase {
                 for item in data.other key item.id { Text(item.title).id(item.id) }
             }
         }
-        """)
+        """), frame: CGRect(x: 0, y: 0, width: 360, height: 240), trust: .app)
         func row(_ id: Int, _ title: String) -> Value {
             .record(["id": .int(id), "title": .string(title)])
         }
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = view.runtime
         let rows = (0..<10_000).map { row($0, "before") }
         let other = row(-1, "other")
         runtime.set("data", .record(["rows": .list(rows), "other": .list([other])]))
@@ -35,7 +36,8 @@ final class ListOpsAfterSetTests: XCTestCase {
             .patch(key: .int(10_000), fields: ["title": .string("temporary")]),
             .patch(key: .int(10_000), fields: ["title": .string("after")]),
         ]))
-        _ = runtime.flush()
+        view.updateNow()
+        XCTAssertTrue(adoptPlacedRows(view))
         var expected = rows
         for index in 9_500..<10_000 { expected[index] = row(index, "after") }
         expected[9_998] = row(10_001, "renamed")
@@ -50,7 +52,7 @@ final class ListOpsAfterSetTests: XCTestCase {
 
     func testDuplicateKeysKeepHintAndFirstMatchSemantics() throws {
         let doc = try LoomCompiler.compile("state rows = []; List { for row in rows key row.id { Text(row.title) } }")
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .app))
         func row(_ title: String) -> Value { .record(["id": .int(1), "title": .string(title)]) }
         runtime.set("rows", .list([row("first"), row("second")]))
         XCTAssertTrue(runtime.applyListOps("rows", [

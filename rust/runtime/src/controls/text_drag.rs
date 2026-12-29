@@ -38,7 +38,7 @@ pub struct TextDrag {
     scrolls_at: Option<f64>,
 }
 
-fn flattened(text: &str) -> Cow<'_, str> {
+pub fn flattened(text: &str) -> Cow<'_, str> {
     if !text.contains('\n') {
         return Cow::Borrowed(text);
     }

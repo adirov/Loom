@@ -1150,11 +1150,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard let slots, element.kind == .media || nativeKinds.contains(element.kind) else { return nil }
         return (slots.host(of: element) ?? pageSlot(element).flatMap(slots.host(of:)))?.hostView
     }
+    func rowHost(_ item: Element) -> LoomHostView? {
+        if !mountedLayers.isEmpty, let layer = mountedLayer(item) ?? pageSlot(item).flatMap(mountedLayer), layer.isCurrent, !surface.drawsLayer(of: layer.element) { return layer.view }
+        return nativeView(for: item)
+    }
     package func element(mounting view: LoomHostView) -> Element? {
         slots?.element(of: view) ?? (view as? LoomLayerView)?.hosted.hostedMount?.element ?? released.values.first { $0.view === view }?.element
     }
 
-    private func pageSlot(_ element: Element) -> Element? {
+    func pageSlot(_ element: Element) -> Element? {
         var path: [ObjectIdentifier: [Value]] = [:]
         guard !pageSlots.mounts.isEmpty, let way = runtime.pagePath(to: element, &path), var reply = presentedPage?.observe([.string("rowHandles"), .list([.list(way)])]), let id = reply.integer(8) else { return nil }
         return pageSlots.mounts[id]?.element
@@ -1206,7 +1210,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard committed, surface.session.lastUpdate > 0, slots != nil || hostedLayers != nil, let page = presentedPage else { return }
         mountedHierarchy = hierarchy
         let requested = nativeKinds.union([.media]).map { Value.int(Int($0.rawValue)) }
-        let change = pageSlots.update(page, requested, runtime.document, controls: true, follows: { [slots] in slots?.control(of: $0)?.followsAncestorOpacity == true }, remove: { _ in })
+        let change = pageSlots.update(page, requested, runtime.document, childDocuments, controls: true, follows: { [slots] in slots?.control(of: $0)?.followsAncestorOpacity == true }, remove: { _ in })
         pendingChildViews.bind(pageSlots)
         var live = change == nil ? [] : pageSlots.elements
         if let hostedLayers {

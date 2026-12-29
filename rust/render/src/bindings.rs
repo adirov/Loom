@@ -59,6 +59,7 @@ pub struct Prepared<'a> {
     pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted_samplings: &'a [(u32, crate::sampling::Sampling)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
+    pub hosted_parts: &'a [(u32, crate::planes::Part<'a>)],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
     pub instances: &'a [Instance],
@@ -178,6 +179,11 @@ impl Bindings for Prepared<'_> {
             .binary_search_by_key(&instance, |s| s.0)
             .ok()
             .map_or(crate::sampling::Sampling::Linear, |i| self.hosted_samplings[i].1)
+    }
+
+    fn hosted_part(&self, instance: u32) -> Option<crate::planes::Part<'_>> {
+        let index = self.hosted_parts.binary_search_by_key(&instance, |s| s.0).ok()?;
+        Some(self.hosted_parts[index].1)
     }
 
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {

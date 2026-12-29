@@ -425,11 +425,17 @@ fn run_step<'a>(
                     }
                     "set" => {
                         let input = slots(s.document(), r.record(arg)?, items)?;
-                        let events = input
-                            .into_iter()
-                            .map(|(id, val)| Event::Set(id, val))
-                            .collect::<Vec<_>>();
-                        s.step(&events).map_err(err)?;
+                        let mut events = input.into_iter().map(|(id, value)| [Event::Set(id, value)]);
+                        if events.len() == 1 {
+                            events.try_for_each(|event| s.step(&event)).map_err(err)?;
+                        } else {
+                            s.project_changes(&[]).map_err(err)?;
+                            s.project(|s| {
+                                events.try_for_each(|event| s.step(&event))?;
+                                s.finish_project_changes()
+                            })
+                            .map_err(err)?;
+                        }
                     }
                     "handle" if consumed => {
                         let ids: Vec<_> = asked.iter().map(|id| [Input::Text(id)]).collect();

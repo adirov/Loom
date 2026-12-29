@@ -266,6 +266,13 @@ impl Groups {
         }
     }
 
+    #[cfg(feature = "capture")]
+    pub(super) fn departing(&self) -> Option<(&Rc<Recorded>, bool)> {
+        let mut old = self.kept.values().filter_map(|item| item.old.as_ref());
+        let image = old.next()?;
+        old.next().is_none().then_some((&image.record, !image.items.is_empty()))
+    }
+
     fn is_new(&self, swap: &Swap, bent: bool) -> bool {
         self.kept.get(&(swap.id, bent)).is_some_and(|kept| kept.turn != swap.turn)
     }

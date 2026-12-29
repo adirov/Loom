@@ -117,17 +117,21 @@ final class PortableChildDocumentTests: XCTestCase {
         let view = try open("""
         state gap = 400
         ViewThatFits {
-            HStack(spacing: 0) { Rect().frame(width: gap, height: 10); Media("wallet.card").frame(width: 100).id("card") }
+            HStack(spacing: 0) { Rect().frame(width: gap, height: 10); Media(gap == 0 ? "second" : "wallet.card").frame(width: 100).id("card") }
             Rect().frame(width: 10, height: 10)
         }
-        """, ["wallet.card": bar(20)])
+        """, ["wallet.card": bar(20), "second": bar(70)])
         XCTAssertNil(view.childView(id: "card"))
         XCTAssertEqual(view.pendingChildViews.count, 1)
         view.childDocuments["wallet.card"] = try bar(30)
         view.runtime.set("gap", .int(10))
         view.updateNow()
-        XCTAssertEqual(view.childView(id: "card")?.frame.size, CGSize(width: 100, height: 30))
+        let first = try XCTUnwrap(view.childView(id: "card"))
+        XCTAssertEqual(first.frame.size, CGSize(width: 100, height: 30))
         XCTAssertTrue(view.pendingChildViews.isEmpty)
+        view.set("gap", .int(0)); view.updateNow()
+        XCTAssertFalse(first.isDescendant(of: view))
+        XCTAssertEqual(view.childView(id: "card")?.frame.height, 70)
     }
 
     func testANewThemeKeepsAChildAndItsStateAndReachesIt() throws {

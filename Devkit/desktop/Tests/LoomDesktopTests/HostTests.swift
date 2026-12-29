@@ -171,13 +171,12 @@ final class HostTests: ScreenTestCase {
     }
 
     func testThemeSwitchReusesPlainTextLayoutAndPreservesSpanColors() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             Text("Hello 👋").id("plain")
             Text(spans: [["text": "one", "color": "red"], ["text": "two"]]).id("rich")
         }.font(size: 16).lineHeight(1.25).color(.accent)
         """))
-        _ = runtime.flush()
         var plain: Element?, rich: Element?
         runtime.root.forEachDescendant {
             if $0.style.id == "plain" { plain = $0 }
@@ -208,8 +207,7 @@ final class HostTests: ScreenTestCase {
                                 .record(["text": .string(pieces[1]), "link": .string("target")]),
                                 .record(["text": .string(pieces[2]), "italic": .bool(true)])])
         let document = try LoomCompiler.compile("state runs = []; VStack { Text(spans: runs) }")
-        let runtime = LoomRuntime(document: document, initialState: ["runs": spans])
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: document, initialState: ["runs": spans])
         var label: Element?
         runtime.root.forEachDescendant { if $0.kind == .text { label = $0 } }
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
@@ -1200,7 +1198,7 @@ final class HostTests: ScreenTestCase {
         let screen = try make(label)
         let engine = LoomHostLayout(measurer: screen.type)
         for source in [label, "ZStack { \(label) }"] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
             let natural = engine.measurePage(runtime, CGSize(width: CGFloat.infinity, height: 100))
             let constrained = engine.measurePage(runtime, CGSize(width: natural.width, height: 100))
             XCTAssertEqual(natural.width, 60, source)

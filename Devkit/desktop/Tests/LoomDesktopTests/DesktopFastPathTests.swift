@@ -14,13 +14,13 @@ final class DesktopFastPathTests: XCTestCase {
 
     func testLookCachesShadowStyleMaskAndBendsBottomFlags() throws {
         let palette = try Palette(file: nil, name: "Day")
-        let plain = try XCTUnwrap(LoomRuntime(document: try LoomCompiler.compile("Text(\"plain\")")).root)
+        let plain = try XCTUnwrap(LoomTestPage(document: try LoomCompiler.compile("Text(\"plain\")")).root)
         let plainLook = Look(plain, palette, 0)
         XCTAssertNil(plainLook.shadow)
         XCTAssertFalse(plainLook.hasMask)
         XCTAssertFalse(plainLook.bendsBottom)
 
-        let masked = try XCTUnwrap(LoomRuntime(document: try LoomCompiler.compile("Text(\"shimmer\").mask(\"shimmer\")")).root)
+        let masked = try XCTUnwrap(LoomTestPage(document: try LoomCompiler.compile("Text(\"shimmer\").mask(\"shimmer\")")).root)
         let maskedLook = Look(masked, palette, 0)
         XCTAssertTrue(maskedLook.hasMask)
         XCTAssertNil(maskedLook.shadow)

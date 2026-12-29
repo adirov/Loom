@@ -78,8 +78,10 @@ final class OverrideHistoryTests: XCTestCase {
         let tools = LoomAgentTools(host: try host(root))
         let started = tools.call("loom_record_start", ["screen": "s"])
         XCTAssertEqual(started["mode"] as? String, "mock", "\(started)")
+        XCTAssertEqual(started["frames"] as? Int, 1)
         let replay = tools.call("loom_replay", ["screen": "s", "anonymize": true])
         XCTAssertEqual(replay["matched"] as? Bool, true, "\(replay)")
+        XCTAssertEqual(replay["geometryMatched"] as? Bool, true)
         XCTAssertEqual((replay["state"] as? [String: Any])?["title"] as? String, "xxxxxx")
         XCTAssertFalse(String(describing: replay).contains("Amélie"))
         XCTAssertNotNil(tools.call("loom_step", ["screen": "s", "direction": "back"])["error"])
@@ -96,6 +98,8 @@ final class OverrideHistoryTests: XCTestCase {
         let trace = try LoomRecording(document: original, context: context, registry: LoomLibraries(), trust: .app, scenario: LoomScenario(), seconds: 2, live: true)
         try trace.attach(session.view)
         XCTAssertTrue(try trace.replay(0)["complete"] as? Bool == true)
+        session.view.setFrameSize(CGSize(width: 320, height: 480))
+        XCTAssertEqual(try trace.replay(1)["size"] as? [Double], [320, 480])
         session.view.reload(context: context, document: replacement)
         session.view.updateNow()
         XCTAssertEqual(trace.summary["recording"] as? Bool, false)
@@ -112,7 +116,7 @@ final class OverrideHistoryTests: XCTestCase {
         let trace = try LoomRecording(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), registry: LoomLibraries(),
                                       trust: .app, scenario: LoomScenario(), seconds: 1, live: false, clock: { now })
         let session = try LoomDeveloperSession(document, context: LoomUIContext(theme: .light, localize: { $0 }), registry: LoomLibraries(),
-                                               scenario: LoomScenario(), diagnostics: nil, recordCalls: false, trace: trace)
+                                               scenario: LoomScenario(), diagnostics: nil, recordCalls: false, trace: trace.attach)
         for i in 1...3 {
             now = Double(i)
             session.view.runtime.handle("advance")

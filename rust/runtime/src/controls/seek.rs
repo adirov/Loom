@@ -237,7 +237,9 @@ impl ScrubState {
         mut emit: impl FnMut(Hover),
     ) {
         if let Some((id, _)) = self.hover
-            && Some(id) != next.map(|e| e.id)
+            && next
+                .zip(value)
+                .is_none_or(|(e, _)| e.id != id || e.disabled || e.action.is_none())
         {
             self.hover = None;
             if let Some(action) = resolve(id).and_then(|e| e.action) {
@@ -548,4 +550,46 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn move_hover_clears_stale_hover_when_disabled_or_missing_value() {
+        let mut state = ScrubState::default();
+        let a = element(1);
+        state.move_hover(Some(a), Some(0.25), |_| Some(a), |_| {});
+
+        let mut events = Vec::new();
+        let disabled_a = Scrubber { disabled: true, ..a };
+        state.move_hover(Some(disabled_a), Some(0.25), |_| Some(a), |h| events.push(h));
+        assert_eq!(
+            events,
+            [Hover {
+                id: a.id,
+                action: a.action.unwrap(),
+                value: None,
+            }]
+        );
+
+        events.clear();
+        state.move_hover(Some(a), Some(0.25), |_| Some(a), |h| events.push(h));
+        assert_eq!(
+            events,
+            [Hover {
+                id: a.id,
+                action: a.action.unwrap(),
+                value: Some(0.25),
+            }]
+        );
+
+        events.clear();
+        state.move_hover(Some(a), None, |_| Some(a), |h| events.push(h));
+        assert_eq!(
+            events,
+            [Hover {
+                id: a.id,
+                action: a.action.unwrap(),
+                value: None,
+            }]
+        );
+    }
+
 }

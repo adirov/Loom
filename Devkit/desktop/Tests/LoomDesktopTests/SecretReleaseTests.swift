@@ -83,11 +83,9 @@ final class SecretReleaseTests: DesktopTextTestCase {
             (window.raised, window.lifted) = lifts ? ([:], ["over": child]) : (["over": RaisedLayer(screen: child)], [:])
             (child.painter.holdsRaised, child.painter.holdsContent) = (!lifts, lifts)
             func draw(_ secret: String?, at time: Double) -> [UInt32] {
-                child.type.recorded = []
-                defer { child.type.recorded = nil }
                 child.setSecretText(secret, for: "code")
                 window.frame(size, scale: 1, time: time)
-                return child.type.recorded?.map(\.id) ?? []
+                return child.privateBlocks
             }
             window.frame(size, scale: 1, time: 0)
             let old = draw("a1234", at: 1)
@@ -96,7 +94,7 @@ final class SecretReleaseTests: DesktopTextTestCase {
             XCTAssertFalse(new.filter(isKept).isEmpty, "lifts \(lifts)")
             var word: Element?
             child.runtime.root.forEachDescendant { if $0.style.id == "word" { word = $0 } }
-            XCTAssertEqual(child.painter.look(try XCTUnwrap(word)).changes?.roll?.isRunning(at: 2.05), true, "lifts \(lifts)")
+            XCTAssertEqual(child.rolling(try XCTUnwrap(word), at: 2.05), true, "lifts \(lifts)")
             for time in [2.05, 6, 6.1] { window.frame(size, scale: 1, time: time) }
             XCTAssertEqual(old.filter(isKept).count, 0, "lifts \(lifts)")
             _ = draw(nil, at: 7)

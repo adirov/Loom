@@ -159,6 +159,21 @@ impl PageLayout {
         }
     }
 
+    pub fn text_effects(&self, mut e: u32, time: f64) -> (Option<crate::display::Replicas>, Option<(Frame, crate::display::MaskBand)>) {
+        let (mut copies, mut mask) = (None, None);
+        loop {
+            if let Some(effects) = self.effects.get(&e) {
+                copies = copies.or_else(|| effects.replicas());
+                if mask.is_none() && let Some(operand) = effects.mask() {
+                    let frame = self.frame_in_page(e);
+                    mask = operand.at(frame.width, time).map(|band| (frame, band));
+                }
+            }
+            let Some(parent) = self.layout.tree.host(e) else { return (copies, mask) };
+            e = parent;
+        }
+    }
+
     pub fn text_document_clip(&self, e: u32) -> (u8, Frame, Frame) {
         let origin = self.text_frame_in_page(e);
         let content = Frame { x: 0., y: 0., width: origin.width, height: origin.height };

@@ -279,15 +279,16 @@ extension Screen {
     func canCapture(_ e: Element) -> Bool { !protects(around: e, subtree: true) && shownDocuments.values.allSatisfy { $0.canCapture($0.runtime.root) } }
 
     func wakeForPicture() {
-        #if os(Linux) || os(Windows)
-        if hostedPage?.hasLeavingViews == true { return }
-        #endif
-        wakeHostedPage()
+        if hostedPage?.hasLeavingViews != true { wakeHostedPage() }
+    }
+
+    func captureAllowed(_ e: Element, subtree: Bool) -> Bool? {
+        guard permitsCapture, !painter.showsGuarded, !e.style.preventsCapture, !runtime.hasPendingChanges else { return nil }
+        return (runtime.pageSession ?? session.engine.hostedSession)?.handle?.observe([.string("captureAllowed"), .string(e.style.id), .bool(subtree)])?.firstFlag
     }
 
     func protects(around e: Element, subtree: Bool = false, upTo stage: Screen? = nil) -> Bool {
-        guard permitsCapture, !painter.showsGuarded, !e.style.preventsCapture, !runtime.hasPendingChanges, let page = (runtime.pageSession ?? session.engine.hostedSession)?.handle,
-              page.observe([.string("captureAllowed"), .string(e.style.id), .bool(subtree)])?.firstFlag == true else { return true }
+        guard captureAllowed(e, subtree: subtree) == true else { return true }
         return hosting.map { $0.parent !== stage && $0.parent.protects(around: $0.element, upTo: stage) } == true
     }
 

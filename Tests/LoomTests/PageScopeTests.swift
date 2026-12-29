@@ -33,6 +33,9 @@ final class PageScopeTests: XCTestCase {
         let document = try LoomCompiler.compile("state n = 1\nRect().height(n)\non add() { n = n + 1 }")
         let runtime = LoomTestPage(document: document, trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)
+        XCTAssertNil(page.request([.string("present"), .int(0), .int(0), .bool(true)]))
+        XCTAssertEqual(page.failure as? LoomPageFailure, .stale)
+        XCTAssertNil(runtime.exceeded)
         XCTAssertTrue(runtime.handle("add"))
         XCTAssertEqual(page.read(0), .int(2))
         XCTAssertTrue(runtime.set(slot: 0, .int(3)))
@@ -46,6 +49,9 @@ final class PageScopeTests: XCTestCase {
         var reader = LoomRustReader([0,0,0,0, 0,0,0,0,0,0,240,127, 1,0,0,0, 0,0,0,0, 1,0,0,0, 3])
         XCTAssertNil(page.deliver(&reader, nil, [], nil))
         XCTAssertEqual(page.failure as? LoomPageFailure, .invalid)
+        var packet: [UInt8] = [0,0,0,0, 3, 4,0,0,0]
+        XCTAssertFalse(page.acceptInput(&packet, events: []))
+        XCTAssertEqual(packet, [0,0,0,0, 3, 4,0,0,0])
         XCTAssertFalse(page.dirty)
     }
 
@@ -56,6 +62,10 @@ final class PageScopeTests: XCTestCase {
         XCTAssertTrue(first.pageSession?.render([.int(120), .int(80), .int(1), .int(1), .int(1), .int(0), .null, .int(0)], []) == true)
         let a = try XCTUnwrap(first.pageSession?.handle), b = try XCTUnwrap(second.pageSession?.handle)
         let current = try a.scope(), stack = try a.resolve(current, name: "stack")
+        XCTAssertThrowsError(try a.observation([.string("frame"), .string("label")])) { XCTAssertEqual($0 as? LoomPageFailure, .ambiguous) }
+        XCTAssertNil(first.pageSession?.request([.string("drawnFrame"), .string("gone")], observing: true))
+        XCTAssertEqual(first.pageSession?.failure as? LoomPageFailure, .absent)
+        XCTAssertTrue(try a.observation([.string("glideOwner")]).isEmpty)
         XCTAssertNotEqual(current.generation, try b.scope().generation)
         XCTAssertEqual(try a.resolve(stack).identity, stack.identity)
         XCTAssertThrowsError(try b.resolve(stack)) { XCTAssertEqual($0 as? LoomPageFailure, .stale) }

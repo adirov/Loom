@@ -345,6 +345,12 @@ pub struct ImageItem<'a> {
     pub instance: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct LetterLayout {
+    pub measured: Option<(u64, u64, Frame)>,
+    pub text: Option<std::sync::Arc<ShownText>>,
+}
+
 pub struct PageLayout {
     pub layout: Box<Layout>,
     drafts: Vec<Draft>,
@@ -352,6 +358,7 @@ pub struct PageLayout {
     given_drafts: Vec<InstanceId>,
     pub row_generation: u64,
     pub row_keep: Option<f64>,
+    pub(crate) draws_below: f64,
     pub(crate) spoken_row: String,
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
@@ -398,6 +405,7 @@ pub struct PageLayout {
     pub(crate) turn: u64,
     pub(crate) scene_turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) letter_text: Map<u32, LetterLayout>,
     pub(crate) chart_widths: [f64; 8],
     pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub wave_seed: Option<i64>,
@@ -426,6 +434,7 @@ pub struct PageLayout {
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
+    pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -555,6 +564,7 @@ impl Default for PageLayout {
             given_drafts: Vec::new(),
             row_generation: 0,
             row_keep: None,
+            draws_below: 0.,
             spoken_row: String::new(),
             keeps_rows: false,
             reduces_transparency: false,
@@ -599,6 +609,7 @@ impl Default for PageLayout {
             lists_children: true,
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            letter_text: Map::default(),
             chart_widths: [0.; 8],
             segment_widths: Map::default(),
             wave_seed: None,
@@ -627,6 +638,7 @@ impl Default for PageLayout {
             marked: None,
             found_marks: Default::default(),
             raised_in_scrolls: Default::default(),
+            host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -1193,7 +1205,10 @@ impl PageLayout {
         let spans = content_into(session.values(), kind, props, text)?;
         if (is_field(kind) || kind == Kind::TextField) && !self.drafts.is_empty() {
             let field = DraftField::of(session.values(), instance.identity, props);
-            if let Some(draft) = self.drafts.iter().find(|draft| draft.field == field) {
+            if let Some(draft) = self.drafts.iter().find(|draft| draft.field == field)
+                && (kind != Kind::SearchField || !props.iter().any(|p| p.key == BINDING && p.binding.is_some())
+                    || crate::controls::search::query(&draft.text) == text)
+            {
                 text.clone_from(&draft.text);
             }
         }
@@ -2122,6 +2137,7 @@ impl PageLayout {
                 }
             }
             if has_effects {
+                self.letter_text.remove(&e);
                 self.effects.remove(&e);
                 self.text_paths.update(e, None);
             }
@@ -2488,6 +2504,11 @@ impl PageLayout {
             {
                 self.follow_clock(e, effects.time_offset);
                 self.movers.is_timed |= effects.timing().is_some();
+                if effects.has_letter_body() {
+                    self.letter_text.insert(e, LetterLayout::default());
+                } else if !self.letter_text.is_empty() {
+                    self.letter_text.remove(&e);
+                }
                 self.effects.insert(e, effects);
                 true
             }
@@ -2495,6 +2516,7 @@ impl PageLayout {
             None if self.effects.is_empty() => false,
             None => {
                 self.follow_clock(e, 0.0);
+                self.letter_text.remove(&e);
                 self.effects.remove(&e).is_some()
             }
         };
@@ -3151,7 +3173,7 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind != Kind::Segments { return None; }
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
-        if self.frames_only {
+        if self.segment_widths.is_none() {
             let mut index = 0;
             return titles.measure(tree.style(e), max_width, |label, size| {
                 let width = self.host.segment_width(label, size)?;

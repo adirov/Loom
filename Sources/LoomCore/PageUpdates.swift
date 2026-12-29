@@ -132,7 +132,7 @@ public final class LoomLayoutSession {
         let tracks = result.needsLayout && (asked != nil || structuralAnimation > 0)
         if tracks { engine.leftPlaces = [] }
         engine.leftOffsets = tracks || onCarriedRows != nil ? [] : nil
-        if engine.placePage(runtime, in: viewport, keeping: keptElements, later: hostRules.buildsRowsAheadLater, step: openingStep, margin: lazyMargin, rowKeep: hostRules.rowKeep, curve: result.animation > 0 ? asked : nil), runtime.hasPendingChanges { flush() }
+        if engine.placePage(runtime, in: viewport, keeping: keptElements, later: hostRules.buildsRowsAheadLater, step: openingStep, margin: lazyMargin, rowKeep: hostRules.rowKeep, curve: asked), runtime.hasPendingChanges { flush() }
         openingStep = 0
         announce(result, rowsChanged: result.changesChildren || engine.rowsResized, movesRows: movesRows)
         return runtime.root

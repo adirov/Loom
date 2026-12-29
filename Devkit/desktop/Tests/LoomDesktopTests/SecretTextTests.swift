@@ -5,6 +5,11 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
+extension Screen {
+    var privateBlocks: [UInt32] { (0...).lazy.map { loom_text_private_block(self.type.privatePage, $0) }.prefix { $0 != 0 }.map { $0 } }
+    func rolling(_ e: Element, at time: Double) -> Bool { loom_text_private_rolling(type.privatePage, (e.textLayout as? TextBlock)?.id ?? 0, time) }
+}
+
 final class SecretTextTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 400, height: 200) }
 
@@ -23,34 +28,28 @@ final class SecretTextTests: DesktopTextTestCase {
     }
 
     private func holds(_ screen: Screen, _ text: String) -> Bool {
-        let paragraphs = screen.type.shaper.paragraphs
-        return screen.type.blocks.keys.contains { $0.spans.contains { $0.text == text } }
-            || screen.type.layouts.keys.contains { $0.spans.contains { $0.text == text } }
-            || screen.type.splits.values.joined().contains { $0.spans.contains { $0.text == text } }
-            || paragraphs.known.keys.contains { $0.text == text }
-            || paragraphs.kept.keys.contains { $0.text == text }
+        let type = screen.type, paragraphs = type.shaper.paragraphs
+        return (Array(type.blocks.keys) + type.layouts.keys).contains { $0.spans.contains { $0.text == text } }
+            || type.splits.values.joined().contains { $0.spans.contains { $0.text == text } }
+            || (Array(paragraphs.known.keys) + paragraphs.kept.keys).contains { $0.text == text }
     }
 
-    private func set(_ screen: Screen, _ text: String?) {
+    private func set(_ screen: Screen, _ text: String?, at time: Double = 0) {
         screen.setSecretText(text, for: "phrase.0")
-        screen.frame(size, scale: 1, time: 0)
+        screen.frame(size, scale: 1, time: time)
     }
 
     private func drawnTexts(_ screen: Screen, at time: Double) -> [UInt32] {
-        screen.type.recorded = []
-        defer { screen.type.recorded = nil }
         screen.frame(size, scale: 1, time: time)
-        return screen.type.recorded?.map(\.id) ?? []
+        return screen.privateBlocks
     }
 
     private func isKept(_ id: UInt32) -> Bool { loom_text_ascent(id) > 0 }
 
     private func rolling(_ source: String) throws -> (screen: Screen, texts: [UInt32]) {
         let screen = try open(source)
-        for (index, code) in ["1234", "1734"].enumerated() {
-            screen.setSecretText(code, for: "phrase.0")
-            screen.frame(size, scale: 1, time: Double(index))
-        }
+        set(screen, "1234")
+        set(screen, "1734", at: 1)
         return (screen, drawnTexts(screen, at: 1.1))
     }
 
@@ -109,10 +108,8 @@ final class SecretTextTests: DesktopTextTestCase {
 
     func testACounterKeepsItsSecretDigitsOutOfTheCaches() throws {
         let screen = try open(#"VStack { Text("").secretText("phrase.0").counter().id("word") }"#)
-        for (index, code) in ["1234", "1734"].enumerated() {
-            screen.setSecretText(code, for: "phrase.0")
-            screen.frame(size, scale: 1, time: Double(index))
-        }
+        set(screen, "1234")
+        set(screen, "1734", at: 1)
         screen.frame(size, scale: 1, time: 1.05)
         XCTAssertFalse(holds(screen, "7"))
         XCTAssertFalse(holds(screen, "1734"))
@@ -133,14 +130,14 @@ final class SecretTextTests: DesktopTextTestCase {
             let (screen, texts) = try rolling("VStack { VStack { Text(\"\").secretText(\"phrase.0\").counter().id(\"word\") }\(effect) }")
             XCTAssertGreaterThan(texts.count, 10, effect)
             XCTAssertEqual(texts.filter(isKept).count, texts.count, effect)
-            XCTAssertEqual(try screen.painter.look(element(screen, "word")).changes?.roll?.isRunning(at: 1.1), true, effect)
+            XCTAssertEqual(try screen.rolling(element(screen, "word"), at: 1.1), true, effect)
         }
     }
 
     func testACounterLetsGoOfDigitsThatHaveLeftWhileItRollsOn() throws {
         let (screen, texts) = try rolling(#"VStack { Text("").secretText("phrase.0").counter().id("word") }"#)
-        screen.setSecretText("1934", for: "phrase.0")
-        for time in [1.3, 1.5] { screen.frame(size, scale: 1, time: time) }
+        set(screen, "1934", at: 1.3)
+        screen.frame(size, scale: 1, time: 1.5)
         let shown = drawnTexts(screen, at: 1.6)
         XCTAssertEqual(shown.count, 5)
         XCTAssertEqual(shown.filter(isKept).count, shown.count)

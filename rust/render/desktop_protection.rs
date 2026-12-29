@@ -62,6 +62,14 @@ pub(super) fn inspect(
     s: &Snapshot<'_, '_>,
     empty_secret_host: bool,
 ) -> Result<Protection, Error> {
+    projection(s, empty_secret_host, false)
+}
+
+pub(super) fn projection(
+    s: &Snapshot<'_, '_>,
+    empty_secret_host: bool,
+    redacting: bool,
+) -> Result<Protection, Error> {
     if !s.display.is_complete() {
         return Err(Error::Limit);
     }
@@ -86,7 +94,7 @@ pub(super) fn inspect(
                 Ok((p.key, active, allowed_empty))
             }),
         )?;
-        if secret {
+        if secret || redacting && capture {
             if hidden.is_empty() {
                 hidden.resize(instances.len(), 0);
             }
@@ -111,7 +119,10 @@ pub(super) fn inspect(
             }
         }
     }
-    if hidden.is_empty() {
+    if redacting && guarded && hidden.is_empty() {
+        hidden.resize(instances.len(), 0);
+    }
+    if hidden.is_empty() && !(redacting && guarded) {
         return Ok(Protection {
             public: None,
             guarded,

@@ -130,7 +130,7 @@ final class ShaderInstanceTests: XCTestCase {
         XCTAssertEqual(try shot(source, state: ["sampler": "trilinear"]), empty)
     }
 
-    private func animated(_ parameters: String, speed: Double = 1) throws -> (LoomRuntime, Painter, (Double) -> Double?) {
+    private func animated(_ parameters: String, speed: Double = 1) throws -> (LoomListPublisher, Painter, (Double) -> Double?) {
         let source = """
         state position = 12
         MetalView("quad", "red", instances: [["x": position, "y": 30, "width": 10, "height": 10]])

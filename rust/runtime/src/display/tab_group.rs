@@ -184,6 +184,7 @@ struct TabGroup {
     picked_lens: Option<Slide>,
     stretch: Track<[f64; 4]>,
     stretch_end: f64,
+    stretch_spring: Option<Spring>,
     glow: Option<Press>,
     on_glass: bool,
     reduced: bool,
@@ -251,6 +252,7 @@ impl TabGroup {
             picked_lens: None,
             stretch: Track::new(UNPRESSED),
             stretch_end: 0.,
+            stretch_spring: None,
             glow: None,
             on_glass: false,
             reduced: false,
@@ -504,6 +506,7 @@ impl TabGroup {
                     while length > 0. && way * (1. - curve.progress(length - GLASS_FRAME)).abs() <= 0.05 {
                         length -= GLASS_FRAME;
                     }
+                    self.stretch_spring = spring;
                     self.stretch_end = now + length;
                     self.stretch = Track::departing(from, target, curve, now);
                 }
@@ -622,6 +625,11 @@ impl PageLayout {
         let tabs = self.tabs.group.as_ref().filter(|tabs| tabs.items.contains(&e))?;
         let [offset, scale] = tabs.shown(e, self).unwrap_or([0., 1.]);
         Some([self.layout.tree.n(e).frame.x + offset, scale])
+    }
+
+    pub fn tab_stretch_curve(&self) -> Option<loom_motion::Curve> {
+        let tabs = self.tabs.group.as_ref()?;
+        tabs.stretch_spring.filter(|_| tabs.stretch.runs()).map(Spring::curve)
     }
 
     pub fn tab_stretch(&self) -> Option<[f64; 4]> {

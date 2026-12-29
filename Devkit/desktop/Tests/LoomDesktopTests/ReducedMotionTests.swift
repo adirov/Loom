@@ -14,7 +14,7 @@ final class ReducedMotionTests: XCTestCase {
         let setting = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         XCTAssertEqual(LoomStandardLibrary.reduceMotion, setting)
 
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         import motion
         state reduce = false from motion.reduced()
         Text(str(reduce))
@@ -25,9 +25,8 @@ final class ReducedMotionTests: XCTestCase {
         LoomStandardLibrary.reduceMotionOverride = !setting
         defer { LoomStandardLibrary.reduceMotionOverride = nil }
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "reduce"), .bool(!setting))
-        runtime.suspendSources()
+        runtime.stopSources()
     }
 }
 #endif

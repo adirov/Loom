@@ -39,6 +39,7 @@ const SURFACE: Surface = Surface {
         height: 300.,
     },
     now: 0.,
+    indicator: None,
     reduces_motion: false,
     rests: false,
     reduces_transparency: false,
@@ -48,6 +49,7 @@ const SURFACE: Surface = Surface {
     button_feedback: loom_runtime::page::ButtonFeedback { enabled: false, hover: false },
     inactive: false,
     app_active: false,
+    draws_below: 0.,
     fields: loom_runtime::controls::field_style::FieldHost::PLAIN,
     grid: loom_runtime::display::Grid {
         factor: 1.,

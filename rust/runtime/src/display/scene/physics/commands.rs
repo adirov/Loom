@@ -62,6 +62,7 @@ impl Simulation {
 
     fn knows(&self, name: &str) -> bool {
         self.body_named(name).is_some() || self.soft_named(name).is_some()
+            || self.letters.values().any(|set| set.spec.name.as_ref() == name)
     }
 
     fn query_here(
@@ -326,7 +327,18 @@ impl Simulation {
                 return;
             }
         }
-        let target = text(values, args, 0).and_then(|id| self.body_named(id));
+        let id = text(values, args, 0);
+        if matches!(name, "p2d.jump" | "p2d.toss" | "p2d.push" | "p2d.velocity" | "p2d.spin")
+            && let Some(bodies) = id.and_then(|id| self.letter_ids(id))
+        {
+            for body in bodies { self.apply_to(Some(body), name, args, values); }
+            return;
+        }
+        self.apply_to(id.and_then(|id| self.body_named(id)), name, args, values);
+    }
+
+    fn apply_to(&mut self, target: Option<i32>, name: &str, args: &[Value], values: Values<'_>) {
+        let s = self.config.scale;
         if matches!(name, "p2d.push" | "p2d.velocity")
             && let Some(b) = target
             && matches!(self.drives.get(&b), Some(super::movement::Drive::Glide { .. }))
@@ -425,6 +437,9 @@ impl Simulation {
 
     fn wake_all(&mut self) {
         self.wake_softs();
+        for set in self.letters.values() {
+            if let Some(active) = &set.active { active.wake(&mut super::letters::Bodies(&mut self.world)); }
+        }
         let dynamic: Vec<i32> = self
             .members
             .values()

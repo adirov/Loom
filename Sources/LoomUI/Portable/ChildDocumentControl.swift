@@ -24,9 +24,7 @@ final class LoomChildDocumentControl: LoomHostProvider {
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        if LoomChildDocumentPolicy.shouldApplyTheme(previous: themeIdentity, next: theme.identity) {
-            child.theme = theme
-        }
+        if LoomChildDocumentPolicy.shouldApplyTheme(previous: themeIdentity, next: theme.identity) { child.theme = theme }
         themeIdentity = theme.identity
         write(element.style.embedState)
     }
@@ -59,23 +57,19 @@ extension LoomView {
         return matches.count == 1 ? childDocumentControl(of: matches[0])?.child : nil
     }
 
-    func makeChildDocumentControl(_ e: Element) -> LoomNativeControl? {
+    func makeChildDocumentControl(_ e: Element, measuring target: Element? = nil) -> LoomChildDocumentControl? {
         guard let spec = childDocuments[e.style.image] else { return nil }
-        if let pending = pendingChildViews.take(for: e) { return pending }
-        return LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
+        if let target, let child = childDocumentControl(of: target) ?? pendingChildViews.control(for: target) { return child }
+        if target == nil, let pending = pendingChildViews.take(for: e) { return pending }
+        let state = e.style.embedState
+        let child = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: state), state: state, spec: spec)
+        if let target { pendingChildViews.hold(child, for: target) }
+        return child
     }
 
     func measureChildDocument(_ e: Element, maxWidth: CGFloat, slot: Element? = nil) -> CGSize? {
-        guard let spec = childDocuments[e.style.image] else { return nil }
-        let control: LoomChildDocumentControl, target = slot ?? e
-        if let made = childDocumentControl(of: target) ?? pendingChildViews.control(for: target) {
-            control = made
-        } else {
-            control = LoomChildDocumentControl(child: spec.makeView(parentTrust: trust, theme: theme, state: e.style.embedState), state: e.style.embedState, spec: spec)
-            pendingChildViews.hold(control, for: target)
-        }
+        guard let control = makeChildDocumentControl(e, measuring: slot ?? e) else { return nil }
         control.write(e.style.embedState)
-        let width = LoomChildDocumentPolicy.measurementWidth(maxWidth)
-        return control.child.measurePage(in: CGSize(width: width, height: .infinity))
+        return control.child.measurePage(in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
     }
 }

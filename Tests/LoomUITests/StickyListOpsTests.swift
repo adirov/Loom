@@ -19,7 +19,8 @@ final class StickyListOpsTests: XCTestCase {
         let group = Node(kind: .group, props: [Prop(.sticky, height)], children: doc.nodes[loop].children)
         doc.nodes[loop].children = [Int32(doc.nodes.count)]
         doc.nodes.append(group)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .app))
+        runtime.restoreDeferredFlush()
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         XCTAssertEqual(list.stickyRows, [1])
     }
@@ -83,8 +84,9 @@ final class StickyListOpsTests: XCTestCase {
         }
         for trust in LoomTrust.allCases {
             for profile in [false, true] {
-                let runtime = LoomRuntime(document: doc, initialState: ["rows": .list(rows)], trust: trust,
-                                          profiler: profile ? LoomProfiler() : nil)
+                let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["rows": .list(rows)], trust: trust))
+                runtime.profiler = profile ? LoomProfiler() : nil
+                runtime.restoreDeferredFlush()
                 let list = try XCTUnwrap(runtime.lazyForEaches.first)
                 let before = runtime.stats.evaluations
                 XCTAssertTrue(runtime.moveRow(list, from: 20, to: 23))

@@ -284,6 +284,7 @@ struct Source {
 }
 
 enum Storage {
+    Private(Box<Style>),
     Plain,
     Saved(Rc<Source>),
     Piece(Rc<Block>, Vec<Pass>),
@@ -444,6 +445,7 @@ struct State {
     features: FastMap<u32, Vec<String>>,
     feature_cache: FastMap<u64, FontFeatures>,
     blocks: FastMap<u32, Rc<Block>>,
+    private: HashMap<u64, private::Frame>,
     #[cfg(feature = "desktop")]
     retained: FastMap<u32, batch::Lease>,
     sources: FastMap<u64, Vec<u32>>,
@@ -523,6 +525,7 @@ thread_local! {
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 
 mod kept_lines;
+pub(super) mod private;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod registered;
 mod zoomed;
@@ -2731,7 +2734,8 @@ pub fn loom_text_private_end() -> u32 {
         let spans = std::mem::take(&mut s.spans);
         let Some(base) = s.base.take().or_else(|| spans.first().map(|span| span.style.clone())) else { return 0 };
         let Some(system) = &s.system else { return 0 };
-        let block = Shaper::new(system, &text, &spans).block(&s.rows, &base, None);
+        let mut block = Shaper::new(system, &text, &spans).block(&s.rows, &base, None);
+        block.source = Storage::Private(Box::new(base));
         store(s, Rc::new(block))
     })
 }

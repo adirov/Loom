@@ -989,6 +989,9 @@ impl Controls {
                         && let t = scene.targets[hit.instance as usize]
                         && t.takes_press()
                     {
+                        if clicks > 1 && t.table_row_activation && !t.keeps_press() {
+                            continue;
+                        }
                         let state = PointerPress::new(t.control, point, t.checks_window);
                         if t.is_picker {
                             if t.picks_color() {

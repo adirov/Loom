@@ -5985,6 +5985,35 @@ mod page_tests {
     }
 
     #[test]
+    fn page_replies_separate_a_miss_busy_stale_malformed_and_empty() {
+        let doc = document();
+        let cfg = packet(list(&[]), list(&[]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let ask = |p: &[u8]| loom_page_observe(page.id, p.as_ptr(), p.len());
+        let refused = |answer: LoomBridgeAnswer, reason| {
+            assert_eq!((answer.state, answer.reason, answer.id, answer.length), (REFUSED, reason, 0, 0));
+        };
+        let empty = packed(&[b"\x05\x0a\0\0\0glideOwner".to_vec()]);
+        let scope = packed(&[b"\x05\x05\0\0\0scope".to_vec()]);
+        let original = read(ask(&scope));
+        let step = |data: &[u8]| loom_page_step(page.id, data.as_ptr(), data.len());
+        crate::with_page_snapshot(page.id, |_| {
+            refused(ask(&empty), 2);
+            refused(step(&cfg), 2);
+        }).unwrap();
+        let mut edit = packet(list(&[list(&[int(0), int(0), int(91)])]), list(&[]));
+        edit.push(0);
+        refused(step(&edit), 5);
+        refused(step(&[b"LPI0".as_slice(), &f64::NAN.to_le_bytes()].concat()), 5);
+        assert_eq!(read(ask(&scope)), original);
+        assert!(read(ask(&empty)).is_empty());
+        refused(ask(&packed(&[b"\x05\x05\0\0\0frame".to_vec(), b"\x05\x04\0\0\0gone".to_vec()])), 1);
+        assert!(loom_bridge_free(page.id));
+        refused(ask(&scope), 3);
+        refused(step(&cfg), 3);
+    }
+
+    #[test]
     fn host_observations_share_the_frame_revision_and_preserve_page_state() {
         let doc = document();
         let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));

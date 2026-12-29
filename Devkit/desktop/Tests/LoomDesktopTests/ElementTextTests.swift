@@ -4,12 +4,11 @@ import XCTest
 @testable import LoomRenderer
 
 final class ElementTextTests: TypesetterTestCase {
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
     private let size = CGSize(width: 80, height: 60)
 
     private func open(_ source: String) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = runtime.flush()
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         return try label()
     }
 
@@ -21,7 +20,7 @@ final class ElementTextTests: TypesetterTestCase {
 
     private func set(_ name: String, _ value: Value) {
         runtime.set(name, value)
-        _ = runtime.flush()
+        runtime.flush()
     }
 
     private func words(_ e: Element) -> String { type.content(e).spans.map(\.text).joined() }

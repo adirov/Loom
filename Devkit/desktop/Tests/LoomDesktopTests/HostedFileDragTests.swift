@@ -41,7 +41,7 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
         root.root.addSubview(view)
         try window.perform {
             try DesktopStage(root, title: "Chat").show()
-            for _ in 0 ..< 2 { frame(200, 120, 1, LoomHostClock.now) }
+            stageFrames(CGSize(width: 200, height: 120), 2, step: 0)
         }
         return view
     }
@@ -74,6 +74,7 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
         view.backgroundToken = "clear"
         for (isSecret, side) in [(true, [0, 0, 0, 0]), (false, blue)] {
             view.runtime.set("secret", .bool(isSecret))
+            stageFrames(CGSize(width: 200, height: 120), step: 0)
             let image = try XCTUnwrap(LoomModalMorph.controlImage(view, rect: part))
             XCTAssertEqual([pixel(image, 2, 2), pixel(image, 27, 17)], [red, side])
         }
@@ -90,7 +91,7 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
             view.backgroundToken = "clear"
             for shows in [true, false] {
                 view.runtime.set("shows", .bool(shows))
-                screen.frame(CGSize(width: 32, height: 16), scale: 1, time: 0)
+                presentFrame(screen, view.bounds.size)
             }
             XCTAssertEqual(pixel(try XCTUnwrap(screen.picture(in: CGRect(x: 0, y: 0, width: 32, height: 16), scale: 1)), 16, 8), side)
         }
@@ -100,10 +101,9 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
         let host = try page("Media(\"child\").fillWidth().fillHeight()")
         let child = try page("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 16, height: 16) Rect().fill(\"#0000ff\").frame(width: 16, height: 16).preventsCapture() }")
         let parent = try XCTUnwrap(host.surface as? Screen), nested = try XCTUnwrap(child.surface as? Screen)
-        host.backgroundToken = "clear"
-        child.backgroundToken = "clear"
+        (host.backgroundToken, child.backgroundToken) = ("clear", "clear")
         parent.embedded = { $0 == "child" ? nested : nil }
-        parent.frame(CGSize(width: 32, height: 16), scale: 1, time: 0)
+        presentFrame(parent, host.bounds.size)
         let image = try XCTUnwrap(parent.picture(in: CGRect(x: 0, y: 0, width: 32, height: 16), scale: 1))
         XCTAssertEqual(pixel(image, 4, 8), red)
         XCTAssertNotEqual(pixel(image, 24, 8), blue)

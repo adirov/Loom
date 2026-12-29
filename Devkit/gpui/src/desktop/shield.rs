@@ -76,6 +76,15 @@ fn exclude(excluded: bool) -> bool {
     applied && !failed
 }
 
+pub(super) fn covers_frame() -> bool {
+    SHIELD.get().covers()
+}
+
+pub(super) fn secured() -> bool {
+    let shield = SHIELD.get();
+    shield.wanted && shield.raised
+}
+
 pub fn cover() {
     let mut shield = SHIELD.get();
     if shield.covers() {

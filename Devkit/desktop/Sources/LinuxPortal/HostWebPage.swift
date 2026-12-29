@@ -112,6 +112,7 @@ public final class HostWebPage: LinuxWebPage {
     public func hide() {
         guard place != nil else { return }
         place = nil
+        heldButton = nil
         send("hide")
     }
 
@@ -258,7 +259,7 @@ public final class HostWebPage: LinuxWebPage {
             releaseFocus(id)
             releaseHold(id)
         }
-        (field, composed, fillsScreen) = (nil, "", false)
+        (field, composed, fillsScreen, heldButton) = (nil, "", false, nil)
         pane?.withdrawOptions()
         ending = false
         failAnswers()

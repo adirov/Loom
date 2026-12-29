@@ -86,6 +86,15 @@ impl Confetti {
     }
 }
 
+impl super::super::Scene {
+    pub fn confetti(&self, instance: InstanceId) -> Option<(usize, Vec<u32>)> {
+        let sims = self.simulations.lock().ok()?;
+        let count = sims.worlds.values().map(|s| s.confetti.particles.items().len()).sum();
+        let particles = sims.worlds.get(&instance)?.confetti.particles.items();
+        Some((count, particles.iter().map(|p| p.sample().rgb).collect()))
+    }
+}
+
 impl Simulations {
     pub(in crate::display::scene) fn name_container(&mut self, id: InstanceId, label: u32) {
         if let Some(sim) = self.worlds.get_mut(&id) {
@@ -124,6 +133,9 @@ impl Simulations {
                 },
             );
         }
+        if fx.particles.items().is_empty() || pen.into.commands.len() >= MAX_LAYERS { return; }
+        let clip = pen.level();
+        pen.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
         for particle in fx.particles.items() {
             if pen.into.commands.len().saturating_add(3) > MAX_LAYERS {
                 break;
@@ -159,5 +171,6 @@ impl Simulations {
             pen.put(Step::Fill { shell, color });
             pen.close(above);
         }
+        pen.close(clip);
     }
 }

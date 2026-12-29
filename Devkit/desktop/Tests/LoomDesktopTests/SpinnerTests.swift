@@ -33,8 +33,7 @@ final class SpinnerTests: XCTestCase {
 
     func testSpinnerUsesForegroundThenTintWithNoAccentFallback() throws {
         func spinner(_ source: String) throws -> Element {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-            _ = runtime.flush()
+            let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
             var found: Element?
             runtime.root.forEachDescendant { if $0.kind == .spinner { found = $0 } }
             return try XCTUnwrap(found)

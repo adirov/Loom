@@ -51,7 +51,7 @@ final class PressDimmingTests: ScreenTestCase {
         final class Layer {}
         for modifiers in ["", ".pressOpacity(0.3)", ".pressOpacity(1)", ".hoverColor(.highlight)", ".pressColor(.highlight)", ".ripple(.track)", ".glass(radius: 8)", ".disabled(true)",
                           ".glass(radius: 8, interactive: true)", ".glass(radius: 8, interactive: true).pressScale(0.9)", ".pressScale(0.9)", ".pressScale(1.1).pressOpacity(1)", ".pressScale(0.9).pressColor(.highlight)", ".glass(radius: 8).pressScale(0.9)"] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { Rect()\(modifiers).onTap {}.id(\"view\") }"))
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("ZStack { Rect()\(modifiers).onTap {}.id(\"view\") }"))
             var found: Element?
             runtime.root.forEachDescendant { if $0.style.id == "view" { found = $0 } }
             let e = try XCTUnwrap(found, modifiers), layer = Layer()
@@ -72,7 +72,7 @@ final class PressDimmingTests: ScreenTestCase {
     }
 
     func testControlsThatShowAPressThemselvesNeitherScaleNorDim() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state on = false
         state level = 0.5
         state tab = 0

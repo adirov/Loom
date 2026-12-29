@@ -30,6 +30,23 @@ impl TextHost for Cells {
         }
     }
 
+    fn segment_width(&mut self, label: &str, _: f32) -> Option<f64> {
+        Some(label.encode_utf16().count() as f64 * 8.0)
+    }
+
+    fn weighted_width(&mut self, label: &str, size: f32, _: &str) -> Option<f64> {
+        self.segment_width(label, size)
+    }
+
+    fn marker_width(&mut self, _: f32) -> Option<f64> {
+        Some(8.0)
+    }
+
+    fn line_size(&mut self, text: &str, size: f32, _: f32, room: Option<f64>) -> Option<Size> {
+        let width = self.segment_width(text, size)?.min(room.unwrap_or(f64::INFINITY));
+        Some(Size { width, height: 16.0 })
+    }
+
     fn image(&mut self, _: &str) -> Size {
         Size { width: 16.0, height: 16.0 }
     }

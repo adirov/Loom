@@ -314,7 +314,7 @@ final class TextQueriesTests: ScreenTestCase {
         on measure(words, width) { size = text.measure(words, 13, width) }
         Rect()
         """
-        let document = try LoomCompiler.compile(source), hosted = try Screen(document: document, title: "", size: CGSize(width: 10, height: 10), state: [:]), alone = LoomRuntime(document: document, libraries: .standard, trust: .app)
+        let document = try LoomCompiler.compile(source), hosted = try Screen(document: document, title: "", size: CGSize(width: 10, height: 10), state: [:]), alone = LoomRule(document: document, libraries: .standard, trust: .app)
         for arguments: [Value] in [["One line", 400], ["Several words that need more than one line", 90]] {
             hosted.runtime.handle("measure", arguments)
             alone.handle("measure", arguments)
@@ -342,7 +342,7 @@ final class TextQueriesTests: ScreenTestCase {
         }
         Rect()
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), libraries: .standard, trust: .app), fonts = Fonts()
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), libraries: .standard, trust: .app)), fonts = Fonts()
         func answers(_ font: Value) -> [Value] {
             runtime.handle("measure", ["Several words that need more than one line", font])
             return runtime.value(of: "answers")?.asList ?? []

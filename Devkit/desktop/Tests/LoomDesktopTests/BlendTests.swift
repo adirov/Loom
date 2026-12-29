@@ -15,7 +15,7 @@ final class BlendTests: XCTestCase {
     }
 
     func testUnsupportedBlendSkipsTheCanvasCaptureBody() throws {
-        let root = try XCTUnwrap(LoomRuntime(document: LoomCompiler.compile("Rect()")).root)
+        let root = try XCTUnwrap(LoomTestPage(document: LoomCompiler.compile("Rect()")).root)
         let blend = try XCTUnwrap(Blend("multiply"))
         let size = CGSize(width: 40, height: 40)
         _ = try paintedData(size) { _ in

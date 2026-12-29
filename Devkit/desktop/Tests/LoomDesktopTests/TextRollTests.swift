@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -118,7 +119,8 @@ final class TextRollTests: DesktopTextTestCase {
         screen.setSecretText("4821", for: "pin")
         screen.frame(size, scale: 1, time: 0)
         let e = try element(screen)
-        XCTAssertEqual((e.renderObject as? Look)?.roll?.digits.map(\.steps), [4, 28, 22, 21])
+        let block = try XCTUnwrap(e.textLayout as? TextBlock)
+        XCTAssertTrue(loom_text_private_roll_matches(screen.type.privatePage, block.id, "4,28,22,21"))
         XCTAssertFalse(screen.type.blocks.keys.contains { $0.spans.contains { $0.text == "4821" || $0.text == "0" } })
     }
 

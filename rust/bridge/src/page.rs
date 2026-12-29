@@ -9,6 +9,7 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
+mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -63,6 +64,7 @@ struct LivePage {
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
+    activation: Option<(u64, u32)>,
     media: media_slots::Changes,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
@@ -100,6 +102,10 @@ impl Reason {
 }
 
 fn reply(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<Vec<u8>>) -> LoomBridgeAnswer {
+    answer(id, |guard, reason| work(guard, reason).map(|data| bytes(|| Some(data))))
+}
+
+fn answer(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> Option<LoomBridgeAnswer>) -> LoomBridgeAnswer {
     let Some(handle) = find::<PageHandle>(id) else { return Reason::Stale.refused() };
     let mut guard = match handle.try_lock() {
         Ok(guard) if guard.is_some() => guard,
@@ -108,7 +114,7 @@ fn reply(id: u64, work: impl FnOnce(&mut Option<Box<LivePage>>, &mut Reason) -> 
     };
     let mut reason = Reason::Invalid;
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut guard, &mut reason))) {
-        Ok(Some(data)) => bytes(|| Some(data)),
+        Ok(Some(answer)) => answer,
         Ok(None) => if guard.is_none() { Reason::Unavailable } else { reason }.refused(),
         Err(_) => crate::FAILED_ANSWER,
     }
@@ -180,6 +186,10 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
+        draws_below: match list(value)?.get(15) {
+            None => 0.,
+            Some(&height) => number(height)?,
+        },
         renders_frames: flags & 4096 != 0,
         capturing: flags & 262144 != 0,
         layout_only: flags & 8192 != 0,
@@ -216,6 +226,7 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
 
 fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::Indicator>> {
     let Some(&style) = list(value)?.get(14) else { return Some(None) };
+    if matches!(style, Input::Null) && list(value)?.len() == 16 { return Some(None); }
     let &[width, expanded, inset, radius, top, bottom, hold, fade, color] = list(style)? else { return None };
     let optional = |v| if matches!(v, Input::Null) { Some(None) } else { number(v).map(Some) };
     let color = match color {
@@ -234,8 +245,8 @@ fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
         &[] => Some(None),
-        &[Input::Null, Input::Null, ref extra @ ..] if (1..=5).contains(&extra.len()) => Some(None),
-        &[top, bottom, ref extra @ ..] if extra.len() <= 5 => Some(Some([number(top)?, number(bottom)?])),
+        &[Input::Null, Input::Null, ref extra @ ..] if (1..=6).contains(&extra.len()) => Some(None),
+        &[top, bottom, ref extra @ ..] if extra.len() <= 6 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -253,7 +264,7 @@ fn loop_pause(value: Input<'_>) -> Option<loom_runtime::page::LoopPause> {
 
 fn host_texts(value: Input<'_>) -> Option<Option<Vec<&str>>> {
     let Some(&names) = list(value)?.get(13) else { return Some(None) };
-    if matches!(names, Input::Null) && list(value)?.len() == 15 { return Some(None); }
+    if matches!(names, Input::Null) && list(value)?.len() >= 15 { return Some(None); }
     list(names)?.iter().copied().map(text).collect::<Option<_>>().map(Some)
 }
 
@@ -1019,6 +1030,47 @@ impl TextHost for Measurements {
         self.pointer_hit.as_ref()?.action()
     }
 
+    fn shown_text(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<loom_runtime::layout::page::ShownText> {
+        use loom_runtime::layout::page::{ShownLetter, ShownText};
+        let host = self.hosted.as_mut()?;
+        let area = spot.inner;
+        host.reset_scratch();
+        for side in [area.x, area.y, area.width, area.height] {
+            host.scratch.extend_from_slice(&side.to_le_bytes());
+        }
+        let (mut byte, mut unit) = (0u32, 0usize);
+        let mut intervals = Vec::new();
+        host.scratch.extend_from_slice(&0u32.to_le_bytes());
+        for ch in loom_runtime::letters::characters(&spot.text) {
+            let start = byte;
+            let from = unit;
+            byte = byte.checked_add(u32::try_from(ch.len()).ok()?)?;
+            unit += ch.encode_utf16().count();
+            if ch.trim().is_empty() { continue; }
+            if intervals.len() == 4000 { return None; }
+            intervals.push(from..unit);
+            host.scratch.extend_from_slice(&start.to_le_bytes());
+            host.scratch.extend_from_slice(&byte.to_le_bytes());
+        }
+        host.scratch[32..36].copy_from_slice(&(2 * intervals.len() as u32).to_le_bytes());
+        host::append_text_measure(session, spot.instance, &mut host.scratch)?;
+        let letters = host.asker.ask_with(host::LETTER_FRAMES, &mut host.scratch, |reply| packet(reply, |value| {
+            let frames = list(value)?;
+            if frames.len() != intervals.len() { return None; }
+            let mut letters = Vec::with_capacity(frames.len());
+            for (&item, units) in frames.iter().zip(intervals) {
+                if matches!(item, Input::Null) { continue; }
+                let &[line, x, y, width, height] = list(item)? else { return None };
+                let (x, y, width, height) = (number(x)?, number(y)?, number(width)?, number(height)?);
+                if ![x, y, width, height].into_iter().all(|n| n.abs() <= 1e7) || width < 0. || height < 0. { return None; }
+                let frame = loom_runtime::model::Frame { x, y, width, height };
+                letters.push(ShownLetter { units, line: integer(line)?, frame });
+            }
+            Some(letters)
+        }))?;
+        Some(ShownText { text: spot.text, letters })
+    }
+
     fn text_press(&mut self, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
         if let Some(hit) = &self.pointer_hit && hit.instance == spot.instance {
             return hit.press.clone();
@@ -1315,6 +1367,7 @@ fn configured(
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
                         key_calls: Vec::new(),
+                        activation: None,
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
@@ -1504,6 +1557,7 @@ pub(crate) fn open_hosted(
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
                     key_calls: Vec::new(),
+                    activation: None,
                     media: Default::default(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
@@ -2258,6 +2312,18 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub fn with_presented_page<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let mut guard = handle.try_lock().ok()?;
+    let live = guard.as_mut()?;
+    if live.page.snapshot().ok()?.revision != live.presented? { return None; }
+    live.page.ensure_display().ok()?;
+    Some(work(live.page.snapshot().ok()?))
+}
+
 pub fn with_painted_page<T>(
     id: u64,
     work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
@@ -2779,9 +2845,8 @@ pub(crate) fn announce(id: u64, text: &str) -> Option<()> {
 }
 
 pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
-    bytes(|| {
-        let page = find::<PageHandle>(id)?;
-        let mut guard = page.try_lock().ok()?;
+    reply(id, |guard, reason| {
+        *reason = Reason::Unavailable;
         let live = guard.as_mut()?;
         live.page.ensure_display().ok()?;
         frame::encode(live.page.snapshot().ok()?)
@@ -2789,7 +2854,7 @@ pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| {
+    reply(id, |guard, reason| {
         let (surface, pause, mut metrics, library, env) = packet(config?, |root| {
             let [settings, metrics, replies @ ..] = list(root)? else {
                 return None;
@@ -2803,9 +2868,8 @@ pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeA
                 env,
             ))
         })?;
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
+        *reason = Reason::Unavailable;
         live.page.set_loop_pause(pause);
         let result = live.page.refresh_environment(env, surface, &mut metrics);
         if result.is_err() || metrics.missing {
@@ -2835,15 +2899,14 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
     {
         return state::request(id, data);
     }
-    let result = (|| {
+    answer(id, |guard, _| {
         let data = commands?;
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
         let result = if data.is_empty() && matches!(output, Output::Host) {
             frame::host(live.page.snapshot().ok()?).map(Some)
         } else if let Some(time) = data.strip_prefix(b"LPI0") {
             let now = f64::from_le_bytes(time.try_into().ok()?);
+            if !now.is_finite() { return None }
             let surface = Surface {
                 now,
                 ..live.surface
@@ -2929,20 +2992,15 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
             })?;
             result
         };
-        if result.is_none() {
-            *guard = None;
+        match result {
+            Some(None) => Some(LoomBridgeAnswer::empty(super::DONE)),
+            Some(Some(data)) => Some(bytes(|| Some(data))),
+            None => {
+                *guard = None;
+                None
+            }
         }
-        result
-    })();
-    match result {
-        Some(None) => LoomBridgeAnswer {
-            id: 0,
-            length: 0,
-            state: super::DONE,
-            reason: 0,
-        },
-        other => bytes(|| other.flatten()),
-    }
+    })
 }
 
 fn perform(

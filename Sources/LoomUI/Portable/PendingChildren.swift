@@ -8,14 +8,13 @@ struct LoomPendingChildren<Control: AnyObject> {
 
     private var measured: [UInt64: Element] = [:]
     mutating func target(_ id: UInt64, _ slots: LoomPageSlots, _ leaf: Element) -> Element {
-        if let mounted = slots.mounts[id]?.element { return mounted }
-        if let held = measured[id] { return held }
+        if let target = measured[id] ?? slots.mounts[id]?.element, target.style.image == leaf.style.image { return target }
         measured[id] = leaf
         return leaf
     }
     mutating func bind(_ slots: LoomPageSlots) {
         for (id, leaf) in measured {
-            if let target = slots.mounts[id]?.element, let child = take(for: leaf) { hold(child, for: target) }
+            if let target = slots.mounts[id]?.element, target.style.image == leaf.style.image, let child = take(for: leaf) { hold(child, for: target) }
         }
         measured.removeAll(keepingCapacity: true)
     }
@@ -25,8 +24,8 @@ struct LoomPendingChildren<Control: AnyObject> {
     var isEmpty: Bool { items.isEmpty }
 
     func control(for element: Element) -> Control? {
-        guard let item = items[ObjectIdentifier(element)], item.element === element else { return nil }
-        return item.control
+        let item = items[ObjectIdentifier(element)]
+        return item?.element === element ? item?.control : nil
     }
 
     mutating func hold(_ control: Control, for element: Element) {
@@ -34,10 +33,8 @@ struct LoomPendingChildren<Control: AnyObject> {
         items[ObjectIdentifier(element)] = Item(element: element, control: control)
     }
 
-    @discardableResult
     mutating func take(for element: Element) -> Control? {
-        let held = control(for: element)
-        items[ObjectIdentifier(element)] = nil
-        return held
+        let item = items.removeValue(forKey: ObjectIdentifier(element))
+        return item?.element === element ? item?.control : nil
     }
 }

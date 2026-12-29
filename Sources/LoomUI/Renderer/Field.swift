@@ -6,9 +6,7 @@ final class FieldTexts {
         case id(String)
         case secret(String)
 
-        var name: String {
-            switch self { case let .id(name), let .secret(name): return name }
-        }
+        var name: String { switch self { case let .id(name), let .secret(name): return name } }
     }
 
     private var kept: [Key: String] = [:]
@@ -55,14 +53,15 @@ final class FieldTexts {
     }
 
     func drafts(in screen: Screen, _ way: (Element) -> [Value]?) -> [Value] {
-        guard !kept.isEmpty || !searches.isEmpty else { return [] }
-        var drafts: [(place: Value, text: String)] = []
+        let active = screen.painter.field
+        guard !kept.isEmpty || !searches.isEmpty || active?.element?.kind == .searchField else { return [] }
+        var drafts: [Value] = []
         screen.forEachVisibleField { e in
-            if let key = Self.key(e) {
-                if !Field.secret(e), let text = kept[key] { drafts.append((.string(key.name), text)) }
-            } else if e.style.binding == nil, let text = search(e)?.text, let way = way(e) { drafts.append((.list(way), text)) }
+            guard !Field.secret(e) else { return }
+            if let key = Self.key(e), let text = kept[key] { drafts.append(.list([.string(key.name), .string(text)])) }
+            else if e.kind == .searchField, let text = active?.element === e && active?.ownsInput == true ? active?.edit.text : search(e)?.text, let way = way(e) { drafts.append(.list([.list(way), .string(text)])) }
         }
-        return drafts.map { .list([$0.place, .string($0.text)]) }
+        return drafts
     }
 
     var holdsSecret: Bool { kept.contains { key, text in if case .secret = key { !text.isEmpty } else { false } } }

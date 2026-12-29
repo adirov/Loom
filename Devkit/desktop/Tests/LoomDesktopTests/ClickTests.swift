@@ -107,7 +107,7 @@ final class ClickTests: ScreenTestCase {
                 down(screen, point, clicks: clicks)
                 up(screen, point, clicks: clicks)
             }
-            XCTAssertEqual(screen.painter.field?.element?.style.id == "field", focused, field)
+            XCTAssertEqual((screen.rustFieldElement ?? screen.painter.field?.element)?.style.id == "field", focused, field)
             XCTAssertNil(screen.selectedText, field)
             XCTAssertEqual(events, [], field)
         }
@@ -154,7 +154,7 @@ final class ClickTests: ScreenTestCase {
         for content in ["SearchField(\"Name\").id(\"inside\").frame(width: 200, height: 100)", "Rect().frame(width: 200, height: 80); TextField(\"Name\").id(\"inside\").frame(width: 200, height: 20)"] {
             let screen = try covering("SearchField(\"Find\")", "VStack(spacing: 0) { \(content) }.background(\"#336699\").aboveNatives()")
             XCTAssertTrue(click(screen, x: 60).isFocused, content)
-            XCTAssertEqual(screen.painter.field?.element?.style.id, "inside", content)
+            XCTAssertEqual((screen.rustFieldElement ?? screen.painter.field?.element)?.style.id, "inside", content)
         }
     }
 
@@ -162,7 +162,7 @@ final class ClickTests: ScreenTestCase {
         for field in ["TextField(\"\")", "SearchField(\"\")"] {
             let screen = try covering("SearchField(\"Find\")", "ZStack { \(field).id(\"inside\").frame(width: 200, height: 100); Text(\"Name\").frame(width: 200, height: 100) }.background(\"#336699\").aboveNatives()")
             XCTAssertTrue(click(screen, x: 60).isFocused, field)
-            XCTAssertEqual(screen.painter.field?.element?.style.id, "inside", field)
+            XCTAssertEqual((screen.rustFieldElement ?? screen.painter.field?.element)?.style.id, "inside", field)
         }
     }
 

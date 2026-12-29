@@ -95,10 +95,7 @@ final class VariableBlurTests: XCTestCase {
 
 final class GlassAncestorPressTests: XCTestCase {
     private func root(_ source: String) throws -> Element {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let runtime = LoomRuntime(document: doc, trust: .app)
-        _ = runtime.flush()
-        return runtime.root
+        try LoomTestPage(document: Document(data: LoomCompiler.compile(source).encoded()), trust: .app).root
     }
 
     private func find(_ root: Element, _ id: String) -> Element? { root.descendant(id: id) }

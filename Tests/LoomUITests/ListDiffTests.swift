@@ -69,34 +69,6 @@ final class ListDiffTests: XCTestCase {
         XCTAssertEqual(fe.totalHeight, y, accuracy: 0.01, "\(context): total height", file: file, line: line)
     }
 
-    func testFindLocatesOneContiguousEdit() {
-        var rng = SystemRandomNumberGenerator()
-        for _ in 0..<2000 {
-            let m = Int.random(in: 0...40, using: &rng)
-            let old = (0..<m).map { Value.int($0) }
-            let start = Int.random(in: 0...m, using: &rng)
-            let removed = Int.random(in: 0...(m - start), using: &rng)
-            let added = Int.random(in: 0...5, using: &rng)
-            var new = old
-            new.replaceSubrange(start..<(start + removed), with: (0..<added).map { Value.int(1000 + $0) })
-            let edit = LazyEdit.find(old, new)
-            XCTAssertLessThanOrEqual(edit.start, edit.oldEnd)
-            XCTAssertLessThanOrEqual(edit.start, edit.newEnd)
-            XCTAssertEqual(m - edit.oldEnd, new.count - edit.newEnd)
-            XCTAssertEqual(Array(old[..<edit.start]), Array(new[..<edit.start]), "\(start) \(removed) \(added)")
-            XCTAssertEqual(Array(old[edit.oldEnd...]), Array(new[edit.newEnd...]), "\(start) \(removed) \(added)")
-            XCTAssertLessThanOrEqual(edit.oldEnd - edit.start, removed, "minimal: \(start) \(removed) \(added)")
-            XCTAssertLessThanOrEqual(edit.newEnd - edit.start, added, "minimal: \(start) \(removed) \(added)")
-        }
-    }
-
-    func testFindTreatsEqualFreshValuesAsUnchanged() {
-        let old: [Value] = (0..<100).map { .record(["id": .int($0), "t": .string("row \($0)")]) }
-        var new: [Value] = (0..<100).map { .record(["id": .int($0), "t": .string("row \($0)")]) }
-        new.insert(.record(["id": .int(-1)]), at: 50)
-        XCTAssertEqual(LazyEdit.find(old, new), LazyEdit(start: 50, oldEnd: 50, newEnd: 51))
-    }
-
     func testRandomEditsKeepRowsOffsetsAndHeightsConsistent() throws {
         for spacing in [0, 3] {
             var g = SplitMix(seed: UInt64(17 + spacing))

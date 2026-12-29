@@ -102,20 +102,19 @@ public final class LoomDeveloperTools {
     }
 }
 
-protocol LoomSessionRecording {
-    func attach(_ view: LoomView) throws
-}
-
 final class LoomDeveloperSession: LoomTestScreen {
     let view: LoomView
     private(set) var prepareMs = 0.0
     let test: LoomTestState
     var onEvent: ((String, [Value]) -> Void)?
+    private let onFrame: ((LoomView) -> Void)?
 
     init(_ document: Document, context: LoomUIContext, registry: LoomLibraries, scenario: LoomScenario,
          diagnostics: LoomDiagnostics?, recordCalls: Bool, trust: LoomTrust = .app, frame overrideFrame: CGRect? = nil,
-         profiler: LoomProfiler? = nil, trace: LoomSessionRecording? = nil, willOpen: () -> Void = {}) throws {
+         profiler: LoomProfiler? = nil, trace: ((LoomView) throws -> Void)? = nil,
+         onFrame: ((LoomView) -> Void)? = nil, willOpen: () -> Void = {}) throws {
         let start = ProcessInfo.processInfo.systemUptime
+        self.onFrame = onFrame
         var context = context
         context.profiler = profiler
         let baseLocalize = context.localize
@@ -137,19 +136,22 @@ final class LoomDeveloperSession: LoomTestScreen {
             self?.onEvent?(name, args)
         }
         test.installClocks(on: view.runtime)
-        try trace?.attach(view)
+        try trace?(view)
         view.runtime.activateSources()
         prepareMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
-        view.updateNow()
+        update()
     }
 
     var runtime: LoomRuntime { view.runtime }
 
-    func update() { view.updateNow() }
+    func update() {
+        view.updateNow()
+        onFrame?(view)
+    }
 
     func settle() {
         RunLoop.current.run(mode: .default, before: Date.distantPast)
-        view.updateNow()
+        update()
     }
 
     func startLiveDelivery() {

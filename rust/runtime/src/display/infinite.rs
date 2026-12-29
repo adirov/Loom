@@ -203,6 +203,12 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+    pub(super) fn fraction(&self) -> f64 {
+        if let Some(sweep) = self.sweep { return sweep.value(self.elapsed); }
+        let [start, end] = sweep_at(self.elapsed - self.cycle);
+        end - start
+    }
+
     pub(super) fn ramp(&self) -> [f64; 2] {
         self.sweep.map_or([0., 0.], |s| [s.from, s.duration])
     }
@@ -217,11 +223,15 @@ impl Motion {
             self.elapsed += (time - last).max(0.);
         }
         self.last = effective;
+        let phase = if paused && style.progress.is_none() { 0.708 } else { 0. };
+        if self.style.is_none() {
+            self.elapsed = phase;
+        }
         let time = self.elapsed;
         if self.style != Some(style) {
             let from = self.sweep.map_or(0., |s| s.value(time));
             if self.sweep.is_some() && style.progress.is_none() {
-                self.cycle = time;
+                self.cycle = time - phase;
             }
             self.sweep = style.progress.map(|to| Sweep {
                 from,
@@ -272,6 +282,18 @@ mod tests {
         assert_eq!(motion.arc(full, Some(9.), false).2, None);
         let (a, b, _) = motion.arc(ring, Some(9.1), false);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_ring_opened_while_paused_starts_visible_and_continues_from_there() {
+        let mut motion = Motion::default();
+        let ring = Ring::default();
+        let held = motion.arc(ring, Some(5.), true);
+        let [start, end] = around(turn(0.708), sweep_at(0.708));
+        assert_eq!(held, (start, end, None));
+        assert_eq!(motion.arc(ring, Some(50.), true), held);
+        assert_eq!(motion.arc(ring, Some(50.), false), (start, end, Some(FRAME)));
+        assert_ne!(motion.arc(ring, Some(50.1), false).0, start);
     }
 
     #[test]

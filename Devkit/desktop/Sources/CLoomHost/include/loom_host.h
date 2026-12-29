@@ -89,6 +89,13 @@ void loom_text_base(const char *_Nonnull family, float size, float weight, uint3
 void loom_text_line(uint32_t start, uint32_t end, bool truncated, uint32_t head, uint32_t tail);
 uint32_t loom_text_end(void);
 uint32_t loom_text_private_end(void);
+void loom_text_private_forget(uint64_t page);
+void loom_text_private_begin(uint64_t page, double time);
+void loom_text_private_bind(uint64_t page, uint32_t node, uint32_t block, const char *_Nonnull text);
+bool loom_text_private_end_frame(uint64_t page, bool root);
+uint32_t loom_text_private_block(uint64_t page, size_t index);
+bool loom_text_private_rolling(uint64_t page, uint32_t block, double time);
+bool loom_text_private_roll_matches(uint64_t page, uint32_t block, const char *_Nonnull expected);
 void loom_text_free(uint32_t id);
 bool loom_text_is_outdated(uint32_t id);
 float loom_text_ascent(uint32_t id);
@@ -559,6 +566,7 @@ void loom_host_stage_frame(float width, float height, float scale, double time, 
 void loom_host_page_begin(void);
 void loom_host_page_begin_at(double time);
 void loom_host_page_part(uint32_t part, uint32_t holds);
+bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y);
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 void loom_host_page_ready(uint64_t occurrence);
 void loom_host_page_child_ready(uint64_t owner, uint64_t occurrence);
@@ -568,7 +576,7 @@ static inline size_t loom_word_specks(double time, double x, double y, double w,
 }
 int32_t loom_host_page_dust_count(uint64_t handle);
 bool loom_host_page_dust(const char *_Nonnull name, double width, double height, uint32_t color, double time, double x, double y, double w, double h, double births, uint64_t stream, double from, double until);
-bool loom_host_page_child(const char *_Nonnull name, uint64_t handle, uint32_t background);
+bool loom_host_page_child(const char *_Nonnull name, uint64_t handle, uint32_t background, bool media_only);
 bool loom_host_page_clip(double left, double top, double right, double bottom, double a, double b, double c, double d, bool smooth);
 typedef struct { uint32_t instance; uint32_t kind; int64_t value; } LoomMediaEvent;
 LoomMediaEvent loom_host_page_take_media_event(uint64_t handle);
@@ -583,6 +591,8 @@ size_t loom_host_scene_count(uint64_t handle);
 double loom_host_scene_tick(uint64_t handle, size_t index, double elapsed);
 void loom_host_scene_draw_ms(double ms);
 typedef struct { size_t count, bytes, width, height; } LoomSceneFrame;
+typedef struct { bool available, departing, visible, alive, same; } LoomSwapPicture;
+LoomSwapPicture loom_host_page_swap_picture(uint64_t handle, bool remember);
 LoomSceneFrame loom_host_page_scene(uint64_t handle, size_t index, LoomMaskBuffer pixels);
 static inline LoomSceneFrame loom_host_scene_frame(uint64_t handle, size_t index, uint8_t *_Nullable data, size_t length) {
     uint8_t empty = 0;

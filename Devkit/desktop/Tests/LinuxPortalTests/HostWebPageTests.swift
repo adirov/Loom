@@ -288,6 +288,50 @@ final class HostWebPageTests: XCTestCase {
         XCTAssertEqual(received[4]["held"] as? Bool, false)
     }
 
+    func testEndClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
+        try startCommandLogger()
+        let page = HostWebPage([:], pane: nil, client: Client())
+        defer { page.close() }
+        page.mouse(1, at: CGPoint(x: 10, y: 20), button: 1, clicks: 1, modifiers: 0)
+        page.end()
+        page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
+        let received = try waitForCommands(pageID: page.id, count: 3)
+        guard received.count >= 3 else { return }
+        XCTAssertEqual(received[1]["do"] as? String, "pointer")
+        XCTAssertEqual(received[1]["kind"] as? Int, 1)
+        XCTAssertEqual(received[1]["button"] as? Int, 3)
+        XCTAssertEqual(received[1]["held"] as? Bool, true)
+        XCTAssertEqual(received[2]["do"] as? String, "pointer")
+        XCTAssertEqual(received[2]["kind"] as? Int, 0)
+        XCTAssertEqual(received[2]["button"] as? Int, 1)
+        XCTAssertEqual(received[2]["held"] as? Bool, false)
+    }
+
+    func testHideClearsHeldButtonSoSubsequentMoveIsNotHeld() throws {
+        try startCommandLogger()
+        let pane = Pane()
+        pane.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let page = HostWebPage([:], pane: pane, client: Client())
+        defer { page.close() }
+        page.show(in: 1, area: pane.frame, clip: pane.frame)
+        page.mouse(1, at: CGPoint(x: 10, y: 20), button: 1, clicks: 1, modifiers: 0)
+        page.hide()
+        page.show(in: 1, area: pane.frame, clip: pane.frame)
+        page.mouse(0, at: CGPoint(x: 30, y: 40), button: 0, clicks: 0, modifiers: 0)
+        let received = try waitForCommands(pageID: page.id, count: 6)
+        guard received.count >= 6 else { return }
+        XCTAssertEqual(received[2]["do"] as? String, "pointer")
+        XCTAssertEqual(received[2]["kind"] as? Int, 1)
+        XCTAssertEqual(received[2]["button"] as? Int, 3)
+        XCTAssertEqual(received[2]["held"] as? Bool, true)
+        XCTAssertEqual(received[3]["do"] as? String, "hide")
+        XCTAssertEqual(received[4]["do"] as? String, "size")
+        XCTAssertEqual(received[5]["do"] as? String, "pointer")
+        XCTAssertEqual(received[5]["kind"] as? Int, 0)
+        XCTAssertEqual(received[5]["button"] as? Int, 1)
+        XCTAssertEqual(received[5]["held"] as? Bool, false)
+    }
+
     func testReplacingOpenOptionsIgnoresSynchronousAndDelayedStaleCallbacks() throws {
         try startCommandLogger()
         let pane = Pane()

@@ -3,6 +3,7 @@ mod confetti;
 mod grab;
 pub(crate) mod events;
 mod layers;
+pub(in crate::display) mod letters;
 mod movement;
 pub(in crate::display) mod links;
 mod platformer;
@@ -380,6 +381,7 @@ struct Simulation {
     arrivals: Vec<Arc<str>>,
     grab: Option<grab::Grab>,
     confetti: confetti::Confetti,
+    letters: Map<InstanceId, letters::Set>,
     shown_alpha: f32,
     scroll: Option<[f64; 2]>,
     started: bool,
@@ -565,6 +567,7 @@ impl Simulations {
                 return false;
             }
             sim.release();
+            sim.release_letters();
             sim.shattered.retain(|_, (_, drawn)| std::mem::take(drawn));
             for m in sim.members.values_mut() {
                 m.drawn = false;
@@ -588,7 +591,7 @@ impl Simulation {
     fn active(&self) -> bool {
         !self.config.paused && (self.world.awake_body_count() > 0 || self.softs_move()
             || self.heard.keeps_time() || self.held != Default::default()
-            || !self.drives.is_empty() || self.confetti.active())
+            || !self.drives.is_empty() || self.confetti.active() || self.letters_active())
     }
 
     fn wind(&mut self, time: f64) -> Option<(i64, f64)> {
@@ -613,7 +616,8 @@ impl Simulation {
     fn show(&mut self) {
         let sleeping = self.world.is_sleeping() && !self.softs_move();
         self.shown_alpha = if sleeping { 1. } else { self.clock.alpha() };
-        self.started &= !sleeping;
+        self.step_letters();
+        self.started &= !sleeping || self.letters_active();
     }
 
     fn ticks(&self, now: f64) -> PhysicsTicks {
@@ -713,6 +717,7 @@ impl Simulation {
             grab: None,
             scroll: None,
             confetti: confetti::Confetti::new(trust, config.seed),
+            letters: Map::default(),
             shown_alpha: 1.,
             started: false,
             heard: Default::default(),
@@ -745,7 +750,7 @@ impl Simulation {
 
     fn add(&mut self, key: InstanceId, item: Item, position: V2, angle: f32) -> Option<i32> {
         let Item { body, links, label, circle, corner, size, layout, .. } = item;
-        if self.members.len() >= self.config.limit.min(self.limit) || !(size[0] > 0. && size[1] > 0.) {
+        if self.members.len() + self.letter_count() >= self.config.limit.min(self.limit) || !(size[0] > 0. && size[1] > 0.) {
             return None;
         }
         let s = self.config.scale;

@@ -35,6 +35,15 @@ fn text<'a>(session: &'a Session<'_>, at: usize, key: u16) -> Option<&'a str> {
         .find(|p| p.key == key).and_then(|p| match p.value { Value::String(id) => session.values().string(id).ok(), _ => None })
 }
 
+pub(super) fn changed(page: &mut Page<'_>, names: &[Input<'_>]) -> Option<()> {
+    let names = names.iter().map(|name| match name {
+        Input::Text(value) => Some(*value),
+        _ => None,
+    }).collect::<Option<std::collections::HashSet<_>>>()?;
+    page.invalidate_media_measurements(|session, at| text(session, at, 29).is_some_and(|name| names.contains(name)));
+    Some(())
+}
+
 pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
     page.layout.element(at).is_some_and(|e| page.layout.is_hidden(e))
         || page.session.instances().get(at).is_some_and(|item| item.kind == Kind::Media as u8)

@@ -112,7 +112,7 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
     *lock() = Some(Thumbnails { connection, jobs: Jobs::default() });
-    thread::Builder::new().name("loom-thumbnails".into()).spawn(move || {
+    let spawned = thread::Builder::new().name("loom-thumbnails".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
             if let Some(event) = parse(&message) {
@@ -122,7 +122,11 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
         }
         let ids = lock().take().map(|mut thumbnails| thumbnails.jobs.receive(&Event::Lost)).unwrap_or_default();
         ids.into_iter().for_each(|id| finished(id));
-    })?;
+    });
+    if let Err(error) = spawned {
+        lock().take();
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -137,9 +141,13 @@ fn send(connection: &Connection, member: &str, flags: Option<Flags>, body: &(imp
     Ok(message.primary_header().serial_num())
 }
 
+fn connect_with(open: impl FnOnce() -> zbus::Result<Connection>, finished: Finished) -> bool {
+    lock().is_some() || open().and_then(|connection| connect(connection, finished)).is_ok()
+}
+
 #[ffi_export]
 pub fn loom_thumbnails_connect(finished: Finished) -> bool {
-    lock().is_none() && bus::session().and_then(|connection| connect(connection, finished)).is_ok()
+    connect_with(bus::session, finished)
 }
 
 #[ffi_export]
@@ -243,5 +251,87 @@ mod tests {
         let number = call.primary_header().serial_num();
         assert_eq!(parse(&Message::method_return(&call.header()).unwrap().build(&(9u32,)).unwrap()), Some(Event::Accepted(number, 9)));
         assert_eq!(parse(&Message::method_return(&call.header()).unwrap().build(&("9",)).unwrap()), Some(Event::Refused(number)));
+    }
+
+    #[test]
+    fn connect_succeeds_while_connected_and_reconnects_after_loss() {
+        use std::ffi::CString;
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        static CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+        static LAST_ID: AtomicU32 = AtomicU32::new(0);
+        extern "C" fn on_finished(id: u32) {
+            LAST_ID.store(id, Ordering::SeqCst);
+            CALLBACKS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn queue(id: u32) -> bool {
+            let uri = CString::new("file:///tmp/a.png").unwrap();
+            let kind = CString::new("image/png").unwrap();
+            let flavor = CString::new("normal").unwrap();
+            loom_thumbnails_queue(
+                id,
+                char_p::Ref::from(uri.as_c_str()),
+                char_p::Ref::from(kind.as_c_str()),
+                char_p::Ref::from(flavor.as_c_str()),
+            )
+        }
+
+        fn wait_disconnected() {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if lock().is_none() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("thumbnails connection did not clear after daemon exit");
+        }
+
+        CALLBACKS.store(0, Ordering::SeqCst);
+        LAST_ID.store(0, Ordering::SeqCst);
+
+        let (daemon1, address1) = bus::testing::daemon();
+        let mut opens = 0;
+        assert!(connect_with(|| { opens += 1; Ok(bus::testing::client(&address1)) }, on_finished));
+        assert_eq!(opens, 1);
+        daemon1.signal("-STOP");
+        assert!(queue(1));
+        assert!(connect_with(|| { opens += 1; Ok(bus::testing::client(&address1)) }, on_finished));
+        assert_eq!(opens, 1);
+
+        drop(daemon1);
+        wait_disconnected();
+        assert!(!queue(99));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while CALLBACKS.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(CALLBACKS.load(Ordering::SeqCst), 1);
+        assert_eq!(LAST_ID.load(Ordering::SeqCst), 1);
+
+        assert!(!connect_with(|| Err(zbus::Error::Failure("unavailable".into())), on_finished));
+        assert!(lock().is_none());
+
+        let (daemon2, address2) = bus::testing::daemon();
+        assert!(connect_with(|| { opens += 1; Ok(bus::testing::client(&address2)) }, on_finished));
+        assert_eq!(opens, 2);
+        daemon2.signal("-STOP");
+        assert!(queue(2));
+        loom_thumbnails_cancel(2);
+        drop(daemon2);
+        wait_disconnected();
+        assert_eq!(CALLBACKS.load(Ordering::SeqCst), 1);
+
+        let (daemon3, address3) = bus::testing::daemon();
+        assert!(connect_with(|| { opens += 1; Ok(bus::testing::client(&address3)) }, on_finished));
+        assert_eq!(opens, 3);
+        daemon3.signal("-STOP");
+        assert!(queue(3));
+        loom_thumbnails_cancel(3);
+        drop(daemon3);
+        wait_disconnected();
+        assert_eq!(CALLBACKS.load(Ordering::SeqCst), 1);
     }
 }

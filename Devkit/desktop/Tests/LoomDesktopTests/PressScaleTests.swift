@@ -252,8 +252,7 @@ final class PressScaleTests: ScreenTestCase {
     }
 
     func testFramesAreRequestedOnlyWhileTheViewMoves() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("Rect().frame(width: 100, height: 40).pressScale(0.5).onTap { }"))
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("Rect().frame(width: 100, height: 40).pressScale(0.5).onTap { }"))
         let images = try Images(icons: nil, media: nil)
         let painter = Painter(type: Typesetter(palette: try Palette(file: nil, name: "Day"), images: images), images: images, document: runtime.document)
         var found: Element?

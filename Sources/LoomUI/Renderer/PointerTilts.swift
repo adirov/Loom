@@ -34,8 +34,7 @@ final class PointerTilts {
     private var tick: ((Double) -> Void)?
     private var lastStepTime: Double?
     private var time = 0.0
-    private var visited: Set<ObjectIdentifier> = []
-    private var rolling: Set<ObjectIdentifier> = []
+    private var visited: Set<ObjectIdentifier> = [], rolling: Set<ObjectIdentifier> = []
     private var locals: [ObjectIdentifier: CGPoint?] = [:]
     private var moved = false
     private(set) var reducesMotion = false
@@ -85,16 +84,10 @@ final class PointerTilts {
             if reducesMotion, driver.reset() { moved = true }
         }
         if !reducesMotion { driver.reaim() }
-        if let tick {
-            if let last = lastStepTime {
-                if time > last {
-                    lastStepTime = time
-                    tick(time - last)
-                }
-            } else {
-                lastStepTime = time
-            }
-        }
+        if let tick, let last = lastStepTime, time > last {
+            lastStepTime = time
+            tick(time - last)
+        } else if tick != nil, lastStepTime == nil { lastStepTime = time }
     }
 
     func end() {
@@ -147,10 +140,7 @@ final class PointerTilts {
         return driver.isRunning && binding.state.moving || rolling.contains(ObjectIdentifier(e))
     }
 
-    @discardableResult
-    func setRoll(_ roll: Double, reference: String) -> Bool {
-        driver?.setRoll(roll, reference: reference) == true
-    }
+    func setRoll(_ roll: Double, reference: String) -> Bool { driver?.setRoll(roll, reference: reference) == true }
 
     func takeMoved() -> Bool {
         defer { moved = false }

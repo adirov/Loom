@@ -8,7 +8,7 @@ final class RowPinsTests: XCTestCase {
     private static let size = CGSize(width: 200, height: 300)
     private static let rows = """
     state rows = range(40)
-    ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
+    ScrollView { List(spacing: 0) { for row in rows key row { Rect().id("row-\\(row)").frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()
     """
     private static let nested = """
     state rows = range(40)
@@ -352,7 +352,7 @@ final class RowPinsTests: XCTestCase {
         var seen: Set<Int> = []
         for _ in 0..<12 {
             let shown = try XCTUnwrap(pair.pins.painter.rowPins?.pose(of: next, at: pair.time)).shift
-            let place = (pair.list.painter.animated(row)?.frame ?? row.frame).minY - pair.list.shownOffset(of: pair.scroll).y
+            let place = try XCTUnwrap(pair.list.hostedPage?.presentation(row.style.id)).frame.minY - pair.list.shownOffset(of: pair.scroll).y
             XCTAssertEqual(shown, place, accuracy: 0.51)
             seen.insert(Int(shown))
             pair.frame(after: 0.02)

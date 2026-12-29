@@ -179,9 +179,8 @@ final class PaintTests: ScreenTestCase {
         }
     }
 
-    private func label(_ source: String) throws -> (LoomRuntime, Element, Typesetter, Painter) {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = runtime.flush()
+    private func label(_ source: String) throws -> (LoomTestPage, Element, Typesetter, Painter) {
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.id == "label" { found = $0 } }
         let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
@@ -209,7 +208,7 @@ final class PaintTests: ScreenTestCase {
         XCTAssertEqual(first.content.spans.map(\.face.size), [12])
         XCTAssertEqual(first.content.tint, type.palette.colors["accent"])
         runtime.set("loud", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(text().content.spans.map(\.face.size), [30])
         XCTAssertEqual(text().content.tint, red)
         type.palette = try Palette(file: nil, name: "Night")
@@ -224,7 +223,7 @@ final class PaintTests: ScreenTestCase {
             .cornerRadius(16)
             .border("#000000", 1.5, dash: [6, 4])
         """)
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         ZStack {
             VStack(spacing: 0) {
                 Rect().fill("#3388ff").fillWidth().fillHeight()
@@ -232,7 +231,6 @@ final class PaintTests: ScreenTestCase {
             HStack { Text("Tile") }.frame(width: 60, height: 40).cornerRadius(16).border("#000000", 1.5, dash: [6, 4])
         }
         """))
-        _ = runtime.flush()
         var bordered: [Element] = []
         runtime.root.forEachDescendant { if $0.style.borderWidth > 0 { bordered.append($0) } }
         XCTAssertEqual(bordered.count, 2)

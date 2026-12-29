@@ -156,7 +156,7 @@ impl Letters {
             started: clock,
             snap: Vec::new(),
             snap_start: None,
-            shown: vec![LetterTransform::default(); frames.len()],
+            shown: vec![LetterTransform { offset: [0.; 2], rotation: [1., 0.] }; frames.len()],
         };
         for &[x, y, w, h] in frames {
             let rest = [origin[0] + (x + w / 2.), origin[1] + (y + h / 2.)];
@@ -176,6 +176,14 @@ impl Letters {
         }
         Some(set)
     }
+    pub fn bodies(&self) -> impl ExactSizeIterator<Item = i32> + '_ {
+        self.letters.iter().map(|letter| letter.body)
+    }
+
+    pub fn transforms(&self) -> &[LetterTransform] {
+        &self.shown
+    }
+
     pub fn wake(&self, world: &mut impl LetterPhysics) {
         for l in &self.letters {
             world.wake(l.body)

@@ -209,7 +209,7 @@ final class ScreenTimersTests: DocumentsCase {
     func testKeptTimersRunAfterTheirWindowClosedUntilTheScreenIsReleased() throws {
         _ = try show(keeps: true)
         weak var released: Screen?
-        var probe: LoomRuntime?
+        var probe: LoomListPublisher?
         func runWithoutAWindow() throws {
             let held = try timed(keeps: true), window = try Desktop.openWindow(held)
             window.perform { draw() }

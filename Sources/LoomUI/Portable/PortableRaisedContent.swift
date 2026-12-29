@@ -29,9 +29,7 @@ extension LoomView {
     @_spi(LoomDesktop) public func raises(_ element: Element) -> Bool { wantedSpace(of: element) != nil }
 
     private func wantedSpace(of e: Element) -> LoomRaisedSpace? {
-        if e.style.aboveNatives {
-            return LoomRaisedSpace.aboveNatives(e, inScrolls: raisesInScrolls, liftsOverMedia: liftsOverMedia, scrollsDown: Self.scrollsDown)
-        }
+        if e.style.aboveNatives { return LoomRaisedSpace.aboveNatives(e, inScrolls: raisesInScrolls, liftsOverMedia: liftsOverMedia, scrollsDown: Self.scrollsDown) }
         guard overMedia[ObjectIdentifier(e)]?.element === e, LoomOverMediaMarks.staysOverMedia(e) else { return nil }
         return LoomRaisedSpace.overMedia(e, scrollsDown: Self.scrollsDown).map { .scroll($0) }
     }
@@ -52,31 +50,26 @@ extension LoomView {
 
     func syncRaisedContent(over media: some Sequence<Element>, hosted views: @autoclosure () -> [(element: Element, view: LoomHostView)]) {
         scrollRaises = []
-        if liftsOverMedia {
-            for e in media { overMedia.markContent(over: e) { LoomRaisedSpace.overMedia(e, scrollsDown: Self.scrollsDown) != nil } }
-        }
         let raisesNatives = raisesInScrolls && runtime.document.uses(.aboveNatives)
-        guard raisesNatives || !overMedia.isEmpty else { return }
-        let hosted = views()
+        guard raisesNatives || liftsOverMedia || !overMedia.isEmpty else { return }
+        var sources: [ObjectIdentifier: Element] = [:], scrolls: [Element] = []
+        let nodes = Set(pageSlots.mounts.values.map { $0.element.node })
+        runtime.root.forEachDescendant { e in
+            if nodes.contains(e.node), let mount = self.pageSlot(e) { sources[ObjectIdentifier(mount)] = e }
+            if raisesNatives, e.style.aboveNatives, let scroll = wantedSpace(of: e)?.host, !scrolls.contains(where: { $0 === scroll }) { scrolls.append(scroll) }
+        }
+        func source(_ slot: Element) -> Element { sources[ObjectIdentifier(slot)] ?? slot }
+        if liftsOverMedia {
+            for slot in media { overMedia.markContent(over: source(slot)) { LoomRaisedSpace.overMedia(source(slot), scrollsDown: Self.scrollsDown) != nil } }
+        }
+        let hosted = views().map { (element: source($0.element), view: $0.view) }
         guard !hosted.isEmpty else { return }
         for (element, view) in hosted {
-            let container = LoomMediaScrollPolicy.container(for: element, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll) { ($0, false, true) }
-            guard let scroll = container?.0 else { continue }
-            if let index = scrollRaises.firstIndex(where: { $0.scroll === scroll }) {
-                scrollRaises[index].views.insert(ObjectIdentifier(view))
-            } else {
-                scrollRaises.append(LoomScrollRaise(scroll: scroll, views: [ObjectIdentifier(view)]))
-            }
+            guard let scroll = LoomMediaScrollPolicy.container(for: element, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll, layer: { ($0, false, true) })?.0 else { continue }
+            if let index = scrollRaises.firstIndex(where: { $0.scroll === scroll }) { scrollRaises[index].views.insert(ObjectIdentifier(view)) }
+            else { scrollRaises.append(LoomScrollRaise(scroll: scroll, views: [ObjectIdentifier(view)])) }
         }
-        if raisesNatives { raiseOverViewsBehind(hosted) }
-    }
-
-    private func raiseOverViewsBehind(_ hosted: [(element: Element, view: LoomHostView)]) {
-        var scrolls: [Element] = []
-        runtime.root.forEachDescendant { e in
-            guard e.style.aboveNatives, let scroll = wantedSpace(of: e)?.host, !scrolls.contains(where: { $0 === scroll }), !scrollRaises.contains(where: { $0.scroll === scroll }) else { return }
-            scrolls.append(scroll)
-        }
+        scrolls.removeAll { scroll in scrollRaises.contains { $0.scroll === scroll } }
         guard !scrolls.isEmpty else { return }
         let hosts = Set(hosted.map { ObjectIdentifier($0.element) })
         let ranks = HostedPaintOrder(from: runtime.root, hosts: { $0.kind == .scroll || hosts.contains(ObjectIdentifier($0)) }, isDrawn: { _ in false }).ranks

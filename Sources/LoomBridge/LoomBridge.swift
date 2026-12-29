@@ -5,6 +5,7 @@ public enum LoomBridgeError: Error {
 }
 
 public enum LoomPageFailure: UInt32, Error {
+    public var isLimit: Bool { rawValue >= Self.timerLimit.rawValue }
     case absent = 1, busy, stale, ambiguous, invalid, unavailable, pending, timerLimit, frameLimit, timeLimit, elementLimit, actionLimit, expressionLimit, arenaLimit, stateLimit
 }
 
@@ -14,15 +15,14 @@ public final class LoomBridgeObject: Sendable {
     public init(_ answer: LoomBridgeAnswer) throws {
         if answer.state == LOOM_BRIDGE_REFUSED, let reason = LoomPageFailure(rawValue: answer.reason) { throw reason }
         guard answer.state == LOOM_BRIDGE_DONE else { throw answer.state == LOOM_BRIDGE_REFUSED ? LoomBridgeError.refused : .failed }
+        guard answer.reason == 0, answer.length >= 0, answer.id != 0 || answer.length == 0 else { throw LoomBridgeError.failed }
         id = answer.id
     }
 
     deinit { _ = loom_bridge_free(id) }
 
     @inlinable
-    public func use<R>(_ call: (UInt64) throws -> R) rethrows -> R {
-        try withExtendedLifetime(self) { try call(id) }
-    }
+    public func use<R>(_ call: (UInt64) throws -> R) rethrows -> R { try withExtendedLifetime(self) { try call(id) } }
 }
 
 extension LoomBridgeAnswer {

@@ -628,6 +628,7 @@ fn open_live<'a>(
             height: scenario.height.clamp(0.0, 4096.0),
         },
         now: 0.0,
+        indicator: None,
         reduces_motion: false,
         reduces_transparency: false,
         flat_glass: false,
@@ -636,6 +637,7 @@ fn open_live<'a>(
         button_feedback: Default::default(),
         inactive: false,
         app_active: false,
+        draws_below: 0.,
         fields: Default::default(),
         grid: Grid {
             factor: 1.0,

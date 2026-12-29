@@ -147,8 +147,7 @@ final class DustTests: XCTestCase {
         state message = "||MMMM MMMM MMMM||"
         VStack { Text(message).markdown(.rich) }
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         var element: Element?
         runtime.root.forEachDescendant { if $0.kind == .text { element = $0 } }
         let text = try XCTUnwrap(element)
@@ -158,11 +157,11 @@ final class DustTests: XCTestCase {
         XCTAssertEqual(type.content(text, drawing: true).marks.map(\.shown), [1])
 
         runtime.set("message", .string("||NNNN||"))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(text.textRuns.string, "NNNN")
         _ = type.measureText(text, maxWidth: 60)
         runtime.set("message", .string("||MMMM MMMM MMMM||"))
-        _ = runtime.flush()
+        runtime.flush()
 
         _ = type.measureText(text, maxWidth: 30)
         XCTAssertEqual(type.content(text, drawing: true).marks.map(\.shown), [1])
@@ -190,8 +189,7 @@ final class DustTests: XCTestCase {
     }
 
     func testHiddenTextHasNoInkUntilItIsRevealed() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Text { Span(\"Code \"); Span(\"1234\").background(.red).spoiler() } }"))
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("VStack { Text { Span(\"Code \"); Span(\"1234\").background(.red).spoiler() } }"))
         var text: Element?
         runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
         let label = try XCTUnwrap(text)

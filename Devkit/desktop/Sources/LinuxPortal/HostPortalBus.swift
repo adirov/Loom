@@ -259,7 +259,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         contrastObservers.add(handler)
     }
 
-    private func follow(contrast: Bool) {
+    func follow(contrast: Bool) {
         let changed = lock.withLock {
             defer { hasHighContrast = contrast }
             return contrast != hasHighContrast
@@ -319,7 +319,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             let found = lock.withLock { proxies.removeValue(forKey: id) ?? [] }
             lookups.answer(id, code == 0 ? .proxies(found) : code == 1 ? .missing : .failed)
         default:
-            let (unanswered, pending, network, screenCast, appearance) = lock.withLock {
+            let (unanswered, pending, network, screenCast, appearance, contrastChanged) = lock.withLock {
                 proxies = [:]
                 uris = []
                 shortcuts = []
@@ -327,10 +327,12 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
                 let pending = lookups.removeAll()
                 let network = networkReaders.removeAll()
                 let screenCast = screenCastReaders.removeAll()
-                guard id == 1 else { return ([(String?) -> Void](), pending, network, screenCast, [(PortalAppearanceSnapshot?) -> Void]()) }
+                guard id == 1 else { return ([(String?) -> Void](), pending, network, screenCast, [(PortalAppearanceSnapshot?) -> Void](), false) }
                 isConnected = false
                 choosers = [:]
-                return (replies.removeAll(), pending, network, screenCast, readers.removeAll())
+                let contrastChanged = hasHighContrast
+                hasHighContrast = false
+                return (replies.removeAll(), pending, network, screenCast, readers.removeAll(), contrastChanged)
             }
             pending.forEach { $0(.failed) }
             network.forEach { $0(nil) }
@@ -342,6 +344,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             guard id == 1 else { return }
             appearance.forEach { $0(nil) }
             observers.notify(.invalidated)
+            if contrastChanged { contrastObservers.notify() }
         }
     }
 }

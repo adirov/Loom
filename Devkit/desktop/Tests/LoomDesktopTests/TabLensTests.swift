@@ -71,8 +71,7 @@ final class TabLensTests: XCTestCase {
         return try TabLens.Look(frame: XCTUnwrap(lens.rect()), size: XCTUnwrap(lens.size()), optics: XCTUnwrap(lens.double()), lift: XCTUnwrap(lens.double()), moves: XCTUnwrap(lens.byte()) == 1)
     }
 
-    @discardableResult
-    private func play(_ screen: Screen, _ seconds: Double, _ check: (TabLens.Look) -> Void = { _ in }) throws -> TabLens.Look {
+    @discardableResult private func play(_ screen: Screen, _ seconds: Double, _ check: (TabLens.Look) -> Void = { _ in }) throws -> TabLens.Look {
         let start = time
         for step in 1 ... max(1, Int((seconds * 60).rounded())) {
             time = start + Double(step) / 60
@@ -83,10 +82,7 @@ final class TabLensTests: XCTestCase {
     }
 
     private func item(_ index: Int, _ shift: Int = 0) -> CGPoint { CGPoint(x: 20 + 4 + 98 * index + 49 + shift, y: 50) }
-    private func frame(_ screen: Screen, after pause: Double) {
-        time += pause
-        screen.frame(size, scale: 2, time: time)
-    }
+    private func frame(_ screen: Screen, after pause: Double) { time += pause; screen.frame(size, scale: 2, time: time) }
     private func press(_ screen: Screen, _ p: CGPoint) { screen.down(p, button: 0, clicks: 1, modifiers: 0) }
     private func drag(_ screen: Screen, _ p: CGPoint) { screen.move(p, held: true) }
     private func release(_ screen: Screen, _ p: CGPoint) { screen.up(p, button: 0, clicks: 1, modifiers: 0) }
@@ -286,15 +282,19 @@ final class TabLensTests: XCTestCase {
     func testTheBarUsesTheSpringsOfItsLens() throws {
         for hasLens in [true, false] {
             TabGroup.lensEnabled = { hasLens }
-            let screen = try open(Self.elastic + Self.bar), bar = try XCTUnwrap(screen.element(withId: "tabs"))
-            func timing() -> LoomCurve? { screen.painter.externalGlassPresses[ObjectIdentifier(bar)]?.timing }
+            let screen = try open(Self.elastic + Self.bar), _ = try XCTUnwrap(screen.element(withId: "tabs")), tabs = try XCTUnwrap(screen.hostedPage)
+            func timing() throws -> LoomCurve? {
+                var r = try XCTUnwrap(tabs.observe([.string("tabSpring")]))
+                guard !r.isAtEnd else { return nil }
+                return try LoomCurve(kind: .spring(mass: XCTUnwrap(r.double()), stiffness: XCTUnwrap(r.double()), damping: XCTUnwrap(r.double()), springDuration: XCTUnwrap(r.double())), duration: XCTUnwrap(r.double()), delay: XCTUnwrap(r.double()))
+            }
             press(screen, item(0))
-            XCTAssertEqual(timing(), (hasLens ? LoomGlassPressSpringParameters.barLiftOn : .liftOn).curve)
+            XCTAssertEqual(try timing(), (hasLens ? LoomGlassPressSpringParameters.barLiftOn : .liftOn).curve)
             frame(screen, after: 0.6)
             drag(screen, item(0, -40))
-            XCTAssertEqual(timing(), hasLens ? LoomGlassPressSpringParameters.barLiftOn.curve : nil)
+            XCTAssertEqual(try timing(), hasLens ? LoomGlassPressSpringParameters.barLiftOn.curve : nil)
             release(screen, item(0, -40))
-            XCTAssertEqual(timing(), (hasLens ? LoomGlassPressSpringParameters.barLiftOff : .liftOff).curve)
+            XCTAssertEqual(try timing(), (hasLens ? LoomGlassPressSpringParameters.barLiftOff : .liftOff).curve)
         }
     }
 

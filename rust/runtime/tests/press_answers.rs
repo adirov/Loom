@@ -179,6 +179,18 @@ fn a_dim_starts_with_the_frame_that_shows_it_and_turns_back_from_where_it_is() {
 }
 
 #[test]
+fn a_release_at_the_first_drawn_press_preserves_one_dimmed_frame() {
+    let mut screen = Screen::open();
+    screen.surface.renders_frames = true;
+    screen.press(1., 20.);
+    check(screen.opacity(1., 0), 1.);
+    screen.release(1., 20.);
+    check(screen.opacity(1.5, 0), 0.6);
+    check(screen.opacity(2., 0), 1.);
+    assert!(!screen.at(2.1));
+}
+
+#[test]
 fn a_release_finishes_even_if_the_next_frame_is_late() {
     let mut screen = Screen::open();
     screen.press(1., 20.);

@@ -29,7 +29,7 @@ final class PluginLanguageTests: XCTestCase {
         Text(title)
         """#)
         XCTAssertEqual(Array(doc.encoded()[4..<6]), [8, 0])
-        let runtime = LoomRuntime(document: doc, trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .user))
         runtime.handle("load")
         XCTAssertEqual(runtime.value(of: "title"), .string("A"))
         let range = try XCTUnwrap(runtime.value(of: "range")?.asList)
@@ -60,7 +60,7 @@ final class PluginLanguageTests: XCTestCase {
         Text("\(décorer(count, x => [probe.identity(x * 2)])) \(badge(count)[0])")
         """#
         let document = try LoomCompiler.compile(source, libraries: libraries)
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()), libraries: libraries, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: Document(data: document.encoded()), libraries: libraries, trust: .app))
         XCTAssertEqual(runtime.root.style.text, "8 104")
         runtime.set("count", .int(7))
         _ = runtime.flush()
@@ -87,7 +87,7 @@ final class PluginLanguageTests: XCTestCase {
         }
         Text(status)
         """#)
-        let runtime = LoomRuntime(document: doc, trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .user))
         runtime.handle("load")
         XCTAssertEqual(runtime.value(of: "status"), .string("New Inbox"))
         XCTAssertThrowsError(try compile("func equal<T>(x: T, y: T) -> bool = x == y\nText(equal(1, \"x\"))"))
@@ -107,7 +107,7 @@ final class PluginLanguageTests: XCTestCase {
             call.onCancel { cancellations += 1 }
         }
         let scope = LoomDocumentScope()
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: compile("""
         import fake
         import time
         state outcome = nil
@@ -115,7 +115,7 @@ final class PluginLanguageTests: XCTestCase {
         on raceCalls() { try { outcome = await race(fake.request(1), fake.request(2)) } catch err { outcome = err } }
         on stop() { time.cancelAwaits() }
         Text(outcome)
-        """, libraries: host), libraries: scope.libraries(from: host, grants: ["fake.request", "time.cancelAwaits"]), trust: .user)
+        """, libraries: host), libraries: scope.libraries(from: host, grants: ["fake.request", "time.cancelAwaits"]), trust: .user))
 
         runtime.handle("allCalls")
         XCTAssertEqual(runtime.pendingAwaitCount, 2)
@@ -153,9 +153,9 @@ final class PluginLanguageTests: XCTestCase {
         let document = try compile(source)
         let scope = LoomDocumentScope()
         let other = LoomDocumentScope()
-        let first = LoomRuntime(document: document, libraries: scope.libraries(), trust: .user)
-        let second = LoomRuntime(document: document, libraries: scope.libraries(), trust: .user)
-        let outside = LoomRuntime(document: document, libraries: other.libraries(), trust: .user)
+        let first = try XCTUnwrap(LoomHeadlessPage.open(document: document, libraries: scope.libraries(), trust: .user))
+        let second = try XCTUnwrap(LoomHeadlessPage.open(document: document, libraries: scope.libraries(), trust: .user))
+        let outside = try XCTUnwrap(LoomHeadlessPage.open(document: document, libraries: other.libraries(), trust: .user))
         XCTAssertTrue(scope.attach(first))
         XCTAssertTrue(scope.attach(second))
         XCTAssertTrue(other.attach(outside))
@@ -168,7 +168,7 @@ final class PluginLanguageTests: XCTestCase {
     }
 
     func testRestrictedActionStopsAtBudget() throws {
-        let runtime = LoomRuntime(document: try compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: compile("""
         state finished = false
         state count = 0
         on work() {
@@ -177,7 +177,7 @@ final class PluginLanguageTests: XCTestCase {
         }
         on next() { finished = true }
         Text(count)
-        """), trust: .user)
+        """), trust: .user))
         runtime.handle("work")
         XCTAssertEqual(runtime.value(of: "finished"), .bool(false))
         XCTAssertEqual(runtime.lastActionError, "action instruction limit")
@@ -196,7 +196,7 @@ final class PluginLanguageTests: XCTestCase {
         let debugger = LoomActionDebugger()
         recorder.actionDebugger = debugger
         debugger.breakpoints = Set(doc.handlers.map(\.action))
-        var runtime: LoomRuntime? = recorder.withRecording { LoomRuntime(document: doc, trust: .user) }
+        var runtime = recorder.withRecording { LoomHeadlessPage.open(document: doc, trust: .user) }
         runtime?.handle("increment")
         XCTAssertEqual(runtime?.value(of: "value"), .int(0))
         XCTAssertNotNil(debugger.pausedAction)
@@ -223,7 +223,7 @@ final class PluginLanguageTests: XCTestCase {
             Text(str(filtered.count))
         }
         """)
-        let runtime = LoomRuntime(document: doc, trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .user))
         XCTAssertTrue(runtime.handle("compute"))
         XCTAssertEqual(runtime.value(of: "total"), .int(2))
         XCTAssertThrowsError(try compile("""
@@ -247,7 +247,7 @@ final class PluginLanguageTests: XCTestCase {
             let doc = try LoomCompiler.compile(source, trust: .user, modules: { _, _ in
                 LoomModuleSource(id: "shared.loom", text: shared + "\n" + extra)
             })
-            let runtime = LoomRuntime(document: try Document(data: doc.encoded()), trust: .user)
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: Document(data: doc.encoded()), trust: .user))
             XCTAssertEqual(runtime.root.style.text, "6")
             runtime.set("count", .int(4))
             _ = runtime.flush()
@@ -261,7 +261,7 @@ final class PluginLanguageTests: XCTestCase {
         let doc = try LoomCompiler.compile(typed, trust: .user, modules: { _, _ in
             LoomModuleSource(id: "shared.loom", text: "enum Status { idle, busy }")
         })
-        let runtime = LoomRuntime(document: try Document(data: doc.encoded()), trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: Document(data: doc.encoded()), trust: .user))
         XCTAssertEqual(runtime.root.style.text, "busy")
     }
 
@@ -305,7 +305,7 @@ final class PluginLanguageTests: XCTestCase {
             return LoomModuleSource(id: "models.loom", text: models)
         })
         let decoded = try Document(data: doc.encoded())
-        let runtime = LoomRuntime(document: decoded, trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: decoded, trust: .user))
         XCTAssertEqual(runtime.value(of: "cases"), .list([.string("all"), .string("active"), .string("done")]))
         XCTAssertTrue(runtime.handle("run"))
         XCTAssertEqual(runtime.value(of: "task"), .record(["id": .string("t1"), "title": .string("Ship"), "done": .bool(true)]))
@@ -341,7 +341,7 @@ final class PluginLanguageTests: XCTestCase {
         Text(url)
         """)
         let decoded = try Document(data: doc.encoded())
-        let runtime = LoomRuntime(document: decoded, libraries: .standard, trust: .user)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: decoded, libraries: .standard, trust: .user))
         XCTAssertTrue(runtime.handle("run"))
         XCTAssertEqual(runtime.value(of: "url"), .string("https://example.com/loom/42"))
         XCTAssertEqual(runtime.value(of: "vars"), .list([.string("name"), .string("chat"), .string("date")]))

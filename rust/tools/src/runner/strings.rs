@@ -72,6 +72,12 @@ fn decode(bytes: &[u8]) -> Option<HashMap<String, String>> {
     Some(strings)
 }
 
+fn hex_unit(text: &mut &str) -> Option<u16> {
+    let value = u16::from_str_radix(text.get(..4)?, 16).ok()?;
+    *text = &text[4..];
+    Some(value)
+}
+
 fn quoted(source: &mut &str) -> Option<String> {
     let mut text = source.strip_prefix('"')?;
     let mut output = String::new();
@@ -91,9 +97,15 @@ fn quoted(source: &mut &str) -> Option<String> {
             'r' => '\r',
             't' => '\t',
             'U' => {
-                let n = u32::from_str_radix(text.get(..4)?, 16).ok()?;
-                text = &text[4..];
-                char::from_u32(n)?
+                let first = hex_unit(&mut text)?;
+                if let Some(c) = char::from_u32(u32::from(first)) {
+                    c
+                } else {
+                    text = text.strip_prefix("\\U")?;
+                    char::decode_utf16([first, hex_unit(&mut text)?])
+                        .next()?
+                        .ok()?
+                }
             }
             _ => c,
         });
@@ -103,6 +115,28 @@ fn quoted(source: &mut &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn escaped_utf16_pairs_in_keys_and_values_keep_the_table_readable() {
+        let source = r#""key\UD800\UDC00" = "a\UD83D\UDE03\UDBFF\UDFFFz"; "ok" = "known";"#;
+        let strings = decode(source.as_bytes()).unwrap();
+        assert_eq!(strings["key\u{10000}"], "a😃\u{10ffff}z");
+        assert_eq!(strings["ok"], "known");
+    }
+
+    #[test]
+    fn invalid_utf16_escapes_still_refuse_the_table() {
+        for value in [
+            r"\UD800",
+            r"\UDC00",
+            r"\UDC00\UD800",
+            r"\UD800\U0041",
+            r"\UD800\UDE0",
+            r"\UD800\UZZZZ",
+        ] {
+            assert!(decode(format!(r#""key" = "{value}";"#).as_bytes()).is_none());
+        }
+    }
+
     #[test]
     fn accepts_both_orders_and_escaped_strings() {
         let text = "/* ignored */ \"a\" = \"ok\";\n// title\n\"a\" = \"Привет\\n\\\"🙂\\\"\";";

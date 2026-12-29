@@ -328,7 +328,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         let moved = mediaShift != shown
         if !mediaStale { if moved { mediaShift = shown; view.syncFields(resizeOnly: true) }; return true }
         mediaShift = shown
-        guard let page, let changed = media.update(page, view.rustSlotKinds, view.runtime.document, follows: { [view] in view.nativeControl(for: $0)?.followsAncestorOpacity == true }, remove: retireSlot) else { return false }
+        guard let page, let changed = media.update(page, view.rustSlotKinds, view.runtime.document, view.childDocuments, follows: { [view] in view.nativeControl(for: $0)?.followsAncestorOpacity == true }, remove: retireSlot) else { return false }
         view.pendingChildViews.bind(media)
         mediaStale = false
         if !changed { if moved { view.syncFields(resizeOnly: true) }; return true }
@@ -341,13 +341,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             if slot.flags & 2 != 0, mediaScrolls[id]?.isEmpty == true || display.raisesInScrolls { mediaRaised.insert(id) }
             if slot.pin != 0 { mediaPins[id] = slot.pin }
         }
+        let previousOrder = mediaOrder
         mediaOrder = media.order { (drawn[$0 << 8 | UInt64(LoomMacResource.control.rawValue)]?.layer as? FieldLayer)?.owner }
         mediaHosts.removeAll(keepingCapacity: true)
         for route in hosted.reversed() {
             if let element = route.host?.element { visitMedia(in: mediaTarget(element)) { mediaHosts[ObjectIdentifier($0)] = route } }
         }
         if !mediaRaised.isEmpty, view.raisedView == nil { raisePlane() }
-        view.syncFields()
+        view.syncFields(reordered: previousOrder != mediaOrder)
         var moving: [ObjectIdentifier: LoomNativeControl] = [:]
         for slot in media.mounts.values {
             guard let control = view.nativeControl(for: slot.element) else { continue }

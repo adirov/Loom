@@ -54,21 +54,42 @@ final class HostFiles {
 
 final class HostThumbnails {
     private static let lock = NSLock()
-    private static var isConnected = false
     private static let waiting = HostReplies<Void>()
 
     static func create(_ request: LinuxThumbnailRequest, finished: @escaping () -> Void) -> PlatformObservation {
+        create(
+            uri: request.uri,
+            mimeType: request.mimeType,
+            flavor: request.flavor.rawValue,
+            waiting: waiting,
+            connect: { loom_thumbnails_connect { HostThumbnails.waiting.answer($0, ()) } },
+            queue: { loom_thumbnails_queue($0, $1, $2, $3) },
+            cancel: { loom_thumbnails_cancel($0) },
+            finished: finished
+        )
+    }
+
+    static func create(
+        uri: String,
+        mimeType: String,
+        flavor: String,
+        waiting: HostReplies<Void>,
+        connect: () -> Bool,
+        queue: (UInt32, String, String, String) -> Bool,
+        cancel: @escaping (UInt32) -> Void,
+        finished: @escaping () -> Void
+    ) -> PlatformObservation {
         let id = lock.withLock { () -> UInt32? in
-            if !isConnected { isConnected = loom_thumbnails_connect { HostThumbnails.waiting.answer($0, ()) } }
-            return isConnected ? waiting.add { finished() } : nil
+            guard connect() else { return nil }
+            return waiting.add { finished() }
         }
         guard let id else {
             finished()
             return PlatformBlockObservation {}
         }
-        if !loom_thumbnails_queue(id, request.uri, request.mimeType, request.flavor.rawValue) { waiting.answer(id, ()) }
+        if !queue(id, uri, mimeType, flavor) { waiting.answer(id, ()) }
         return PlatformBlockObservation {
-            if waiting.remove(id) != nil { loom_thumbnails_cancel(id) }
+            if waiting.remove(id) != nil { cancel(id) }
         }
     }
 }

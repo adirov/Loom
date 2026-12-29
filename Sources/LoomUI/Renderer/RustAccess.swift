@@ -14,11 +14,16 @@ extension Screen {
     }
 
     #if LOOM_PORTABLE && !os(Android)
-    func finishRustPage(at time: Double) {
+    func finishRustPage(at time: Double, on canvas: Canvas) {
         answerRustWishes()
         if LoomSwiftTrial.rustOnly, Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
-        renderPageSounds()
+        renderPageMedia { screen in
+            if screen.hostedPage?.sendMediaEvents() == true { redraw() }
+            guard screen.isDrawn(with: frameRoot ?? self), screen.drawsRustPage, !screen.isSecret, !screen.overlayEffects.isIdle else { return }
+            if let wake = screen.hostEffects(at: time)?(canvas.moved(screen.placement)) { screen.painter.again(wake); screen.painter.asksFrame(wake) }
+            for then in screen.overlayEffects.takeFinished() { then() }
+        }
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next) }
     }
 
@@ -39,7 +44,9 @@ extension Screen {
                 var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
                 if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
                 nodes += inner
-            } else if let node = rustNode(row, owner, page, revision, readsSensitive, inside, &reader) { nodes.append(node) } else { return [] }
+            } else if let node = rustNode(row, owner, page, revision, readsSensitive, inside, &reader) {
+                if node.hostedInstance.flatMap({ hostingView?.hostsControl($0) }) != true { nodes.append(node) }
+            } else { return [] }
         }
         return reader.isAtEnd ? nodes : []
     }

@@ -42,10 +42,9 @@ final class StateContentTests: XCTestCase {
     }
 
     func testAPressTintsTextAndAStateImageKeepsItsOwnTint() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Button { Image("rest").tint("#00FF00").hoverImage("over").hoverTint("#FF0000").pressTint("#0000FF"); Text("Title").pressTint("#0000FF") }.onTap {}
         """))
-        _ = runtime.flush()
         let images = try Images(icons: nil, media: nil), palette = try Palette(file: nil, name: "Day")
         let painter = Painter(type: Typesetter(palette: palette, images: images), images: images, document: runtime.document)
         var image: Element?, text: Element?, button: Element? = runtime.root

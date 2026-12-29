@@ -15,12 +15,10 @@ final class StringsTests: XCTestCase {
             Text(l10nPlural("Files_other", n))
         }
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), environment: environment)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), environment: environment)
         XCTAssertEqual(texts(runtime.root), ["1 file", "1 file", "1 file"])
         for (count, expected) in [(2, "2 files"), (0, "0 files"), (-1, "-1 file")] {
             runtime.set("n", .int(count))
-            _ = runtime.flush()
             XCTAssertEqual(texts(runtime.root), [expected, expected, expected])
         }
     }
@@ -61,8 +59,7 @@ final class StringsTests: XCTestCase {
             Text(l10n("Votes", 3))
         }
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), environment: environment)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), environment: environment)
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["4 primary models", "4 unique models", "Give boosts?", "1 boost", "2 boosts", "Votes: 3"])
     }
 

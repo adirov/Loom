@@ -11,23 +11,16 @@ final class OverlayEffects {
     }
 
     private struct Request {
-        let name: String
-        let from: Value?
-        let target: String
-        let options: LoomOverlayOptions
+        let name: String, from: Value?, target: String, options: LoomOverlayOptions
         let then: () -> Void
     }
 
     private struct Running {
-        let name: String
-        let plan: OverlayEffectPlan
-        let then: () -> Void
+        let name: String, plan: OverlayEffectPlan, then: () -> Void
         var start: Double?
     }
 
-    private var requests: [Request] = []
-    private var running: [Running] = []
-    private var finished: [() -> Void] = []
+    private var requests: [Request] = [], running: [Running] = [], finished: [() -> Void] = []
 
     var host: ((_ name: String, _ arguments: [Value], _ call: LoomCall) -> Bool)?
     var count: Int { running.count }
@@ -91,7 +84,6 @@ final class OverlayEffects {
     }
 
     func takeFinished() -> [() -> Void] {
-        guard !finished.isEmpty else { return [] }
         defer { finished = [] }
         return finished
     }

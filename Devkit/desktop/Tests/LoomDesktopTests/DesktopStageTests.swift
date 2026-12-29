@@ -311,15 +311,15 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testAPageCanBeDrawnBehindTheKeyboard() throws {
         let view = LoomView(document: try LoomCompiler.compile("Media(\"mark\").frame(width: 40, height: 20).margin(top: 700)"), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        var marks = 0
         try show(view)
         window.coveredHeight = 200
-        try XCTUnwrap(view.surface as? Screen).draw { _, _, _ in marks += 1; return true }
-        for (below, reach) in [(0, 600.0), (200, 800)] {
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        for (below, reach) in [(0, 600.0), (200, 800), (0, 600)] {
             view.drawsBelow = CGFloat(below)
             draw()
             XCTAssertEqual([window.root.frame.height, window.coveredHeight], [600, 200])
-            XCTAssertEqual([shown("id").last?["clipHeight"], .bool(marks > 0)], [.double(reach), .bool(below > 0)])
+            XCTAssertEqual(shown("id").last?["clipHeight"], .double(reach))
+            XCTAssertEqual(try XCTUnwrap(screen.hostedPage?.presentedArt()).filter { $0.name == "mark" }.map { $0.place.ty }, below > 0 ? [700] : [])
         }
     }
 
@@ -3399,11 +3399,9 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     private func texts(of view: LoomView, showing secret: String?, _ draw: () -> Void) throws -> [UInt32] {
         let screen = try XCTUnwrap(view.surface as? Screen)
-        screen.type.recorded = []
-        defer { screen.type.recorded = nil }
         view.setSecretText(secret, for: "code")
         draw()
-        return screen.type.recorded?.map(\.id) ?? []
+        return screen.privateBlocks
     }
 
     private func kept(_ texts: [UInt32]) -> Int { texts.filter { loom_text_ascent($0) > 0 }.count }
@@ -3417,7 +3415,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(isRolling(word, on: screen), order)
     }
 
-    private func isRolling(_ word: Element, on screen: Screen) -> Bool { screen.painter.look(word).changes?.roll?.isRunning(at: screen.painter.time) == true }
+    private func isRolling(_ word: Element, on screen: Screen) -> Bool { word.style.secretText.isEmpty ? screen.painter.look(word).changes?.roll?.isRunning(at: screen.painter.time) == true : screen.rolling(word, at: screen.painter.time) }
 
     func testASecretInAPresentedElementRollsBeforeItIsForgotten() throws {
         for order in [LoomHostView.Order.above, .below] {
@@ -6907,7 +6905,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let child = try document("Rect().fill(\"#0000ff\").fillWidth().fillHeight().preventsCapture(hidden)")
         let parent = try XCTUnwrap(host.surface as? Screen), nested = try XCTUnwrap(child.surface as? Screen)
         parent.embedded = { $0 == "child" ? nested : nil }
-        func draw() { parent.frame(frame.size, scale: 2, time: 0) }
+        func draw() { presentFrame(parent, frame.size, scale: 2) }
         draw()
         let first = try XCTUnwrap(host.snapshotImage(scale: 1))
         XCTAssertEqual(Array(first.pixels.prefix(4)), [255, 0, 0, 255])

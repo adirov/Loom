@@ -6,8 +6,9 @@ use shortcuts::{Shortcut, Signal};
 use std::{
     collections::HashMap,
     ffi::OsStr,
+    io,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, mpsc},
     thread,
 };
 use zbus::{
@@ -297,6 +298,26 @@ fn receive(event: Event, located: Located, message: &Message) {
     }
 }
 
+fn start<T>(
+    slot: &Mutex<Option<T>>,
+    entry: T,
+    event: Event,
+    name: &str,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send + 'static>) -> io::Result<()>,
+    listen: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    let (ready, gate) = mpsc::sync_channel(1);
+    spawn(Box::new(move || {
+        if gate.recv().is_ok() {
+            listen();
+        }
+    }))?;
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(entry);
+    emit(event, 0, 0, 0, name);
+    let _ = ready.send(());
+    Ok(())
+}
+
 fn connect(connection: Connection, event: Event, located: Located) -> zbus::Result<()> {
     let (pending, messages) = bus::messages(&connection);
     let bus = DBusProxy::new(&connection)?;
@@ -325,12 +346,14 @@ fn connect(connection: Connection, event: Event, located: Located) -> zbus::Resu
     let network_signals = rule.as_str().try_into().is_ok_and(|rule| bus.add_match_rule(rule).is_ok());
     let owner = bus.get_name_owner(SERVICE.try_into()?).map(|name| name.to_string()).unwrap_or_default();
     let name = connection.unique_name().map(|name| name.to_string()).unwrap_or_default();
-    *lock() = Some(Portal {
+    let entry = Portal {
         connection, event, owner, owner_generation: 0, network_signals, network_changed: None,
         pending, options: HashMap::new(), filters: Vec::new(),
-    });
-    emit(event, 0, 0, 0, &name);
-    thread::Builder::new().name("loom-portal".into()).spawn(move || {
+    };
+    let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
+        thread::Builder::new().name("loom-portal".into()).spawn(task).map(|_| ())
+    };
+    start(&PORTAL, entry, event, &name, spawn, move || {
         messages.listen(
             || portal(|p| p.pending.next()),
             |message| receive(event, located, message),
@@ -726,5 +749,60 @@ mod tests {
     fn filters_have_the_portal_signature() {
         let filters: Vec<Filter> = vec![("*.txt".into(), vec![(0, "*.txt".into())])];
         assert_eq!(Value::from(filters).value_signature().to_string(), "a(sa(us))");
+    }
+
+    #[test]
+    fn start_leaves_slot_empty_and_emits_nothing_when_spawn_fails() {
+        static FAILED_EVENTS: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+        extern "C" fn record(kind: u32, id: u32, code: u32, _: char_p::Raw) {
+            FAILED_EVENTS.lock().unwrap().push((kind, id, code));
+        }
+
+        let slot = Mutex::new(None);
+        let result = start(
+            &slot,
+            (),
+            record,
+            ":1.42",
+            |_| Err(io::Error::new(io::ErrorKind::WouldBlock, "spawn failed")),
+            || record(4, 1, 0, char_p::new("").as_ref().into()),
+        );
+        assert!(result.is_err());
+        assert!(slot.lock().unwrap().is_none());
+        assert!(FAILED_EVENTS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn start_emits_connected_before_reader_emits_any_event() {
+        use std::{sync::mpsc, time::Duration};
+
+        static ORDER_EVENTS: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+        extern "C" fn record(kind: u32, id: u32, code: u32, _: char_p::Raw) {
+            if kind == 0 {
+                thread::sleep(Duration::from_millis(20));
+            }
+            ORDER_EVENTS.lock().unwrap().push((kind, id, code));
+        }
+
+        let slot = Mutex::new(None);
+        let (done_tx, done_rx) = mpsc::channel();
+        let result = start(
+            &slot,
+            (),
+            record,
+            ":1.42",
+            |task| {
+                thread::spawn(task);
+                Ok(())
+            },
+            move || {
+                emit(record, 4, 1, 0, "");
+                done_tx.send(()).unwrap();
+            },
+        );
+        assert!(result.is_ok());
+        assert!(slot.lock().unwrap().is_some());
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(*ORDER_EVENTS.lock().unwrap(), vec![(0, 0, 0), (4, 1, 0)]);
     }
 }

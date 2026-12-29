@@ -1698,6 +1698,16 @@ impl SceneDrawing {
                     following.extend(commands.map(|command| (at, command)));
                     first.unwrap_or_else(|| drawing.quad(Quad::default()))
                 }
+                Step::Control { kind: Kind::Media, .. } if resources.step_fills(item.instance).is_some() => {
+                    let list = resources.step_fills(item.instance).unwrap_or_default();
+                    if drawing.commands.len() + following.len() + list.commands.len() > MAX_COMMANDS {
+                        return Err(Error::Limit);
+                    }
+                    let mut commands = drawing.embed(list)?.into_iter();
+                    let first = commands.next();
+                    following.extend(commands.map(|command| (at, command)));
+                    first.unwrap_or_else(|| drawing.quad(Quad::default()))
+                }
                 Step::Control {
                     kind: Kind::Media,
                     frame,

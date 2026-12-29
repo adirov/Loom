@@ -112,6 +112,7 @@ mod scroll_edge;
 pub(super) use scroll_edge::Bending;
 
 struct Painter<'a> {
+    hosted_part: Option<loom_render::planes::Part<'a>>,
     joined: Vec<usize>,
     scene: &'a Scene,
     frame: RuntimeFrame<'a>,
@@ -152,10 +153,22 @@ pub(super) fn page(
     t: Affine,
     alpha: f64,
 ) -> Result<(), Error> {
+    page_part(batch, frame, scene, t, alpha, None)
+}
+
+pub(super) fn page_part(
+    batch: &mut Batch<'_>,
+    frame: RuntimeFrame<'_>,
+    scene: &Scene,
+    t: Affine,
+    alpha: f64,
+    part: Option<loom_render::planes::Part<'_>>,
+) -> Result<(), Error> {
     if !scene.is_complete() || scene.commands.len() > super::MAX_COMMANDS {
         return Err(Error::Limit);
     }
     let (mut painter, mut canvas) = Painter::new(frame, scene, t, alpha)?;
+    painter.hosted_part = part;
     canvas.flat = batch.pose.flat;
     if !batch.draws_content() {
         painter.departing.clear();
@@ -776,6 +789,7 @@ pub(super) fn posed(
 impl<'a> Painter<'a> {
     fn new(frame: RuntimeFrame<'a>, scene: &'a Scene, t: Affine, alpha: f64) -> Result<(Self, Canvas), Error> {
         let painter = Self {
+            hosted_part: None,
             joined: Vec::new(),
             scene,
             frame,
@@ -885,7 +899,8 @@ impl Painter<'_> {
                 batch.marks.note(at);
             }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
-            if batch.hosted_depth == 0 && let Some(next) = batch.part.and_then(|part| part.passes(at, command.step)) {
+            let part = if batch.hosted_depth == 0 { batch.part } else { self.hosted_part };
+            if let Some(next) = part.and_then(|part| part.passes(at, command.step)) {
                 at = next.min(range_end);
                 continue;
             }
@@ -2915,7 +2930,7 @@ impl Painter<'_> {
                 batch.swap_media.push(source);
             }
         }
-        if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
+        if matches!(kind, Kind::Media | Kind::StepSlider | Kind::TimePicker | Kind::CodeField | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart)
             && let Some(fills) = self.frame.resources.step_fills(instance)
         {
             if kind == Kind::PieChart

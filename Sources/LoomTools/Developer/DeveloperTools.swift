@@ -106,8 +106,6 @@ extension LoomDeveloperTools {
     }
 }
 
-extension LoomRecording: LoomSessionRecording {}
-
 extension LoomDeveloperSession {
     func pinShift(_ element: Element) -> CGFloat { view.automationPinShift(element) }
 

@@ -206,8 +206,8 @@ final class HostedDocumentTests: XCTestCase {
             document.pageOffset = offset
             XCTAssertEqual(document.posedFrame(of: child), place)
             XCTAssertEqual(document.posedLayer(of: child).frame, place)
-            XCTAssertEqual(document.opacity(of: view, atRest: 1), opacity)
-            XCTAssertEqual(document.opacity(of: child, atRest: 0.5), 0.5)
+            XCTAssertEqual(document.pageOffset.flatMap { LoomScrollPath(view)?.change(at: $0)?.opacity } ?? 1, opacity)
+            XCTAssertEqual(document.pageOffset.flatMap { LoomScrollPath(child)?.change(at: $0)?.opacity } ?? 0.5, 0.5)
         }
     }
 

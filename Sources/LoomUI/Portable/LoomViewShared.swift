@@ -119,8 +119,7 @@ public extension LoomView {
     }
 
     func invalidateMedia(_ matching: (String) -> Bool) {
-        layoutEngine.mediaGeneration &+= 1
-        for element in childSlots where matching(element.style.image) { element.invalidateLayout() }
+        invalidateMediaSizes(childSlots.compactMap { matching($0.style.image) ? .string($0.style.image) : nil })
         if committed { forceUpdate() }
     }
 
@@ -258,16 +257,18 @@ extension LoomView {
         rowRetirement.resume { update(context: $0.context, document: $0.document, bindLazyRowResources: $0.binder) }
     }
 
+    private func invalidateMediaSizes(_ names: [Value]) {
+        var reply = names.isEmpty ? nil : (runtime.pageSession ?? layoutEngine.hostedSession)?.request([.string("mediaChanged"), .list(names)])
+        if reply?.byte() != 1 || reply?.isAtEnd != true { layoutEngine.mediaGeneration &+= 1 }
+    }
+
     func childDocumentsChanged(from old: [String: LoomChildDocument]) {
         syncChildDocumentHooks()
         let changes = LoomChildDocumentChanges.compare(old, childDocuments)
         guard !changes.isEmpty else { return }
-        layoutEngine.mediaGeneration &+= 1
+        invalidateMediaSizes(changes.keys.map(Value.string))
         pendingChildViews = .init()
-        for element in childSlots where changes[element.style.image] != nil {
-            if changes[element.style.image] == .replaced { replaceChildDocument(for: element) }
-            element.invalidateLayout()
-        }
+        for element in childSlots where changes[element.style.image] != nil { replaceChildDocument(for: element) }
         if committed { redrawAll() }
     }
 

@@ -716,11 +716,13 @@ pub(super) fn draw(
             ..Affine::IDENTITY
         }
         .then(t);
+        let part = resources.hosted_part(layer.instance);
+        let raised = part.is_some_and(|slice| slice.hides(loom_render::planes::CONTENT));
         batch.host_path.push(layer.instance);
-        if page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
+        if !raised && page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
             batch.airborne.push((batch.host_path.clone(), origin));
         }
-        let color = page.resources.background();
+        let color = if raised { 0 } else { page.resources.background() };
         if color & 255 != 0 {
             batch.spend(1)?;
             let quad = Quad { shape: BoxShape { frame: layer.frame, ..Default::default() }, color, ..Default::default() };
@@ -740,12 +742,14 @@ pub(super) fn draw(
         let viewport = batch.viewport.take();
         let bending = batch.bending.take();
         let answer = if let Some(scene) = page.display.drawing() {
-            super::scene_batch::page(batch, page, scene, origin, opacity)
+            super::scene_batch::page_part(batch, page, scene, origin, opacity, part)
                 .and_then(|()| match batch.previous {
-                    Some(groups) if !scene.exits.samples.is_empty() => groups.draw(scene, batch, None, Some(opacity), |sample| sample.host.is_none()),
+                    Some(groups) if !raised && !scene.exits.samples.is_empty() => groups.draw(scene, batch, None, Some(opacity), |sample| sample.host.is_none()),
                     _ => Ok(()),
                 })
-                .and_then(|()| super::scene_batch::front(batch, page, scene, origin, opacity))
+                .and_then(|()| if raised { Ok(()) } else { super::scene_batch::front(batch, page, scene, origin, opacity) })
+        } else if raised {
+            Ok(())
         } else {
             layers(
                 batch,

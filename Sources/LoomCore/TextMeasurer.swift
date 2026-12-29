@@ -42,6 +42,7 @@ package protocol LoomRustMeasurer: TextMeasurer {
 }
 
 package protocol LoomHostLinkMeasurer: TextMeasurer {
+    func hostedLetters(_ element: Element, _ bytes: [Int]) -> [Value]
     func hostedLinks(_ element: Element, in area: CGRect?) -> [(text: String, target: String, frame: CGRect)]?
 }
 
@@ -49,8 +50,9 @@ package extension TextMeasurer {
     func pageMeasurement(_ kind: UInt32, _ request: LoomRustReader) -> [UInt8]? {
         if let host = self as? LoomRustMeasurer { return host.pageMeasurement(kind == 22 ? 0 : kind, request) }
         var request = request
-        let area = kind == 20 ? request.rect() : nil
-        let width = kind == 1 || kind == 20 ? 0 : request.double()
+        let area = kind == 20 || kind == 25 ? request.rect() : nil
+        let ranges = kind == 25 ? request.counts() : nil
+        let width = kind == 1 || area != nil ? 0 : request.double()
         guard let width, (kind != 0 && kind != 22) || request.integer(8) != nil else { return nil }
         let height = kind == 5 ? request.double() : nil
         if kind == 5, height == nil || request.integer(8) == nil { return nil }
@@ -69,6 +71,10 @@ package extension TextMeasurer {
             if item.kind != .textField { _ = measureText(item, maxWidth: .greatestFiniteMagnitude) }
             let baseline = item.kind == .textField ? fieldBaseline(item, height: limit) : firstBaseline(item)
             return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
+        case 25:
+            guard let area, let ranges, ranges.count.isMultiple(of: 2), let host = self as? LoomHostLinkMeasurer else { return nil }
+            item.frame = area
+            return LoomRustPacket(.list(host.hostedLetters(item, ranges))).bytes
         case 20:
             guard let area, let links = (self as? LoomHostLinkMeasurer)?.hostedLinks(item, in: area), !links.isEmpty else { return nil }
             return LoomRustPacket(.list(links.map { label, target, f in

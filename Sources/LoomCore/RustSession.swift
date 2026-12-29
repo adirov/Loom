@@ -20,8 +20,7 @@ package struct LoomPageScope {
         var reader = LoomRustReader(bytes)
         guard let page = reader.integer(8), let current = reader.integer(8), let shown = reader.integer(8), page != 0, shown <= current else { throw LoomBridgeError.failed }
         (generation, revision, presented) = (page, current, shown)
-        identity = element ? reader.integer(8) : nil
-        index = element ? reader.count() : nil
+        (identity, index) = element ? (reader.integer(8), reader.count()) : (nil, nil)
         guard reader.isAtEnd, !element || identity != nil && index != nil else { throw LoomBridgeError.failed }
     }
 
@@ -29,12 +28,10 @@ package struct LoomPageScope {
 }
 
 package extension LoomBridgeObject {
-    func scope(presented: Bool = false) throws -> LoomPageScope { try scoped(presented ? [.bool(true)] : [], element: false) }
+    func scope(presented: Bool = false) throws -> LoomPageScope { try LoomPageScope(observation(presented ? [.string("scope"), .bool(true)] : [.string("scope")]), element: false) }
     func resolve(_ scope: LoomPageScope, name: String? = nil) throws -> LoomPageScope {
-        try scoped(scope.version + [scope.identity.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null, name.map(Value.string) ?? .null], element: true)
-    }
-    private func scoped(_ arguments: [Value], element: Bool) throws -> LoomPageScope {
-        try LoomPageScope(observation([.string("scope")] + arguments), element: element)
+        let parent = scope.identity.map { Value.int(Int(truncatingIfNeeded: $0)) } ?? .null
+        return try LoomPageScope(observation([.string("scope")] + scope.version + [parent, name.map(Value.string) ?? .null]), element: true)
     }
     func present(_ scope: LoomPageScope, success: Bool) throws -> LoomPageScope {
         let bytes = Array("LPS1".utf8) + LoomRustPacket(.list([.string("present")] + scope.version + [.bool(success)])).bytes
@@ -436,7 +433,7 @@ package final class LoomRustSession {
         if let answer { _ = loom_page_answer(request, answer, answer.count) }
     }
     package private(set) var failure: Error? {
-        didSet { if let error = failure as? LoomPageFailure, error != .invalid { page?.exceeded = actionError ?? String(describing: error) } }
+        didSet { if let error = failure as? LoomPageFailure, error.isLimit { page?.exceeded = actionError ?? String(describing: error) } }
     }
     package func access(_ page: UInt64, revision: UInt64, part: UInt32, command: UInt32, arguments: [Value]) -> Bool {
         guard let handle, handle.id == page else { return false }
@@ -447,13 +444,15 @@ package final class LoomRustSession {
         } catch { failure = error; return false }
     }
 
-    package func request(_ command: [Value]) -> LoomRustReader? {
-        guard let handle else { return nil }
-        let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list(command), compact: true).bytes
+    package func request(_ command: [Value], observing: Bool = false) -> LoomRustReader? {
+        guard let handle else { failure = LoomPageFailure.stale; return nil }
         failure = nil
-        let call = command.first == .string("focusKey") || command.first?.asString?.hasPrefix("pointer") == true ? loom_page_input : loom_page_advance
-        do { return try LoomRustReader(handle.use { call($0, packet, packet.count) }.bytes()) }
-        catch LoomPageFailure.elementLimit { failure = LoomPageFailure.elementLimit; runtime?.exceeded = "more than \(runtime?.maximumElements ?? LoomRuntimeLimits.elements) elements"; return nil }
+        do {
+            if observing { return try LoomRustReader(handle.observation(command)) }
+            let packet = [UInt8]("LPS1".utf8) + LoomRustPacket(.list(command), compact: true).bytes
+            let call = command.first == .string("focusKey") || command.first?.asString?.hasPrefix("pointer") == true ? loom_page_input : loom_page_advance
+            return try LoomRustReader(handle.use { call($0, packet, packet.count) }.bytes())
+        } catch LoomPageFailure.elementLimit { failure = LoomPageFailure.elementLimit; runtime?.exceeded = "more than \(runtime?.maximumElements ?? LoomRuntimeLimits.elements) elements"; return nil }
         catch { failure = error; return nil }
     }
     package func platformNodes(pins: Bool) -> LoomPlatformNodes? {
@@ -585,11 +584,11 @@ package final class LoomRustSession {
 
     package func acceptInput(_ bytes: inout [UInt8], events: [[Value]]) -> Bool {
         var tail = LoomRustReader(bytes, start: bytes.count - 4)
-        guard let end = tail.count(), end >= 4, end <= bytes.count - 4 else { return false }
-        defer { bytes.removeLast(bytes.count - end) }
-        if end == bytes.count - 4 { return true }
+        guard let end = tail.count(), end >= 4, end <= bytes.count - 4 else { failure = LoomPageFailure.invalid; return false }
         var result = LoomRustReader(bytes, start: end, count: bytes.count - 4)
-        return deliver(&result, nil, [.string("input"), .list(events.first ?? [])], nil) != nil
+        guard result.isAtEnd || deliver(&result, nil, [.string("input"), .list(events.first ?? [])], nil) != nil else { return false }
+        bytes.removeLast(bytes.count - end)
+        return true
     }
 
     func deliver(_ reader: inout LoomRustReader, _ previous: [Value]?, _ command: [Value], _ reply: ((inout LoomRustReader) -> Void)?) -> [Int]? {

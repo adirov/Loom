@@ -174,7 +174,7 @@ final class LayerOrderTests: XCTestCase {
         let stacks: Set<NodeKind> = [.vstack, .hstack, .zstack, .list, .hlist, .grid, .wrap, .fits], never: Set<NodeKind> = [.spacer, .conditional, .forEach, .group, .bind]
         for kind in NodeKind.allCases {
             let plain = make(kind), painted = make(kind), clipped = make(kind)
-            painted.mayPaint = true
+            painted.updateStyle { $0.background = .token("paper") }
             clipped.updateStyle { $0.clip = true }
             XCTAssertEqual(LoomLayerOrder.needsLayer(plain), !stacks.contains(kind) && !never.contains(kind), "\(kind)")
             XCTAssertEqual(LoomLayerOrder.needsLayer(painted), !never.contains(kind), "\(kind)")

@@ -536,6 +536,10 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                 }
                 [Input::Text("theme"), colors, backdrop] => theme(live, colors, backdrop)?,
+                [Input::Text("mediaChanged"), Input::List(names)] => {
+                    super::media_slots::changed(&mut live.page, names)?;
+                    return Some(vec![1]);
+                }
                 [Input::Text("rowHeights"), Input::List(hints)] => {
                     live.page.set_host_heights(row_heights(hints)?);
                     return Some(vec![1]);

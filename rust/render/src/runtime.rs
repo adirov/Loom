@@ -97,6 +97,10 @@ pub trait Bindings {
         true
     }
 
+    fn hosted_part(&self, _instance: u32) -> Option<crate::planes::Part<'_>> {
+        None
+    }
+
     fn hosted_pages(&self) -> &[HostedPage<'_>] {
         &[]
     }

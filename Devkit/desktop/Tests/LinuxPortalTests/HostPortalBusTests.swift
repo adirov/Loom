@@ -251,6 +251,70 @@ final class HostPortalBusTests: XCTestCase {
         XCTAssertEqual(bus.screenCastReaderCount, 0)
     }
 
+    func testALostConnectionClearsHighContrastAndNotifiesOnce() {
+        let bus = connected()
+        var events: [String] = []
+        var contrastDuringLoss: Bool?
+        var contrastDuringInvalidated: Bool?
+
+        let contrastObs = bus.observeContrast { [weak bus] in
+            events.append("contrast:\(bus?.highContrast == true ? "true" : "false")")
+        }
+        let lossObs = bus.onServiceLoss { [weak bus] in
+            contrastDuringLoss = bus?.highContrast
+            events.append("loss")
+        }
+        let appearanceObs = bus.observe { [weak bus] signal in
+            if case .invalidated = signal {
+                contrastDuringInvalidated = bus?.highContrast
+                events.append("invalidated")
+            }
+        }
+        defer {
+            contrastObs.cancel()
+            lossObs.cancel()
+            appearanceObs.cancel()
+        }
+
+        XCTAssertFalse(bus.highContrast)
+        bus.follow(contrast: true)
+        XCTAssertTrue(bus.highContrast)
+
+        bus.receive(4, id: 1, code: 0, text: "")
+
+        XCTAssertEqual(contrastDuringLoss, false)
+        XCTAssertEqual(contrastDuringInvalidated, false)
+        XCTAssertFalse(bus.highContrast)
+        XCTAssertEqual(events, ["contrast:true", "loss", "invalidated", "contrast:false"])
+
+        bus.receive(4, id: 1, code: 0, text: "")
+        XCTAssertEqual(events.filter { $0.hasPrefix("contrast:") }.count, 2)
+
+        let lowContrastBus = connected()
+        var lowContrastChanges = 0
+        let lowObs = lowContrastBus.observeContrast { lowContrastChanges += 1 }
+        defer { lowObs.cancel() }
+
+        lowContrastBus.receive(4, id: 1, code: 0, text: "")
+        XCTAssertFalse(lowContrastBus.highContrast)
+        XCTAssertEqual(lowContrastChanges, 0)
+    }
+
+    func testARestartKeepsHighContrastAndDoesNotNotifyContrastObservers() {
+        let bus = connected()
+        var contrastChanges = 0
+        let contrastObs = bus.observeContrast { contrastChanges += 1 }
+        defer { contrastObs.cancel() }
+
+        bus.follow(contrast: true)
+        XCTAssertTrue(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 1)
+
+        bus.receive(4, id: 0, code: 0, text: "")
+        XCTAssertTrue(bus.highContrast)
+        XCTAssertEqual(contrastChanges, 1)
+    }
+
     private final class Answers: @unchecked Sendable {
         private let lock = NSLock()
         private var answers: [PortalProxyReply] = []

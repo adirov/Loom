@@ -3,8 +3,7 @@ import Foundation
 @_spi(LoomTools) import LoomUI
 
 final class LoomRecording {
-    private let trace: LoomRecordingTrace<LoomView.LoomScrollPosition>
-    private let document: Document
+    fileprivate let trace: LoomRecordingTrace<LoomView.LoomScrollPosition>
     private let registry: LoomLibraries
     private let trust: LoomTrust
     private let context: LoomUIContext
@@ -16,29 +15,30 @@ final class LoomRecording {
     init(document: Document, context: LoomUIContext, registry: LoomLibraries, trust: LoomTrust,
          scenario: LoomScenario, seconds: Int, live: Bool, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) throws {
         self.trace = try LoomRecordingTrace(document: document, seconds: seconds, live: live, clock: clock)
-        self.document = document
         self.registry = registry
         self.trust = trust
         self.context = context
         self.scenario = scenario
     }
 
-    func attach(_ target: LoomView) throws {
+    private func start(_ target: LoomView) throws {
         guard target.traceFrame == nil else {
             throw LoomToolError("Cannot record a secure or already recorded view")
         }
         try trace.attach(to: target.runtime)
         view = target
         rtl = target.userInterfaceLayoutDirection == .rightToLeft
+    }
+
+    func attach(_ target: LoomView) throws {
+        try start(target)
         target.traceFrame = { [weak self] in self?.capture($0) }
         if trace.live { capture(target) }
     }
 
     private func capture(_ view: LoomView) {
         guard trace.isAttached(to: view.runtime), allowed?(view) != false, view.runtime.secretSlots.isEmpty else {
-            view.traceFrame = nil
-            self.view = nil
-            trace.reset()
+            detach(discard: true)
             return
         }
         let scroll = view.scrollPosition()
@@ -46,10 +46,10 @@ final class LoomRecording {
                       rows: view.agentTree(limit: LoomRecordingTrace<LoomView.LoomScrollPosition>.snapshotRowLimit))
     }
 
-    func detach() {
+    func detach(discard: Bool = false) {
         view?.traceFrame = nil
         view = nil
-        trace.detach()
+        if discard { trace.reset() } else { trace.detach() }
     }
 
     deinit { detach() }
@@ -58,22 +58,18 @@ final class LoomRecording {
         trace.summary(recording: view != nil)
     }
 
-    func export() throws -> String {
-        try trace.export()
-    }
-
     func replay(_ index: Int? = nil, direction: String? = nil, element: String? = nil, anonymize: Bool = false) throws -> [String: Any] {
         try trace.replay(index: index, direction: direction, element: element, anonymize: anonymize, recording: view != nil) { replayFrame($0, state: $1, element: element) }
     }
 
-    func recordScenario(_ session: LoomDeveloperSession, width: Double?, step: Int, element: String?, anonymize: Bool) throws -> [String: Any] {
-        try trace.recordScenario(session, width: width, step: step, element: element, anonymize: anonymize,
-                                 resize: { $0.view.setFrameSize(CGSize(width: $1, height: $0.view.bounds.height)); $0.view.updateNow() },
-                                 render: { replayFrame($0, state: $1, element: element) })
+    func mockSession() throws -> LoomDeveloperSession {
+        try LoomDeveloperSession(trace.document, context: context, registry: registry, scenario: scenario,
+                                 diagnostics: nil, recordCalls: false, trust: trust, trace: start, onFrame: capture)
     }
 
-    private func replayFrame(_ frame: LoomRecordingTrace<LoomView.LoomScrollPosition>.Frame, state: [String: Value], element: String?) -> (snapshotRows: [[String: Any]], detailTree: [[String: Any]]) {
+    fileprivate func replayFrame(_ frame: LoomRecordingTrace<LoomView.LoomScrollPosition>.Frame, state: [String: Value], element: String?) -> (snapshotRows: [[String: Any]], detailTree: [[String: Any]]) {
         typealias Trace = LoomRecordingTrace<LoomView.LoomScrollPosition>
+        let document = trace.document
         let mocks = LoomMockSession(recordCalls: false), strings = scenario.strings, baseLocalize = context.localize
         var sandbox = context
         sandbox.localize = { strings[$0]?.asString ?? baseLocalize($0) }
@@ -94,10 +90,11 @@ extension LoomDeveloperTools {
         try LoomTestState.validateWidth(width, message: "Invalid width")
         let scenario = try LoomScenarioFile.load(beside: file).resolve(name)
         let document = try compile(file)
-        let trace = try LoomRecording(document: document, context: context(for: scenario), registry: registry, trust: trust, scenario: scenario,
-                                      seconds: LoomRecordingTrace<LoomView.LoomScrollPosition>.defaultDurationSeconds, live: false)
-        let session = try LoomDeveloperSession(document, context: context(for: scenario), registry: registry, scenario: scenario, diagnostics: nil, recordCalls: false, trust: trust, trace: trace)
-        return try trace.recordScenario(session, width: width, step: step, element: element, anonymize: anonymize)
+        let recording = try LoomRecording(document: document, context: context(for: scenario), registry: registry, trust: trust, scenario: scenario,
+                                          seconds: LoomRecordingTrace<LoomView.LoomScrollPosition>.defaultDurationSeconds, live: false)
+        return try recording.trace.recordScenario(recording.mockSession(), width: width, step: step, element: element, anonymize: anonymize,
+                                                  resize: { $0.view.setFrameSize(CGSize(width: $1, height: $0.view.bounds.height)); $0.update() },
+                                                  render: { recording.replayFrame($0, state: $1, element: element) })
     }
 }
 
@@ -126,23 +123,21 @@ extension LoomAgentTools {
                 trace.allowed = { [weak self] view in (try? self?.recordingView?(id)) === view }
                 try trace.attach(target)
             } else {
-                let session = try LoomDeveloperSession(document, context: context, registry: host.overrideLibraries, scenario: scenario,
-                                                       diagnostics: nil, recordCalls: false, trust: host.overrideTrust, trace: trace)
-                try session.playScenario()
+                try trace.mockSession().playScenario()
                 trace.detach()
             }
             recordings[id] = trace
             return trace.summary
         }
-        guard let trace = recordings[id] else { throw LoomToolError("Start a recording first") }
+        guard let recording = recordings[id] else { throw LoomToolError("Start a recording first") }
         if command == "loom_record_stop" {
-            trace.detach()
-            var result = trace.summary
-            if args["anonymize"] as? Bool == true { result["export"] = try trace.export() }
+            recording.detach()
+            var result = recording.summary
+            if args["anonymize"] as? Bool == true { result["export"] = try recording.trace.export() }
             if args["discard"] as? Bool == true { recordings.removeValue(forKey: id) }
             return result
         }
-        return try trace.replay(args["step"] as? Int, direction: command == "loom_step" ? args["direction"] as? String ?? "forward" : nil,
-                                element: args["element"] as? String, anonymize: args["anonymize"] as? Bool == true)
+        return try recording.replay(args["step"] as? Int, direction: command == "loom_step" ? args["direction"] as? String ?? "forward" : nil,
+                                    element: args["element"] as? String, anonymize: args["anonymize"] as? Bool == true)
     }
 }

@@ -1,4 +1,5 @@
 #if LOOM_PORTABLE
+import LoomCompiler
 import LoomCore
 import LoomLayoutPlans
 import LoomNavigation
@@ -212,6 +213,27 @@ final class SplitHostTests: XCTestCase {
         XCTAssertEqual(columns.chat.slot.1, 0)
         XCTAssertNil(info.splitPaneView.superview)
         XCTAssertEqual(info.events, ["shown", "hidden"])
+    }
+
+    func testSidePanelSearchKeepsTheKeyboardWhenOnlyThePanelStopsFitting() throws {
+        let columns = Columns(width: 1400), panel = Pane(), split = columns.split
+        let search = try LoomCompiler.compile("state query = \"cake\"\nVStack { SearchField(text: $query).id(\"search\") }")
+        let view = LoomView(document: search, frame: panel.splitPaneView.bounds, trust: .app)
+        panel.splitPaneView.addSubview(view)
+        split.setTrailing(pane: panel, width: 320, minimumLeadingWidth: 380, owner: columns)
+        split.layout()
+        view.updateNow()
+        for choseChat in [false, true] {
+            XCTAssertTrue(view.focusField(id: "search"))
+            let field = try XCTUnwrap(view.focusedOwnInput)
+            split.setFrameSize(CGSize(width: 900, height: 300))
+            XCTAssertEqual(split.state, .dual)
+            XCTAssertNil(view.window)
+            if choseChat { columns.window.makeFirstResponder(columns.page) }
+            split.setFrameSize(columns.window.root.bounds.size)
+            XCTAssertTrue(view.window === columns.window)
+            XCTAssertTrue(choseChat ? columns.window.focusTarget === columns.page : view.focusedOwnInput === field)
+        }
     }
 
     func testTheChatSlidesWithTheListWhenTheFoldersChangeTheirWidth() throws {

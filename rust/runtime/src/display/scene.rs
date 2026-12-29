@@ -279,7 +279,7 @@ pub struct Scene {
     pub waves_leaving: Vec<super::LeavingWave>,
     timer_wall: Option<f64>,
     timer_wall_override: Option<f64>,
-    pub(crate) timer_roots: Option<Vec<InstanceId>>,
+    pub(crate) presented_roots: Option<Vec<InstanceId>>,
     pub(crate) timer_events: Vec<super::fire_timer::TimerEvent>,
     timers: Remembered<super::fire_timer::Motion>,
     meters: Remembered<super::radial::Motion>,
@@ -679,9 +679,19 @@ impl Scene {
         Some(self.turn_origins[index].1)
     }
 
+    pub fn presents(&self, page: &PageLayout, e: u32) -> bool {
+        let Some(roots) = &self.presented_roots else { return true };
+        let tree = &page.layout.tree;
+        let ancestors = std::iter::successors(Some(e), |at| {
+            let parent = tree.nodes.get(*at as usize)?.parent;
+            tree.nodes.get(parent as usize).map(|_| parent)
+        });
+        ancestors.take(MAX_DEPTH).any(|at| roots.contains(&page.identity(at)))
+    }
+
     pub fn set_timer_wall(&mut self, wall: Option<f64>) {
         self.timer_wall_override = wall;
-        self.timer_roots = None;
+        self.presented_roots = None;
         self.shown = None;
     }
 
@@ -1484,7 +1494,7 @@ impl PageLayout {
             into.dust_clock.advance(stage.time, stage.active);
         }
         into.remember_living(self);
-        let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
+        let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height + self.draws_below };
         let clip = if self.overflows_viewport { widened_clip(clip, 32768.) } else { clip };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
@@ -1879,6 +1889,9 @@ impl PageLayout {
     }
 
     fn shows_blank(&self, e: u32, kind: Kind, frame: Frame, clip: Frame) -> bool {
+        if kind == Kind::Media && self.draws_below > 0. && frame.height == 0. && frame.width > 0. {
+            return touches_margin(frame, clip, 0.);
+        }
         kind == Kind::Text && empty(frame) && touches_margin(frame, clip, 0.)
             && if self.native_loops {
                 matches!(self.watched.get(&e), Some(super::Watched::Text { style, .. }) if !style.is_empty() && style.as_ref() != "stream")
@@ -1921,6 +1934,10 @@ impl PageLayout {
         let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
             super::glass_fill(&self.theme, glass.dark, scene.glass_tint(glass), glass.strength, scene.reduced_transparency));
         (shadow, fill)
+    }
+
+    pub fn ring_fraction(&self, scene: &Scene, element: u32) -> Option<f64> {
+        Some(scene.rings.get(self.identity(element))?.fraction())
     }
 
     pub fn progress_ring(&self, scene: &Scene, element: u32, bounds: Frame) -> Option<([f64; 5], Rgba, [f64; 4])> {
@@ -3008,7 +3025,8 @@ impl Traversal<'_> {
         } else {
             None
         };
-        if let Some(tilt) = tilt {
+        if let Some(mut tilt) = tilt {
+            self.tilts.apply_roll(&mut tilt);
             let mut light_moves = false;
             if let Self::Layout(page) = self && page.tilts.follow(e, &tilt, scope.stage(), around(own), scope.transform()) {
                 into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
@@ -5244,16 +5262,7 @@ impl PageLayout {
                 return sample.draw(frame, color, pen);
             }
             if kind == Kind::FireTimer && let Some(timer) = effects.timer().as_deref() {
-                if let Some(roots) = &pen.into.timer_roots {
-                    let tree = &self.layout.tree;
-                    let ancestors = std::iter::successors(Some(e), |at| {
-                        let parent = tree.nodes.get(*at as usize)?.parent;
-                        tree.nodes.get(parent as usize).map(|_| parent)
-                    });
-                    if !ancestors.take(MAX_DEPTH).any(|at| roots.contains(&self.identity(at))) {
-                        return;
-                    }
-                }
+                if !pen.into.presents(self, e) { return; }
                 let wall = *pen
                     .into
                     .timer_wall
@@ -5392,6 +5401,19 @@ impl PageLayout {
             }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
+            Some(op @ Op::Text { .. }) if let Some((world, container)) = scope.physics()
+                && let Some(spec) = effects.and_then(|fx| fx.letter_body())
+                && let Some(text) = self.letter_text.get(&e).and_then(|layout| layout.text.as_ref()) =>
+            {
+                let center = container.center(frame);
+                let offset = self.turn(e).offset;
+                let origin = [center[0] - frame.width / 2. + offset[0], center[1] - frame.height / 2. + offset[1]];
+                let sims = pen.into.simulations.clone();
+                let shown = sims.lock().is_ok_and(|mut sims| {
+                    sims.paint_letters(world, self.identity(e), spec, text, origin, frame, op, pen)
+                });
+                if !shown { pen.put(Step::Content(op)); }
+            }
             Some(Op::Text { frame, color, align }) if let Some(letters) = self.movers.letters(e) => {
                 pen.into.breaks += 1;
                 self.put_letters(letters, frame, color, align, pen);

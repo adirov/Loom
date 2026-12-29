@@ -19,6 +19,8 @@ use loom_runtime::{
 };
 use std::sync::OnceLock;
 
+const SYSTEM: System = if cfg!(windows) { System::Windows } else { System::Linux };
+
 pub(super) fn scalar(value: Input<'_>) -> Option<f64> {
     let n = number(value)?;
     n.is_finite().then_some(n)
@@ -241,7 +243,7 @@ fn type_into(live: &mut super::LivePage, input: Typed<'_>, surface: Surface) -> 
 
 fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, report: bool) -> Option<Vec<u8>> {
     let before = live.page.snapshot().ok()?.session.revision();
-    let system = if cfg!(windows) { System::Windows } else { System::Linux };
+    let system = SYSTEM;
     let press = match input {
         Typed::Focus(_, press) => press,
         _ => None,
@@ -605,7 +607,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             let mut events = Vec::with_capacity(rows.len() + 2);
             let mut missed = Vec::new();
             let mut press = None;
-            if let [Input::List(row @ [Input::Int(0), .., Input::List([Input::Bool(keep), Input::List(ids)])])] = rows {
+            let mut topmost = false;
+            if let [Input::List(row @ [Input::Int(0), .., Input::List([Input::Bool(keep), Input::List(ids), policy @ ..])])] = rows {
+                topmost = match policy { [] => false, [Input::Bool(enabled)] => *enabled, _ => return None };
                 press = Some(Input::List(row.split_last()?.1));
                 for &id in *ids {
                     let Input::Int(id) = id else { return None };
@@ -676,6 +680,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             live.library.replace(library::Replies::read(replies)?)?;
             live.page.set_loop_pause(pause);
             live.metrics.install(updates, reset, total);
+            if events.iter().any(|input| matches!(input.event, Control::Traverse { .. })) {
+                live.page.set_typing_system(SYSTEM);
+            }
             let mut moved = None;
             for input in &events {
                 if let Some(edit) = follow_press(live, &input.event, surface, modifiers) {
@@ -711,6 +718,11 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 }
                 if live.metrics.hosted.is_some() {
                     let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
+                    live.activation = changes.iter().rev().find_map(|change| {
+                        let (Change::Activate { instance, .. } | Change::Pick { instance, .. }) = *change else { return None };
+                        let target = snap.session.instances().get(instance as usize)?;
+                        Some((target.identity.0, target.node.0))
+                    });
                     live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
                     live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
                 }
@@ -729,6 +741,9 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
                 retry = true;
             };
             live.page.keep_measured_changes(false);
+            if topmost {
+                live.page.check_press_target(false, true);
+            }
             let mut w = frame::Writer(Vec::with_capacity(10 + 5 * looks.len()));
             w.put(b"LPU1")?;
             w.byte(consumed as u8)?;
@@ -830,6 +845,13 @@ fn edit_spoken(live: &mut super::LivePage, identity: loom_runtime::identity::Ins
     if live.page.field_edit().is_none() { typed_reply(live, Typed::Unmark, surface, true)?; }
     if live.page.focused_identity() != Some(identity) { return None; }
     if let Some(text) = change {
+        let snapshot = live.page.snapshot().ok()?;
+        let at = snapshot.layout.mounted_instance(identity)?;
+        let line;
+        let text = if snapshot.session.instances().get(at as usize)?.kind == loom_runtime::layout::tree::Kind::SearchField as u8 {
+            line = loom_runtime::controls::text_drag::flattened(text);
+            line.as_ref()
+        } else { text };
         let end = live.page.field_edit()?.length();
         typed_reply(live, Typed::Replace { range: [0, end], text, marked: None }, surface, true)?;
     } else if let Some(range) = selection {
@@ -1731,6 +1753,114 @@ mod tests {
             }
             assert!(find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.focused_identity().is_none());
         }
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn tab_selects_the_whole_text_of_every_kind_of_field() {
+        use Input::{Bool, Int, List, Null, Text};
+
+        install_field_host();
+        for inactive in [0, 64] {
+            let id = test_page(r#"
+                state line = "Hello big world"
+                state secret = "hunter"
+                state link = "durov"
+                state robot = "echo"
+                state find = "cats"
+                state people = "ann"
+                VStack(spacing: 0) {
+                    TextField("Line", text: $line).frame(width: 200, height: 30)
+                    TextField("Secret", text: $secret).secure().frame(width: 200, height: 30)
+                    TextField("Link", text: $link).prefix("t.me/").frame(width: 200, height: 30)
+                    TextField("Robot", text: $robot).suffix("bot").frame(width: 200, height: 30)
+                    SearchField("Find", text: $find).frame(width: 200, height: 30)
+                    TokenField("People", text: $people, tokens: []).frame(width: 200, height: 30)
+                }
+            "#);
+            let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8 | inactive), Null, Int(1)];
+            let tab = |forward: bool, at: usize, length: usize, letter: &str| {
+                let mut selected = Vec::new();
+                for events in [&[List(&[Int(5), Bool(forward)]), List(&[Int(19)])][..], &[List(&[Int(15)])], &[List(&[Int(12), Text(letter)])]] {
+                    hosted_input(id, &surface, 0., 0., events).unwrap();
+                    selected.push(crate::with_page_snapshot(id, |s| s.layout.focused_field().unwrap().1.edit.selection()).unwrap());
+                }
+                assert_eq!(selected, [0..length, 0..length, 1..1], "field {at}, flags {inactive}");
+                crate::with_page_snapshot(id, |s| {
+                    assert_eq!(s.session.values().text(s.session.state()[at]).unwrap(), letter, "field {at}, flags {inactive}");
+                }).unwrap();
+            };
+            for (at, length) in [15, 6, 5, 4, 4, 3].into_iter().enumerate() {
+                tab(true, at, length, "X");
+            }
+            for at in (0..5).rev() {
+                tab(false, at, 1, "Y");
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
+    fn tab_selects_the_next_text_after_the_app_rewrote_the_typed_one() {
+        use Input::{Bool, Int, List, Text};
+
+        install_field_host();
+        let id = test_page(r#"
+            state phone = ""
+            state name = "Ada"
+            VStack(spacing: 0) {
+                TextField("Phone", text: $phone).frame(width: 200, height: 30).onChange { phone = "+\(newValue)" }
+                TextField("Name", text: $name).frame(width: 200, height: 30)
+            }
+        "#);
+        for event in [&[Int(5), Bool(true)][..], &[Int(15)], &[Int(12), Text("1")], &[Int(5), Bool(true)]] {
+            field_list_input(id, 0., 0., &[List(event)]).unwrap();
+        }
+        crate::with_page_snapshot(id, |s| {
+            assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "+1");
+            assert_eq!(s.layout.focused_field().unwrap().1.edit.selection(), 0..3);
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_search_opened_by_tab_closes_on_escape_as_in_swift() {
+        use Input::{Bool, Int, List, Null, Text};
+
+        install_field_host();
+        let id = test_page(r#"
+            state log = ""
+            state find = "find"
+            state name = "second"
+            VStack(spacing: 0) {
+                SearchField("Find", text: $find).id("find").frame(width: 200, height: 40)
+                    .onChange { log = "\(log)find \(newValue), " }
+                    .onFocus { log = "\(log)\(focused) \(responder) \(animated), " }
+                TextField("Name", text: $name).frame(width: 200, height: 40)
+            }
+        "#);
+        let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        let mut seen = 0;
+        let mut told = |event: &[Input<'_>]| {
+            hosted_input(id, &surface, 0., 0., &[List(event)]).unwrap();
+            if matches!(event, [Int(5), _]) {
+                hosted_input(id, &surface, 0., 0., &[List(&[Int(15)])]).unwrap();
+            }
+            let log = crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[0]).unwrap().to_owned()).unwrap();
+            log[std::mem::replace(&mut seen, log.len())..].to_owned()
+        };
+        let escape = [Int(11), Text("escape"), Null, Int(0)];
+        let tab = |forward| [Int(5), Bool(forward)];
+        assert_eq!(told(&tab(true)), "true true true, ");
+        assert_eq!(told(&[Int(12), Text("X")]), "find X, ");
+        assert_eq!(told(&escape), "find , false false true, ");
+        assert!(find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.focused_identity().is_none());
+        assert_eq!(told(&escape), "");
+        assert_eq!(told(&tab(true)), "true true true, ");
+        assert_eq!(told(&[Int(12), Text("cats")]), "find cats, ");
+        assert_eq!(told(&tab(true)), "true false true, ");
+        assert_eq!(told(&tab(false)), "true true true, ");
+        assert_eq!(told(&[Int(12), Text("dogs")]), "find dogs, ");
         assert!(crate::free(id));
     }
 
@@ -3871,6 +4001,76 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(shown(), ["Annie", "Bob", "Eve", "found", "tea", ""]);
         give(&[Input::List(&pair("name", ""))]);
         assert_eq!(shown(), ["", "Bob", "Eve", "", "tea", ""]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn layers_of_the_app_reach_their_element_and_broken_ones_change_nothing() {
+        use loom_runtime::layout::tree::Kind;
+        let id = open("HStack { Media(\"one\").frame(width: 40, height: 40); Media(\"two\").frame(width: 40, height: 40) }");
+        let give = |layers: &[Input<'_>]| crate::page::queries::query(id, &[Input::Text("hostLayers"), Input::List(layers)]).is_some();
+        let held = || {
+            crate::with_page_snapshot(id, |s| {
+                let media = s.session.instances().iter().enumerate().filter(|(_, item)| item.kind == Kind::Media as u8);
+                media.map(|(at, _)| s.layout.host_layers(at as u32).map(|layers| layers.iter().map(|layer| (layer.opacity, layer.cuts.len())).collect::<Vec<_>>())).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        let ways = crate::with_page_snapshot(id, |s| {
+            let items = s.session.instances();
+            let media: Vec<_> = items.iter().filter(|item| item.kind == Kind::Media as u8).collect();
+            let root = items[media[0].parent.unwrap() as usize].node.0;
+            [0, 1, 7].map(|at: usize| [Input::Int(root.into()), Input::Int(0), Input::Null, Input::Int(media.get(at).map_or(1 << 20, |item| item.node.0.into())), Input::Int(0), Input::Null])
+        })
+        .unwrap();
+        let box_of = |side| [Input::Double(1.), Input::Double(2.), Input::Double(side), Input::Double(10.)];
+        let (place, broken, radii) = (box_of(20.), box_of(f64::INFINITY), [Input::Double(4.); 4]);
+        let shape = [Input::List(&place), Input::List(&radii), Input::Bool(true)];
+        let (picture, ink, blend) = ([Input::Int(3), Input::Int(9)], [Input::Double(0.5); 4], [Input::Int(5), Input::Bool(false)]);
+        let cuts = [Input::List(&shape); 2];
+        let layer = |opacity| {
+            [
+                Input::List(&picture), Input::Null, Input::Double(1.), Input::List(&ink), Input::Null, Input::List(&shape), Input::List(&place),
+                Input::List(&place), Input::Double(opacity), Input::Double(30.), Input::List(&blend), Input::List(&cuts),
+            ]
+        };
+        let (faint, strong) = (layer(0.25), layer(7.));
+        let own = [Input::List(&faint), Input::List(&strong)];
+        let entry = |at: usize| [Input::List(&ways[at]), Input::List(&own)];
+        let (first, second, gone) = (entry(0), entry(1), entry(2));
+        let shown = Some(vec![(0.25, 2), (1., 2)]);
+
+        assert!(give(&[Input::List(&second), Input::List(&gone)]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let changes = [
+            (0, Input::Int(3)), (0, Input::List(&picture[..1])), (2, Input::Null), (2, Input::Double(f64::NAN)), (3, Input::List(&ink[..3])),
+            (5, Input::Null), (5, Input::List(&shape[..2])), (6, Input::List(&broken)), (7, Input::Null), (8, Input::Text("1")), (9, Input::Double(f64::INFINITY)),
+            (10, Input::Int(5)), (11, Input::Null), (11, Input::List(&place)),
+        ];
+        for (at, value) in changes {
+            let mut own = layer(1.);
+            own[at] = value;
+            assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&own)])])]), "{at} {value:?}");
+        }
+        assert!(!give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&faint[..11])])])]));
+        assert!(!give(&[Input::List(&ways[0])]));
+        assert_eq!(held(), [None, shown.clone()]);
+
+        let (endless, mut round) = ([Input::Double(f64::INFINITY); 4], layer(1.));
+        let square = [Input::List(&place), Input::List(&endless), Input::Bool(true)];
+        round[5] = Input::List(&square);
+        assert!(give(&[Input::List(&[Input::List(&ways[0]), Input::List(&[Input::List(&round)])])]));
+        assert_eq!(held(), [Some(vec![(1., 2)]), None]);
+
+        assert!(give(&[Input::List(&first)]));
+        assert_eq!(held(), [shown.clone(), None]);
+        let slots = crate::with_page_snapshot(id, |s| s.session.instances().iter().map(|item| [Input::Int(item.identity.0 as i64)]).collect::<Vec<_>>()).unwrap();
+        let (slot, unknown) = ([Input::List(slots.last().unwrap()), Input::List(&own)], [Input::List(&[Input::Int(1 << 40)]), Input::List(&own)]);
+        assert!(give(&[Input::List(&unknown), Input::List(&slot)]));
+        assert_eq!(held(), [None, shown]);
+        assert!(give(&[]));
+        assert_eq!(held(), [None, None]);
         assert!(crate::free(id));
     }
 

@@ -4,30 +4,68 @@ import Foundation
 final class HostWebEngine {
     static let shared = HostWebEngine()
 
+    private let lock = NSLock()
     private var pages: [UInt32: HostWebPage] = [:]
     private var lastPage: UInt32 = 0
-    private(set) var isRunning = false
-    var latest: HostWebPage? { pages[lastPage] }
+    private var running = false
+    private var generation: UInt64 = 0
+    var startHelper: (String) -> Bool = { helper in
+        loom_webkit_start(helper) { kind, page, text in
+            HostWebEngine.shared.handleEvent(kind, page, String(cString: text))
+        }
+    }
+
+    var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running
+    }
+
+    var latest: HostWebPage? {
+        lock.lock()
+        defer { lock.unlock() }
+        return pages[lastPage]
+    }
 
     func start(_ helper: String) -> Bool {
-        guard !isRunning else { return true }
-        isRunning = loom_webkit_start(helper) { kind, page, text in
-            let text = String(cString: text)
-            HostMainQueue.async { HostWebEngine.shared.receive(kind, page, text) }
+        lock.lock()
+        guard !running else {
+            lock.unlock()
+            return true
         }
-        return isRunning
+        generation &+= 1
+        let started = generation
+        let starter = startHelper
+        lock.unlock()
+        let ok = starter(helper)
+        lock.lock()
+        if ok, generation == started {
+            running = true
+        } else if !ok, generation == started {
+            running = false
+            generation &+= 1
+        }
+        let active = running
+        lock.unlock()
+        return active
     }
 
     func open(_ page: HostWebPage, _ options: [String: Any]) -> UInt32 {
+        lock.lock()
         lastPage += 1
-        pages[lastPage] = page
-        loom_webkit_open(lastPage)
-        send("open", page: lastPage, options)
-        return lastPage
+        let id = lastPage
+        pages[id] = page
+        lock.unlock()
+        loom_webkit_open(id)
+        send("open", page: id, options)
+        return id
     }
 
     func close(_ page: UInt32) {
-        guard pages.removeValue(forKey: page) != nil else { return }
+        lock.lock()
+        let removed = pages.removeValue(forKey: page)
+        lock.unlock()
+        guard removed != nil else { return }
         send("close", page: page)
         loom_webkit_close(page)
     }
@@ -41,20 +79,61 @@ final class HostWebEngine {
         return loom_webkit_send(String(decoding: data, as: UTF8.self))
     }
 
-    func type(_ page: UInt32, flags: UInt32, name: String, text: String) { pages[page]?.key(name, text: text, flags: flags) }
+    func type(_ page: UInt32, flags: UInt32, name: String, text: String) {
+        pageFor(page)?.key(name, text: text, flags: flags)
+    }
 
-    private func receive(_ kind: UInt32, _ page: UInt32, _ text: String) {
+    func handleEvent(_ kind: UInt32, _ page: UInt32, _ text: String) {
+        if kind >= 2 {
+            lock.lock()
+            running = false
+            generation &+= 1
+            let ended = Array(pages.values)
+            pages = [:]
+            lock.unlock()
+            guard !ended.isEmpty else { return }
+            HostMainQueue.async {
+                for page in ended { page.end() }
+            }
+            return
+        }
+        lock.lock()
+        let eventGeneration = generation
+        lock.unlock()
+        HostMainQueue.async { [weak self] in
+            self?.receive(kind, page, text, generation: eventGeneration)
+        }
+    }
+
+    private func pageFor(_ id: UInt32) -> HostWebPage? {
+        lock.lock()
+        defer { lock.unlock() }
+        return pages[id]
+    }
+
+    private func isCurrent(_ eventGeneration: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation == eventGeneration
+    }
+
+    private func targetPage(_ id: UInt32, generation eventGeneration: UInt64) -> HostWebPage? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation == eventGeneration else { return nil }
+        return pages[id]
+    }
+
+    private func receive(_ kind: UInt32, _ page: UInt32, _ text: String, generation eventGeneration: UInt64) {
+        guard isCurrent(eventGeneration) else { return }
         switch kind {
         case 0:
-            guard let event = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let name = event["event"] as? String, let page = event["page"] as? Int else { return }
-            pages[UInt32(clamping: page)]?.receive(name, event)
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let name = event["event"] as? String, let id = event["page"] as? Int else { return }
+            targetPage(UInt32(clamping: id), generation: eventGeneration)?.receive(name, event)
         case 1:
-            pages[page]?.draw()
+            targetPage(page, generation: eventGeneration)?.draw()
         default:
-            isRunning = false
-            let ended = pages.values
-            pages = [:]
-            for page in ended { page.end() }
+            break
         }
     }
 }

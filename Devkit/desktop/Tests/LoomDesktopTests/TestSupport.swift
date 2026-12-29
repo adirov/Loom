@@ -11,9 +11,7 @@ import XCTest
 
 func find(_ screen: Screen, _ id: String) -> Element? { screen.element(withId: id) }
 
-func element(_ screen: Screen, _ id: String) throws -> Element {
-    try XCTUnwrap(find(screen, id))
-}
+func element(_ screen: Screen, _ id: String) throws -> Element { try XCTUnwrap(find(screen, id)) }
 
 struct Drawn: Equatable {
     let name: String
@@ -33,9 +31,7 @@ extension Screen {
     }
 }
 
-func node(_ screen: Screen, _ label: String) throws -> Access.Node {
-    try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-}
+func node(_ screen: Screen, _ label: String) throws -> Access.Node { try XCTUnwrap(screen.accessNodes().first { $0.label == label }) }
 
 func slot(_ index: Int) -> CGRect { CGRect(x: 4 + 98 * index, y: 4, width: 98, height: 40) }
 
@@ -327,13 +323,9 @@ func texts(_ element: Element) -> [String] {
     (element.kind == .text ? [element.style.text] : []) + element.children.flatMap(texts)
 }
 
-func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {
-    Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4])
-}
+func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
 
-func typesetter() throws -> Typesetter {
-    try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
-}
+func typesetter() throws -> Typesetter { try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)) }
 
 func pictureData(_ screen: Screen, _ options: [String] = [], steps: [Options.Step] = []) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
@@ -352,6 +344,13 @@ func pictureData(_ source: String, _ size: CGSize, _ options: [String] = [], tru
 let swiftMotionFixtures = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
     .appendingPathComponent(LoomSystem.current == .windows ? "fixtures/windows" : "fixtures")
 private(set) var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
+
+func presentFrame(_ screen: Screen, _ size: CGSize, scale: Double = 1) {
+    let previous = capture
+    capture = ({ screen.frame(size, scale: $0, time: 0) }, { _ in false })
+    defer { capture = previous }
+    loom_host_stage_frame(Float(size.width), Float(size.height), Float(scale), 0) { _, _, scale, _ in capture?.frame?(Double(scale)) }
+}
 
 func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")

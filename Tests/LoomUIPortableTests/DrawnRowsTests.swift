@@ -34,9 +34,8 @@ final class DrawnRowsTests: XCTestCase {
     }
 
     private func remove(_ range: Range<Int>, from rows: Element) {
-        let span = rows.createdSpan
-        for index in range { rows.setLazyRow(index, nil) }
-        rows.createdSpan = span
+        for index in range { rows.lazyRows?[index] = nil }
+        rows.children = rows.lazyRows?.compactMap { $0 } ?? []
     }
 
     func testTheRangeHoldsEveryRowInTheMarginAndOneMoreOnEachSide() throws {

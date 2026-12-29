@@ -78,13 +78,20 @@ final class InactivePauseTests: OpenStageTestCase {
 
     private func column(_ views: String...) -> String { "VStack(alignment: .leading, spacing: 10) {\n\(views.joined(separator: "\n"))\n}" }
 
-    private func picture(_ id: String, of view: LoomView) throws -> LoomPixelImage {
-        try XCTUnwrap(XCTUnwrap(view.surface as? Screen).picture(of: XCTUnwrap(view.element(id: id)), scale: 1))
+    private func picture(_ id: String, of view: LoomView) throws -> TestPNG.Picture {
+        let screen = try XCTUnwrap(view.surface as? Screen), image = try film([])
+        let rect = screen.placement.bounds(view.rect(of: try XCTUnwrap(view.element(id: id)))).integral
+        let width = Int(rect.width), height = Int(rect.height)
+        _ = try XCTUnwrap(!rect.isEmpty && CGRect(origin: .zero, size: size).contains(rect) ? rect : nil)
+        return TestPNG.Picture(width: width, height: height, rgba: (0..<height).flatMap { y in
+            let at = ((Int(rect.minY) + y) * image.width + Int(rect.minX)) * 4
+            return image.rgba[at..<at + width * 4]
+        })
     }
 
     private func left(_ id: String, of view: LoomView) throws -> Double {
-        let image = try picture(id, of: view), row = image.height / 2 * image.bytesPerRow
-        return Double(try XCTUnwrap((0 ..< image.width).first { image.pixels[row + $0 * 4 + 2] > 128 }))
+        let image = try picture(id, of: view)
+        return Double(try XCTUnwrap((0 ..< image.width).first { image.rgb($0, image.height / 2).r > 128 && image.rgb($0, image.height / 2).g < 128 }))
     }
 
     func testAMarkStandsInAWindowThatIsNotInFrontAndGoesOnFromThere() throws {
@@ -167,14 +174,16 @@ final class InactivePauseTests: OpenStageTestCase {
             "Rect().gradient(type: \"shimmer\", colors: [\"#dddddd\", \"#ff0000\"])",
         ]
         for (mark, inactive) in marks.map({ ($0, false) }) + [(ring, true)] {
-            let view = try show(column("ZStack { \(mark).frame(width: 40, height: 40) }.frame(width: 40, height: 40).id(\"mark\")"), inactive: inactive)
+            let view = try show(column("ZStack { \(mark).frame(width: 40, height: 40) }.frame(width: 40, height: 40).background(\"#202020\").id(\"mark\")"), inactive: inactive)
             func shown(_ time: Double) throws -> [UInt8] {
-                draw(at: time, idle: !window.isKeyWindow)
-                return try picture("mark", of: view).pixels
+                self.time = time
+                let image = try picture("mark", of: view).rgba
+                if !window.isKeyWindow { XCTAssertNil(frames.asked, "at \(time)") }
+                return image
             }
             let earlier = try shown(1.6)
             XCTAssertEqual(try shown(1.7) == earlier, inactive, mark)
-            if inactive { XCTAssertGreaterThan(earlier.filter { $0 == 255 }.count, 50) }
+            if inactive { XCTAssertGreaterThan(stride(from: 0, to: earlier.count, by: 4).filter { earlier[$0] == 255 }.count, 50) }
             else if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.asked, mark) }
             window.isKeyWindow = false
             let held = try shown(1.7)
@@ -204,8 +213,7 @@ final class InactivePauseTests: OpenStageTestCase {
         let view = try show("state progress = 0.25\n" + column("InfiniteProgress(progress, lineWidth: 4).frame(width: 40, height: 40).id(\"ring\")"))
         func length(at time: Double) throws -> Double {
             draw(at: time)
-            let arc = InfiniteRing.of(try XCTUnwrap(view.element(id: "ring"))).motion.arc(at: time)
-            return Double(arc.end - arc.start)
+            return try XCTUnwrap((view.surface as? Screen)?.hostedPage?.ringFraction("ring"))
         }
         XCTAssertEqual(try length(at: 2), 0.25, accuracy: 0.001)
         window.isKeyWindow = false
@@ -291,10 +299,15 @@ final class InactivePauseTests: OpenStageTestCase {
         """
         func shown(_ steps: [(Double, Bool)]) throws -> (lefts: [Int], replayed: Int) {
             let screen = try XCTUnwrap(try show(source).surface as? Screen)
-            let picture = try film(steps.map { moment, isKey in { [unowned self] in (time, window.isKeyWindow) = (moment, isKey) } })
+            let page = try XCTUnwrap(screen.hostedPage)
+            var heldTurns: [UInt64] = []
+            let picture = try film(steps.map { moment, isKey in { [unowned self] in
+                if !window.isKeyWindow, let turn = page.sceneUsage(redraw: false)?.0 { heldTurns.append(turn) }
+                (time, window.isKeyWindow) = (moment, isKey)
+            } })
             func isRed(_ x: Int, _ y: Int) -> Bool { picture.rgb(x, y).r > 150 && picture.rgb(x, y).g < 110 && picture.rgb(x, y).b < 110 }
             let lefts = [5, 45, 85].compactMap { y in (0 ..< picture.width).first { isRed($0, y) } }
-            return (lefts, screen.painter.replayed)
+            return (lefts, zip(heldTurns, heldTurns.dropFirst()).filter(==).count)
         }
         let inFront = [(0.2, true), (0.4, true)], behind = inFront + [(0.4, false), (0.9, false), (1.3, false)]
         let before = try shown(inFront).lefts, held = try shown(behind)

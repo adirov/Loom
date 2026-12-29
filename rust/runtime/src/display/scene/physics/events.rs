@@ -273,7 +273,7 @@ impl Simulation {
                 pending = dt;
             }
         }
-        let awake = self.world.awake_body_count() > 0 || self.softs_move();
+        let awake = self.world.awake_body_count() > 0 || self.softs_move() || self.confetti.active() || self.letters_active();
         if std::mem::replace(&mut self.was_awake, awake) && !awake && self.heard.has("settle") {
             own("settle", None);
         }

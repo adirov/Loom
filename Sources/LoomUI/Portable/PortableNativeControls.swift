@@ -13,10 +13,7 @@ extension LoomView {
         return control
     }
 
-    func flushingNativeChange(_ body: () -> Void) {
-        body()
-        updateIfPending()
-    }
+    func flushingNativeChange(_ body: () -> Void) { body(); updateIfPending() }
 
     private func attach(_ input: LoomNativeTextInput, to element: Element) {
         input.onSubmit = { [weak self, weak element] text in
@@ -52,9 +49,10 @@ extension LoomView {
 
     public func hostsControl(_ element: Element) -> Bool { element.kind != .media && nativeView(for: element) != nil }
 
-    @discardableResult
-    public func focusHostedControl(_ element: Element) -> Bool {
-        guard hostsControl(element), let window, let target = slots?.focusTarget(of: element) else { return false }
+    package func hostsControl(_ identity: UInt64) -> Bool { pageSlots.mounts[identity].map { hostsControl($0.element) } == true }
+
+    @discardableResult public func focusHostedControl(_ input: Element) -> Bool {
+        guard let window, let target = slots?.focusTarget(of: pageSlot(input) ?? input), input.kind != .media else { return false }
         return window.makeFirstResponder(target)
     }
 }

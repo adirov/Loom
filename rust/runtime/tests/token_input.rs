@@ -224,6 +224,20 @@ fn a_press_does_not_remove_a_token_that_replaced_the_pressed_one() {
 }
 
 #[test]
+fn escape_releases_the_chosen_token_before_the_next_frame() {
+    for leave in [Touch::Key("escape"), Touch::Focus(None)] {
+        let mut window = Window::open();
+        window.click(BODIES[0], FIRST);
+        assert_eq!(window.chosen, Some((1, 1)));
+        assert!(window.focused());
+        window.send(&[leave]);
+        assert!(!window.focused());
+        assert_eq!(window.chosen, None);
+        assert_eq!(window.log(), "");
+    }
+}
+
+#[test]
 fn returning_to_the_text_or_moving_in_it_leaves_the_token() {
     let mut window = Window::open();
     window.click(BODIES[0], FIRST);

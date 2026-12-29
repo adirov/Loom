@@ -36,6 +36,10 @@ impl Art {
         let scene = s.display.drawing()?;
         let paint = loom_render::page_paint::PagePaint::new(s.session);
         let mut pictures = Vec::new();
+        let mut flips = scene.swaps().iter().filter(|swap| swap.motion.is_some_and(|motion| {
+            motion.movement == loom_render::drawing::SwapMove::Flip && motion.progress >= 0.5
+        })).peekable();
+        let mut flip_end = 0;
         let wanted = |kind| matches!(kind, Kind::Media | Kind::Image);
         paint.visit_controls(s.layout, scene, true, wanted, |index, kind, layer, t, opacity, hidden, projected| {
             if loom_runtime::controls::field_capture::protected_ancestor(s.session, layer.instance as usize) { return Ok(()) }
@@ -51,7 +55,10 @@ impl Art {
                 };
                 let (tx, ty) = t.apply(f.x, f.y);
                 let place = Affine { a: t.a, b: t.b, c: t.c, d: t.d, tx, ty };
-                pictures.push((index, Picture { name: name.as_ref().into(), place, size: [f.width, f.height], opacity, projected, hidden }));
+                while let Some(swap) = flips.next_if(|swap| swap.range.start as usize <= index) {
+                    flip_end = flip_end.max(swap.range.start as usize + swap.range.count as usize);
+                }
+                pictures.push((index, Picture { name: name.as_ref().into(), place, size: [f.width, f.height], opacity, projected: projected || index < flip_end, hidden }));
             }
             Ok(())
         }).ok()?;
@@ -300,6 +307,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let e = s.layout.element(unique(&s, name, None, reason)? as usize)?;
             w.floats(&s.layout.tab_item(e)?)?;
         }
+        [Input::Text("tabSpring")] => {
+            if let Some(curve) = page.snapshot().ok()?.layout.tab_stretch_curve() {
+                let loom_motion::CurveKind::Spring { mass, stiffness, damping, spring_duration } = curve.kind else { return None };
+                w.floats(&[mass, stiffness, damping, spring_duration, curve.duration, curve.delay])?;
+            }
+        }
         [Input::Text("tabStretch")] => w.floats(&page.snapshot().ok()?.layout.tab_stretch()?)?,
         [Input::Text("tabLens"), time] => {
             if let Some((pose, moves)) = page.snapshot().ok()?.layout.tab_lens(number(time)?) {
@@ -345,9 +358,21 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
         }
-        [Input::Text("nextWake")] => {
-            if let Some(wake) = page.snapshot().ok()?.display.drawing()?.next_wake() {
-                w.floats(&[wake])?;
+        [Input::Text("ringFraction"), Input::Text(name)] => {
+            let at = page.named_instance(name)?;
+            let snapshot = page.snapshot().ok()?;
+            if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize) { return None; }
+            let layout = snapshot.layout;
+            w.floats(&[layout.ring_fraction(snapshot.display.drawing()?, layout.element(at as usize)?)?])?;
+        }
+        [Input::Text("nextWake")] | [Input::Text("nextWake"), Input::Double(_)] => {
+            let scene = page.snapshot().ok()?.display.drawing()?;
+            if let Some(wake) = scene.next_wake() {
+                let elapsed = match (request.get(1), scene.frame_time()) {
+                    (Some(Input::Double(now)), Some(at)) => (now - at).max(0.),
+                    _ => 0.,
+                };
+                w.floats(&[(wake - elapsed).max(0.)])?;
             }
         }
         [Input::Text("chartLegend"), index, time] => {
@@ -647,6 +672,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.u32(next.try_into().ok()?)?;
             }
         }
+        [Input::Text("tabBoundary"), Input::Bool(back)] => {
+            let current = page.focused_identity();
+            let edge = page.tab_stop(None, back).ok()?;
+            let items = page.snapshot().ok()?.session.instances();
+            let boundary = edge.and_then(|at| items.get(at as usize)).is_some_and(|item| Some(item.identity) == current);
+            w.byte(boundary.into())?;
+        }
         [Input::Text("tabStop"), Input::Bool(forward), from] => {
             let current = focus_target(page, from).or_else(|| { *reason = Reason::Stale; None })?;
             if let Some(next) = page.tab_stop(current, forward).ok()? {
@@ -714,6 +746,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
         [Input::Text("cleared")] => super::swipes::write_keys(&mut w, page.take_cleared_tokens().into_iter().map(super::swipes::cleared).collect())?,
+        [Input::Text("activation")] => {
+            if let Some((id, node)) = live.activation.take() {
+                w.put(&id.to_le_bytes())?;
+                w.u32(node)?;
+            }
+        }
         [Input::Text("keys")] => super::swipes::write_keys(&mut w, std::mem::take(&mut live.key_calls))?,
         [Input::Text("rowChanges"), Input::Int(node), Input::Int(count), previous] => {
             let session = page.snapshot().ok()?.session;
@@ -1218,6 +1256,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(page.switch_side(id)?.into())?;
         }
+        [Input::Text("hostLayers"), Input::List(layers)] => {
+            let layers = super::host_layers::read(page, layers)?;
+            page.take_host_layers(layers);
+            w.byte(1)?;
+        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -1312,6 +1355,33 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             return Some(reply);
         }
+        [Input::Text("confetti"), Input::Text(name)] => {
+            let at = page.named_instance(name)? as usize;
+            let s = page.snapshot().ok()?;
+            if loom_runtime::controls::field_capture::protected_ancestor(s.session, at) { return None; }
+            let (total, colors) = s.display.drawing()?.confetti(s.session.instances().get(at)?.identity)?;
+            w.count(total)?;
+            w.count(colors.len())?;
+            for rgb in colors { w.count(rgb as usize)?; }
+        }
+        [Input::Text("physicalLetters"), Input::Text(name)] => {
+            let at = page.named_instance(name)? as usize;
+            let s = page.snapshot().ok()?;
+            if loom_runtime::controls::field_capture::protected_ancestor(s.session, at) { return None; }
+            let shown = s.layout.physical_letters(s.layout.element(at)?)?;
+            w.count(shown.letters.len())?;
+            for letter in &shown.letters {
+                let f = letter.frame;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+            }
+        }
+        [Input::Text("letterStats")] => {
+            let s = page.snapshot().ok()?;
+            if s.session.instances().iter().enumerate().any(|(i, _)| loom_runtime::controls::field_capture::protected_ancestor(s.session, i)) { return None; }
+            let (sets, bodies) = s.display.drawing()?.letter_stats()?;
+            w.count(sets)?;
+            w.count(bodies)?;
+        }
         [Input::Text("physicsStats")] => {
             let (worlds, bodies, steps, updates, held, active) = page.snapshot().ok()?.display.drawing()?.physics_stats()?;
             w.count(worlds)?;
@@ -1340,6 +1410,27 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("shownIndicator"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             w.floats(&[page.indicator_strength(id)?])?;
+        }
+        [Input::Text("pointerPose"), way] => {
+            let id = row_ways::rows(page, &[way])?.pop()??;
+            w.floats(&page.pointer_pose(id)?)?;
+        }
+        [Input::Text("pointerFlags")] => {
+            let (frozen, suspended) = page.pointer_flags();
+            w.byte(u8::from(frozen) | (u8::from(suspended) << 1))?;
+        }
+        [Input::Text("pointerTransform"), ref args @ ..] => {
+            use loom_runtime::page::PointerTransform;
+            let action = match args {
+                [] => PointerTransform::Frame,
+                [Input::Text("roll"), Input::Text(name), roll] => PointerTransform::Roll(name, number(*roll)?),
+                [Input::Text("freeze"), Input::Bool(value)] => PointerTransform::Freeze(*value),
+                [Input::Text("suspend"), Input::Bool(value)] => PointerTransform::Suspend(*value),
+                [Input::Text("reset")] => PointerTransform::Reset,
+                _ => return None,
+            };
+            let (changed, moving) = page.pointer_transform(action);
+            w.byte(u8::from(changed) | (u8::from(moving) << 1))?;
         }
         [Input::Text("shownOpacity"), way, time] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
@@ -2341,14 +2432,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let f = page.unposed_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
-        [Input::Text("frame"), Input::Text(name)] => {
-            let at = page.named_instance(name)?;
-            let f = page.control_frame(at).ok()?;
-            w.floats(&[f.x, f.y, f.width, f.height])?;
-        }
-        [Input::Text("drawnFrame"), Input::Text(name)] => {
-            let at = page.named_instance(name)?;
-            let f = page.scroll_frame(at, None).ok()??;
+        [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name)] if !name.is_empty() => {
+            *reason = Reason::Unavailable;
+            let at = unique(&page.snapshot().ok()?, name, None, reason)?;
+            let f = if op == "frame" {
+                page.control_frame(at).ok()?
+            } else {
+                let frame = page.scroll_frame(at, None).ok()?;
+                *reason = Reason::Absent;
+                frame?
+            };
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("rect"), Input::Int(key), ref tail @ ..] => {

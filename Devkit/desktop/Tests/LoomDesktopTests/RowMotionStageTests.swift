@@ -12,7 +12,6 @@ final class RowMotionStageTests: OpenStageTestCase {
     private var start = 0.0
     private var hostStart = 0.0
     private var shown = 0.0
-    private var parts: [String: CGFloat] = [:]
     private var screen: Screen? { view.surface as? Screen }
 
     override func tearDown() {
@@ -73,10 +72,6 @@ final class RowMotionStageTests: OpenStageTestCase {
             Spacer()
         }.frame(width: 60, height: 160)
         """)
-        screen?.painter.art = { [unowned self] name, canvas, rect in
-            parts[name] = canvas.t.bounds(rect).minY
-            return true
-        }
         show(at: 0)
         return try linearMotion()
     }
@@ -100,8 +95,9 @@ final class RowMotionStageTests: OpenStageTestCase {
     }
 
     private func check(_ tops: [String: CGFloat], at time: Double, line: UInt = #line) {
-        parts = [:]
         show(at: time)
+        guard let art = screen?.hostedPage?.presentedArt() else { return XCTFail("Missing row images", line: line) }
+        let parts = Dictionary(art.map { ($0.name, $0.place.bounds(CGRect(origin: .zero, size: $0.size)).minY) }, uniquingKeysWith: { _, last in last })
         XCTAssertEqual(parts.keys.sorted(), tops.keys.sorted(), "\(time)", line: line)
         for (name, top) in tops { XCTAssertEqual(parts[name] ?? -1, top, accuracy: 0.01, "\(name) at \(time)", line: line) }
     }
@@ -211,14 +207,11 @@ final class RowMotionStageTests: OpenStageTestCase {
             Spacer()
         }.frame(width: 60, height: 160)
         """)
-        var place = CGPoint.zero
-        screen?.painter.art = { _, canvas, rect in
-            place = canvas.t.bounds(rect).origin
-            return true
-        }
         func check(_ places: [(Double, CGFloat)]) {
             for (time, passed) in places {
                 show(at: time)
+                guard let art = screen?.hostedPage?.presentedArt()?.last(where: { $0.name == "text" }) else { return XCTFail("Missing bubble text") }
+                let place = art.place.bounds(CGRect(origin: .zero, size: art.size)).origin
                 XCTAssertEqual(place.x, passed, accuracy: 0.01, "\(time)")
                 XCTAssertEqual(place.y, passed, accuracy: 0.01, "\(time)")
             }

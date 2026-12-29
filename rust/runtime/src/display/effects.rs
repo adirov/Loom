@@ -198,6 +198,7 @@ pub(crate) struct ExtraEffects {
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
     pub(super) body_id: Option<Arc<str>>,
+    pub(super) letter_body: Option<Arc<physics::letters::Spec>>,
     pub(super) soft: Option<Arc<physics::soft::Spec>>,
     pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
@@ -263,6 +264,7 @@ impl ExtraEffects {
             || self.cube.is_some()
             || self.tilt.is_some()
             || self.body.is_some()
+            || self.letter_body.is_some()
             || self.soft.is_some()
             || self.replicas.as_deref().is_some_and(|r| r.count > 1)
     }
@@ -956,6 +958,11 @@ impl Effects {
 
     pub(crate) fn has_body(&self) -> bool { self.body().is_some() || self.soft().is_some() }
 
+    pub(crate) fn has_letter_body(&self) -> bool { self.letter_body().is_some() }
+    pub(super) fn letter_body(&self) -> Option<&Arc<physics::letters::Spec>> {
+        self.extra.as_deref()?.letter_body.as_ref()
+    }
+
     pub(super) fn body(&self) -> Option<&physics::Body> {
         self.extra.as_deref().and_then(|e| e.body.as_deref())
     }
@@ -1563,9 +1570,13 @@ impl Effects {
                     extra.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
                 }
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
-                    if !fields.input("letters")?.truthy() {
-                        let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
-                            .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
+                        .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                    if fields.input("letters")?.truthy() {
+                        if kind == Kind::Text && let Some(name) = id.text().filter(|s| !s.is_empty()) {
+                            found.extra_mut().letter_body = Some(Arc::new(physics::letters::Spec::read(&fields, name)?));
+                        }
+                    } else {
                         let extra = found.extra_mut();
                         extra.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
                         if extra.soft.is_none() {

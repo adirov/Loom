@@ -25,26 +25,31 @@ final class ChildSwapTests: DesktopTextTestCase {
 
     private func children(_ screen: Screen) throws -> SwappedChildren { try XCTUnwrap((XCTUnwrap(screen.element(withId: "host")).renderObject as? Look)?.children) }
 
+    private func picture(_ screen: Screen, remember: Bool = false) throws -> LoomSwapPicture {
+        let shot = loom_host_page_swap_picture(try XCTUnwrap(screen.hostedPage?.handle), remember)
+        XCTAssertTrue(shot.available && screen.drawsRustPage)
+        return shot
+    }
+
     func testTheOldPictureStaysUntilTheSwapEnds() throws {
-        let screen = try open("fade"), swapped = try children(screen)
-        XCTAssertNil(swapped.old)
+        let screen = try open("fade")
+        XCTAssertFalse(try picture(screen).departing)
         turn(screen, to: 1, at: 1)
-        weak var picture = try XCTUnwrap(swapped.old?.picture)
-        XCTAssertTrue(loom_image_visible(try XCTUnwrap(picture).id))
-        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertTrue(try picture(screen, remember: true).visible)
+        XCTAssertNotNil(screen.hostedPage?.nextWake)
         screen.repaint(dark: true)
         screen.frame(size, scale: 2, time: 1.1)
-        XCTAssertNotNil(swapped.old)
-        XCTAssertTrue(swapped.old?.picture === picture)
+        XCTAssertTrue(try picture(screen).departing)
+        XCTAssertTrue(try picture(screen).same)
         screen.frame(size, scale: 2, time: 1.2)
-        XCTAssertNil(swapped.old)
-        XCTAssertNil(picture)
-        XCTAssertNil(screen.painter.wake)
+        XCTAssertFalse(try picture(screen).departing)
+        XCTAssertFalse(try picture(screen).alive)
+        XCTAssertNil(screen.hostedPage?.nextWake)
         turn(screen, to: 0, at: 2)
-        weak var cancelled = try XCTUnwrap(swapped.old?.picture)
+        XCTAssertTrue(try picture(screen, remember: true).departing)
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         screen.frame(size, scale: 1, time: 2.05)
-        XCTAssertNil(cancelled)
+        XCTAssertFalse(try picture(screen).alive)
     }
 
     func testAChildThatOnlyAppearsOrChangesDoesNotSwap() throws {
@@ -147,7 +152,7 @@ final class ChildSwapTests: DesktopTextTestCase {
             let screen = try open(name)
             hold(LoomStandardLibrary.reduceMotionOverride, !name.isEmpty) { LoomStandardLibrary.reduceMotionOverride = $0 }
             turn(screen, to: 1, at: 1)
-            XCTAssertNil(try children(screen).old)
+            XCTAssertFalse(try picture(screen).departing)
         }
     }
 
@@ -156,11 +161,11 @@ final class ChildSwapTests: DesktopTextTestCase {
         let screen = try open("push", old: inner)
         screen.runtime.set("first", .string("next"))
         screen.frame(size, scale: 1, time: 1)
-        let nested = try XCTUnwrap((element(screen, "old").renderObject as? Look)?.children)
-        weak var picture = try XCTUnwrap(nested.old?.picture)
+        XCTAssertNotNil(try element(screen, "old"))
+        XCTAssertTrue(try picture(screen, remember: true).departing)
         turn(screen, to: 1, at: 1.05)
-        XCTAssertNil(picture)
-        XCTAssertNotNil(try children(screen).old)
+        XCTAssertFalse(try picture(screen).alive)
+        XCTAssertTrue(try picture(screen).departing)
     }
 
     func testOnlyTheNewFieldReceivesInputDuringTheSwap() throws {
@@ -254,13 +259,12 @@ final class ChildSwapTests: DesktopTextTestCase {
     func testAFlippingCardIsDrawnWithDepth() throws {
         guard loom_glass_supported() else { return }
         let screen = try open("flip", new: "Image(\"new\")")
-        var deep = false
-        screen.painter.art = { _, canvas, _ in
-            deep = canvas.frame != nil
-            return true
+        func deep() throws -> Bool {
+            let images = try XCTUnwrap(screen.hostedPage?.presentedArt())
+            return images.last { $0.name == "new" }?.projected == true
         }
         turn(screen, to: 1, at: 1)
-        XCTAssertFalse(deep)
+        XCTAssertFalse(try deep())
         let view = ##"ZStack { if on { Rect().fill("#0000ff") } else { Rect().fill("#ff0000") } }.frame(width: 80, height: 40).contentTransition("flip")"##
         var width = 81
         for step in 1...3 {
@@ -268,9 +272,8 @@ final class ChildSwapTests: DesktopTextTestCase {
             let red = stride(from: 40 * face.width * 4, to: 41 * face.width * 4, by: 4).filter { face.rgba[$0] > face.rgba[$0 + 2] }.count
             XCTAssertTrue(red > 0 && red < width, "\(step) \(red)")
             width = red
-            deep = false
             screen.frame(size, scale: 1, time: 1.2 + Double(step) * 0.05)
-            XCTAssertTrue(deep, "\(step)")
+            XCTAssertTrue(try deep(), "\(step)")
         }
     }
 
