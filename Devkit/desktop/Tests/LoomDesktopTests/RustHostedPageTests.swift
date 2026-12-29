@@ -716,10 +716,12 @@ final class RustHostedPageTests: XCTestCase {
     func testANotchOfTheWheelRollsAListInRustAsInSwift() throws {
         func notch(_ count: Double) -> Act { wheel(-120 * count, false) }
         func stopped(_ act: @escaping Act) -> Act { { $0.stopWheel(); act($0) } }
+        let read: Act = { $0.wakeForReading() }
         let runs: [[Act]] = [
             joined([notch(1)], rests(24), [press(200), release(200), rest]),
             joined([notch(2), rest, notch(1), rest, notch(1)], rests(24), [notch(3), rest, rest, notch(-1)], rests(24), [press(260), release(260), rest]),
             joined([notch(-1), rest, notch(100)], rests(24), [notch(2)], rests(24), [notch(-1)], rests(24)),
+            joined([notch(2)], Array(repeating: read, count: 24), [rest]),
             joined([notch(3)], rests(5), [stopped(press(200)), release(200)], rests(5), [notch(1)], rests(5), [stopped(wheel(-30)), wheel(-20)], rests(5)),
             joined([notch(3)], rests(5), [stopped { $0.key("pagedown", modifiers: 0) }], rests(120), [notch(1)], rests(5), [stopped { $0.cancelScroll() }], rests(5)),
         ]
