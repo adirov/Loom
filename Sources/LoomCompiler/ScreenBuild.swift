@@ -67,10 +67,6 @@ public enum LoomScreenBuild {
         }
     }
 
-    public static func isCompiled(_ name: String) -> Bool {
-        name.hasSuffix(".loom") && !name.hasSuffix(".test.loom") && !name.hasSuffix(".mock.loom")
-    }
-
     public static func digest(_ text: String) -> String {
         String(decoding: (try? loom_screen_inputs(0, text, text.utf8.count).bytes()) ?? [], as: UTF8.self)
     }

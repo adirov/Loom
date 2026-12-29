@@ -13,18 +13,8 @@ public enum LoomDocCatalog {
     static let pageDocs: PageDocs = parsePages(LoomDocs.symbolPages.map { ($0, LoomDocs.page($0) ?? "") })
     static var languageViewDocs: [String: String] { pageDocs.views }
     static var languageModifierDocs: [String: String] { pageDocs.modifiers }
-    public static func oneLineSummary(_ text: String, maxLength: Int = 140) -> String {
-        var output = symbolQuery("summary", [.string(text), .int(maxLength)])
-        return output.text() ?? ""
-    }
-
     public static func extractPermission(from function: LoomFunction) -> String? {
         var output = symbolQuery("permission", [.string(function.permission ?? ""), .string(function.summary)])
-        return output.optionalText()
-    }
-
-    public static func extractReturnType(from function: LoomFunction) -> String? {
-        var output = symbolQuery("returns", [.string(function.returnType ?? ""), .string(function.summary)])
         return output.optionalText()
     }
 
