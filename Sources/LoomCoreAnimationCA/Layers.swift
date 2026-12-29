@@ -59,17 +59,6 @@ public final class LoomLinearLayer: CALayer {
     }
 }
 
-public enum LoomColorPickerPart {
-    private static let noActions: [String: CAAction] = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "opacity": NSNull(), "backgroundColor": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
-
-    public static func make() -> CALayer {
-        let layer = CALayer()
-        layer.actions = noActions
-        layer.anchorPoint = .zero
-        return layer
-    }
-}
-
 open class LoomActionlessCALayer: CALayer {
     open override func action(forKey event: String) -> CAAction? { NSNull() }
 }
