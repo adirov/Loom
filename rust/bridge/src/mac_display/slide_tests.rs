@@ -340,6 +340,12 @@ fn grouped_rows_stay_in_content_coordinates_while_a_heading_collapses() {
             ScrollView {
                 VStack(spacing: 0) {
                     ZStack(alignment: .topLeading) {
+                        Rect().gradient(space: "tint").frame(height: 69).fillWidth().cornerRadius(26)
+                        Rect().fill("#ff0000").frame(width: 52, height: 52).cornerRadius(26)
+                        Rect().fill("#445566").frame(width: 20, height: 20).margin(leading: 140, top: 6)
+                    }.frame(width: 380, height: 69).margin(top: 100)
+                    Rect().fill("#112233").frame(height: 16).fillWidth()
+                    ZStack(alignment: .topLeading) {
                         VStack(spacing: 0) {
                             for i in range(4) key i {
                                 Rect().gradient(space: "tint").cornerRadius(0.01, curve: "path").frame(height: 57).fillWidth()
@@ -350,7 +356,7 @@ fn grouped_rows_stay_in_content_coordinates_while_a_heading_collapses() {
                                 Rect().fill("#ff0000").frame(width: 80, height: 18).margin(top: 19, bottom: 20)
                             }
                         }
-                    }.frame(width: 380, height: 228).cornerRadius(18, curve: "path").clip().margin(top: 140)
+                    }.frame(width: 380, height: 228).cornerRadius(18, curve: "path").clip()
                     Rect().fill("#112233").frame(height: 16).fillWidth()
                     Spacer().frame(height: 1800)
                 }.fillWidth()
@@ -370,11 +376,16 @@ fn grouped_rows_stay_in_content_coordinates_while_a_heading_collapses() {
         present(id, page, 2., 0, record).unwrap();
         let changes = CHANGES.take();
         if y == 1 {
-            assert_eq!(changes.iter().filter(|&&(event, _, kind)| event == 0 && kind == 15).count(), 1);
+            assert_eq!(changes.iter().filter(|&&(event, _, kind)| event == 0 && kind == 15).count(), 2);
+            let state = crate::find::<Mutex<Presenter>>(id).unwrap();
+            let state = state.lock().unwrap();
+            for (_, gradient) in state.previous.nodes.iter().filter(|(_, n)| n.style.kind == 15) {
+                assert_eq!(gradient.style.frame[3], 1360.);
+            }
             heading = changes.iter().find(|&&(event, _, kind)| event == 2 && kind == 6).map(|&(_, id, _)| id);
             continue;
         }
-        let mut expected = vec![(8, 4), (8, 5)];
+        let mut expected = vec![(8, 4), (8, 5), (8, 5)];
         if y <= 60 {
             expected.extend([(0, 6), (2, 6)]);
         }

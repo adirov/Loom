@@ -14,34 +14,12 @@ public final class LoomHostAppearance {
     public func performAsCurrentDrawingAppearance(_ block: () -> Void) { block() }
 }
 
-public struct LoomTextInputContext {
-    public func discardMarkedText() { LoomHostMotion.requestFrame() }
-    public func invalidateCharacterCoordinates() { LoomHostMotion.requestFrame() }
-}
-
-public enum LoomPointerEventType {
-    case leftMouseDown, leftMouseDragged, leftMouseUp, other
-}
-
-public extension LoomInputEvent {
-    var type: LoomPointerEventType {
-        switch eventKind {
-        case .primaryDown: return .leftMouseDown
-        case .primaryDragged: return .leftMouseDragged
-        case .primaryUp: return .leftMouseUp
-        default: return .other
-        }
-    }
-}
-
 public extension LoomHost {
     var appKitView: LoomHostView? { self as? LoomHostView }
 }
 
 public extension LoomView {
     var effectiveAppearance: LoomHostAppearance { theme.isDark ? .dark : .light }
-
-    var inputContext: LoomTextInputContext? { documentTextInput == nil ? nil : LoomTextInputContext() }
 
     var needsDisplay: Bool {
         get { contextPaint?.isStale ?? false }

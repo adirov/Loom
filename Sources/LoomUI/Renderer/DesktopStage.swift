@@ -379,7 +379,7 @@ extension Screen: LoomViewSurface {
         return target.offset
     }
 
-    #if os(Linux) || os(Windows)
+    #if !os(Android)
     public func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
         guard drawsRustPage, let hostedPage, let offsets = hostedPage.scrollOffsets(of: element) else { return nil }
         // After waking the host may have already placed a jump for the next frame.

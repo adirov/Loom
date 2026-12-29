@@ -33,7 +33,7 @@ public final class HostWebViews: LinuxWebHost {
         let engine = HostWebEngine.shared
         guard engine.start(helper) else { return nil }
         let page = HostWebPage(options(setup), scrolls: setup.scrollsVertically, pane: Self.makePane(), client: client)
-        guard engine.isRunning else {
+        guard engine.owns(page) else {
             page.close()
             return nil
         }

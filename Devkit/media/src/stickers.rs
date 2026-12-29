@@ -154,12 +154,13 @@ impl Players {
 
     fn rest(&mut self, now: Instant) -> bool {
         let is_recent = |time: Instant| now.saturating_duration_since(time) < STICKER_REST;
-        self.playing.retain(|player| is_recent(player.used));
         for player in &mut self.playing {
             if !player.drawn.is_some_and(is_recent) {
                 player.renderer = None;
             }
         }
+        self.playing
+            .retain(|player| is_recent(player.used) && player.composition.strong_count() > 0);
         !self.playing.is_empty()
     }
 }
@@ -434,5 +435,48 @@ mod tests {
             kept(later.clone(), start + STICKER_REST),
             later.collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_dropped_sticker_is_evicted_before_it_rests() {
+        let (composition, size) = sticker();
+        let mut players = players(MOST_KEPT);
+        let start = Instant::now();
+        let mut out = vec![0; size.bytes];
+        players
+            .render(&composition, 0, size, &mut out, start)
+            .unwrap();
+        assert_eq!(Arc::strong_count(&composition), 1);
+        drop(composition);
+        assert!(!players.rest(start));
+        assert!(players.playing.is_empty());
+    }
+
+    #[test]
+    fn a_dropped_cached_sticker_is_evicted_when_its_renderer_rests() {
+        let (composition, size, frames) = small(90);
+        let mut players = players(MOST_KEPT);
+        let start = Instant::now();
+        let mut out = vec![0; size.bytes];
+        for round in 0..2 {
+            for index in 0..frames.len() {
+                players
+                    .render(&composition, index, size, &mut out, start)
+                    .unwrap();
+            }
+            if round == 1 {
+                assert!(players.room.load(Relaxed) < MOST_KEPT);
+                assert!(players.playing[0].renderer.is_some());
+            }
+        }
+        players
+            .render(&composition, 0, size, &mut out, start + STICKER_REST / 2)
+            .unwrap();
+        assert_eq!(Arc::strong_count(&composition), 2);
+        drop(composition);
+        assert!(players.rest(start + STICKER_REST / 2));
+        assert!(!players.rest(start + STICKER_REST));
+        assert!(players.playing.is_empty());
+        assert_eq!(players.room.load(Relaxed), MOST_KEPT);
     }
 }

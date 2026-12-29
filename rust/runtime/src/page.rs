@@ -1242,6 +1242,39 @@ impl<'doc> Page<'doc> {
         Some((id, self.layout.mounted_instance(id)?))
     }
 
+    pub fn advance_host_scrolls(&mut self, host: &mut impl TextHost, now: f64, reduces_motion: bool) -> Result<bool> {
+        self.host_changed = true;
+        self.advance_scrolls(host, self.surface.viewport, Moment { now, reduces_motion })
+    }
+
+    fn advance_scrolls(&mut self, host: &mut impl TextHost, viewport: Size, moment: Moment) -> Result<bool> {
+        self.session.dispatch_scrolls(&mut self.layout)?;
+        let moved = self.layout.move_scrolls(&mut self.session, host, viewport, moment)?;
+        self.session.dispatch_scrolls(&mut self.layout)?;
+        moved.strips.into_iter().for_each(|strip| self.slides.stop(strip));
+        self.pager_turns.extend(moved.turns);
+        Ok(moved.moves_on)
+    }
+
+    pub fn scroll_by_key(&mut self, id: InstanceId, step: f64, glides: bool) -> Option<()> {
+        let scroll = self.layout.live(id)?;
+        if !step.is_finite() || self.layout.layout.tree.n(scroll).kind != crate::layout::tree::Kind::Scroll {
+            return None;
+        }
+        self.layout.scroll_by_key(&self.session, scroll, step, glides);
+        Some(())
+    }
+
+    pub fn interrupt_scroll(&mut self, id: InstanceId, keyed_only: bool) -> Option<()> {
+        let scroll = self.layout.live(id)?;
+        if keyed_only {
+            self.layout.catch_keyed(scroll);
+        } else {
+            self.layout.cancel_scroll(scroll);
+        }
+        Some(())
+    }
+
     pub fn scroll_offsets(&self, id: InstanceId) -> Option<(crate::layout::tree::Point, Option<f64>)> {
         let e = self.layout.live(id)?;
         let tree = &self.layout.layout.tree;
@@ -2070,8 +2103,8 @@ impl<'doc> Page<'doc> {
         view.position_pins(&self.session, &self.layout, pins.into_iter().map(|(id, y)| (id, crate::display::PinPosition::Viewport(y))).collect())
     }
 
-    pub fn mark_text(&mut self, marked: Option<(crate::identity::InstanceId, crate::layout::page::MarkedText)>) {
-        if self.layout.mark_text(marked) {
+    pub fn mark_text(&mut self, marked: Option<(crate::identity::InstanceId, crate::layout::page::MarkedText)>, rects: Vec<crate::model::Frame>) {
+        if self.layout.mark_text(marked, rects) {
             self.layout.redraw();
             self.host_changed = true;
         }
@@ -4933,18 +4966,9 @@ impl<'doc> Page<'doc> {
         self.follow_added_tokens(host, surface.viewport)?;
         self.layout.follow_token_rooms(&self.session, self.resources, host)?;
         self.layout.place_held_rows(&mut self.session, host, surface.viewport)?;
-        self.session.dispatch_scrolls(&mut self.layout)?;
-        let moved = self.layout.move_scrolls(
-            &mut self.session,
-            host,
-            surface.viewport,
-            moment,
-        )?;
-        self.session.dispatch_scrolls(&mut self.layout)?;
-        moved.strips.into_iter().for_each(|strip| self.slides.stop(strip));
+        self.advance_scrolls(host, surface.viewport, moment)?;
         self.slides.start(&mut self.layout, &mut self.session, host, surface.viewport, moment)?;
         self.layout.follow_rows(&self.session, host, surface.now, surface.reduces_motion)?;
-        self.pager_turns.extend(moved.turns);
         self.layout.prepare_letters(&self.session, self.resources, host)?;
         if surface.layout_only && self.layout.movers.lending {
             if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {

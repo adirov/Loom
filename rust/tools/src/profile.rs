@@ -19,6 +19,12 @@ pub struct Profile {
     pub theme_directory: Option<String>,
 }
 
+pub(crate) fn module_source(path: &Path) -> Result<String, String> {
+    let text = String::from_utf8(files::bytes(path, 1 << 20, true)?)
+        .map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
+    Ok(text.replace("\r\n", "\n"))
+}
+
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self, String> {
         Self::load_with(dir, &mut |_, _| {}, &mut |_| {})
@@ -92,9 +98,7 @@ impl Profile {
                     return Err(format!("Invalid host module {name}"));
                 }
                 let path = resolve(path.as_str().ok_or("module path must be text")?)?;
-                let text = String::from_utf8(files::bytes(&path, 1 << 20, true)?)
-                    .map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
-                modules.insert(name.to_string(), text.replace("\r\n", "\n"));
+                modules.insert(name.to_string(), module_source(&path)?);
                 module_paths.insert(name.to_string(), path);
             }
         }

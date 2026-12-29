@@ -68,10 +68,12 @@ public extension LoomView {
         surface.wakeForReading()
         updateNow()
         let scale = window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale
+        if surface.revealRow(id, scale: scale, animated: animated && showsGlides, flash: flash) {
+            LoomHostMotion.requestFrame(in: window)
+            return true
+        }
         #if LOOM_NO_SWIFT_ENGINE
-        guard surface.revealRow(id, scale: scale, animated: animated && showsGlides, flash: flash) else { return false }
-        LoomHostMotion.requestFrame(in: window)
-        return true
+        return false
         #else
         return keepingRows { row in
             guard let shown = row(id), !shown.style.hidden else { return false }

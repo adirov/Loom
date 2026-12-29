@@ -20,6 +20,7 @@ mod radial;
 mod ring;
 mod rubber_band;
 mod spring;
+pub mod surface;
 mod swipe;
 mod swipe_layout;
 mod text_roll;

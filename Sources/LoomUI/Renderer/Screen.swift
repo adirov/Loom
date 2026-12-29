@@ -206,14 +206,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let handle = hostedPage?.handle else { _ = decline("hosted page lost"); return nil }
         rustPageTime = (time, clock.uptime())
         if let next = takeFocusReveal() { hostedPage?.revealFocus(next) }
-        guard runtime.pageSession?.adoptFrames(runtime) == true else { _ = decline("host frames unavailable"); return nil }
+        guard hostedPage?.framesCurrent == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         if let held = bar.held, !fieldIsVisible(held) { bar.letGo() }
         if documentLiveScroll != nil { if liveScrollRests { endLiveScroll() } else { followLiveScroll() } }
         let left = leaving != nil && takeWantedFocus()
         let closedSearch = syncSearches()
         if painter.flights?.update(self) == true || closedSearch || left || runtime.hasPendingChanges {
             if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
-            guard runtime.pageSession?.adoptFrames(runtime) == true else { _ = decline("host frames unavailable"); return nil }
+            guard hostedPage?.framesCurrent == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         }
         hostedPage?.framesCurrent = true
         if document.uses(.steps) {
@@ -1040,7 +1040,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         steppedPagers = false
         stepEdge()
         if session.awaitsRows { session.buildMoreRows() }
-        var root = layout(in: size)
+        var root = (scrollActions.continues && !runtime.hasPendingChanges ? runtime.root : nil) ?? layout(in: size)
         #if LOOM_PORTABLE
         if let carried {
             self.carried = nil
@@ -1049,7 +1049,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             root = layout(in: size)
         }
         #endif
-        let scrolling = scrollActions.update(self, session: session, time: time)
+        let scrolling = scrollActions.update(self, time: time)
         if followBar() { root = layout(in: size) }
         if revealFocus() { root = layout(in: size) }
         if documentLiveScroll != nil {
@@ -1265,7 +1265,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         gestures.press?.follow(in: runtime)
         session.keptElements = [hostRow, pressedChild?.hostElement, segmenting, painter.field?.element, focused, painter.selection?.element, painter.timeEntry?.element, gestures.magnifyTarget, gestures.rotateTarget, painter.pressed, gestures.press?.element, drag, gestures.drag?.element, painter.reorder?.row, painter.bar.held, hoverHandler.element, scrubState.active?.element, scrubState.hover?.element].compactMap { $0 }
             + drops.elements + painter.swipes.elements
-            + painter.stepThumbs.values.map(\.element) + scrollActions.keptTargets
+            + painter.stepThumbs.values.map(\.element)
     }
 
     private func hosts(_ child: Screen) -> Bool {
@@ -2122,7 +2122,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         pressedAt = p
         menuPoint = p
         _ = hit(runtime.root, p) { e, _ in
-            if e.kind == .scroll { scrollActions.catchKeyed(e) }
+            if e.kind == .scroll { scrollActions.cancel(e, keyedOnly: true) }
             return false
         }
         if button == 0, pressBar(at: p, jumps: modifiers & 4 != 0) { return swiped ? pressHostedPage() : () }
@@ -4666,12 +4666,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         guard let e = scrollForKeys(), let step = LoomFocusedControlKey.scrollStep(for: name, back: back, page: e.pageDistance, includesArrows: true) else { return }
-        let end = min(max(0, (scrollActions.destination(of: e) ?? e.scrollOffset.y) + step), e.maxScrollOffset)
-        if glides {
-            painter.scrolled = (e, clock.now)
-            return scrollActions.glide(e, to: name == "home" ? .anchor("top", offset: 0) : name == "end" ? .anchor("bottom", offset: 0) : .offset(end))
-        }
-        apply(ScrollStep(to: end, of: e), to: e)
+        scrollActions.glide(e, by: step, animated: glides, in: self)
     }
 }
 

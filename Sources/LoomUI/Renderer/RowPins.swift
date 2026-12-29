@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -152,7 +153,16 @@ final class RowPins {
             return page.pinRows(place.instance).map { ((scroll, $0.0), $0.1) }
         }
         #endif
-        return state.rowCache.rows(of: scroll, in: source.runtime).map { ((scroll, $0), source.scrollActions.way(of: scroll, from: source.clock.advanced)) }
+        guard let page = source.runtime.pageSession, let handle = page.handle else { return nil }
+        let id = Array(scroll.style.id.utf8)
+        let instance = loom_scroll_instance(handle.id, id, id.count, !id.isEmpty)
+        return Self.pinRows(page, instance, source.clock.advanced).map { ((scroll, $0.0), $0.1) }
+    }
+
+    static func pinRows(_ page: LoomRustSession, _ instance: Int, _ time: Double) -> (LoomPinRows, [CGFloat])? {
+        guard instance >= 0, var data = page.request([.string("pinRows"), .int(instance), .double(time)], observing: true),
+              let way = data.items(minimum: 8, { $0.double().map { CGFloat($0) } }), let rows = LoomPinRows(data) else { return nil }
+        return (rows, way)
     }
 }
 

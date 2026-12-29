@@ -117,8 +117,9 @@ extension Element {
             guard let content = reader.size(), let x = reader.double(), let y = reader.double(), let lead = reader.double() else { return false }
             if placed {
                 guard let id = reader.integer(8) else { return false }
-                scrollInstance = id; sticksToBottom = flags & 128 != 0
+                scrollInstance = id
             }
+            sticksToBottom = flags & 128 != 0
             contentSize = content; scrollOffset = CGPoint(x: x, y: y)
             contentLead = lead
         }

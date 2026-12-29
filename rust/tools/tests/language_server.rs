@@ -905,6 +905,96 @@ fn navigation_uses_the_profile_module_and_its_open_edits() {
     let result = c.ask("textDocument/definition", &req);
     assert_eq!(span(result.field("result").field("range")), [1, 10, 1, 14]);
 }
+
+#[test]
+fn closing_a_saved_profile_module_uses_the_file_on_disk() {
+    let (profile, mut c) = profile_module();
+    let module = profile.uri("shared tile.loom");
+    let file = profile.0.join("shared tile.loom");
+    let page = "untitled:page";
+    let view = "import p from \"notes:parts\"\np.Card()";
+    let pos = at(page, 1, 3);
+    let watch = format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quote(&module));
+    let check = |c: &mut Client, line| {
+        assert!(c.issues()[page].is_empty());
+        let reply = c.ask("textDocument/definition", &pos);
+        assert_eq!(reply.field("result").string("uri"), Some(module.as_str()));
+        assert_eq!(
+            span(reply.field("result").field("range")),
+            [line, 10, line, 14]
+        );
+        assert_eq!(
+            hover_signature(&c.ask("textDocument/hover", &pos)),
+            "p.Card()"
+        );
+    };
+    let saved = "component Card() { Text(\"ok\") }";
+    c.open(page, view);
+    c.open(&module, saved);
+    fs::write(&file, saved).unwrap();
+    c.tell("textDocument/didSave", &at(&module, 0, 0));
+    c.tell("textDocument/didClose", &at(&module, 0, 0));
+    check(&mut c, 0);
+    fs::write(&file, format!("// 🙂\r\n{saved}")).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    check(&mut c, 1);
+    fs::remove_file(&file).unwrap();
+    c.tell("workspace/didChangeWatchedFiles", &watch);
+    assert!(!c.issues()[page].is_empty());
+    assert_eq!(
+        c.ask("textDocument/definition", &pos).field("result"),
+        &Value::Null
+    );
+    c.open(&module, saved);
+    check(&mut c, 0);
+    c.tell("textDocument/didClose", &at(&module, 0, 0));
+    fs::write(&file, saved).unwrap();
+    c.tell("textDocument/didSave", &at(page, 0, 0));
+    check(&mut c, 0);
+}
+
+#[test]
+fn a_profile_path_alone_does_not_register_a_module() {
+    let source = "component Tile() { Text(\"ok\") }";
+    let dir = Folder::new(&[("disk.loom", source)]);
+    let mut host = loom_tools::lsp::server::Host::default();
+    host.module_paths
+        .insert("notes:disk".into(), dir.0.join("disk.loom"));
+    let mut env = loom_tools::check::Environment::default();
+    env.modules.insert("notes:inline".into(), source.into());
+    let mut c = Client(Server::new(env, host));
+    c.ask("initialize", "{}");
+    let page = dir.uri("page.loom");
+    let pos = at(&page, 1, 3);
+    c.open(&page, "import p from \"notes:disk\"\np.Tile()");
+    assert!(!c.issues()[&page].is_empty());
+    assert_eq!(
+        c.ask("textDocument/definition", &pos).field("result"),
+        &Value::Null
+    );
+    c.open(&page, "import p from \"notes:inline\"\np.Tile()");
+    assert!(c.issues()[&page].is_empty());
+    assert_eq!(
+        hover_signature(&c.ask("textDocument/hover", &pos)),
+        "p.Tile()"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_profile_module_replaced_by_a_link_cannot_read_outside_the_profile() {
+    let (profile, mut c) = profile_module();
+    let outside = Folder::new(&[("target.loom", "component Tile() { Text(\"outside\") }")]);
+    let file = profile.0.join("shared tile.loom");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(outside.0.join("target.loom"), &file).unwrap();
+    let page = "untitled:page";
+    c.open(page, "import \"notes:parts\"\nTile()");
+    assert!(!c.issues()[page].is_empty());
+    let reply = c.ask("textDocument/definition", &at(page, 1, 2));
+    assert_eq!(reply.field("result"), &Value::Null);
+}
+
 #[test]
 fn outlines_and_formatting() {
     let mut c = Client::new();

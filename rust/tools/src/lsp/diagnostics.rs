@@ -59,10 +59,15 @@ pub(super) fn resolve(
     name: &str,
     from: Option<&str>,
 ) -> Result<loom_compiler::ModuleSource, String> {
+    if let Some(path) = host.module_paths.get(name) {
+        return Ok(loom_compiler::ModuleSource {
+            id: name.into(),
+            text: docs.profile_module(path)?,
+        });
+    }
     let root = files::module_root(file.unwrap_or(Path::new("")));
     let mut module = env.resolve(root, name, from)?;
-    let target = module_path(host, &module.id);
-    if let Some((_, open)) = docs.find(target) {
+    if let Some((_, open)) = docs.find(Path::new(&module.id)) {
         module.text = open.text.as_str().into();
     }
     Ok(module)

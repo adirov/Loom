@@ -4512,10 +4512,7 @@ impl Traversal<'_> {
     fn join_gradient(&self, first: usize, frame: Frame, into: &mut Scene) {
         let Command { element, instance, .. } = into.commands[first];
         let Some(space) = self.effects.get(&element).and_then(|fx| fx.spaced()) else { return };
-        let tree = &self.layout.tree;
-        if !std::iter::successors(tree.host(element), |&e| tree.host(e)).any(|e| tree.n(e).kind == Kind::Scroll) {
-            return;
-        }
+        if !self.in_vertical_scroll(element) { return; }
         let (name, samples, at) = space.binding();
         if matches!(self.spaces.get(name), Some(super::GradientSource::Host { .. })) {
             return;
@@ -4542,11 +4539,9 @@ impl Traversal<'_> {
         if (top - frame.y - frame.height).abs() > 1e-6 {
             return;
         }
-        let count = (height / spacing).ceil().clamp(1., 255.) as usize + 1;
-        let shell = Shell { frame: Frame { y: 0., height, ..frame }, radii: [0.; 4], smooth: false };
         pen.into.cut_commands(first as u32);
         pen.into.breaks += 1;
-        space.draw_viewport(self, shell, count, &mut pen);
+        space.draw_viewport(self, frame, spacing, &mut pen);
     }
 
     fn show_children(&mut self, e: u32, kind: Kind, scope: &Scope<'_>, into: &mut Scene) {
@@ -5178,6 +5173,11 @@ impl PageLayout {
         }
     }
 
+    fn in_vertical_scroll(&self, element: u32) -> bool {
+        let tree = &self.layout.tree;
+        std::iter::successors(tree.host(element), |&e| tree.host(e)).any(|e| tree.n(e).kind == Kind::Scroll)
+    }
+
     fn surface_fill(
         &self,
         kind: Kind,
@@ -5202,6 +5202,21 @@ impl PageLayout {
             return wallpaper.draw(theme, &self.wallpaper, id, shell, self.movers.loops(), pen);
         }
         if let Some(spaced) = effects.spaced() {
+            let (name, samples, at) = spaced.binding();
+            let frame = shell.frame;
+            let rounded = shell.radii.iter().any(|&r| r > 0.01);
+            if at.is_none() && pen.into.native_loops && !self.spaces.contains_key(name) && shift.is_none()
+                && frame.height > 0. && pen.screen()[1] > 0.
+                && (rounded || self.layout.tree.host_kind(pen.element) != Some(Kind::VStack))
+                && self.in_vertical_scroll(pen.element)
+            {
+                pen.into.breaks += 1;
+                let level = pen.level();
+                pen.open(Effect::Clip(shell));
+                if rounded { pen.open(Effect::Clip(shell)); }
+                spaced.draw_viewport(self, frame, frame.height / (samples - 1) as f64, pen);
+                return pen.close(level);
+            }
             let top = shift.map_or(shell.frame.y, |shift| shift.t.bounds(shell.frame).y);
             return spaced.draw(self, shell, top, pen);
         }

@@ -246,7 +246,9 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(environment: Environment, host: Host) -> Self {
+    pub fn new(environment: Environment, mut host: Host) -> Self {
+        host.module_paths
+            .retain(|name, _| environment.modules.contains_key(name));
         let mut server = Self {
             environment,
             host,
@@ -611,7 +613,6 @@ impl Server {
                                     .clone()
                                     .filter(|_| self.prelude_error.is_none()),
                                 &self.host.module_paths,
-                                &self.environment.modules,
                             );
                             if method == "textDocument/definition" {
                                 nav.definition(uri, offset)

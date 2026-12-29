@@ -1,9 +1,16 @@
+import Dispatch
 import LoomGeometry
 import XCTest
 @testable import LoomCore
 
 final class ThemeColorsTests: XCTestCase {
     func testColorTransformsKeepPrecisionAndLiteralTokens() {
+        DispatchQueue.concurrentPerform(iterations: 200) { i in
+            let name = ["aK", "aK", "aé", "ae\u{301}"][i % 4]
+            XCTAssertEqual(ColorRef(string: name).map { Array($0.string.utf8) }, Array(name.utf8))
+            XCTAssertEqual(ColorRef.operand("clear"), .rgba(0))
+            XCTAssertNil(ColorRef(string: "clear"))
+        }
         XCTAssertEqual(ColorRef(string: "accent@1"), .token("accent"))
         XCTAssertEqual(ColorRef(string: "a+b~0"), .token("a"))
         XCTAssertEqual(ColorRef(string: "a+b~1"), .token("b"))

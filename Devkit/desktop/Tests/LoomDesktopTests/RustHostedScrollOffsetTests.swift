@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -147,4 +146,3 @@ final class RustHostedScrollOffsetTests: DesktopStageTestCase {
         XCTAssertEqual(offsets, [Offset(0, to: 80), Offset(80), Offset(80, to: 160), Offset(100)])
     }
 }
-#endif

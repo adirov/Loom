@@ -45,6 +45,7 @@ module CLoomBridge {
     header "loom_token_renderer.h"
     header "loom_tab_lens.h"
     header "loom_menu.h"
+    header "loom_surface_menu.h"
     header "loom_navigation.h"
     header "loom_access.h"
     header "loom_shown_text.h"

@@ -451,7 +451,7 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
             None => push(buf, &[0])?,
             Some(marked) => {
                 push(buf, &[1])?;
-                for value in [marked.from, marked.to, marked.color] {
+                for value in [marked.from, marked.to, marked.color, marked.stamp] {
                     push(buf, &value.to_le_bytes())?;
                 }
             }
@@ -565,7 +565,7 @@ mod tests {
     fn fast_signature_reuses_only_equal_marked_text() {
         let current = key(10, 42);
         let reused = TextFastKey { reused_row: true, ..key(11, 35) };
-        let mark = MarkedText { from: 2, to: 5, color: 0x2848_68ff };
+        let mark = MarkedText { from: 2, to: 5, color: 0x2848_68ff, stamp: 0 };
         let cases = [
             (None, None),
             (None, Some(mark)),
@@ -574,6 +574,7 @@ mod tests {
             (Some(mark), Some(MarkedText { from: 3, ..mark })),
             (Some(mark), Some(MarkedText { to: 6, ..mark })),
             (Some(mark), Some(MarkedText { color: 0x4868_88ff, ..mark })),
+            (Some(mark), Some(MarkedText { stamp: 1, ..mark })),
         ];
         for (before, marked) in cases {
             let previous = FastSignature::of(&TextFastKey { marked: before, ..current });

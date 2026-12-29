@@ -1,95 +1,43 @@
+import CLoomBridge
 import Foundation
-import LoomGeometry
+
+extension LoomMenuMotionPoint {
+    var point: CGPoint { CGPoint(x: x, y: y) }
+}
+
+extension LoomMenuMotionSize {
+    var size: CGSize { CGSize(width: width, height: height) }
+}
+
+extension LoomMenuMotionRect {
+    var rect: CGRect { CGRect(origin: origin.point, size: size.size) }
+}
+
+extension CGPoint {
+    var surfacePoint: LoomMenuMotionPoint { LoomMenuMotionPoint(x: x, y: y) }
+}
+
+extension CGSize {
+    var surfaceSize: LoomMenuMotionSize { LoomMenuMotionSize(width: width, height: height) }
+}
+
+extension CGRect {
+    var surfaceRect: LoomMenuMotionRect { LoomMenuMotionRect(origin: origin.surfacePoint, size: size.surfaceSize) }
+}
 
 public struct LoomDampedSpring: Equatable, Sendable {
     public var dampingRatio: Double
     public var response: Double
 
-    public init(_ dampingRatio: Double, _ response: Double) {
-        (self.dampingRatio, self.response) = (dampingRatio, response)
-    }
-
-    public func timeScaled(_ factor: Double) -> LoomDampedSpring { LoomDampedSpring(dampingRatio, response * factor) }
-
+    public init(_ dampingRatio: Double, _ response: Double) { (self.dampingRatio, self.response) = (dampingRatio, response) }
+    init(_ value: LoomMenuMotionSpring) { self.init(value.dampingRatio, value.response) }
+    var raw: LoomMenuMotionSpring { LoomMenuMotionSpring(dampingRatio: dampingRatio, response: response) }
+    public func timeScaled(_ factor: Double) -> LoomDampedSpring { LoomDampedSpring(loom_surface_scaled(raw, factor)) }
     public func advance(_ value: inout Double, velocity: inout Double, toward target: Double, by time: Double) {
-        guard time > 0 else { return }
-        guard response > 0 else {
-            (value, velocity) = (target, 0)
-            return
-        }
-        let omega = 2 * Double.pi / response, damping = min(max(dampingRatio, 0), 1)
-        let offset = value - target, decay = exp(-damping * omega * time)
-        if damping < 0.9999 {
-            let damped = omega * (1 - damping * damping).squareRoot()
-            let a = offset, b = (velocity + damping * omega * offset) / damped
-            let c = cos(damped * time), s = sin(damped * time)
-            value = target + decay * (a * c + b * s)
-            velocity = decay * ((b * damped - damping * omega * a) * c - (a * damped + damping * omega * b) * s)
-        } else {
-            let a = offset, b = velocity + omega * offset
-            value = target + decay * (a + b * time)
-            velocity = decay * (b - omega * (a + b * time))
-        }
+        let state = loom_surface_spring_step(LoomMenuMotionValue(value: value, velocity: velocity, target: target, spring: raw), time)
+        (value, velocity) = (state.value, state.velocity)
     }
-
-    public func unitStep(at time: Double) -> Double {
-        var value = 0.0, velocity = 0.0
-        advance(&value, velocity: &velocity, toward: 1, by: time)
-        return value
-    }
-}
-
-public struct LoomDampedValue: Equatable, Sendable {
-    private struct Change: Equatable, Sendable {
-        let time: Double
-        let target: Double
-        let spring: LoomDampedSpring
-    }
-
-    public private(set) var value: Double
-    public private(set) var velocity = 0.0
-    public private(set) var target: Double
-    public private(set) var spring = LoomDampedSpring(1, 0.3)
-    private var changes: [Change] = []
-    private var time = 0.0
-
-    public init(_ value: Double) {
-        (self.value, target) = (value, value)
-    }
-
-    public var isAtRest: Bool { changes.isEmpty && abs(value - target) < 1e-3 && abs(velocity) < 1e-2 }
-
-    public mutating func cancelChanges() {
-        changes = []
-    }
-
-    public mutating func place(at value: Double) {
-        (self.value, target, velocity, changes) = (value, value, 0, [])
-    }
-
-    public mutating func carry(_ value: Double, velocity: Double, with spring: LoomDampedSpring) {
-        (self.value, self.velocity, target, self.spring, changes) = (value, velocity, 0, spring, [])
-    }
-
-    public mutating func move(to target: Double, with spring: LoomDampedSpring, after delay: Double = 0) {
-        if delay <= 0 {
-            (self.target, self.spring) = (target, spring)
-        } else {
-            changes.append(Change(time: time + delay, target: target, spring: spring))
-            changes.sort { $0.time < $1.time }
-        }
-    }
-
-    public mutating func advance(by delta: Double) {
-        let end = time + max(0, delta)
-        while let next = changes.first, next.time <= end {
-            spring.advance(&value, velocity: &velocity, toward: target, by: next.time - time)
-            (time, target, spring) = (next.time, next.target, next.spring)
-            changes.removeFirst()
-        }
-        spring.advance(&value, velocity: &velocity, toward: target, by: end - time)
-        time = end
-    }
+    public func unitStep(at time: Double) -> Double { loom_surface_spring_unit(raw, time) }
 }
 
 public struct LoomMorphKick: Equatable, Sendable {
@@ -103,69 +51,63 @@ public struct LoomMorphKick: Equatable, Sendable {
         (self.delay, self.amplitude, self.duration, self.kick, self.settle) = (delay, amplitude, duration, kick, settle)
     }
 
-    public func offset(at time: Double, speed: Double) -> Double {
-        let since = time - delay * speed
-        return amplitude * (kick.timeScaled(speed).unitStep(at: since) - settle.timeScaled(speed).unitStep(at: since - duration * speed))
+    init(_ v: LoomMenuMotionKick) {
+        self.init(delay: v.delay, amplitude: v.amplitude, duration: v.duration, kick: LoomDampedSpring(v.kick), settle: LoomDampedSpring(v.settle))
     }
+    var raw: LoomMenuMotionKick { LoomMenuMotionKick(delay: delay, amplitude: amplitude, duration: duration, kick: kick.raw, settle: settle.raw) }
+    public func offset(at time: Double, speed: Double) -> Double { loom_surface_kick(raw, time, speed) }
 }
 
 public struct LoomMorphSettings: Equatable, Sendable {
-    public var speed = 0.7
-    public var mainEjectSpring = LoomDampedSpring(0.75, 0.50)
-    public var mainAbsorbSpring = LoomDampedSpring(0.80, 0.70)
+    var raw: LoomMenuMotionMorphSettings
 
-    public var startingShapeRatio = 0.5
-    public var growingIntermediateShapeRatio = 0.25
-
-    public var cornerRadiusDelay = 0.125
-    public var cornerRadiusSpring = LoomDampedSpring(0.746, 0.497)
-    public var cornerRadiusReach = 1.642
-    public var cornerRadiusReopenDelay = 0.147
-    public var cornerRadiusRestartSpring = LoomDampedSpring(1, 0.286)
-
-    public var gaussianRadius = 20.0
-    public var smoothOnSpring = LoomDampedSpring(1, 0.1)
-    public var smoothOffSpring = LoomDampedSpring(1, 0.6)
-    public var smoothOffDelayEject = 0.30
-    public var smoothOffDelayAbsorb = 0.10
-
-    public var contentBlurRadius = 4.0
-    public var contentFadeSpring = LoomDampedSpring(1, 0.286)
-    public var dismissFadeSpring = LoomDampedSpring(0.85, 0.35)
-
-    public var blurOutMinScale = 1.2
-    public var blurOutMaxScale = 1.65
-    public var blurOutScaleFromHeight = 215.0
-    public var blurOutScaleHeightSpan = 305.0
-    public var lensBlurRadius = 4.0
-    public var blurOutSpring = LoomDampedSpring(1, 0.30)
-    public var blurInSpring = LoomDampedSpring(1, 0.357)
-    public var blurInDelayEject = 0.139
-    public var blurInDelayAbsorb = 0.115
-
-    public var lensDisplacement = 75.0
-    public var lensDisplacementSide = 255.0
-    public var lensOnSpringEject = LoomDampedSpring(1, 0.386)
-    public var lensOnSpringAbsorb = LoomDampedSpring(1, 0.629)
-    public var lensOnDelayEject = 0.009
-    public var lensOffSpringEject = LoomDampedSpring(1, 0.6)
-    public var lensOffSpringAbsorb = LoomDampedSpring(1, 0.4)
-    public var lensOffDelayEject = 0.128
-    public var lensOffDelayAbsorb = 0.102
-
-    public var kickEjectee = LoomMorphKick(delay: 0.0134, amplitude: 54.1, duration: 0.108, kick: LoomDampedSpring(0.577, 0.361), settle: LoomDampedSpring(0.745, 0.518))
-    public var kickAbsorbee = LoomMorphKick(delay: 0.0046, amplitude: 224.4, duration: 0.0144, kick: LoomDampedSpring(0.867, 0.30), settle: LoomDampedSpring(1, 0.357))
-    public var kickSource = LoomMorphKick(delay: 0.022, amplitude: 36.8, duration: 0.15, kick: LoomDampedSpring(0.629, 0.883), settle: LoomDampedSpring(0.654, 0.738))
-    public var kickCarrySpring = LoomDampedSpring(1, 0.17)
-    public var sourceKickCarrySpring = LoomDampedSpring(1, 0.30)
-    public var kickFullHeight = 200.0
-    public var kickMinimumHeight = 60.0
-
-    public init() {}
-
-    public func kickShare(height: Double) -> Double {
-        min(1, max(0.5, (height - kickMinimumHeight) / (kickFullHeight - kickMinimumHeight)))
-    }
+    public init() { raw = loom_surface_morph_settings() }
+    init(_ value: LoomMenuMotionMorphSettings) { raw = value }
+    public var speed: Double { get { raw.speed } set { raw.speed = newValue } }
+    public var mainEjectSpring: LoomDampedSpring { get { LoomDampedSpring(raw.mainEjectSpring) } set { raw.mainEjectSpring = newValue.raw } }
+    public var mainAbsorbSpring: LoomDampedSpring { get { LoomDampedSpring(raw.mainAbsorbSpring) } set { raw.mainAbsorbSpring = newValue.raw } }
+    public var startingShapeRatio: Double { get { raw.startingShapeRatio } set { raw.startingShapeRatio = newValue } }
+    public var growingIntermediateShapeRatio: Double { get { raw.growingIntermediateShapeRatio } set { raw.growingIntermediateShapeRatio = newValue } }
+    public var cornerRadiusDelay: Double { get { raw.cornerRadiusDelay } set { raw.cornerRadiusDelay = newValue } }
+    public var cornerRadiusSpring: LoomDampedSpring { get { LoomDampedSpring(raw.cornerRadiusSpring) } set { raw.cornerRadiusSpring = newValue.raw } }
+    public var cornerRadiusReach: Double { get { raw.cornerRadiusReach } set { raw.cornerRadiusReach = newValue } }
+    public var cornerRadiusReopenDelay: Double { get { raw.cornerRadiusReopenDelay } set { raw.cornerRadiusReopenDelay = newValue } }
+    public var cornerRadiusRestartSpring: LoomDampedSpring { get { LoomDampedSpring(raw.cornerRadiusRestartSpring) } set { raw.cornerRadiusRestartSpring = newValue.raw } }
+    public var gaussianRadius: Double { get { raw.gaussianRadius } set { raw.gaussianRadius = newValue } }
+    public var smoothOnSpring: LoomDampedSpring { get { LoomDampedSpring(raw.smoothOnSpring) } set { raw.smoothOnSpring = newValue.raw } }
+    public var smoothOffSpring: LoomDampedSpring { get { LoomDampedSpring(raw.smoothOffSpring) } set { raw.smoothOffSpring = newValue.raw } }
+    public var smoothOffDelayEject: Double { get { raw.smoothOffDelayEject } set { raw.smoothOffDelayEject = newValue } }
+    public var smoothOffDelayAbsorb: Double { get { raw.smoothOffDelayAbsorb } set { raw.smoothOffDelayAbsorb = newValue } }
+    public var contentBlurRadius: Double { get { raw.contentBlurRadius } set { raw.contentBlurRadius = newValue } }
+    public var contentFadeSpring: LoomDampedSpring { get { LoomDampedSpring(raw.contentFadeSpring) } set { raw.contentFadeSpring = newValue.raw } }
+    public var dismissFadeSpring: LoomDampedSpring { get { LoomDampedSpring(raw.dismissFadeSpring) } set { raw.dismissFadeSpring = newValue.raw } }
+    public var blurOutMinScale: Double { get { raw.blurOutMinScale } set { raw.blurOutMinScale = newValue } }
+    public var blurOutMaxScale: Double { get { raw.blurOutMaxScale } set { raw.blurOutMaxScale = newValue } }
+    public var blurOutScaleFromHeight: Double { get { raw.blurOutScaleFromHeight } set { raw.blurOutScaleFromHeight = newValue } }
+    public var blurOutScaleHeightSpan: Double { get { raw.blurOutScaleHeightSpan } set { raw.blurOutScaleHeightSpan = newValue } }
+    public var lensBlurRadius: Double { get { raw.lensBlurRadius } set { raw.lensBlurRadius = newValue } }
+    public var blurOutSpring: LoomDampedSpring { get { LoomDampedSpring(raw.blurOutSpring) } set { raw.blurOutSpring = newValue.raw } }
+    public var blurInSpring: LoomDampedSpring { get { LoomDampedSpring(raw.blurInSpring) } set { raw.blurInSpring = newValue.raw } }
+    public var blurInDelayEject: Double { get { raw.blurInDelayEject } set { raw.blurInDelayEject = newValue } }
+    public var blurInDelayAbsorb: Double { get { raw.blurInDelayAbsorb } set { raw.blurInDelayAbsorb = newValue } }
+    public var lensDisplacement: Double { get { raw.lensDisplacement } set { raw.lensDisplacement = newValue } }
+    public var lensDisplacementSide: Double { get { raw.lensDisplacementSide } set { raw.lensDisplacementSide = newValue } }
+    public var lensOnSpringEject: LoomDampedSpring { get { LoomDampedSpring(raw.lensOnSpringEject) } set { raw.lensOnSpringEject = newValue.raw } }
+    public var lensOnSpringAbsorb: LoomDampedSpring { get { LoomDampedSpring(raw.lensOnSpringAbsorb) } set { raw.lensOnSpringAbsorb = newValue.raw } }
+    public var lensOnDelayEject: Double { get { raw.lensOnDelayEject } set { raw.lensOnDelayEject = newValue } }
+    public var lensOffSpringEject: LoomDampedSpring { get { LoomDampedSpring(raw.lensOffSpringEject) } set { raw.lensOffSpringEject = newValue.raw } }
+    public var lensOffSpringAbsorb: LoomDampedSpring { get { LoomDampedSpring(raw.lensOffSpringAbsorb) } set { raw.lensOffSpringAbsorb = newValue.raw } }
+    public var lensOffDelayEject: Double { get { raw.lensOffDelayEject } set { raw.lensOffDelayEject = newValue } }
+    public var lensOffDelayAbsorb: Double { get { raw.lensOffDelayAbsorb } set { raw.lensOffDelayAbsorb = newValue } }
+    public var kickEjectee: LoomMorphKick { get { LoomMorphKick(raw.kickEjectee) } set { raw.kickEjectee = newValue.raw } }
+    public var kickAbsorbee: LoomMorphKick { get { LoomMorphKick(raw.kickAbsorbee) } set { raw.kickAbsorbee = newValue.raw } }
+    public var kickSource: LoomMorphKick { get { LoomMorphKick(raw.kickSource) } set { raw.kickSource = newValue.raw } }
+    public var kickCarrySpring: LoomDampedSpring { get { LoomDampedSpring(raw.kickCarrySpring) } set { raw.kickCarrySpring = newValue.raw } }
+    public var sourceKickCarrySpring: LoomDampedSpring { get { LoomDampedSpring(raw.sourceKickCarrySpring) } set { raw.sourceKickCarrySpring = newValue.raw } }
+    public var kickFullHeight: Double { get { raw.kickFullHeight } set { raw.kickFullHeight = newValue } }
+    public var kickMinimumHeight: Double { get { raw.kickMinimumHeight } set { raw.kickMinimumHeight = newValue } }
+    public func kickShare(height: Double) -> Double { loom_surface_kick_share(raw, height) }
+    public static func == (a: Self, b: Self) -> Bool { loom_surface_morph_settings_equal(a.raw, b.raw) }
 }
 
 public struct LoomMorphShape: Equatable, Sendable {
@@ -174,9 +116,9 @@ public struct LoomMorphShape: Equatable, Sendable {
     public var radius: Double
     public var scale: Double
 
-    public var rect: CGRect {
-        CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-    }
+    init(_ v: LoomMenuMotionShape) { (center, size, radius, scale) = (v.center.point, v.size.size, v.radius, v.scale) }
+    var raw: LoomMenuMotionShape { LoomMenuMotionShape(center: center.surfacePoint, size: size.surfaceSize, radius: radius, scale: scale) }
+    public var rect: CGRect { loom_surface_shape_rect(raw).rect }
 }
 
 public struct LoomMorphFrame: Equatable, Sendable {
@@ -193,197 +135,36 @@ public struct LoomMorphFrame: Equatable, Sendable {
     public var retention = 1.0
     public var elevation = 1.0
 
-    public var shapeContentOpacity: Double { min(1, max(0, progress)) }
-    public var sourceContentOpacity: Double { min(1, max(0, 1 - progress)) }
-    public var overlayOpacity: Double { min(1, max(0, presence)) * min(1, max(0, retention)) }
-    public var inPlaceOpacity: Double { min(1, max(0, 1 - presence)) }
-
-    public func contentCenter(in shape: LoomMorphShape, height: Double) -> CGPoint {
-        CGPoint(x: shape.center.x, y: shape.center.y + (height * shape.scale - Double(shape.size.height)) / 2 * lensScale)
+    init(_ v: LoomMenuMotionMorphFrame) {
+        (progress, shape, source) = (v.progress, LoomMorphShape(v.shape), LoomMorphShape(v.source))
+        (kick, sourceKick, outlineBlur) = (v.kick, v.sourceKick, v.outlineBlur)
+        (lensScale, lensBlur, lensDepth) = (v.lensScale, v.lensBlur, v.lensDepth)
+        (presence, retention, elevation) = (v.presence, v.retention, v.elevation)
     }
+
+    public var shapeContentOpacity: Double { loom_surface_opacity(progress) }
+    public var sourceContentOpacity: Double { loom_surface_opacity(1 - progress) }
+    public var overlayOpacity: Double { loom_surface_opacity(presence) * loom_surface_opacity(retention) }
+    public var inPlaceOpacity: Double { loom_surface_opacity(1 - presence) }
+    public func contentCenter(in shape: LoomMorphShape, height: Double) -> CGPoint { loom_surface_shape_content(shape.raw, height, lensScale).point }
 }
 
 public struct LoomMorph: Sendable {
-    private struct Impulse: Sendable {
-        let start: Double
-        let kick: LoomMorphKick
-        let weight: Double
-        let onSource: Bool
-    }
+    var raw: LoomMenuMotionMorph
+    public var settings: LoomMorphSettings { get { LoomMorphSettings(raw.settings) } set { raw.settings = newValue.raw } }
+    public var source: CGRect { get { raw.source.rect } set { raw.source = newValue.surfaceRect } }
+    public var destination: CGRect { get { raw.destination.rect } set { raw.destination = newValue.surfaceRect } }
+    public var destinationRadius: Double { get { raw.destinationRadius } set { raw.destinationRadius = newValue } }
+    public var isPresented: Bool { raw.presented }
+    public var time: Double { raw.time }
+    public var isAtRest: Bool { loom_surface_morph_rest(raw) }
+    public var frame: LoomMorphFrame { LoomMorphFrame(loom_surface_morph_frame(raw)) }
 
-    public var settings: LoomMorphSettings
-    public var source: CGRect
-    public var destination: CGRect
-    public var destinationRadius: Double
-    public private(set) var isPresented: Bool
-    public private(set) var time = 0.0
-
-    private var progress: LoomDampedValue
-    private var rounding: LoomDampedValue
-    private var neck = LoomDampedValue(0)
-    private var defocus = LoomDampedValue(0)
-    private var lens = LoomDampedValue(0)
-    private var presence: LoomDampedValue
-    private var retention: LoomDampedValue
-    private var carried = LoomDampedValue(0)
-    private var sourceCarried = LoomDampedValue(0)
-    private var zoom = LoomDampedValue(0)
-    private var impulses: [Impulse] = []
-
+    init(_ v: LoomMenuMotionMorph) { raw = v }
     public init(source: CGRect, destination: CGRect, destinationRadius: Double, settings: LoomMorphSettings = LoomMorphSettings(), presented: Bool = false) {
-        (self.source, self.destination, self.destinationRadius, self.settings, isPresented) = (source, destination, destinationRadius, settings, presented)
-        progress = LoomDampedValue(presented ? 1 : 0)
-        presence = LoomDampedValue(presented ? 1 : 0)
-        retention = LoomDampedValue(presented ? 1 : 0)
-        let start = destinationRadius + (Double(destination.width) / 2 - destinationRadius) * settings.cornerRadiusReach
-        rounding = LoomDampedValue(presented ? destinationRadius : start)
+        raw = loom_surface_morph(source.surfaceRect, destination.surfaceRect, destinationRadius, settings.raw, presented)
     }
 
-    public var isAtRest: Bool {
-        progress.isAtRest && presence.isAtRest && (!isPresented || retention.isAtRest) && neck.isAtRest && defocus.isAtRest && zoom.isAtRest && lens.isAtRest && (!isPresented || rounding.isAtRest)
-            && carried.isAtRest && sourceCarried.isAtRest
-            && impulses.allSatisfy { time - $0.start > 1.5 }
-    }
-
-    public mutating func setPresented(_ presented: Bool) {
-        guard presented != isPresented else { return }
-        let reopening = !progress.isAtRest
-        let shapeKick = (value: kick(onSource: false), velocity: kickVelocity(onSource: false))
-        let buttonKick = (value: kick(onSource: true), velocity: kickVelocity(onSource: true))
-        isPresented = presented
-        let speed = settings.speed
-        progress.cancelChanges()
-        progress.move(to: presented ? 1 : 0, with: (presented ? settings.mainEjectSpring : settings.mainAbsorbSpring).timeScaled(speed))
-        presence.move(to: presented ? 1 : 0, with: settings.contentFadeSpring.timeScaled(speed))
-        if !presented {
-            retention.move(to: 0, with: settings.dismissFadeSpring)
-        } else if progress.value < 0.01 {
-            retention.place(at: 1)
-        } else {
-            retention.move(to: 1, with: settings.contentFadeSpring.timeScaled(speed))
-        }
-
-        if presented {
-            let full = destinationRadius + (Double(destination.width) / 2 - destinationRadius) * settings.cornerRadiusReach
-            rounding.cancelChanges()
-            if reopening {
-                rounding.move(to: full, with: settings.cornerRadiusRestartSpring.timeScaled(speed))
-            } else {
-                rounding.place(at: full)
-            }
-            rounding.move(to: destinationRadius, with: settings.cornerRadiusSpring.timeScaled(speed),
-                          after: (reopening ? settings.cornerRadiusReopenDelay : settings.cornerRadiusDelay) * speed)
-        } else {
-            rounding.cancelChanges()
-            rounding.move(to: Double(destination.width) / 2, with: settings.mainAbsorbSpring.timeScaled(speed))
-        }
-
-        neck.cancelChanges()
-        neck.move(to: settings.gaussianRadius, with: settings.smoothOnSpring.timeScaled(speed))
-        neck.move(to: 0, with: settings.smoothOffSpring.timeScaled(speed),
-                  after: (presented ? settings.smoothOffDelayEject : settings.smoothOffDelayAbsorb) * speed)
-
-        let target = presented ? destination : source
-        let heightShare = min(1, max(0, (Double(target.height) - settings.blurOutScaleFromHeight) / settings.blurOutScaleHeightSpan))
-        let lensScale = settings.blurOutMaxScale + (settings.blurOutMinScale - settings.blurOutMaxScale) * heightShare
-        let lensDepth = settings.lensDisplacement * min(1, Double(min(target.width, target.height)) / settings.lensDisplacementSide)
-
-        defocus.cancelChanges()
-        defocus.move(to: 1, with: settings.blurOutSpring.timeScaled(speed))
-        defocus.move(to: 0, with: settings.blurInSpring.timeScaled(speed),
-                     after: (presented ? settings.blurInDelayEject : settings.blurInDelayAbsorb) * speed)
-
-        zoom.cancelChanges()
-        zoom.move(to: lensScale - 1, with: settings.blurOutSpring.timeScaled(speed))
-        zoom.move(to: 0, with: settings.blurInSpring.timeScaled(speed),
-                  after: (presented ? settings.blurInDelayEject : settings.blurInDelayAbsorb) * speed)
-
-        lens.cancelChanges()
-        lens.move(to: lensDepth, with: (presented ? settings.lensOnSpringEject : settings.lensOnSpringAbsorb).timeScaled(speed),
-                  after: presented ? settings.lensOnDelayEject * speed : 0)
-        lens.move(to: 0, with: (presented ? settings.lensOffSpringEject : settings.lensOffSpringAbsorb).timeScaled(speed),
-                  after: (presented ? settings.lensOffDelayEject : settings.lensOffDelayAbsorb) * speed)
-
-        impulses = presented ? impulses.filter { !$0.onSource } : []
-        if !presented { carried.carry(shapeKick.value, velocity: shapeKick.velocity, with: settings.kickCarrySpring.timeScaled(speed)) }
-        sourceCarried.carry(buttonKick.value, velocity: buttonKick.velocity, with: settings.sourceKickCarrySpring.timeScaled(speed))
-        let down: Double = destination.midY >= source.midY ? 1 : -1
-        let weight = down * settings.kickShare(height: Double(destination.height))
-        if presented {
-            impulses.append(Impulse(start: time, kick: settings.kickEjectee, weight: weight, onSource: false))
-        } else {
-            impulses.append(Impulse(start: time, kick: settings.kickAbsorbee, weight: weight, onSource: false))
-            impulses.append(Impulse(start: time, kick: settings.kickSource,
-                                    weight: -down * settings.kickShare(height: Double(source.height)) / 0.5, onSource: true))
-        }
-    }
-
-    public mutating func advance(by delta: Double) {
-        let delta = max(0, delta)
-        time += delta
-        progress.advance(by: delta)
-        presence.advance(by: delta)
-        retention.advance(by: delta)
-        rounding.advance(by: delta)
-        neck.advance(by: delta)
-        defocus.advance(by: delta)
-        lens.advance(by: delta)
-        zoom.advance(by: delta)
-        carried.advance(by: delta)
-        sourceCarried.advance(by: delta)
-    }
-
-    private var layoutSize: CGSize {
-        let width = Double(destination.width)
-        return CGSize(width: width, height: width + (Double(destination.height) - width) * progress.value)
-    }
-
-    private var layoutRadius: Double {
-        let size = layoutSize
-        let half = Double(min(size.width, size.height)) / 2
-        return min(half, max(0, rounding.value))
-    }
-
-    private func kick(onSource: Bool) -> Double {
-        impulses.reduce((onSource ? sourceCarried : carried).value) { sum, impulse in
-            impulse.onSource == onSource ? sum + impulse.weight * impulse.kick.offset(at: time - impulse.start, speed: settings.speed) : sum
-        }
-    }
-
-    private func kickVelocity(onSource: Bool) -> Double {
-        let step = 1e-4
-        return impulses.reduce((onSource ? sourceCarried : carried).velocity) { sum, impulse in
-            guard impulse.onSource == onSource else { return sum }
-            let since = time - impulse.start
-            let change = impulse.kick.offset(at: since + step, speed: settings.speed) - impulse.kick.offset(at: since - step, speed: settings.speed)
-            return sum + impulse.weight * change / (2 * step)
-        }
-    }
-
-    public var frame: LoomMorphFrame {
-        let p = progress.value
-        let from = CGPoint(x: source.midX, y: source.midY), to = CGPoint(x: destination.midX, y: destination.midY)
-        func between(_ share: Double, offset: Double) -> CGPoint {
-            CGPoint(x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share + offset)
-        }
-        let start = Double(source.height) * settings.startingShapeRatio / Double(destination.width)
-        let scale = max(0, start + (1 - start) * p)
-        let layout = layoutSize
-        let shapeKick = kick(onSource: false), sourceKick = kick(onSource: true)
-        let shape = LoomMorphShape(center: between(p, offset: shapeKick),
-                                   size: CGSize(width: layout.width * scale, height: layout.height * scale),
-                                   radius: layoutRadius * scale, scale: scale)
-        let ratio = settings.growingIntermediateShapeRatio
-        let small = max(0, 1 - (1 - ratio) * p)
-        let droplet = LoomMorphShape(center: between(ratio * p, offset: sourceKick),
-                                     size: CGSize(width: source.width * small, height: source.height * small),
-                                     radius: Double(min(source.width, source.height)) * small / 2, scale: small)
-        let blur = max(0, defocus.value)
-        return LoomMorphFrame(progress: p, shape: shape, source: droplet, kick: shapeKick, sourceKick: sourceKick,
-                              outlineBlur: max(0, neck.value),
-                              lensScale: 1 + zoom.value,
-                              lensBlur: settings.lensBlurRadius * blur,
-                              lensDepth: max(0, lens.value), presence: presence.value, retention: retention.value,
-                              elevation: isPresented ? 1 : min(1, max(0, retention.value)))
-    }
+    public mutating func setPresented(_ presented: Bool) { raw = loom_surface_morph_present(raw, presented) }
+    public mutating func advance(by delta: Double) { raw = loom_surface_morph_advance(raw, delta) }
 }

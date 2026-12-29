@@ -3,56 +3,65 @@ import XCTest
 @testable import LoomUI
 
 final class SwipeWheelTests: XCTestCase {
-    private typealias Wheel = LoomSwipeWheel<Int>
-
     func testATrackedSwipeAddsUpAndSwallowsItsMomentum() {
-        var wheel = Wheel()
-        XCTAssertNil(wheel.track(.changed, dx: 5, needsHorizontal: false))
-        XCTAssertEqual(wheel.begin(dx: 4, needsHorizontal: false), 4)
-        XCTAssertEqual(wheel.track(.changed, dx: 5, needsHorizontal: false), .update(9))
-        XCTAssertEqual(wheel.track(.stationary, dx: 0, needsHorizontal: false), .report)
-        XCTAssertEqual(wheel.track(.mayBegin, dx: 0, needsHorizontal: false), .ignore)
-        XCTAssertEqual(wheel.track(.ended, dx: 2, needsHorizontal: false), .end(translation: 11, updates: true, cancelled: false, consumes: true))
-        XCTAssertFalse(wheel.isTracking)
-        XCTAssertTrue(wheel.consumesMomentum(.changed))
-        XCTAssertTrue(wheel.consumesMomentum(.ended))
-        XCTAssertFalse(wheel.consumesMomentum(.changed))
+        let host = Host()
+        host.under = row()
+        host.check(.changed, 5, 0, false, [])
+        host.check(.began, 4, 0, true, ["find", "begin 1", "started", "update 4", "claim"])
+        host.check(.changed, 5, 0, true, ["update 9", "claim"])
+        host.check(.stationary, 0, 0, true, ["claim"])
+        host.check(.mayBegin, 0, 0, true, ["find"])
+        host.check(.ended, 2, 0, true, ["update 11", "end 11 false"])
+        XCTAssertFalse(host.revealWheel.isTracking)
+        XCTAssertTrue(host.send(.changed, momentum: .changed))
+        XCTAssertTrue(host.send(.changed, momentum: .ended))
+        XCTAssertFalse(host.send(.changed, momentum: .changed))
     }
 
     func testACancelledSwipeIgnoresTheLastDelta() {
-        var wheel = Wheel()
-        _ = wheel.begin(dx: 4, needsHorizontal: false)
-        XCTAssertEqual(wheel.track(.cancelled, dx: 9, needsHorizontal: false), .end(translation: 4, updates: false, cancelled: true, consumes: true))
+        let host = Host()
+        host.under = row()
+        XCTAssertTrue(host.send(.began, 4))
+        host.check(.cancelled, 9, 0, true, ["end 4 true"])
     }
 
     func testAHorizontalOnlyHostSkipsTheFirstChangeAndKeepsTheEnd() {
-        var wheel = Wheel()
-        XCTAssertNil(wheel.begin(dx: 6, needsHorizontal: true))
-        XCTAssertEqual(wheel.track(.changed, dx: 5, needsHorizontal: true), .update(0))
-        XCTAssertEqual(wheel.track(.changed, dx: 5, needsHorizontal: true), .update(5))
-        XCTAssertEqual(wheel.track(.cancelled, dx: 5, needsHorizontal: true), .end(translation: 5, updates: false, cancelled: false, consumes: false))
-        XCTAssertFalse(wheel.consumesMomentum(.changed))
+        let host = Host()
+        host.requiresHorizontalRevealStart = true
+        host.under = row()
+        host.check(.began, 6, 0, true, ["find", "begin 1", "started", "claim"])
+        host.check(.changed, 5, 0, true, ["update 0", "claim"])
+        host.check(.changed, 5, 0, true, ["update 5", "claim"])
+        host.check(.cancelled, 5, 0, false, ["end 5 false"])
+        XCTAssertFalse(host.send(.changed, momentum: .changed))
     }
 
     func testAHeldEventIsReleasedOnce() {
-        var wheel = Wheel()
-        XCTAssertNil(wheel.release())
-        wheel.hold(7)
-        XCTAssertFalse(wheel.consumesMomentum(.changed))
-        XCTAssertEqual(wheel.release(), 7)
-        XCTAssertNil(wheel.release())
+        let host = Host()
+        XCTAssertNil(host.revealWheel.release())
+        host.revealWheel.hold("held 7")
+        XCTAssertFalse(host.send(.changed, momentum: .changed))
+        XCTAssertEqual(host.revealWheel.release(), "held 7")
+        XCTAssertNil(host.revealWheel.release())
     }
 
     func testDirectionNeedsAMostlyHorizontalMove() {
-        XCTAssertEqual(Wheel.direction(dx: 3, dy: 1, phase: .began), 1)
-        XCTAssertEqual(Wheel.direction(dx: -3, dy: 1, phase: .changed), -1)
-        XCTAssertNil(Wheel.direction(dx: 3, dy: 3, phase: .changed))
-        XCTAssertNil(Wheel.direction(dx: 3, dy: 0, phase: .ended))
-        XCTAssertTrue(Wheel.isVertical(dx: 3, dy: -3))
-        XCTAssertFalse(Wheel.isVertical(dx: 0, dy: 0))
-        XCTAssertTrue(Wheel.canStart(dx: 0, dy: 5, needsHorizontal: false))
-        XCTAssertFalse(Wheel.canStart(dx: 2, dy: 1, needsHorizontal: true))
-        XCTAssertTrue(Wheel.canStart(dx: 2, dy: 0, needsHorizontal: true))
+        let host = Host()
+        host.under = row()
+        host.check(.began, 3, 1, true, ["find", "begin 1", "started", "update 3", "claim"])
+        host.check(.began, 0, 0, true, ["close true", "find"])
+        host.check(.changed, -3, 1, true, ["begin -1", "started", "update -3", "claim"])
+        host.check(.began, 0, 0, true, ["close true", "find"])
+        host.check(.changed, 3, 3, false, ["replay held 3"])
+        host.revealWheelCandidate = row()
+        host.check(.ended, 3, 0, false, [])
+        host.isRevealOpen = true
+        host.check(.changed, 3, -3, false, ["close true"])
+        host.check(.changed, 0, 0, false, [])
+        host.check(.began, 0, 5, false, ["find", "close true"])
+        host.requiresHorizontalRevealStart = true
+        host.check(.began, 2, 1, false, [])
+        host.check(.began, 2, 0, true, ["find", "begin 1", "started", "claim"])
     }
 
     private final class Host: LoomSwipeWheelHost {
@@ -85,6 +94,11 @@ final class SwipeWheelTests: XCTestCase {
         func revealScrollStarted() { log.append("started") }
         func claimRevealScroll(_ event: CGPoint) { log.append("claim") }
         func replayRevealScroll(_ held: String) { log.append("replay " + held) }
+
+        func check(_ phase: LoomEventPhase, _ dx: CGFloat, _ dy: CGFloat, _ used: Bool, _ events: [String], file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(send(phase, dx, dy), used, file: file, line: line)
+            XCTAssertEqual(log, events, file: file, line: line)
+        }
 
         func send(_ phase: LoomEventPhase, _ dx: CGFloat = 0, _ dy: CGFloat = 0, momentum: LoomEventPhase = [], at point: CGPoint? = CGPoint(x: 3, y: 0)) -> Bool {
             log = []

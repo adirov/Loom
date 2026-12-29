@@ -7839,6 +7839,39 @@ macro_rules! control_calls {
 }
 
 use crate::shader::Grid;
+use loom_motion::surface;
+use crate::surface_menu;
+
+control_calls! {
+    fn loom_surface_morph_settings() -> surface::MorphSettings = Default::default(), Default::default();
+    fn loom_surface_menu_settings() -> surface::MenuSettings = Default::default(), Default::default();
+    fn loom_surface_morph_settings_equal(a:surface::MorphSettings,b:surface::MorphSettings) -> bool = Default::default(), a == b;
+    fn loom_surface_spring_step(v:surface::Value,delta:f64) -> surface::Value = Default::default(), v.spring.step(v,delta);
+    fn loom_surface_spring_unit(spring:surface::Spring,time:f64) -> f64 = Default::default(), spring.unit(time);
+    fn loom_surface_kick(kick:surface::Kick,time:f64,speed:f64) -> f64 = Default::default(), kick.offset(time,speed);
+    fn loom_surface_kick_share(settings:surface::MorphSettings,height:f64) -> f64 = Default::default(), settings.share(height);
+    fn loom_surface_shape_rect(shape:surface::Shape) -> loom_motion::Rect = Default::default(), shape.rect();
+    fn loom_surface_shape_content(shape:surface::Shape,height:f64,lens:f64) -> loom_motion::Point = Default::default(), shape.content(height,lens);
+    fn loom_surface_opacity(value:f64) -> f64 = Default::default(), surface::unit(value);
+    fn loom_surface_morph(source:loom_motion::Rect,destination:loom_motion::Rect,radius:f64,settings:surface::MorphSettings,shown:bool) -> surface::Morph = Default::default(), surface::Morph::new(source,destination,radius,settings,shown);
+    fn loom_surface_morph_rest(morph:surface::Morph) -> bool = Default::default(), morph.at_rest();
+    fn loom_surface_morph_present(morph:surface::Morph,shown:bool) -> surface::Morph = Default::default(), {let mut m = morph; m.present(shown); m};
+    fn loom_surface_morph_advance(morph:surface::Morph,delta:f64) -> surface::Morph = Default::default(), {let mut m = morph; m.advance(delta); m};
+    fn loom_surface_morph_frame(morph:surface::Morph) -> surface::MorphFrame = Default::default(), morph.frame(morph.destination);
+    fn loom_surface_scaled(spring:surface::Spring,factor:f64) -> surface::Spring = spring, spring.scaled(factor);
+    fn loom_surface_menu(morph:surface::Morph,count:isize,reduced:bool,settings:surface::MenuSettings) -> LoomBridgeAnswer = FAILED_ANSWER,
+        surface_menu::store(surface::Menu::new(morph,count,reduced,settings));
+    fn loom_surface_menu_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, surface_menu::store(surface_menu::access(id, |m| *m));
+    fn loom_surface_menu_rest(id:u64) -> bool = false, surface_menu::access(id, |m| m.at_rest());
+    fn loom_surface_menu_rect(id:u64) -> loom_motion::Rect = Default::default(), surface_menu::access(id, |m| m.rect());
+    fn loom_surface_menu_row(id:u64,point:loom_motion::Point) -> isize = -1, surface_menu::access(id, |m| m.row(point));
+    fn loom_surface_menu_frame(id:u64) -> surface::MenuFrame = Default::default(), surface_menu::access(id, |m| m.frame());
+    fn loom_surface_menu_morph(id:u64) -> surface::Morph = Default::default(), surface_menu::access(id, |m| m.morph);
+    fn loom_surface_menu_config(id:u64,settings:surface::MenuSettings) -> () = (), surface_menu::access(id, |m| m.settings = settings);
+    fn loom_surface_menu_step(id:u64,action:u8,point:loom_motion::Point,row:isize,delta:f64) -> surface_menu::Status = Default::default(),
+        surface_menu::access(id, |m| { m.act(action,point,row,delta); surface_menu::Status::from(&*m) });
+}
+
 
 control_calls! {
     fn loom_shader_grid(w:f64,h:f64,b:f64,limit:usize) -> Grid = Grid::default(),

@@ -58,6 +58,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     private(set) var listsMoved = false, scrollGeneration = 0, scrolls: [LoomRustScroll] = [], surface: Surface?
     private var rowCounts: [ObjectIdentifier: Int] = [:]
     private(set) var raisedScrolls: [ObjectIdentifier] = []
+    private(set) var scrolling = false
     private(set) var turnedList: LoomRustPlace?
     var holdsLists: Bool { (hasRow || !isAwake) && !scrolls.isEmpty }
     var isPulled: Bool { scrolls.contains { $0.isPulled } }
@@ -366,19 +367,14 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     private var glideOwner: (id: Int, index: Int)?
-    private var glideLink: (id: Int, link: ElementLink)?
 
     var glideTarget: (element: Element, offset: CGFloat)? {
         // A list keeps its identity when rows arrive, but its index in the motion report can change.
         if glideOwner == nil, var answer = observe([.string("glideOwner")]), let id = answer.integer(8), let index = answer.count() {
             glideOwner = (Int(truncatingIfNeeded: id), index)
         }
-        guard let runtime, let owner = glideOwner, let scroll = scrolls.first(where: { $0.instance == owner.index }) else { return nil }
-        if let held = glideLink, held.id == owner.id, let element = held.link.element, LoomLazyAnchor.isAttached(element, in: runtime) {
-            return (element, scroll.offset.y)
-        }
-        guard let element = element(owner.id, scroll.node) else { return nil }
-        glideLink = (owner.id, element.link)
+        guard let owner = glideOwner, let scroll = scrolls.first(where: { $0.instance == owner.index }),
+              let element = element(owner.id, scroll.node) else { return nil }
         return (element, scroll.offset.y)
     }
 
@@ -400,8 +396,8 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     func element(_ id: Int, _ node: Int32) -> Element? {
-        let matches = handles(runtime?.elements { $0.node == node }[node] ?? []).filter { $0.id == id }
-        return matches.count == 1 ? matches[0].element : nil
+        guard let element = session?.projectedElement(instance: UInt64(truncatingIfNeeded: id)), element.node == node else { return nil }
+        return element
     }
 
     func takeCalls(_ name: String) -> [(Element, Value)] {
@@ -496,9 +492,9 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func pinRows(_ instance: Int) -> (LoomPinRows, [CGFloat])? {
         if let pinTable, pinTable.scroll == instance { return pinTable.table }
-        guard var data = observe([.string("pinRows"), .int(instance), .double(now)]), let way = data.items(minimum: 8, { $0.double().map { CGFloat($0) } }), let rows = LoomPinRows(data) else { return nil }
-        pinTable = (instance, (rows, way))
-        return (rows, way)
+        guard let session, let table = RowPins.pinRows(session, instance, now) else { return nil }
+        pinTable = (instance, table)
+        return table
     }
 
     func pinEntries() -> [LoomRowPinEntry]? {
@@ -532,10 +528,11 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return observe([.string(name)] + (asList ? [.list(new)] : new)) != nil && tick()
     }
 
-    func mark(_ selection: TextSelection?, _ ink: (Element) -> Ink) -> Bool {
+    func mark(_ selection: TextSelection?, _ ink: (Element) -> Ink, _ rects: (Element, Range<Int>) -> [CGRect] = { _, _ in [] }) -> Bool {
         give("markText", asList: false) { way in
             guard let selection, !selection.range.isEmpty, let e = selection.element, let way = way(e) else { return [] }
-            return [.list(way), .int(selection.range.lowerBound), .int(selection.range.upperBound), .int(Int(ink(e).packed))]
+            let boxes = rects(e, selection.range)
+            return [.list(way), .int(selection.range.lowerBound), .int(selection.range.upperBound), .int(Int(ink(e).packed))] + (boxes.isEmpty ? [] : [.list(boxes.map { .list($0.told) })])
         }
     }
 
@@ -858,6 +855,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     func readMotion(turnedAt time: Double? = nil) -> Bool {
         (lastScroll, glideOwner, framesCurrent) = (nil, nil, false)
         guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.readHostMotion(bytes) else { return false }
+        scrolling = motion.flags & 4 != 0
         pagerStepped = true
         let moved = time == nil ? nil : zip(scrolls, motion.scrolls).first { $0.instance == $1.instance && $0.node == $1.node && $0.offset.y != $1.offset.y }
         if hasRow, motion.flags & 32 == 0, let runtime {
@@ -880,6 +878,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
 extension Screen {
     public func revealRow(_ id: String, scale: CGFloat, animated: Bool, flash: Bool) -> Bool {
+        guard RustHostedPage.rustOnly || drawsRustPage else { return false }
         if hostedPage == nil, let view = hostingView, updateHostedPage(view.bounds.size, scale: scale, time: clock.now) != nil { return false }
         guard let page = hostedPage, page.settle(), var reply = page.observe([.string("revealRow"), .string(id), .double(scale), .bool(animated), .bool(flash)]),
               reply.byte() == 1, page.tick() else { return false }
@@ -918,7 +917,7 @@ extension Screen {
         if painter.isStage { return "stage" }
         if reorder != nil, hostedPage?.hasRow != true || painter.art != nil && document.nodes.contains(where: { $0.kind == .image }) { return "rows are dragged" }
         if painter.swipes.tracks, hostedPage?.shows(runtime, theme, themeIdentity) != true { return "scrolling" }
-        if !scrollActions.isIdle && !runtime.hasGeometryBindings || wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
+        if wheelRoll != nil || hostedPage == nil && (elasticEdge != nil || painter.scrolled.map { indicator($0.element) > 0 } == true) { return "scrolling" }
         if !slides.isEmpty || hostedPage == nil && painter.strips.contains(where: { $0.element?.revealAnimationFrom.isNaN == false }) { return "pages turn" }
         if !nested.isEmpty { return "child page" }
         if runtime.pageResourceLists == nil { return "prepared rows" }
@@ -931,10 +930,15 @@ extension Screen {
         let pictures = painter.layers.values.compactMap { e, parts, _ in e.map { (source: Painter.source($0), id: LayerPart.picture(of: parts, filling: $0.frame.size)) } }
         painter.artworks = Dictionary(grouping: pictures, by: \.source).compactMapValues { same in Set(same.map(\.id)).count == 1 ? same[0].id : nil }
         takeUpdates(in: size)
-        if runtime.pageSession != nil, !scrollActions.isIdle {
+        let scrolling = !scrollActions.isIdle
+        if scrolling {
+            if let page = hostedPage, page.places(runtime).contains(where: { $0.element.overscroll != 0 && $0.element.scrollOffset != $0.place.offset }) {
+                relayout()
+                page.readMotion()
+            }
             hostedPage?.isAwake = true
             guard hostedPage?.settle() != false else { return "pending scroll" }
-            _ = scrollActions.update(self, session: session, time: time)
+            scrollActions.submit(self)
         }
         (session.engine.scale, session.engine.interfaceScale) = (CGFloat(scale), RenderWindows.current.interfaceScale)
         painter.scale = CGFloat(scale)
@@ -948,7 +952,15 @@ extension Screen {
         let insets = hostingView?.hostScrollInsets ?? fittedList.map { (top: $0.contentInsetTop, bottom: $0.contentInsetBottom) }
         let step = { held.update(runtime, palette: self.theme, theme: self.themeIdentity, type: self.type, names: self.hostingView?.registeredTextNames, hostText: { self.rustHostText($0) }, size: size, scale: scale, time: time, flags: flags, insets: insets, pause: self.hostLoopPause, layout: { self.relayout() }) }
         func failure(_ operation: String) -> String { "prepare surface \(operation) \(runtime.pageSession?.failure as? LoomPageFailure ?? .unavailable)" }
+        #if !LOOM_NO_SWIFT_ENGINE
+        let moves = scrolling || held.scrolling
+        #endif
         guard step() else { return failure("render") }
+        #if !LOOM_NO_SWIFT_ENGINE
+        if moves || held.scrolling {
+            guard runtime.adoptFrames(runtime) else { return failure("scroll frames") }
+        }
+        #endif
         guard held.giveGradientSpaces() else { return failure("gradient spaces") }
         session.engine.hostedSession = held.session
         held.retireArtworkSlots()
@@ -978,7 +990,15 @@ extension Screen {
         guard held.conceal(in: self, flights: painter.flights), held.giveHolds() else { return failure("views that the app hides or holds") }
         painter.pulses.removeSettled(at: time)
         guard held.followHost(painter.pulses), held.giveGlassPresses(of: self) else { return failure("effects") }
-        guard held.mark(painter.selection, painter.selectionInk(of:)) else { return failure("marked text") }
+        if let selection = painter.selection {
+            if runtime.hasPendingChanges { _ = runtime.flush() }
+            if selection.element?.style.selectable != true || selection.element.map({ type.selectable($0).text.utf8.elementsEqual(selection.text.utf8) }) != true {
+                painter.selection = nil
+            }
+        }
+        guard held.mark(painter.selection, painter.selectionInk(of:), { e, range in
+            type.hosted(e).map { $0.frames($0.text.units(range)) } ?? []
+        }) else { return failure("marked text") }
         guard held.giveHostTexts(rustHostText) else { return failure("host text layouts") }
         if runtime.pageSession == nil, wantedFocus != nil, hasKeyboard(), !Self.rustKeys { return "keyboard focus" }
         return nil

@@ -10,6 +10,23 @@ final class SurfaceMenuInteractionTests: XCTestCase {
                         destinationRadius: 32, rowCount: 5, reducesMotion: reducesMotion, presented: presented)
     }
 
+    func testSamplingACopyDoesNotAdvanceOrReconfigureTheLiveMenu() {
+        var live = menu()
+        live.open()
+        var sample = live
+        sample.advance(by: 0.4)
+        sample.select(2)
+        XCTAssertTrue(live.isPresented)
+        XCTAssertEqual(live.time, 0)
+        XCTAssertEqual(live.takeEvents(), [.opened])
+        XCTAssertEqual(sample.takeEvents(), [.opened, .selected(2), .dismissed])
+        var other = live
+        other.settings.rowHeight = 20
+        let point = CGPoint(x: 150, y: 340)
+        XCTAssertEqual(other.row(at: point), 2)
+        XCTAssertEqual(live.row(at: point), 1)
+    }
+
     func testAQuickTapOpensOnReleaseAtTheUnpressedAnchor() {
         var value = menu()
         value.pointerDown(at: button)

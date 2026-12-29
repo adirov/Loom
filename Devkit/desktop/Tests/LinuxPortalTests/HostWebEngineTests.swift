@@ -87,6 +87,45 @@ final class HostWebEngineTests: XCTestCase {
         _ = firstPage
     }
 
+    func testALateEndFromAnOldGenerationDoesNotClearAReopenedPage() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper-1"))
+        let firstClient = Client()
+        let firstPage = makePage(client: firstClient)
+        let oldGeneration = engine.currentGeneration
+        engine.handleEvent(2, 0, "", generation: oldGeneration)
+        XCTAssertFalse(engine.isRunning)
+
+        XCTAssertTrue(engine.start("helper-2"))
+        let secondClient = Client()
+        let secondPage = makePage(client: secondClient)
+        engine.handleEvent(2, 0, "", generation: oldGeneration)
+
+        XCTAssertTrue(engine.isRunning)
+        XCTAssertTrue(engine.latest === secondPage)
+        drainMainQueue()
+        XCTAssertEqual(firstClient.crashCount, 1)
+        XCTAssertEqual(secondClient.crashCount, 0)
+        _ = firstPage
+    }
+
+    func testAReopenedHelperDoesNotOwnAnOldPage() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper-1"))
+        let page = makePage(client: Client())
+        let generation = engine.currentGeneration
+        engine.handleEvent(2, 0, "", generation: generation)
+        XCTAssertFalse(engine.isRunning)
+
+        XCTAssertTrue(engine.start("helper-2"))
+        XCTAssertFalse(engine.owns(page))
+        _ = page
+    }
+
     func testExitWhileMakingPaneDoesNotLeaveAnUnopenedPageAfterRestart() {
         let engine = HostWebEngine.shared
         engine.startHelper = { _ in true }
@@ -424,4 +463,23 @@ final class HostWebEngineTests: XCTestCase {
         XCTAssertEqual(secondResult, true)
         XCTAssertTrue(engine.isRunning)
     }
+
+    func testTextAndDrawnEventsWithAnOldGenerationAreIgnored() {
+        let engine = HostWebEngine.shared
+        engine.startHelper = { _ in true }
+
+        XCTAssertTrue(engine.start("helper"))
+        let client = Client()
+        let page = makePage(client: client)
+        let oldGeneration = engine.currentGeneration &- 1
+
+        engine.handleEvent(0, 0, "{\"event\":\"started\",\"page\":\(page.id)}", generation: oldGeneration)
+        engine.handleEvent(1, page.id, "", generation: oldGeneration)
+        drainMainQueue()
+
+        XCTAssertTrue(client.stages.isEmpty)
+        XCTAssertNil(page.picture)
+        _ = page
+    }
+
 }

@@ -219,6 +219,7 @@ mod picture_layer;
 mod clock;
 mod scroll;
 mod menu;
+mod surface_menu;
 mod find_text;
 mod flight;
 mod access;

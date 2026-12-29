@@ -62,9 +62,16 @@ public struct LoomLinearOptions: Equatable {
         }
     }
 
+    private static let playbackShape = LoomShape.of(sorted: ["begin", "duration", "offset", "seek", "speed"])
+
     public static func playback(_ v: Value) -> Playback? {
-        guard case let .record(p) = v, let duration = p["duration"]?.asDouble else { return nil }
-        return Playback(duration: duration, begin: p["begin"]?.asDouble, offset: p["offset"]?.asDouble ?? 0, speed: Float(p["speed"]?.asDouble ?? 1), seek: p["seek"]?.asDouble.flatMap { Int(exactly: $0.rounded(.towardZero)) })
+        guard case let .record(p) = v else { return nil }
+        let regular = p.shape === playbackShape
+        func number(_ index: Int) -> Double? {
+            regular ? p.values[index].asDouble : p[playbackShape.keys[index]]?.asDouble
+        }
+        guard let duration = number(1) else { return nil }
+        return Playback(duration: duration, begin: number(0), offset: number(2) ?? 0, speed: Float(number(4) ?? 1), seek: number(3).flatMap { Int(exactly: $0.rounded(.towardZero)) })
     }
 }
 

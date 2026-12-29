@@ -177,6 +177,7 @@ pub struct MarkedText {
     pub from: u32,
     pub to: u32,
     pub color: u32,
+    pub stamp: u32,
 }
 
 pub struct TextSpot {
@@ -441,6 +442,8 @@ pub struct PageLayout {
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
     marked: Option<(InstanceId, MarkedText)>,
+    marked_rects: Vec<Frame>,
+    marked_stamp: u32,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
     pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
@@ -648,6 +651,8 @@ impl Default for PageLayout {
             text_rolls: Default::default(),
             uncovered_texts: Default::default(),
             marked: None,
+            marked_rects: Vec::new(),
+            marked_stamp: 0,
             found_marks: Default::default(),
             raised_in_scrolls: Default::default(),
             host_layers: Default::default(),
@@ -1677,18 +1682,40 @@ impl PageLayout {
         self.layout.tree.is_live(view.element) && self.identity(view.element) == view.id
     }
 
-    pub(crate) fn mark_text(&mut self, marked: Option<(InstanceId, MarkedText)>) -> bool {
-        if self.marked == marked {
+    pub(crate) fn mark_text(&mut self, marked: Option<(InstanceId, MarkedText)>, rects: Vec<Frame>) -> bool {
+        let mut next = marked;
+        if let Some((id, text)) = &mut next {
+            if !rects.is_empty() {
+                let same = self.marked.is_some_and(|(old_id, old)| old_id == *id && old.stamp != 0)
+                    && self.marked_rects == rects;
+                text.stamp = if same {
+                    self.marked.unwrap().1.stamp
+                } else {
+                    self.marked_stamp = self.marked_stamp.wrapping_add(1).max(1);
+                    self.marked_stamp
+                };
+            }
+        }
+        if self.marked == next && self.marked_rects == rects {
             return false;
         }
-        let texts = [self.marked, marked].map(|marked| marked.and_then(|(id, _)| self.live(id)));
-        self.marked = marked;
+        let texts = [self.marked, next].map(|marked| marked.and_then(|(id, _)| self.live(id)));
+        self.marked = next;
+        self.marked_rects = rects;
         texts.into_iter().flatten().for_each(|e| self.repaint(e));
         true
     }
 
     pub fn marked_text(&self, e: u32) -> Option<MarkedText> {
         self.marked.filter(|(id, _)| self.identity(e) == *id).map(|(_, text)| text)
+    }
+
+    pub fn marked_rects(&self, e: u32) -> &[Frame] {
+        if self.marked.is_some_and(|(id, _)| self.identity(e) == id) {
+            &self.marked_rects
+        } else {
+            &[]
+        }
     }
 
     pub(crate) fn live(&self, id: InstanceId) -> Option<u32> {

@@ -1,10 +1,12 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
 pub struct Size {
     pub width: f64,
     pub height: f64,
@@ -19,6 +21,7 @@ pub struct Insets {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
 pub struct Rect {
     pub origin: Point,
     pub size: Size,

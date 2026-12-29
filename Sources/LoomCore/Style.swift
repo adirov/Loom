@@ -38,9 +38,25 @@ public enum ColorRef: Hashable {
         return parse(text, 1)
     }
 
+    private static let lock = NSLock()
+    private static var colors = [(String, ColorRef)?](repeating: nil, count: 12 * (maxMixedLength + 1))
+
     private static func parse(_ text: String, _ mode: UInt64) -> ColorRef? {
         let size = text.utf8.count
         guard size <= maxMixedLength else { return nil }
+        let index = (3 * size + Int(mode)) * 4 + (Int(text.utf8.last ?? 0) & 3)
+        lock.lock()
+        if let (name, color) = colors[index], name == text {
+            lock.unlock()
+            return color
+        }
+        lock.unlock()
+        guard let value = decode(text, mode, size) else { return nil }
+        if text.utf8.allSatisfy({ $0 < 128 }) { lock.withLock { colors[index] = (text, value) } }
+        return value
+    }
+
+    private static func decode(_ text: String, _ mode: UInt64, _ size: Int) -> ColorRef? {
         let leaf = loom_color_leaf(mode, text, size)
         switch leaf >> 32 {
         case 0: return .rgba(UInt32(truncatingIfNeeded: leaf))

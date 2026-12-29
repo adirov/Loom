@@ -146,7 +146,21 @@ pub(super) fn shape_host_text(
         blocks.push(block);
         Ok(())
     };
+    let emit_selection = |output: &mut TextOutput<'_>| -> Result<(), Error> {
+        if let Some(marked) = request.marked
+            && !request.marked_rects.is_empty()
+        {
+            let frames: Vec<Frame> = request
+                .marked_rects
+                .iter()
+                .map(|&r| Frame { x: origin[0] + r.x, y: origin[1] + r.y, width: r.width, height: r.height })
+                .collect();
+            loom_render::selection_shape::corners(&frames, marked.color, |corner| output.background(corner))?;
+        }
+        Ok(())
+    };
     if !interleaved {
+        emit_selection(output)?;
         let mut after_letters = false;
         for step in &layout.steps {
             match step {
@@ -177,6 +191,9 @@ pub(super) fn shape_host_text(
             letters_end
         };
         output.part(TextPart { opacity: 1., ..Default::default() }, |output| {
+            if start == 0 {
+                emit_selection(output)?;
+            }
             for step in &layout.steps[start..letters_start] {
                 if let HostTextStep::Fill { rect, color } = *step {
                     emit_fill(output, rect, color, false)?;

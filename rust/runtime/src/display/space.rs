@@ -74,7 +74,10 @@ impl Spaced {
         (&self.name, self.samples, self.sample_at)
     }
 
-    pub(super) fn draw_viewport(&self, page: &PageLayout, shell: Shell, samples: usize, pen: &mut Pen<'_>) {
+    pub(super) fn draw_viewport(&self, page: &PageLayout, frame: Frame, spacing: f64, pen: &mut Pen<'_>) {
+        let height = pen.screen()[1];
+        let samples = (height / spacing).ceil().clamp(1., 255.) as usize + 1;
+        let shell = Shell { frame: Frame { y: 0., height, ..frame }, radii: [0.; 4], smooth: false };
         let gradient = pen.into.gradients.len() as u32;
         Self { samples, ..self.clone() }.draw(page, shell, shell.frame.y, pen);
         if pen.into.gradients.len() > gradient as usize {

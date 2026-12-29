@@ -202,17 +202,76 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertTrue((Int(o.x + emBox.maxX)..<Int(o.x + emBase.size.width)).contains { x in (Int(o.y)..<Int(o.y + emBase.size.height)).contains { isDark(emPic.rgb(x, $0)) } })
         XCTAssertFalse((Int(o.x + emBox.minX) + 4..<Int(o.x + emBox.maxX) - 4).contains { x in (Int(o.y)..<Int(o.y + emBase.size.height)).contains { isDark(emPic.rgb(x, $0)) } })
         let world = try layout("world"), worldSwift = try show(world, rust: false).0, base = try layout("hello")
-        let (plainPng, screen) = try show(base)
         let mid = CGPoint(x: o.x + base.size.width / 2, y: o.y + base.size.height / 2)
+        let (plainPng, screen) = try show(base)
         screen.down(mid, button: 0, clicks: 2, modifiers: 0)
         screen.up(mid, button: 0, clicks: 2, modifiers: 0)
         XCTAssertEqual(screen.selectedText, "hello")
-        XCTAssertEqual(try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2) }, plainPng)
+        let rustSelected = try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2) }
+        XCTAssertNotEqual(rustSelected, plainPng)
         XCTAssertTrue(screen.drawsRustPage)
         view?.runtime.set("text", spans(world))
         XCTAssertEqual(try captureData(size, 1) { screen.frame(self.size, scale: $0, time: 2.05) }, worldSwift)
+        XCTAssertNil(screen.selectedText)
         XCTAssertTrue(screen.drawsRustPage)
         XCTAssertEqual(try show(base.withHighlight([CGRect(x: 0, y: 0, width: 20, height: 16)], color: red)).0, plainPng)
+    }
+
+    func testRustDrawsHostTextSelection() throws {
+        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
+        let reg = LoomHostText(limit: 32, keepsTextForRegistration: true), o = CGPoint(x: 8, y: 8)
+        let doc = try LoomCompiler.compile("state text = []\nScrollView { Text(spans: text).selectable().padding(8) }.frame(width: 320, height: 220).background(\"background\")")
+        let one = try layout("hello selectable world", width: 240)
+        let many = try layout("First selectable line wraps cleanly onto a second line for marking", width: 150)
+        XCTAssertGreaterThan(many.lines.count, 1)
+        func run(_ item: LoomHostTextLayout, _ multi: Bool, _ theme: LoomTheme, _ scale: Double, _ active: Bool) throws -> (plain: Data, selected: Data, cleared: Data) {
+            let id = multi ? "sel/many" : "sel/one"
+            let sp = LoomHostText.spans(id: id, generation: reg.register(id, item), text: item.string as String)
+            let v = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: ["text": sp], frame: CGRect(origin: .zero, size: size), trust: .app, hostTextRegistry: reg)
+            view = v
+            let s = try XCTUnwrap(v.surface as? Screen)
+            s.painter.glass.keyWindow = { active }
+            let plain = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 1) }
+            if multi {
+                let a = CGPoint(x: o.x + 12, y: o.y + 8), b = CGPoint(x: o.x + 90, y: o.y + item.size.height - 6)
+                s.down(a, button: 0, clicks: 1, modifiers: 0)
+                s.move(b, held: true)
+                s.up(b, button: 0, clicks: 1, modifiers: 0)
+            } else {
+                let p = CGPoint(x: o.x + 20, y: o.y + item.size.height / 2)
+                s.down(p, button: 0, clicks: 2, modifiers: 0)
+                s.up(p, button: 0, clicks: 2, modifiers: 0)
+            }
+            XCTAssertFalse((s.selectedText ?? "").isEmpty)
+            let selected = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 2) }
+            XCTAssertTrue(s.drawsRustPage, s.fallbackReason ?? "")
+            s.down(CGPoint(x: 300, y: 200), button: 0, clicks: 1, modifiers: 0)
+            s.up(CGPoint(x: 300, y: 200), button: 0, clicks: 1, modifiers: 0)
+            let cleared = try captureData(size, scale) { s.frame(self.size, scale: $0, time: 3) }
+            return (plain, selected, cleared)
+        }
+        for (item, multi) in [(one, false), (many, true)] {
+            for theme in [LoomTheme.light, .dark] {
+                for scale in [1.0, 1.5] {
+                    let key = try run(item, multi, theme, scale, true), off = try run(item, multi, theme, scale, false)
+                    XCTAssertNotEqual(key.selected, key.plain)
+                    XCTAssertNotEqual(off.selected, off.plain)
+                    XCTAssertNotEqual(key.selected, off.selected)
+                    XCTAssertEqual(key.cleared, key.plain)
+                    let kp = try XCTUnwrap(TestPNG.decode(key.selected)), pp = try XCTUnwrap(TestPNG.decode(key.plain)), op = try XCTUnwrap(TestPNG.decode(off.selected))
+                    var tinted = 0, gray = 0
+                    for y in Int(o.y * scale)..<Int((o.y + item.size.height) * scale) {
+                        for x in Int(o.x * scale)..<Int((o.x + item.size.width) * scale) {
+                            let c = kp.rgb(x, y), p = pp.rgb(x, y), g = op.rgb(x, y)
+                            if c != p && c.b > c.r + 10 { tinted += 1 }
+                            if g != p && abs(g.r - g.g) <= 2 && abs(g.g - g.b) <= 2 { gray += 1 }
+                        }
+                    }
+                    XCTAssertGreaterThan(tinted, multi ? 80 : 30)
+                    XCTAssertGreaterThan(gray, multi ? 80 : 30)
+                }
+            }
+        }
     }
 
     func testLazyListDeliversAllVisibleHostTextsAndRests() throws {

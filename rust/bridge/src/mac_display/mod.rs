@@ -437,6 +437,15 @@ fn snapped(frame: Frame, scale: f64) -> Frame {
     placed
 }
 
+fn snapped_text(frame: Frame, scale: f64) -> Frame {
+    let placed = snapped(frame, scale);
+    let points = |v: f64| (v + 1e-6).floor();
+    if points(placed.width) >= points(frame.width) {
+        return placed;
+    }
+    Frame { width: (frame.width * scale - 1e-6).ceil() / scale, ..placed }
+}
+
 fn wallpaper_axis(
     size: [f64; 2],
     direction: [f64; 2],
@@ -2684,6 +2693,7 @@ impl Presenter {
                     };
                     let snap = !moves && snap_prop != Value::Bool(false);
                     let content_frame = |frame| if snap { snapped(frame, scale) } else { frame };
+                    let text_frame = |frame| if snap { snapped_text(frame, scale) } else { frame };
                     match op {
                         Op::Text {
                             frame,
@@ -2697,11 +2707,11 @@ impl Presenter {
                                 style.flags |= 1 << 8;
                             }
                             let pad = s.layout.insets(cmd.element);
-                            let frame = content_frame(frame);
+                            let frame = text_frame(frame);
                             let (width, height) = own_sizes
                                 .filter(|_| moves && shown_letters.is_none() && item.kind == Kind::Text as u8)
                                 .map_or((frame.width, frame.height), |(size, _)| size);
-                            style.rect(content_frame(Frame {
+                            style.rect(text_frame(Frame {
                                 x: frame.x + pad.leading,
                                 y: frame.y + pad.top,
                                 width: (width - pad.horizontal()).max(0.),
@@ -3805,6 +3815,27 @@ fn scrolling_a_whole_pixel_picture_across_zero_keeps_its_size() {
                 assert_eq!(placed.y + placed.height, ((21. - offset) * scale).round() / scale);
             }
         }
+    }
+}
+
+#[test]
+fn a_text_keeps_its_measured_points_at_every_interface_scale() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    for (padding, inset) in [("", 0.), (".padding(h: 6)", 12.)] {
+        let labels: String = (25..40).map(|w| format!("Text(\"{w}\").frame(width: {w}, height: 16){padding}\n")).collect();
+        let page = hosted_document(&test_document(&format!("VStack(alignment: .leading) {{ {labels} }}.padding(leading: 16.5)")), 1);
+        for scale in [1., 1.1, 1.25, 1.75, 2., 2.1, 2.2, 2.5, 3., 3.5, 4.] {
+            let tree = crate::page::with_display(page, |s, labels| Presenter::default().collect_frame(s, scale, &mut None, Some(labels)))
+                .flatten().unwrap();
+            let texts: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 9).collect();
+            assert_eq!(texts.len(), 15);
+            for text in texts {
+                let (asked, width) = (text.name.parse::<f64>().unwrap() - inset, text.style.frame[2]);
+                assert!(width + 1e-6 >= asked && width < asked + 2. / scale, "{asked} at {scale}: {width}");
+                assert!((width * scale - (width * scale).round()).abs() < 1e-6, "{asked} at {scale}: {width}");
+            }
+        }
+        assert!(crate::free(page));
     }
 }
 

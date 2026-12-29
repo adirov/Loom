@@ -376,6 +376,8 @@ final class RecordTests: XCTestCase {
 
     func testPlaybackReadsTheRecordAfterFieldOrderChanges() {
         XCTAssertNil(LoomLinearOptions.playback(.record(["begin": 4])))
+        let full = LoomLinearOptions.playback(.record(["duration": 30, "speed": 2, "begin": 9, "seek": 7, "offset": 3]))
+        XCTAssertEqual(full, .init(duration: 30, begin: 9, offset: 3, speed: 2, seek: 7))
         let first = LoomLinearOptions.playback(.record(["duration": 8, "speed": 2, "offset": 3, "seek": 2.9]))
         XCTAssertEqual(first, .init(duration: 8, begin: nil, offset: 3, speed: 2, seek: 2))
         let second = LoomLinearOptions.playback(.record(["duration": 5, "begin": 4, "seek": .double(1e300)]))

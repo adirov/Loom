@@ -25,8 +25,9 @@ const TEXT: u8 = 1;
 const PIXELS: u8 = 2;
 const HEAD: usize = 28;
 
-type Tell = extern "C" fn(u32, u32, char_p::Raw);
+type Tell = extern "C" fn(u64, u32, u32, char_p::Raw);
 type Type = extern "C" fn(u32, u32, char_p::Raw, char_p::Raw);
+type Listener = (Tell, u64);
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
@@ -98,23 +99,23 @@ fn draw(body: &[u8]) -> Option<u32> {
     sheet.draw(place, rows).then_some(page)
 }
 
-fn tell(event: Tell, told: Told, page: u32, text: String) {
+fn tell((event, generation): Listener, told: Told, page: u32, text: String) {
     if let Ok(text) = char_p::Box::try_from(text) {
-        event(told as u32, page, text.as_ref().into());
+        event(generation, told as u32, page, text.as_ref().into());
     }
 }
 
-fn follow(mut stream: UnixStream, mut child: Child, event: Tell) {
+fn follow(mut stream: UnixStream, mut child: Child, listener: Listener) {
     while let Ok((kind, body)) = read(&mut stream) {
         match kind {
             TEXT => {
                 if let Ok(text) = String::from_utf8(body) {
-                    tell(event, Told::Text, 0, text);
+                    tell(listener, Told::Text, 0, text);
                 }
             }
             PIXELS => {
                 if let Some(page) = draw(&body) {
-                    tell(event, Told::Drawn, page, String::new());
+                    tell(listener, Told::Drawn, page, String::new());
                 }
             }
             _ => break,
@@ -123,7 +124,7 @@ fn follow(mut stream: UnixStream, mut child: Child, event: Tell) {
     stop(&mut child);
     lock(&ENGINE).take();
     lock(&SHEETS).take();
-    tell(event, Told::Ended, 0, String::new());
+    tell(listener, Told::Ended, 0, String::new());
 }
 
 type Sheets = Mutex<Option<HashMap<u32, Sheet>>>;
@@ -206,7 +207,7 @@ where
     Ok(())
 }
 
-fn start(path: &str, event: Tell) -> io::Result<()> {
+fn start(path: &str, listener: Listener) -> io::Result<()> {
     let (mut stream, other) = UnixStream::pair()?;
     stream.set_read_timeout(Some(PATIENCE))?;
     let mut child = Command::new(path).stdin(Stdio::from(OwnedFd::from(other))).stdout(Stdio::null()).spawn()?;
@@ -221,7 +222,7 @@ fn start(path: &str, event: Tell) -> io::Result<()> {
         UnixStream::try_clone,
         |name, task| thread::Builder::new().name(name.into()).spawn(task).map(|_| ()),
         stop,
-        move |stream, child| follow(stream, child, event),
+        move |stream, child| follow(stream, child, listener),
     )
 }
 
@@ -246,8 +247,8 @@ pub fn takes(key: &Keystroke, down: bool, held: bool, cx: &App) -> bool {
 }
 
 #[ffi_export]
-pub fn loom_webkit_start(path: char_p::Ref<'_>, event: extern "C" fn(u32, u32, char_p::Raw)) -> bool {
-    lock(&ENGINE).is_some() || start(path.to_str(), event).is_ok()
+pub fn loom_webkit_start(path: char_p::Ref<'_>, generation: u64, event: extern "C" fn(u64, u32, u32, char_p::Raw)) -> bool {
+    lock(&ENGINE).is_some() || start(path.to_str(), (event, generation)).is_ok()
 }
 
 #[ffi_export]
@@ -338,9 +339,9 @@ mod tests {
 
     #[test]
     fn a_program_that_ends_at_once_does_not_start() {
-        extern "C" fn told(_: u32, _: u32, _: char_p::Raw) {}
-        assert!(start("/bin/true", told).is_err());
-        assert!(start("/nowhere/loom-webkit", told).is_err());
+        extern "C" fn told(_: u64, _: u32, _: u32, _: char_p::Raw) {}
+        assert!(start("/bin/true", (told, 1)).is_err());
+        assert!(start("/nowhere/loom-webkit", (told, 1)).is_err());
         assert!(lock(&ENGINE).is_none());
     }
 

@@ -842,6 +842,7 @@ public final class LoomRustSession {
     private var stateChanged = false
     private var treeRevision: UInt64?
     private var instances: [UInt64: Element] = [:]
+    package func projectedElement(instance id: UInt64) -> Element? { instances[id] }
     private var needsTree = false
     package private(set) var usesPlatformNodes = false
     package private(set) var hasDeferredRust = false
