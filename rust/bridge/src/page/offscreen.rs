@@ -4,11 +4,14 @@ use loom_runtime::{
     session::Session,
 };
 
-pub(super) fn inspect(session: &Session<'_>, host: &mut Measurements, width: f64, out: &mut Writer) -> Option<()> {
+pub(super) fn inspect(session: &Session<'_>, host: &mut Measurements, surface: &super::Surface, width: f64, out: &mut Writer) -> Option<()> {
     if !(width.is_finite() && width > 0.) {
         return None;
     }
     let mut layout = PageLayout::default();
+    surface.apply_grid(&mut layout);
+    layout.theme = session.theme(surface.dark);
+    layout.fields = surface.fields;
     let proposal = Size { width, height: f64::INFINITY };
     let measured = layout.measure_root(session, host, proposal).ok()?;
     if !measured.width.is_finite() || !measured.height.is_finite() || measured.width <= 0. || measured.height <= 0. {

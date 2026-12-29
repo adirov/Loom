@@ -29,46 +29,37 @@ public final class LoomHostLayout {
         holdsHiddenPages ? pager.layoutChildren.filter { pager.showsPage($0) } : pager.layoutChildren
     }
     public init(measurer: TextMeasurer) { self.measurer = measurer }
-}
 
-extension LoomHostLayout {
-    func page(_ runtime: LoomRustSession) -> LoomRustSession? {
-        guard runtime.permitsPageSession else { return nil }
-        runtime.text = measurer
-        if runtime.pageSession?.measuringLeaf == true { return LoomRustSession(runtime, text: measurer) }
-        if let page = runtime.pageSession {
-            if page.owner == nil { page.text = measurer }
-            if runtime.root.subtreeInvalidated {
-                _ = page.handle?.observe([.string("invalidateLayout")])
-                runtime.root.subtreeInvalidated = false
-            }
-        }
-        return runtime.pageSession
-    }
+    public func measurePage(_ page: LoomRustSession, _ limit: CGSize) -> CGSize { proposedSize(page, limit, rows: true) }
 
-    #if LOOM_PORTABLE
-    public func measurePage(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize {
-        guard let page = page(runtime) else { return .zero }
+    package func proposedSize(_ page: LoomRustSession, _ limit: CGSize, rows: Bool = false) -> CGSize {
+        guard limit.width >= 0, limit.height >= 0, page.prepareLayout(self) else { return .zero }
         defer { page.measuring = nil }
-        var reader = page.handle?.observe([.string("measureHost"), .double(limit.width.isFinite ? Double(limit.width) : -1), .double(limit.height.isFinite ? Double(limit.height) : -1), .int(runtime.layoutRevision), .double(Double(scale))])
-        guard let size = reader?.size(), let n = reader?.count(), let range = reader?.byte().flatMap(MeasureWidthRange.init(rawValue:)) else { return .zero }
-        if !runtime.root.frame.isEmpty { _ = page.adoptFrames(runtime, placed: true) }
-        if runtime.root.measuredFor == nil { runtime.root.setMeasurement(limit, size, range) }
-        measureCount &+= n
-        return size
+        let hosted = page.owner != nil || hostedSession === page, details = rows && !hosted
+        var request: [Value] = [.string(details ? "measureHost" : "measure"), .double(limit.width.isFinite ? limit.width : -1), .double(limit.height.isFinite ? limit.height : -1)]
+        if !hosted { request += [.int(page.layoutRevision &+ mediaGeneration), .double(scale / interfaceScale), .double(interfaceScale), .bool(rightToLeft)] }
+        guard var reader = page.handle?.observe(request), let size = reader.size() else { return .zero }
+        if details {
+            guard let count = reader.count(), let range = reader.byte().flatMap(MeasureWidthRange.init(rawValue:)) else { return .zero }
+            while !reader.isAtEnd {
+                guard let index = reader.count(), let node = reader.count(), let frame = reader.rect(), page.measuredElement(index, node, frame) != nil else { return .zero }
+            }
+            if page.root.measuredFor == nil { page.root.setMeasurement(limit, size, range) }
+            measureCount &+= count
+        }
+        return reader.isAtEnd ? size : .zero
     }
-    #endif
 
     @discardableResult
     public func placePage(_ runtime: LoomRustSession, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
-        guard let page = page(runtime) else { return false }
-        defer { page.measuring = nil }
-        var surface: [Value] = [.double(size.width), .double(size.height), .double(page.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(mediaGeneration)]
+        guard runtime.prepareLayout(self) else { return false }
+        defer { runtime.measuring = nil }
+        var surface: [Value] = [.double(size.width), .double(size.height), .double(runtime.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale / interfaceScale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(runtime.layoutRevision &+ mediaGeneration)]
         var rows: [Value] = []
         var deferRetirement = false
-        defer { if deferRetirement { page.retirePageRows() } }
+        defer { if deferRetirement { runtime.retirePageRows() } }
         if runtime.hasLazyRowResources {
-            guard let nodes = runtime.pageResourceLists, page.leasePageRows(nodes) else { return false }
+            guard let nodes = runtime.pageResourceLists, runtime.leasePageRows(nodes) else { return false }
             deferRetirement = true
         }
         if realizedRowsOnly {
@@ -108,8 +99,8 @@ extension LoomHostLayout {
             return .list([.int(Int(list.node)), .list(list.lazyState.rowHeights.map { .double(Double($0)) })])
         }
         let options: Value = .list([.bool(holdsHiddenPages), .bool(visibleResizeOnly), .bool(visibleReflowOnly), .double(resizeMargin), .int(leastPassLimit), .int(measuresPerView), .bool(fractionalFrames), .list(hints), curve.map { .list($0.event) } ?? .null])
-        lastPage = page
-        guard page.accept([.string("place"), .list(surface), options, .list(prior), .list(kept), .bool(later), .int(step), margin.map { .double(Double($0)) } ?? .null], reply: { r in
+        lastPage = runtime
+        guard runtime.accept([.string("place"), .list(surface), options, .list(prior), .list(kept), .bool(later), .int(step), margin.map { .double(Double($0)) } ?? .null], reply: { r in
             guard let measures = r.count(), let places = r.count(), let arrangements = r.count(), let moves = r.count(), let walks = r.count() else { return }
             self.measureCount &+= measures
             self.placeCount &+= places
@@ -121,13 +112,26 @@ extension LoomHostLayout {
             self.hasDeferredResize = flags & 2 != 0
             self.rowsResized = flags & 4 != 0
         }) != nil else { return false }
-        let scope = presentsPlacement ? try? page.handle?.scope() : nil
-        guard page.adoptFrames(runtime, placed: true) else { return false }
-        return !presentsPlacement || scope.flatMap { try? page.handle?.present($0, success: true) } != nil
+        let scope = presentsPlacement ? try? runtime.handle?.scope() : nil
+        guard runtime.adoptFrames(runtime, placed: true) else { return false }
+        return !presentsPlacement || scope.flatMap { try? runtime.handle?.present($0, success: true) } != nil
     }
 }
 
 extension LoomRustSession {
+    func measuredElement(_ index: Int, _ node: Int, _ frame: CGRect, row: Int = Int(UInt32.max)) -> Element? {
+        if measuring == nil {
+            var all: [Element] = []
+            root.forEachInSubtree { all.append($0) }
+            measuring = all
+        }
+        guard let all = measuring, all.indices.contains(index), Int(all[index].node) == node else { return nil }
+        let element = all[index]
+        if row != Int(UInt32.max), sequence(first: element, next: { $0.parent }).first(where: { $0.parent?.kind == .forEach })?.locals.last?.asInt != row { return nil }
+        if element.frame != frame { element.touchToRoot(); element.dirty.insert(.moved); element.frame = frame }
+        return element
+    }
+
     package func pagePath(to item: Element, _ paths: inout [ObjectIdentifier: [Value]]) -> [Value]? {
         let key = ObjectIdentifier(item)
         if let path = paths[key] { return path }
@@ -139,28 +143,10 @@ extension LoomRustSession {
         paths[key] = path
         return path
     }
-}
 
-extension LoomRustSession {
     package func adoptFrames(_ runtime: LoomRustSession, placed: Bool = false) -> Bool {
-        guard var frames = handle?.observe([.string(placed ? "placedFrames" : "hostFrames")]) else { return false }
-        guard runtime.readElements(projectingRows: true) else { return false }
+        guard var frames = handle?.observe([.string(placed ? "placedFrames" : "hostFrames")]), runtime.readElements(projectingRows: true) else { return false }
         if !placed { _ = runtime.flush() }
-        guard runtime.root.adoptPageFrames(&frames, runtime: runtime, placed: placed), frames.isAtEnd else { return false }
-        return true
+        return runtime.root.adoptPageFrames(&frames, runtime: runtime, placed: placed) && frames.isAtEnd
     }
-}
-
-extension LoomHostLayout {
-    package func detachedPage(_ runtime: LoomRustSession, size: CGSize? = nil) -> LoomRustSession? {
-        guard runtime.pageSession == nil, runtime.permitsPageSession else { return nil }
-        let surface: Value = .list([.double(Double(size?.width ?? 0)), .double(Double(size?.height ?? 0)), .int(0), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), .null, .int(0)])
-        return LoomRustSession(runtime.document, runtime.trust, runtime.libraries, measurementEnvironment: size == nil ? runtime.environment ?? DefaultEnvironment() : nil, runtime: runtime, text: measurer, settings: surface)
-    }
-    package func proposedSize(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize {
-        (runtime.pageSession ?? hostedSession ?? detachedPage(runtime))?.measure(limit, text: measurer, resources: runtime.layoutRevision, scale: Double(scale)) ?? .zero
-    }
-    #if !LOOM_PORTABLE
-    public func measurePage(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize { proposedSize(runtime, limit) }
-    #endif
 }

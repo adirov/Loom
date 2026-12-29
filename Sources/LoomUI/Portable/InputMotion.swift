@@ -1,9 +1,10 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
 
 package struct LoomTokenMotion: Equatable {
-    enum Move: Equatable { case jump, slide, spring }
+    enum Move: UInt8 { case jump, slide, spring }
 
     package static let ease = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
     package static let shrink = LoomCurve(kind: .timing("easeIn"), duration: 0.2, delay: 0)
@@ -14,9 +15,11 @@ package struct LoomTokenMotion: Equatable {
     package let pops: Bool
 
     package init(isNew: Bool, animated: Bool, reducesMotion: Bool) {
-        fadesIn = animated && isNew
-        pops = fadesIn && !reducesMotion
-        move = !animated || isNew ? .jump : reducesMotion ? .slide : .spring
+        self.init(loom_token_transition(isNew, animated, reducesMotion))
+    }
+
+    init(_ motion: LoomTokenTransition) {
+        (move, fadesIn, pops) = (Move(rawValue: motion.movement) ?? .jump, motion.fades, motion.pops)
     }
 
     package static let small = 0.6

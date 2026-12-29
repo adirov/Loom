@@ -8,7 +8,9 @@ mod theme;
 mod tree;
 pub(super) mod validation;
 use super::{
-    Environment, Prepared, Screen, compiled, compiled_with_observer, prepare, screen::Drawn, sites,
+    Environment, Prepared, Screen, compiled, compiled_with_observer, prepare,
+    screen::{Drawn, RowWindow, Surface},
+    sites,
     values::export,
 };
 use crate::{
@@ -98,8 +100,12 @@ fn open<T>(
         let palette = theme
             .map(|value| theme::load(value, &mut scenario))
             .transpose()?;
-        let surface = super::screen::Surface { scale, palette };
-        Screen::run_on(prepared, &scenario, false, surface, |screen| {
+        let surface = Surface {
+            scale,
+            palette,
+            ..Surface::default()
+        };
+        Screen::run_on(prepared, &scenario, surface, |screen| {
             for action in &scenario.actions {
                 screen.action(action)?
             }
@@ -146,13 +152,9 @@ fn played<T>(
     run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     scenario.validate(&prepared.compiled, prepared.registry)?;
-    Screen::run_rows(prepared, scenario, true, |screen| {
-        if !scenario.actions.is_empty() {
-            screen.viewport.page.row_keep = Some(4.);
-            for action in &scenario.actions {
-                screen.action(action)?
-            }
-            screen.settle_rows()?
+    Screen::run_rows(prepared, scenario, RowWindow::Deferred, |screen| {
+        for action in &scenario.actions {
+            screen.action(action)?
         }
         run(screen)
     })

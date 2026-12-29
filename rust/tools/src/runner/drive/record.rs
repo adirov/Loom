@@ -3,8 +3,8 @@
 //! The recording keeps the same things as the Swift `LoomRecordingTrace`: per frame the size, the state, the scroll offset, the
 //! inputs since the previous frame and the frame rectangles of the element rows, in a ring of at most 600 frames and 8 MiB.
 use super::{
-    Arguments, Fields, Query, Record, Row, Scenarios, Screen, Value, files, inspected_rows,
-    located, state, string,
+    Arguments, Fields, Query, Record, Row, RowWindow, Scenarios, Screen, Value, files,
+    inspected_rows, located, state, string,
 };
 use crate::{
     arguments::OPTIONS,
@@ -612,7 +612,7 @@ fn record(
         prepared.observer = Some(Rc::new(move |screen| watcher.borrow_mut().capture(screen)));
         scenario.validate(&prepared.compiled, prepared.registry)?;
         let _watching = loom_runtime::journal::Tracing::start(inputs);
-        super::Screen::run_rows(prepared, &scenario, true, |screen| {
+        Screen::run_rows(prepared, &scenario, RowWindow::Nearest, |screen| {
             if has_live_secret(screen) {
                 return Err("Cannot record a secure or already recorded view".into());
             }
@@ -688,7 +688,12 @@ fn replay_page(
         .cloned()
         .zip(frame.slots.iter().cloned())
         .collect();
-    let (rows, tree) = super::Screen::run_rows(prepared, &replayed, !trace.live, |screen| {
+    let window = if trace.live {
+        RowWindow::Standard
+    } else {
+        RowWindow::Nearest
+    };
+    let (rows, tree) = Screen::run_rows(prepared, &replayed, window, |screen| {
         if let Some(saved) = &frame.scroll {
             restore(screen, saved)?
         }

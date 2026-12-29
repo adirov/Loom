@@ -195,9 +195,18 @@ pub(super) struct Drawn {
 }
 
 #[derive(Default)]
+pub(super) enum RowWindow {
+    #[default]
+    Standard,
+    Nearest,
+    Deferred,
+}
+
+#[derive(Default)]
 pub(super) struct Surface {
     pub scale: Option<f64>,
     pub palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
+    pub rows: RowWindow,
 }
 
 pub(super) struct Screen<'a> {
@@ -236,44 +245,35 @@ impl Screen<'_> {
         scenario: &Scenario,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_rows(p, scenario, false, play)
+        Self::run_on(p, scenario, Surface::default(), play)
     }
 
     pub fn run_rows<T>(
         p: &Prepared,
         scenario: &Scenario,
-        nearest_only: bool,
+        rows: RowWindow,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::run_on(p, scenario, nearest_only, Surface::default(), play)
+        let surface = Surface {
+            rows,
+            ..Surface::default()
+        };
+        Self::run_on(p, scenario, surface, play)
     }
 
     pub(super) fn run_on<T>(
         p: &Prepared,
         scenario: &Scenario,
-        nearest_only: bool,
         surface: Surface,
         play: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         match p.fonts {
-            Fonts::Fixed => Self::run_with_layout(
-                p,
-                scenario,
-                nearest_only,
-                &mut Fallback,
-                Some(Fallback),
-                surface,
-                play,
-            ),
-            Fonts::Host(open) => Self::run_with_layout(
-                p,
-                scenario,
-                nearest_only,
-                &mut *open(scenario),
-                None,
-                surface,
-                play,
-            ),
+            Fonts::Fixed => {
+                Self::run_with_layout(p, scenario, &mut Fallback, Some(Fallback), surface, play)
+            }
+            Fonts::Host(open) => {
+                Self::run_with_layout(p, scenario, &mut *open(scenario), None, surface, play)
+            }
         }
     }
 
@@ -286,15 +286,14 @@ impl Screen<'_> {
     ) -> Result<T, String> {
         let surface = Surface {
             scale: Some(backing),
-            palette: None,
+            ..Surface::default()
         };
-        Self::run_with_layout(p, scenario, false, host, None, surface, play)
+        Self::run_with_layout(p, scenario, host, None, surface, play)
     }
 
     fn run_with_layout<T>(
         p: &Prepared,
         scenario: &Scenario,
-        nearest_only: bool,
         host: &mut dyn LayoutHost,
         letters: Option<Fallback>,
         surface: Surface,
@@ -455,7 +454,11 @@ impl Screen<'_> {
                 observer: p.observer.clone(),
                 styles,
             };
-            screen.viewport.page.nearest_rows_only = nearest_only;
+            match surface.rows {
+                RowWindow::Standard => {}
+                RowWindow::Nearest => screen.viewport.page.nearest_rows_only = true,
+                RowWindow::Deferred => screen.viewport.page.builds_rows_later = true,
+            }
             if let Some(journal) = &screen.journal {
                 journal.start();
             }
@@ -1120,10 +1123,6 @@ impl Screen<'_> {
         Ok(())
     }
 
-    pub(super) fn settle_rows(&mut self) -> Result<(), String> {
-        self.viewport.page.build_settled_rows();
-        self.record()
-    }
     fn sync_control_page(&mut self) -> Result<(), String> {
         let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
         page.sync(&self.runtime, &mut self.viewport.page)

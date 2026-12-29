@@ -7746,6 +7746,71 @@ mod editor_selection {
     }
 }
 
+mod token_renderer {
+    use super::{ControlRect, Number, c_char, fill_from_two, guard, readable_empty, shown_string};
+    use loom_runtime::controls::{token_input::{self, Label, PreviousPart}, tokens::Key};
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Slot {
+        part: u32,
+        frame: ControlRect,
+        title: ControlRect,
+        clear: ControlRect,
+    }
+
+    numbers!(PreviousPart Label Slot);
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Strip {
+        input: ControlRect,
+        height: f64,
+        last: u32,
+        added: bool,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Scroll {
+        overflow: f64,
+        origin: f64,
+        reveal: f64,
+    }
+
+    control_calls! {
+        fn loom_chip_strip(previous: *const PreviousPart, before: usize, labels: *const Label, count: usize,
+                           last: u32, width: f64, mirrored: bool, output: *mut Slot, capacity: usize)
+            -> Strip = Strip::default(), {
+                if capacity != count { return Strip::default(); }
+                let mut strip = Strip::default();
+                let out = if count == 0 { std::ptr::NonNull::dangling().as_ptr() } else { output };
+                fill_from_two((readable_empty(previous, before), before), (readable_empty(labels, count), count),
+                              (out, capacity), |previous, labels, output| {
+                    let placed = token_input::render_strip(previous, labels, last, width, mirrored, |i, part, frame, title, clear| {
+                        output[i] = Slot { part, frame: frame.into(), title: title.into(), clear: clear.into() };
+                    });
+                    strip = Strip { input: placed.input.into(), height: placed.height, last: placed.last, added: placed.added };
+                    true
+                });
+                strip
+            };
+        fn loom_chip_scroll(height: f64, padding: f64, top: f64, visible: f64, offset: f64, y: f64)
+            -> Scroll = Scroll::default(), {
+                let (offset, overflow) = token_input::scroll(height, padding, visible, offset);
+                Scroll { overflow, origin: top - offset, reveal: token_input::reveal(offset, overflow, top, y, visible) }
+            };
+        fn loom_chip_key(name: *const c_char, length: usize, mirrored: bool, selected: bool, empty: bool, rtl: bool)
+            -> u8 = 0, match shown_string(name.cast(), length, |name| token_input::step_key(name, mirrored, selected, empty, || rtl)).flatten() {
+                Some(Key::Left) => 1,
+                Some(Key::Right) => 2,
+                Some(Key::Backspace) => 3,
+                Some(Key::Newline) => 4,
+                None => 0,
+            };
+    }
+}
+
 control_calls! {
     fn loom_text_commit_window(old: *const u16, old_count: usize, new: *const u16, new_count: usize, start: usize, length: usize)
         -> text_tools::LoomTextWindow = text_tools::LoomTextWindow::default(), {
@@ -8391,6 +8456,60 @@ extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen
         if count > 200_000 { return menu::Dimensions::default(); }
         lend(limits, count, |data| menu::size(width, height, min, max, screen_width, screen_height, data.unwrap_or_default()))
     })
+}
+
+mod token_layout {
+    use super::{ControlRect, Number, guard, lend_written};
+    use loom_runtime::controls::{Point, tokens::{self, Motion, Resize, Slot}};
+
+    numbers!(Slot);
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Chip {
+        width: f64, height: f64, title: ControlRect, clear: ControlRect,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Editor {
+        frame: ControlRect, x: f64, y: f64,
+    }
+
+    fn editor(end: Point, width: f64) -> Editor {
+        let (frame, hint) = tokens::editor(end, width);
+        Editor { frame: frame.into(), x: hint.x, y: hint.y }
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Layout {
+        x: f64, y: f64, height: f64, editor: Editor,
+        fresh: Motion, kept: Motion, opacity: f32,
+    }
+
+    control_calls! {
+        fn loom_token_layout(slots:*mut Slot,count:usize,width:f64,animated:bool,reduced:bool) -> Layout = Layout::default(), {
+            lend_written(slots, count, |rows| {
+                if count != 0 && rows.is_none() { return Layout::default() }
+                let rows = rows.unwrap_or_default();
+                let end = tokens::place(rows, width);
+                Layout {
+                    x: end.x, y: end.y, height: tokens::content_height(end), editor: editor(end, width),
+                    fresh: Motion::new(true, animated, reduced), kept: Motion::new(false, animated, reduced),
+                    opacity: if rows.is_empty() { 1. } else { 0. },
+                }
+            })
+        };
+        fn loom_token_chip(width:f64,height:f64,clear_width:f64,clear_height:f64,rasterized:bool) -> Chip = Chip::default(), {
+            let chip = tokens::chip(Point { x: width, y: height }, Point { x: clear_width, y: clear_height }, rasterized);
+            Chip { width: chip.size.x, height: chip.size.y, title: chip.title.into(), clear: chip.clear.into() }
+        };
+        fn loom_token_editor(x:f64,y:f64,width:f64) -> Editor = Editor::default(), editor(Point { x, y }, width);
+        fn loom_token_transition(fresh:bool,animated:bool,reduced:bool) -> Motion = Motion::default(), Motion::new(fresh, animated, reduced);
+        fn loom_token_resize(content:f64,previous:f64,first:bool,animated:bool) -> Resize = Resize::default(),
+            tokens::resize(content, (!first).then_some(previous), animated);
+    }
 }
 
 mod token_input {

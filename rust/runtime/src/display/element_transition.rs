@@ -405,7 +405,7 @@ impl PageLayout {
         }
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
-        if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion || s.rests) {
+        if screen != self.entrances.screen || stage.is_none_or(|s| s.rests) {
             self.entrances.pending.clear();
             self.entrances.realized.clear();
             self.entrances.gained.clear();

@@ -97,7 +97,10 @@ final class RustPageChangeTests: XCTestCase {
             let marked = editor.markedRange(), selected = editor.selectedRange(), undo = editor.undoManager
             let canUndo = undo?.canUndo
             func publish(_ name: String, _ value: Value) { view.publish(name, value); view.updateNow(); flush(view) }
-            let baseline = field.firstBaselineOffsetFromTop
+            let baseline = field.firstBaselineOffsetFromTop, original = try XCTUnwrap(view.pageRect(id: "draft"))
+            let proposal = CGSize(width: 220, height: 96)
+            XCTAssertEqual(view.measurePage(in: proposal), original.size)
+            XCTAssertEqual(view.pageRect(id: "draft"), original)
             view.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
             view.userInterfaceLayoutDirection = .rightToLeft; view.theme = .dark
             window.setContentSize(CGSize(width: 300, height: 80)); _ = view.prepareScale(.init(percent: 100, backing: view.themeScale == 2 ? 1 : 2))
@@ -109,6 +112,8 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(field.firstBaselineOffsetFromTop, baseline, accuracy: 0.75)
             XCTAssertEqual(field.textColor, NSColor(cgColor: view.theme.color(nil, default: "text")))
             XCTAssertEqual(try XCTUnwrap(view.pageRect(id: "draft")).midX, 150, accuracy: 1)
+            XCTAssertEqual(view.measurePage(in: proposal), try XCTUnwrap(view.pageRect(id: "draft")).size)
+            XCTAssertTrue(editor.hasMarkedText())
             editor.unmarkText()
             publish("draft", .string("updated"))
             XCTAssertEqual(editor.string, "updated")

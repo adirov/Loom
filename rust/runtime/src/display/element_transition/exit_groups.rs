@@ -840,11 +840,6 @@ impl ExitGroups {
         found
     }
 
-    #[cold]
-    fn keeps_ghosts(&self, page: &PageLayout) -> bool {
-        page.row_moves.has_ghosts() || self.active.iter().any(|entry| entry.is_front)
-    }
-
     pub(crate) fn update(
         &mut self,
         page: &PageLayout,
@@ -871,9 +866,7 @@ impl ExitGroups {
             self.row_slots.clear();
         }
         self.origin_round += 1;
-        let Some(stage) =
-            stage.filter(|s| s.time.is_finite() && !s.rests && (!s.reduces_motion || self.keeps_ghosts(page)) && page.root() != NIL)
-        else {
+        let Some(stage) = stage.filter(|s| s.time.is_finite() && !s.rests && page.root() != NIL) else {
             self.clear();
             return;
         };
@@ -886,9 +879,6 @@ impl ExitGroups {
             self.places_sorted = true;
             self.taken.clear();
             self.taken_parts.clear();
-        }
-        if stage.reduces_motion {
-            self.active.retain(|entry| entry.is_front);
         }
         self.time = now;
         self.screen = screen;
@@ -942,7 +932,6 @@ impl ExitGroups {
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             let moved = page.row_moves.leaving(source.id);
             if self.active.len() >= LIMIT
-                || stage.reduces_motion && moved.is_none()
                 || moved.is_none() && page.present(source.element, source.id)
                 || self.active.iter().any(|entry| entry.exit.id() == source.id)
             {

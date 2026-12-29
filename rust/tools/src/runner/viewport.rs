@@ -264,6 +264,7 @@ impl<'a> Viewport<'a> {
         now: f64,
         reduces_motion: bool,
     ) -> Result<(), String> {
+        self.page.build_more_rows();
         self.host.get_mut().show(
             &mut self.page,
             session,
@@ -282,7 +283,11 @@ impl<'a> Viewport<'a> {
     pub fn scroll(&mut self, i: usize, distance: f64) -> bool {
         self.page.element(i).is_some_and(|e| {
             self.page.cancel_scroll(e);
-            self.page.follow_scroll(e, distance)
+            let moved = self.page.follow_scroll(e, distance);
+            if self.page.builds_rows_later {
+                self.page.look_ahead(e, distance, 0.);
+            }
+            moved || self.page.awaits_rows()
         })
     }
     pub fn furthest(&self, i: usize) -> f64 {

@@ -128,6 +128,7 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     let env = live.library.environment().with_palette(colors).ok()?;
     live.page.defer_environment(env).ok()?;
     live.page.set_wallpaper(backdrop, phase);
+    if let Some(hosted) = &mut live.metrics.hosted { hosted.context = None; }
     let affected = live.page.clear_host_text_layouts();
     if !affected.is_empty() {
         live.metrics.forget_hosted_texts(live.page.session(), &affected);
@@ -135,13 +136,12 @@ fn theme(live: &mut LivePage, colors: Input<'_>, backdrop: Input<'_>) -> Option<
     Some(())
 }
 
-fn fit_surface(live: &mut LivePage, surface: &mut Surface) -> Option<()> {
+fn fit_surface(live: &mut LivePage, surface: &mut Surface, reason: &mut Reason) -> Option<()> {
     let size = surface.viewport;
     if size.width == f64::INFINITY || size.height == f64::INFINITY {
-        if let Some(hosted) = &mut live.metrics.hosted {
-            hosted.use_resources(surface.resources);
-        }
-        live.page.fit_unbounded(&mut live.metrics, surface).ok()?;
+        let measured = live.metrics.proposal(&mut live.page, surface, size, None, reason)?;
+        if size.width == f64::INFINITY { surface.viewport.width = measured.width; }
+        if size.height == f64::INFINITY { surface.viewport.height = measured.height; }
     }
     Some(())
 }
@@ -460,7 +460,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     if !events.is_empty() {
                         live.page.with_session(|s| s.step(&events)).ok()?;
                     }
-                    fit_surface(live, &mut surface)?;
+                    fit_surface(live, &mut surface, reason)?;
                     perform(live, surface, &[], &[], Output::Advance)?;
                     let snapshot = live.page.snapshot().ok()?;
                     let mut w = frame::Writer(Vec::new());
@@ -503,7 +503,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let before = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
                     if live.presented == Some(0) { live.presented = None; }
-                    live.page.place_host_frames(&mut live.metrics, surface(settings)?, options, &previous, kept, (later, step, margin)).ok()?;
+                    let surface = surface(settings)?;
+                    if let Some(hosted) = &mut live.metrics.hosted { hosted.prepare(&mut live.page, &surface); }
+                    live.page.place_host_frames(&mut live.metrics, surface, options, &previous, kept, (later, step, margin)).ok()?;
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let after = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
                     let flags = u8::from(live.page.snapshot().ok()?.layout.awaits_rows())
@@ -569,7 +571,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         None if pending => &[Event::Refresh],
                         None => &[],
                     };
-                    fit_surface(live, &mut surface)?;
+                    fit_surface(live, &mut surface, reason)?;
                     perform(live, surface, events, &scrolls, Output::Advance)?;
                     let shown = live.page.snapshot().ok()?;
                     if shown.layout.asks_for_more() && shown.session.effects().is_empty() {

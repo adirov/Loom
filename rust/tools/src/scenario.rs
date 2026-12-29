@@ -414,7 +414,12 @@ impl Scenarios {
         )
     }
     pub fn resolve(&self, name: &str) -> Result<&Scenario, String> {
-        self.0.get(name).ok_or_else(|| {
+        let scenario = self.0.get(name).or_else(|| {
+            self.0
+                .iter()
+                .find_map(|(key, value)| loom_strings::equal(key, name).then_some(value))
+        });
+        scenario.ok_or_else(|| {
             format!(
                 "unknown scenario {name}. Available: {}",
                 self.names().collect::<Vec<_>>().join(", ")

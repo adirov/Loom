@@ -13,20 +13,23 @@ public enum LoomTokenFlow {
 
     public static func layout<Widths: Collection>(widths: Widths, width: CGFloat, heightOnly: Bool = false)
         -> (origins: [CGPoint], end: CGPoint, contentHeight: CGFloat) where Widths.Element == CGFloat {
+        if !heightOnly {
+            var slots = widths.map { LoomTokenSlot(width: $0, x: 0, y: 0) }
+            let count = slots.count
+            let layout = loom_token_layout(&slots, count, width, false, false)
+            return (slots.map { CGPoint(x: $0.x, y: $0.y) }, CGPoint(x: layout.x, y: layout.y), CGFloat(layout.height))
+        }
         var point = spacing, height = minimumHeight
-        var origins: [CGPoint] = []
-        if !heightOnly { origins.reserveCapacity(widths.count) }
         var iterator = widths.makeIterator()
         var next = iterator.next()
         while let w = next {
-            if !heightOnly { origins.append(point) }
             next = iterator.next()
             let step = loom_token_advance(point.x, point.y, w, Double(next ?? 0), next != nil, width)
             point = CGPoint(x: step.x, y: step.y)
             height = CGFloat(step.height)
-            if heightOnly && height >= maximumHeight { break }
+            if height >= maximumHeight { break }
         }
-        return (origins, point, height)
+        return ([], point, height)
     }
 
     public static func read(_ value: Value) -> [(id: Int, title: String)] {
@@ -37,15 +40,13 @@ public enum LoomTokenFlow {
     }
 
     public static func token(title: CGSize, clear: CGSize, rasterized: Bool = true) -> (size: CGSize, title: CGRect, clear: CGRect) {
-        let size = CGSize(width: title.width + tokenChrome, height: tokenHeight)
-        let clearY = (tokenHeight - clear.height) / 2
-        return (size,
-                CGRect(x: titleInset, y: ((tokenHeight - title.height) / 2).rounded() - (rasterized ? 1 : 0), width: title.width, height: title.height),
-                CGRect(x: size.width - clearInset - clear.width, y: rasterized ? clearY.rounded() : clearY, width: clear.width, height: clear.height))
+        let chip = loom_token_chip(title.width, title.height, clear.width, clear.height, rasterized)
+        return (CGSize(width: chip.width, height: chip.height), chip.title.tokenRect, chip.clear.tokenRect)
     }
 
     public static func input(at end: CGPoint, width: CGFloat) -> (editor: CGRect, placeholder: CGPoint) {
-        (CGRect(x: end.x, y: end.y + 3, width: width - end.x - spacing.x, height: 16), CGPoint(x: end.x + 6, y: end.y + 3))
+        let placed = loom_token_editor(end.x, end.y, width)
+        return (placed.frame.tokenRect, CGPoint(x: placed.x, y: placed.y))
     }
 
     public static func clip(of editor: CGRect, in size: CGSize) -> CGRect? {

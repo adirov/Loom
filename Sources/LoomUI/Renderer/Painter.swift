@@ -183,7 +183,7 @@ public final class Painter {
     public var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
     private var documentOnly = false
-    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart], isSeen: Bool)] = [:]
+    var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     var dusts: [String: LayerPart] = [:]
     var artworks: [String: UInt32] = [:]
     var rowsShown = 0

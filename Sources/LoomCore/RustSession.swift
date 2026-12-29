@@ -1248,12 +1248,15 @@ public final class LoomRustSession {
     private var chunks: [UInt8] = [], chunkShapes: [LoomShape] = []
     package static let initialSurface: Value = .list([.int(0), .int(0), .int(0), .int(1), .int(1), .int(0), .null, .int(0)])
 
-    package func measure(_ limit: CGSize, text: TextMeasurer, resources: Int, scale: Double) -> CGSize? {
-        guard thread == ObjectIdentifier(Thread.current) else { return nil }
-        if self.text == nil, owner == nil { self.text = text }
-        guard var reply = handle?.observe([.string("measure"), .double(limit.width.isFinite ? Double(limit.width) : -1), .double(limit.height.isFinite ? Double(limit.height) : -1), .int(resources), .double(scale)]),
-              let size = reply.size(), reply.isAtEnd else { return nil }
-        return size
+    func prepareLayout(_ layout: LoomHostLayout) -> Bool {
+        guard thread == ObjectIdentifier(Thread.current), !measuringLeaf, handle != nil, permitsPageSession else { return false }
+        if owner != nil || layout.hostedSession === self { return true }
+        if text !== layout.measurer { text = layout.measurer; layoutRevision &+= 1 }
+        if root.subtreeInvalidated {
+            guard handle?.observe([.string("invalidateLayout")]) != nil else { return false }
+            root.subtreeInvalidated = false
+        }
+        return true
     }
 
     private static func bindings(_ document: Document, _ trust: LoomTrust, _ libraries: LoomLibraries?) -> Value {
@@ -1268,15 +1271,10 @@ public final class LoomRustSession {
         })
     }
 
-    package convenience init?(_ runtime: LoomRustSession, text: TextMeasurer? = nil, settings: Value? = nil, drawsPins: Bool = false) {
-        self.init(runtime.document, runtime.trust, runtime.libraries, runtime: runtime, text: text, settings: settings, drawsPins: drawsPins)
-    }
-
-    package convenience init?(_ document: Document, _ trust: LoomTrust, _ libraries: LoomLibraries?, measurementEnvironment: LoomEnvironment? = nil, initialState: [String: Value] = [:], rule: LoomRule? = nil, runtime: LoomRustSession? = nil, text: TextMeasurer? = nil, settings: Value? = nil, drawsPins: Bool = false, rawInputs: Bool = false) {
-        self.init(document: document, environment: measurementEnvironment, initialState: initialState, libraries: libraries, trust: trust, text: text, drawsPins: drawsPins, mode: .borrowed)
+    package convenience init?(_ document: Document, _ trust: LoomTrust, _ libraries: LoomLibraries?, measurementEnvironment: LoomEnvironment? = nil, initialState: [String: Value] = [:], rule: LoomRule? = nil, text: TextMeasurer? = nil, settings: Value? = nil) {
+        self.init(document: document, environment: measurementEnvironment, initialState: initialState, libraries: libraries, trust: trust, text: text, mode: .borrowed)
         self.rule = rule
-        self.runtime = runtime
-        guard open(settings, initialState, drawsPins, rawInputs) else { return nil }
+        guard open(settings, initialState) else { return nil }
         if hasWatches, rule is LoomTestPage {
             projectsChanges = request([.string("projectChanges"), .list([])]) != nil
         }
@@ -1325,7 +1323,7 @@ public final class LoomRustSession {
 
     private func openHost() {
         let platform = opening == .platform
-        guard permitsPageSession, open(nil, [:], drawsPins, true) else {
+        guard permitsPageSession, open(nil, [:]) else {
             handle = nil
             pageRefused = true
             root = Element(node: document.root, kind: .spacer)
@@ -1344,7 +1342,7 @@ public final class LoomRustSession {
         pending.needsLayout = true
     }
 
-    private func open(_ settings: Value?, _ initialState: [String: Value], _ drawsPins: Bool, _ rawInputs: Bool) -> Bool {
+    private func open(_ settings: Value?, _ initialState: [String: Value]) -> Bool {
         let displayOnly = settings != nil
         Self.lock.withLock { Self.hosts[id] = Host(session: self) }
         let bytes = displayOnly ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) } : [UInt8](document.encoded())
@@ -1353,7 +1351,7 @@ public final class LoomRustSession {
             if case let .list(items) = value, items.count >= 256 { return .list([.int(slot), .null, .int(items.count)]) }
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
-        var mode: [Value] = drawsPins ? [.bool(true), .string("drawsPins")] : rawInputs || measurementEnvironment != nil || LoomSwiftTrial.rustOnly || runtime == nil ? [.bool(!displayOnly || measurementEnvironment != nil), .string("rawInputs")] : displayOnly ? [] : [.bool(true)]
+        var mode: [Value] = drawsPins ? [.bool(true), .string("drawsPins")] : [.bool(!displayOnly || measurementEnvironment != nil), .string("rawInputs")]
         if let runtime, trust < .app, runtime.maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(runtime.maximumElements)] }
         if runtime?.lazyAllowed == false { mode.append(.string("eagerRows")) }
         if profiler != nil { mode.append(.string("profile")) }
@@ -1407,28 +1405,12 @@ public final class LoomRustSession {
             guard let runtime, let measurer = session.text, !(measurer is LoomRustMeasurer),
                   let index = reader.count(), let node = reader.count(), let row = reader.count(), let operation = reader.byte(),
                   let frame = reader.rect(), let width = reader.double(), reader.isAtEnd else { return }
-            if session.measuring == nil {
-                var all: [Element] = []
-                runtime.root.forEachInSubtree { all.append($0) }
-                session.measuring = all
-            }
-            guard let all = session.measuring, all.indices.contains(index), Int(all[index].node) == node else { return }
-            let element = all[index]
-            if row != Int(UInt32.max) {
-                guard let item = sequence(first: element, next: { $0.parent }).first(where: { $0.parent?.kind == .forEach }),
-                      item.locals.last?.asInt == row else { return }
-            }
-            if element.frame != frame {
-                element.touchToRoot()
-                element.dirty.insert(.moved)
-            }
-            element.frame = frame
+            guard let element = runtime.measuredElement(index, node, frame, row: row) else { return }
             session.measuringLeaf = true
             defer { session.measuringLeaf = false }
-            if operation == 0 {
+            if operation == 0 || operation == 3 {
                 var out = LoomRustPacket.size(measurer.measureText(element, maxWidth: width))
-                out[5] = 3
-                out.append(measurer.textBrokeLines(element).map { $0 ? 2 : 1 } ?? 0)
+                if operation == 0 { out[5] = 3; out.append(measurer.textBrokeLines(element).map { $0 ? 2 : 1 } ?? 0) }
                 answer = out
             } else if operation == 1 {
                 answer = LoomRustPacket.size(measurer.imageSize(element))

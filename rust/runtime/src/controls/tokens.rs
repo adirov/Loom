@@ -527,22 +527,117 @@ pub fn content_height(end: Point) -> f64 {
     (end.y + 26.).max(30.)
 }
 
-pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
-    let mut origins = Vec::with_capacity(if measure { 0 } else { widths.len() });
+fn walk<T>(
+    items: impl Iterator<Item = T>,
+    width: f64,
+    measure: bool,
+    size: impl Fn(&T) -> f64,
+    mut place: impl FnMut(T, Point),
+) -> Point {
+    let mut items = items.peekable();
     let mut end = Point { x: 5., y: 4. };
-    for (i, &item) in widths.iter().enumerate() {
+    while let Some(item) = items.next() {
+        let w = size(&item);
         if !measure {
-            origins.push(end);
+            place(item, end);
         }
-        end = advance(end, item, widths.get(i + 1).copied(), width);
+        end = advance(end, w, items.peek().map(&size), width);
         if measure && content_height(end) >= 108. {
             break;
         }
     }
-    Flow {
-        origins,
-        end,
-        height: content_height(end),
+    end
+}
+
+pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
+    let mut origins = Vec::with_capacity(if measure { 0 } else { widths.len() });
+    let end = walk(widths.iter().copied(), width, measure, |w| *w, |_, at| origins.push(at));
+    Flow { origins, end, height: content_height(end) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Slot {
+    pub width: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn place(slots: &mut [Slot], width: f64) -> Point {
+    walk(slots.iter_mut(), width, false, |s| s.width, |s, p| {
+        s.x = p.x;
+        s.y = p.y;
+    })
+}
+
+pub struct Chip {
+    pub size: Point,
+    pub title: Frame,
+    pub clear: Frame,
+}
+
+pub fn chip(title: Point, clear: Point, rasterized: bool) -> Chip {
+    let size = Point { x: title.x + CHROME, y: 22. };
+    let clear_y = (size.y - clear.y) / 2.;
+    Chip {
+        size,
+        title: Frame {
+            x: 9.,
+            y: ((size.y - title.y) / 2.).round() - if rasterized { 1. } else { 0. },
+            width: title.x,
+            height: title.y,
+        },
+        clear: Frame {
+            x: size.x - 8. - clear.x,
+            y: if rasterized { clear_y.round() } else { clear_y },
+            width: clear.x,
+            height: clear.y,
+        },
+    }
+}
+
+pub fn editor(end: Point, width: f64) -> (Frame, Point) {
+    let y = end.y + 3.;
+    (
+        Frame { x: end.x, y, width: width - end.x - 5., height: 16. },
+        Point { x: end.x + 6., y },
+    )
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Motion {
+    pub movement: u8,
+    pub fades: bool,
+    pub pops: bool,
+}
+
+impl Motion {
+    pub fn new(fresh: bool, animated: bool, reduced: bool) -> Self {
+        let fades = animated && fresh;
+        let movement = if !animated || fresh { 0 } else if reduced { 1 } else { 2 };
+        Self { movement, fades, pops: fades && !reduced }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Resize {
+    pub height: f64,
+    pub changed: bool,
+    pub first: bool,
+    pub animate: bool,
+    pub notify: bool,
+}
+
+pub fn resize(content: f64, previous: Option<f64>, animated: bool) -> Resize {
+    let height = swift_min(content, 108.);
+    let first = previous.is_none();
+    let changed = previous != Some(height);
+    Resize {
+        height, changed, first,
+        animate: changed && animated && !first,
+        notify: changed && !first,
     }
 }
 

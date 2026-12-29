@@ -77,10 +77,6 @@ impl RowMoves {
         }
     }
 
-    pub(super) fn has_ghosts(&self) -> bool {
-        !self.watched.is_empty() || !self.leaving.is_empty()
-    }
-
     pub fn backs_lifted(&self, fill: Tone) -> Tone {
         match self.color.filter(|_| fill.color.is_none_or(|color| color[3] < 1.)) {
             Some(color) => Tone { color: Some(color), ..Tone::NONE },

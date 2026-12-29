@@ -4859,6 +4859,76 @@ ZStack(alignment: .topLeading) {{
 }
 
 #[test]
+fn a_view_with_a_transition_comes_and_goes_the_same_with_reduced_motion() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    for transition in ["fade", "fade/1/linear|fade/1/linear", "none|fade/1/linear", "grow@0.5/1/linear|shrink@0.5/1/linear"] {
+        let source = format!(r##"
+meta structuralAnimation = 0
+state shown = false
+ZStack(alignment: .topLeading) {{
+    if shown {{ Rect().fill("#ff0000").frame(width: 20, height: 20).transition("{transition}").animation(duration: 1, curve: "linear") }}
+}}.frame(width: 100, height: 100)
+"##);
+        let bytes = compiled(&source);
+        let [usual, calm] = [false, true].map(|reduces_motion| {
+            let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 1., reduces_motion, ..Surface::default() };
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            let mut frames = Vec::new();
+            for shown in [true, false] {
+                surface.now += 2.;
+                page.step(&[Event::Set(SlotId(0), Input::Bool(shown))], &[], surface, &mut Room).unwrap();
+                for step in [0.25, 0.25, 1.] {
+                    surface.now += step;
+                    let next = page.step(&[], &[], surface, &mut Room).unwrap();
+                    let scene = next.display.drawing();
+                    let commands = scene.map_or(Vec::new(), |scene| scene.commands.clone());
+                    let leaving: Vec<_> = scene.iter().flat_map(|scene| &scene.exits.samples).map(|sample| (sample.frame, sample.pose.opacity, sample.pose.scale)).collect();
+                    frames.push((commands, leaving, next.moves_on));
+                }
+            }
+            frames
+        });
+        assert_eq!(usual[4].1.iter().map(|leaving| leaving.1).collect::<Vec<_>>(), [0.5], "{transition}");
+        assert_eq!(calm, usual, "{transition}");
+    }
+}
+
+#[test]
+fn keyframes_and_flights_stand_still_with_reduced_motion_while_a_transition_plays() {
+    use loom_runtime::{display::{Effect, Step}, page::{Page, Surface}, session::{Event, Input}};
+    let looping = r##"if shown { Rect().fill("#ff0000").frame(width: 20, height: 20).transition("fade/1/linear").keyframes(x: [10, 0], duration: 2, repeat: true, curve: "linear") }"##;
+    let flight = r##"if shown { Rect().fill("#ff0000").frame(width: 20, height: 20).margin(leading: 60).matchedGeometry("mark").transition("fade/1/linear").animation(duration: 1, curve: "linear") }
+    else { Rect().fill("#ff0000").frame(width: 20, height: 20).matchedGeometry("mark") }"##;
+    for (source, motionless) in [(looping, "keyframes"), (flight, "flight")] {
+        let bytes = compiled(&format!("meta structuralAnimation = 0\nstate shown = false\nZStack(alignment: .topLeading) {{ {source} }}.frame(width: 100, height: 100)"));
+        let [usual, calm] = [false, true].map(|reduces_motion| {
+            let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 1., reduces_motion, ..Surface::default() };
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+            surface.now = 3.;
+            page.step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+            [3.5, 5.].map(|now| {
+                surface.now = now;
+                let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+                let mut steps: Vec<_> = shown.display.drawing().unwrap().commands.iter().map(|command| command.step.clone()).collect();
+                let mut opacity = None;
+                steps.retain(|step| match step {
+                    Step::Group { effect: Effect::Opacity(shown), .. } => {
+                        opacity = Some(*shown);
+                        false
+                    }
+                    _ => true,
+                });
+                (opacity, steps)
+            })
+        });
+        let [middle, rest] = calm;
+        assert_eq!((middle.0, rest.0), (Some(0.5), None), "{motionless}");
+        assert_eq!(middle.1, rest.1, "{motionless}");
+        assert_ne!(usual[0].1, rest.1, "{motionless}");
+    }
+}
+
+#[test]
 fn a_growing_view_keeps_its_center_inside_moved_stacks_when_it_or_its_parent_leaves() {
     use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
     for (inner, outer, center) in [

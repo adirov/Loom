@@ -472,8 +472,9 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     if path { w.floats(&[found.path_opacity.unwrap_or(1.), layer_scale])?; }
     w.floats(&found.own)?;
     let locals = session.instance_locals(at as u32)?;
+    let used = item.kind != Kind::Media as u8 || item.properties.slice(session.properties())?.iter().any(|p| p.action.is_some());
     w.count(locals.len())?;
-    for &v in locals { w.value(session.values(), v, 0)?; }
+    for &v in locals { w.value(session.values(), if used { v } else { Value::Null }, 0)?; }
     let mut style = Vec::new();
     host::append_slot(session, at as u32, found.restriction, &mut style)?;
     w.count(style.len())?;
@@ -802,6 +803,29 @@ fn disabled_rows_keep_their_icons_and_the_other_native_slots() {
         assert_eq!(slots[65] & 16 != 0, disabled);
     }
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_row_change_sends_only_the_slots_that_use_it() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    for (tap, sent) in [("", 0), (".onTap { edited = !on }", 2)] {
+        let id = test_page(&format!(r#"state edited = false
+            ZStack {{
+                for on in [edited] key 1 {{
+                    ZStack {{
+                        Media("photo").frame(width: 80, height: 60){tap}
+                        Media("avatar").frame(width: 40, height: 40){tap}
+                    }}
+                }}
+            }}"#));
+        let changes = |since| queries::query(id, &[Input::Text("mediaSlots"), Input::List(&[Input::Int(Kind::Media as i64)]), Input::Int(since), Input::Bool(true)]).unwrap();
+        let count = |b: &[u8]| u32::from_le_bytes(b[8..12].try_into().unwrap());
+        let first = changes(0);
+        assert_eq!(count(&first), 2);
+        assert_eq!(step(id, Some(&packet(Some(true), None)), Output::Advance).state, crate::DONE);
+        assert_eq!(count(&changes(i64::from_le_bytes(first[..8].try_into().unwrap()))), sent);
+        assert!(crate::free(id));
+    }
 }
 
 #[test]

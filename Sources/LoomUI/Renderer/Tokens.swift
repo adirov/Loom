@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -68,14 +69,14 @@ final class TokenList {
     typealias Hit = LoomTokenHit<Token>
 
     let tokens: [Token]
-    let input: CGRect
-    let height: CGFloat
+    fileprivate let strip: LoomChipStrip
+    var input: CGRect { strip.input.tokenRect }
+    var height: CGFloat { strip.height }
     var query = ""
     var typed: String?
     var removed: Set<UInt32> = []
     func presented() { (typed, removed) = (nil, []) }
     private let source: Value
-    private let lastPart: UInt32
     let width: CGFloat
     private let mirrored: Bool
     #if (os(Linux) || os(Windows)) && !LOOM_ANDROID_DEMO
@@ -104,22 +105,15 @@ final class TokenList {
             let whole = type.line(item.title, face, Ink(0, 0, 0))
             return Double(whole.size.width) <= room ? whole : type.line(item.title, face, Ink(0, 0, 0), width: room)
         }
-        var known = Dictionary(grouping: (old?.tokens ?? []).reversed(), by: \.id), last = old?.lastPart ?? 0
-        func placed(_ rect: CGRect) -> CGRect { mirrored ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect }
-        let widths = labels.map { $0.size.width + LoomTokenFlow.tokenChrome }, places = LoomTokenFlow.layout(widths: widths, width: width)
+        let prior = old?.tokens.map { LoomChipPrior(id: Int64($0.id), part: $0.part) } ?? []
+        let sizes = zip(items, labels).map { LoomChipMeasure(id: Int64($0.id), width: $1.size.width, height: $1.size.height) }
+        var slots = [LoomChipSlot](repeating: .init(), count: items.count)
+        strip = loom_chip_strip(prior, prior.count, sizes, sizes.count, old?.strip.last ?? 0, width, mirrored, &slots, items.count)
         tokens = items.indices.map { i in
-            let at = places.origins[i], text = labels[i].size
-            let chip = LoomTokenFlow.token(title: text, clear: CGSize(width: 13, height: 13), rasterized: false)
-            let part = known[items[i].id]?.popLast()?.part
-            if part == nil { last = last == .max ? 1 : last + 1 }
-            return Token(id: items[i].id, part: part ?? last, title: items[i].title, label: labels[i], frame: placed(CGRect(origin: at, size: chip.size)),
-                         text: placed(chip.title.offsetBy(dx: at.x, dy: at.y)).origin,
-                         clear: placed(chip.clear.offsetBy(dx: at.x, dy: at.y)))
+            let slot = slots[i]
+            return Token(id: items[i].id, part: slot.part, title: items[i].title, label: labels[i],
+                         frame: slot.frame.tokenRect, text: slot.title.tokenRect.origin, clear: slot.clear.tokenRect)
         }
-        lastPart = last
-        let end = places.end
-        input = placed(CGRect(x: end.x + LoomTokenFlow.spacing.x, y: end.y, width: max(0, width - end.x - LoomTokenFlow.spacing.x * 2), height: LoomTokenFlow.tokenHeight))
-        height = places.contentHeight
     }
 
     static func hint(_ e: Element) -> String { e.kind == .tokenField && e.style.steps.asList?.isEmpty == false ? "" : e.style.placeholder }
@@ -135,12 +129,12 @@ final class TokenList {
         return tokens.indices.filter { removed.contains(tokens[$0].part) }
     }
 
-    func overflow(_ e: Element) -> CGFloat { max(0, height + e.style.padding.vertical - e.frame.height) }
-
-    func origin(_ e: Element) -> CGPoint {
-        let padding = e.style.padding
-        return CGPoint(x: padding.leading, y: padding.top - min(max(0, e.scrollOffset.y), overflow(e)))
+    private func scroll(_ e: Element, to y: CGFloat = 0) -> LoomChipScroll {
+        loom_chip_scroll(height, e.style.padding.vertical, e.style.padding.top, e.frame.height, e.scrollOffset.y, y)
     }
+
+    func overflow(_ e: Element) -> CGFloat { scroll(e).overflow }
+    func origin(_ e: Element) -> CGPoint { CGPoint(x: e.style.padding.leading, y: scroll(e).origin) }
 
     func area(_ e: Element) -> CGRect {
         let origin = origin(e)
@@ -153,20 +147,15 @@ final class TokenList {
     }
 
     func reveal(_ part: UInt32?, in e: Element) {
-        let over = overflow(e), offset = min(max(0, e.scrollOffset.y), over)
-        guard over > 0 else { return }
-        let frame = tokens.first { $0.part == part }?.frame ?? input, top = e.style.padding.top + frame.minY - LoomTokenFlow.spacing.y
-        e.scrollOffset.y = min(over, max(0, min(top, max(offset, top + LoomTokenFlow.tokenHeight + LoomTokenFlow.spacing.y * 2 - e.frame.height))))
+        guard overflow(e) > 0 else { return }
+        e.scrollOffset.y = scroll(e, to: (tokens.first { $0.part == part }?.frame ?? input).minY).reveal
     }
 
     var kept: [Token] { removed.isEmpty ? tokens : tokens.filter { !removed.contains($0.part) } }
 
     func key(_ name: String, selected: Bool, text: String) -> LoomTokenStep.Key? {
-        if name == (mirrored ? "right" : "left") {
-            return selected || text.isEmpty || (!mirrored && !LoomTextDirection.startsRightToLeft(text)) ? .left : nil
-        }
-        if name == (mirrored ? "left" : "right") { return .right }
-        return ["backspace": .deleteBackward, "enter": .insertNewline][name]
+        let rtl = name == "left" && !mirrored && !selected && !text.isEmpty && LoomTextDirection.startsRightToLeft(text)
+        return LoomTokenStep.Key(rawValue: name.withCString { loom_chip_key($0, name.utf8.count, mirrored, selected, text.isEmpty, rtl) })
     }
 }
 
@@ -178,7 +167,7 @@ extension Typesetter {
         let made = TokenList(e, self, width: width, after: old ?? (shown?.link === e.link ? shown : nil))
         made.query = text
         e.textLayout = made
-        if !LoomSwiftTrial.rustOnly, let old, !Set(made.tokens.map(\.id)).isSubset(of: old.tokens.map(\.id)) { grown.append((e, (old.typed ?? old.query) == text, old.overflow(e))) }
+        if !LoomSwiftTrial.rustOnly, let old, made.strip.added { grown.append((e, (old.typed ?? old.query) == text, old.overflow(e))) }
         return made
     }
 

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimationCA
@@ -100,35 +101,27 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         layer.masksToBounds = true
         layer.cornerRadius = 10
         layer.bounds = CGRect(origin: .zero, size: size)
-        for l in [container, placeholder] {
-            l.actions = LoomTokenizedView.noActions
-            l.anchorPoint = .zero
-        }
-        container.cornerRadius = 10
         container.loomContinuousCorners = true
-        container.masksToBounds = true
-        container.edgeAntialiasingMask = []
-        placeholder.edgeAntialiasingMask = []
-        placeholderText.actions = LoomTokenizedView.noActions
-        placeholderText.anchorPoint = .zero
-        placeholderText.edgeAntialiasingMask = []
-        placeholder.addSublayer(placeholderText)
-        container.addSublayer(placeholder)
-        layer.addSublayer(container)
+        mount(placeholderText, in: placeholder)
+        mount(placeholder, in: container)
+        mount(container, in: layer, clipped: true)
         configureInput()
         applyStyle()
     }
 
-    public func backingPropertiesChanged() {
-        titles.removeAll()
-        applyStyle()
+    private func mount(_ child: CALayer, in parent: CALayer, clipped: Bool = false) {
+        child.actions = Self.noActions
+        child.anchorPoint = .zero
+        child.edgeAntialiasingMask = []
+        child.masksToBounds = clipped
+        parent.addSublayer(child)
     }
 
+    public func backingPropertiesChanged() { applyStyle() }
+
     func placeLayer() {
-        LoomLayerTransaction.begin(animated: false)
         let origin = layerFollowsFrame ? frame.origin : .zero
-        if layer.position != origin { layer.position = origin }
-        LoomLayerTransaction.commit()
+        if layer.position != origin { LoomLayerTransaction.still { layer.position = origin } }
     }
 
     private(set) var inputFrame = CGRect.zero
@@ -152,13 +145,13 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         layer.backgroundColor = isBare ? nil : style.background
         layer.cornerRadius = isBare ? 0 : 10
         container.backgroundColor = isBare ? nil : style.grayBackground
-        container.cornerRadius = isBare ? 0 : 10
+        container.cornerRadius = layer.cornerRadius
         styleInput()
         let image = LoomTokenizedView.lineImage(style.placeholder, font: style.font, color: style.grayTextColor, maxWidth: .greatestFiniteMagnitude, scale: scale)
         placeholderText.contents = image.image
         placeholderText.contentsScale = scale
         placeholderText.frame = LoomTokenizedView.padded(CGRect(origin: .zero, size: image.size))
-        placeholder.backgroundColor = isBare ? nil : style.grayBackground
+        placeholder.backgroundColor = container.backgroundColor
         placeholder.bounds = CGRect(origin: .zero, size: image.size)
         let imageScale = max(1, style.imageScale)
         clearSize = CGSize(width: CGFloat(style.clearImage.width) / imageScale, height: CGFloat(style.clearImage.height) / imageScale)
@@ -173,13 +166,11 @@ public final class LoomTokenizedView: LoomTokenInputHost {
     private func renderToken(_ t: TokenLayer) {
         let key = t.token.title
         let scale = self.scale
-        let image: TitleRaster
-        if let drawn = titles.raster(of: key, scale: scale) {
-            image = drawn
-        } else {
-            image = LoomTokenizedView.lineImage(key, font: style.font, color: style.underSelectColor, maxWidth: maxTokenWidth, scale: scale)
-            titles.store(image, of: key, fittingWidth: image.fittingWidth, scale: scale)
-        }
+        let image = titles.raster(of: key, scale: scale) ?? {
+            let raster = Self.lineImage(key, font: style.font, color: style.underSelectColor, maxWidth: maxTokenWidth, scale: scale)
+            titles.store(raster, of: key, fittingWidth: raster.fittingWidth, scale: scale)
+            return raster
+        }()
         let placed = LoomTokenFlow.token(title: image.size, clear: clearSize)
         t.bounds = CGRect(origin: .zero, size: placed.size)
         t.cornerRadius = LoomTokenFlow.tokenHeight / 2
@@ -196,8 +187,7 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         case .accent: return style.accentColor
         case .accentSelected: return style.accentSelectColor
         case .failed: return style.redColor
-        case .failedSelected:
-            return highlightedRed()
+        case .failedSelected: return highlightedRed()
         }
     }
 
@@ -223,22 +213,12 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         LoomLayerTransaction.begin(animated: false)
         for token in added {
             let t = TokenLayer(token)
-            t.actions = LoomTokenizedView.noActions
-            t.anchorPoint = .zero
-            t.cornerRadius = LoomTokenFlow.tokenHeight / 2
-            t.masksToBounds = true
-            t.edgeAntialiasingMask = []
-            for l in [t.title, t.clear] {
-                l.actions = LoomTokenizedView.noActions
-                l.anchorPoint = .zero
-                l.edgeAntialiasingMask = []
-                l.masksToBounds = true
-                t.addSublayer(l)
-            }
+            mount(t.title, in: t, clipped: true)
+            mount(t.clear, in: t, clipped: true)
             renderToken(t)
             t.isFailed = failed.contains(token.id)
             t.backgroundColor = tokenColor(t)
-            container.addSublayer(t)
+            mount(t, in: container, clipped: true)
             tokenLayers.append(t)
         }
         LoomLayerTransaction.commit()
@@ -255,10 +235,10 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         guard let removal = LoomTokenRemoval(of: ids, from: tokens, selected: selectedIndex, sharesTitles: titles.count < tokens.count) else { return }
         tokens = removal.tokens
         removal.unusedTitles.forEach { titles.forget($0) }
-        let shrink = animated && !LoomAccessibilityDisplay.reduceMotion()
+        let removalMotion = loom_token_transition(true, animated, animated && LoomAccessibilityDisplay.reduceMotion())
         tokenLayers.removeAll { layer in
             guard removal.removed.contains(layer.token.id) else { return false }
-            fadeOut(layer, animated: animated, shrink: shrink)
+            fadeOut(layer, motion: removalMotion)
             return true
         }
         selectedIndex = removal.selected
@@ -294,19 +274,14 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         if change.rearranged { postLayoutChange() }
     }
 
-    private func fadeOut(_ t: TokenLayer, animated: Bool, shrink: Bool) {
-        guard animated else {
-            t.removeFromSuperlayer()
-            return
-        }
+    private func fadeOut(_ t: TokenLayer, motion: LoomTokenTransition) {
+        guard motion.fades else { return t.removeFromSuperlayer() }
         let from = t.presentation()?.opacity ?? t.opacity
         LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak t] in t?.removeFromSuperlayer() }
         t.opacity = 0
         t.add(LoomTokenMotion.ease.animation(keyPath: "opacity", from: from, to: Float(0)), forKey: "opacity")
-        if shrink {
-            t.animatePop(appearing: false)
-        }
+        if motion.pops { t.animatePop(appearing: false) }
         LoomLayerTransaction.commit()
     }
 
@@ -345,33 +320,30 @@ public final class LoomTokenizedView: LoomTokenInputHost {
 
     private func layoutContainer(animated: Bool) {
         LoomLayerTransaction.begin(animated: false)
-        let mainw = bounds.width
-        let laid = LoomTokenFlow.layout(widths: tokenLayers.map(\.bounds.width), width: mainw)
-        let reducesMotion = LoomAccessibilityDisplay.reduceMotion()
-        for (t, origin) in zip(tokenLayers, laid.origins) {
-            let motion = LoomTokenMotion(isNew: t.fresh, animated: animated, reducesMotion: reducesMotion)
-            move(t, to: origin, motion.move)
+        var slots = tokenLayers.map { LoomTokenSlot(width: $0.bounds.width, x: 0, y: 0) }
+        let laid = loom_token_layout(&slots, tokenLayers.count, bounds.width, animated, LoomAccessibilityDisplay.reduceMotion())
+        let fresh = LoomTokenMotion(laid.fresh), kept = LoomTokenMotion(laid.kept)
+        for (t, slot) in zip(tokenLayers, slots) {
+            let motion = t.fresh ? fresh : kept
+            move(t, to: CGPoint(x: slot.x, y: slot.y), motion.move)
             if motion.fadesIn {
                 let fadeIn = LoomTokenMotion.ease.animation(keyPath: "opacity", from: Float(0), to: Float(1))
                 t.add(fadeIn, forKey: "opacity")
                 t.clear.add(fadeIn, forKey: "opacity")
-                if motion.pops {
-                    t.animatePop(appearing: true)
-                }
+                if motion.pops { t.animatePop(appearing: true) }
             }
             t.fresh = false
         }
-        let placed = LoomTokenFlow.input(at: laid.end, width: mainw)
-        inputFrame = placed.editor
+        inputFrame = laid.editor.frame.tokenRect
         placeInput()
-        move(placeholder, to: placed.placeholder, animated ? .slide : .jump)
-        fade(placeholder, to: tokens.isEmpty ? 1 : 0, animated: animated)
-        scrolling.content = laid.contentHeight
-        resize(container, to: CGSize(width: mainw, height: contentHeight), animated: animated)
+        move(placeholder, to: CGPoint(x: laid.editor.x, y: laid.editor.y), animated ? .slide : .jump)
+        fade(placeholder, to: laid.opacity, animated: animated)
+        scrolling.content = CGFloat(laid.height)
+        resize(container, to: CGSize(width: bounds.width, height: contentHeight), animated: animated)
         LoomLayerTransaction.commit()
-        if let (height, isFirst) = appliedHeight.apply(contentHeight) {
-            resizeSelf(height: height, animated: animated && !isFirst)
-            if !isFirst || height != frame.height { onHeight?(height, animated) }
+        if let change = appliedHeight.apply(contentHeight, animated: animated) {
+            resizeSelf(height: change.height, animated: change.animate)
+            if change.notify { onHeight?(change.height, animated) }
         }
         scroll(to: bounds.minY)
         if !toolTipTags.isEmpty || tokenLayers.contains(where: { $0.toolTip != nil }) { updateToolTips() }
@@ -405,9 +377,7 @@ public final class LoomTokenizedView: LoomTokenInputHost {
     private func setFrameSize(_ newSize: CGSize) {
         let widthChanged = newSize.width != size.width
         scrolling.size = newSize
-        LoomLayerTransaction.begin(animated: false)
-        layer.bounds = bounds
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still { layer.bounds = bounds }
         if widthChanged {
             let previous = titles
             titles.removeAll()
@@ -422,9 +392,7 @@ public final class LoomTokenizedView: LoomTokenInputHost {
 
     func scroll(to y: CGFloat) {
         guard scrolling.move(to: y) else { return }
-        LoomLayerTransaction.begin(animated: false)
-        layer.bounds = bounds
-        LoomLayerTransaction.commit()
+        LoomLayerTransaction.still { layer.bounds = bounds }
         placeInput()
         if !toolTipTags.isEmpty { updateToolTips() }
         flashKnob()
@@ -438,14 +406,11 @@ public final class LoomTokenizedView: LoomTokenInputHost {
         }
         let knob = self.knob ?? {
             let l = CALayer()
-            l.actions = LoomTokenizedView.noActions
-            l.anchorPoint = .zero
             l.cornerRadius = 3
             l.loomContinuousCorners = true
             l.backgroundColor = CGColor(gray: 0, alpha: 0.5)
-            l.edgeAntialiasingMask = []
             l.opacity = 0
-            layer.addSublayer(l)
+            mount(l, in: layer)
             self.knob = l
             return l
         }()
@@ -462,9 +427,7 @@ public final class LoomTokenizedView: LoomTokenInputHost {
     func showPlaceholder() {
         let hidden = !query.isEmpty
         if placeholder.isHidden != hidden {
-            LoomLayerTransaction.begin(animated: false)
-            placeholder.isHidden = hidden
-            LoomLayerTransaction.commit()
+            LoomLayerTransaction.still { placeholder.isHidden = hidden }
         }
     }
 

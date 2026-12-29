@@ -85,11 +85,27 @@ pub(crate) struct PinnedRow {
 
 pub(super) struct Pin {
     scroll: u32,
+    identity: InstanceId,
     offset: f64,
     inset: f64,
     edge: bool,
     furthest: f64,
     pub(super) rows: Vec<PinnedRow>,
+}
+
+impl Pin {
+    fn new(tree: &Tree, scroll: u32, identity: InstanceId, rows: Vec<PinnedRow>) -> Self {
+        let (offset, furthest) = (position(tree, scroll), furthest(tree, scroll));
+        let edge = if tree.anchors_bottom(scroll) {
+            tree.sticks_to_bottom(scroll)
+        } else if starts_right(tree, scroll) {
+            offset >= furthest - 0.5
+        } else {
+            offset <= 0.5
+        };
+        let inset = tree.scroll(scroll).map_or(0., |state| state.inset_top);
+        Self { scroll, identity, offset, inset, edge, furthest, rows }
+    }
 }
 
 pub(super) fn position(tree: &Tree, scroll: u32) -> f64 {
@@ -532,23 +548,9 @@ impl PageLayout {
                 continue;
             };
             let at = pins.iter().position(|p| p.scroll == scroll).unwrap_or_else(|| {
-                let offset = position(tree, scroll);
-                let mut rows_buf = pool.pop().unwrap_or_default();
-                rows_buf.clear();
-                pins.push(Pin {
-                    scroll,
-                    offset,
-                    inset: tree.scroll(scroll).map_or(0., |state| state.inset_top),
-                    edge: if tree.anchors_bottom(scroll) {
-                        tree.sticks_to_bottom(scroll)
-                    } else if starts_right(tree, scroll) {
-                        offset >= furthest(tree, scroll) - 0.5
-                    } else {
-                        offset <= 0.5
-                    },
-                    furthest: furthest(tree, scroll),
-                    rows: rows_buf,
-                });
+                let mut rows = pool.pop().unwrap_or_default();
+                rows.clear();
+                pins.push(Pin::new(tree, scroll, self.identity(scroll), rows));
                 pins.len() - 1
             });
             if limit != 1 && tree.scroll(scroll).is_some_and(|s| s.target != EMPTY_REVEAL) {
@@ -649,6 +651,32 @@ impl PageLayout {
             }
         }
         first
+    }
+
+    fn hold_hidden_pins(&mut self, held: &mut Vec<Pin>, moved: &[InstanceId]) {
+        if !self.layout.holds_hidden_pages {
+            return;
+        }
+        let mut kept = std::mem::take(&mut self.hidden_pins);
+        kept.retain(|pin| {
+            self.layout.tree.is_live(pin.scroll)
+                && self.identity(pin.scroll) == pin.identity
+                && self.layout.tree.scroll(pin.scroll).is_none_or(|state| state.target == EMPTY_REVEAL)
+        });
+        let tree = &mut self.layout.tree;
+        for pin in &mut kept {
+            if pin.offset != position(tree, pin.scroll) {
+                *pin = Pin::new(tree, pin.scroll, pin.identity, std::mem::take(&mut pin.rows));
+            }
+        }
+        for mut pin in kept.into_iter().chain(std::mem::take(held)) {
+            if tree.hidden_page(pin.scroll).is_some() {
+                pin.rows.retain(|row| !moved.contains(&row.identity));
+                self.hidden_pins.push(pin);
+            } else {
+                held.push(pin);
+            }
+        }
     }
 
     fn restore_with(
@@ -995,7 +1023,7 @@ impl PageLayout {
         }
         let mut held = std::mem::take(&mut self.scratch.held);
         let mut pool = std::mem::take(&mut self.scratch.pin_pool);
-        self.fill_pins(viewport, PINNED_ROWS, &[], &mut held, &mut pool);
+        self.fill_pins(viewport, PINNED_ROWS, &self.hidden_pins, &mut held, &mut pool);
         if self.layout.left_places.is_some() && self.pinned.is_empty() {
             self.pinned.extend(held.iter().map(|pin| (pin.scroll, pin.edge, pin.rows.clone())));
         }
@@ -1012,6 +1040,7 @@ impl PageLayout {
                 self.note_row_moves(&moved_places);
                 self.sync(session)?;
                 self.build_revealed(session)?;
+                self.hold_hidden_pins(&mut held, &moved);
                 self.layout(session, host, viewport)?;
                 self.movers.updates.rearranged |= self.movers.updates.restructured || self.layout.rows_resized;
             }

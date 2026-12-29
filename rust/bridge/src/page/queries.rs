@@ -315,7 +315,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         return Some(out.0);
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "measure" | "measureHost" | "offscreen")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && (live.surface.now..=end).contains(&time.as_secs_f64())
@@ -1511,11 +1511,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             w.byte(page.switch_side(id)?.into())?;
         }
-        [Input::Text("hostLayers"), Input::List(layers)] => {
-            let layers = super::host_layers::read(page, layers)?;
-            page.take_host_layers(layers);
-            w.byte(1)?;
-        }
         [Input::Text("watchRow"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             page.watch_leaving_row(id);
@@ -1933,7 +1928,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let width = number(width)?;
             let snapshot = page.snapshot().ok()?;
             let was = std::mem::take(&mut live.metrics.missing);
-            let result = super::offscreen::inspect(snapshot.session, &mut live.metrics, width, &mut w);
+            let result = super::offscreen::inspect(snapshot.session, &mut live.metrics, &live.surface, width, &mut w);
             let missing = std::mem::replace(&mut live.metrics.missing, was);
             if missing { return None; }
             result?;
@@ -1956,33 +1951,42 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.count(layout.layout.measure_count.checked_sub(before)?)?;
             w.byte(range)?;
         }
-        [Input::Text(mode @ ("measure" | "measureHost")), width, ref rest @ ..] if matches!(rest.len(), 0 | 1 | 3) => {
-            let limit = |n: f64| if n < 0. || !n.is_finite() { f64::INFINITY } else { n };
+        [Input::Text(mode @ ("measure" | "measureHost")), width, ref rest @ ..] => {
+            let limit = |n: f64| if n == -1. { Some(f64::INFINITY) } else { (n >= 0.).then_some(n) };
             let proposal = super::Size {
-                width: limit(number(width)?),
+                width: limit(number(width)?)?,
                 height: match rest.first() {
-                    Some(value) => limit(number(*value)?),
+                    Some(value) => limit(number(*value)?)?,
                     None => f64::INFINITY,
                 },
             };
-            if let [_, resources, scale] = rest {
-                page.prepare_hosted_measure(integer(*resources)?, number(*scale)?);
+            let mut surface = live.surface;
+            match rest {
+                [] | [_] => {}
+                [_, resources, backing, factor, Input::Bool(rtl)] => {
+                    surface.resources = integer(*resources)?;
+                    surface.grid = super::Grid { backing: number(*backing)?, factor: number(*factor)? };
+                    surface.right_to_left = *rtl;
+                }
+                _ => return None,
             }
-            let was = std::mem::take(&mut live.metrics.missing);
             let before = page.snapshot().ok()?.layout.layout.measure_count;
-            let result = if mode == "measureHost" {
-                page.measure_host(&mut live.metrics, proposal)
-            } else {
-                page.measure_root(&mut live.metrics, proposal)
-            };
-            let missing = std::mem::replace(&mut live.metrics.missing, was);
-            let size = result.ok()?;
-            if missing || !size.width.is_finite() || !size.height.is_finite() { return None; }
+            let mut settled = Vec::new();
+            let size = live.metrics.proposal(page, &surface, proposal, (mode == "measureHost").then_some(&mut settled), reason)?;
             w.floats(&[size.width, size.height])?;
             if mode == "measureHost" {
-                let layout = page.snapshot().ok()?.layout;
+                let snapshot = page.snapshot().ok()?;
+                let layout = snapshot.layout;
                 w.count(layout.layout.measure_count.checked_sub(before)?)?;
                 w.byte(layout.layout.tree.n(layout.root()).range as u8)?;
+                for (element, old) in settled {
+                    let frame = layout.layout.tree.n(element).frame;
+                    if frame == old { continue; }
+                    let index = layout.instance(element)? as usize;
+                    w.count(index)?;
+                    w.u32(snapshot.session.instances().get(index)?.node.0)?;
+                    w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+                }
             }
         }
         [Input::Text("cursor"), x, y, Input::Bool(buttons), Input::Bool(hidden), action,
@@ -2499,7 +2503,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let id = search_identity(snapshot.session, node)?;
             let asker = live.metrics.hosted.as_ref()?.asker;
             let library = std::sync::Arc::new(super::library::Library::hosted(asker, true));
-            let mut isolated = super::Hosted::new(asker, true, 0);
+            let mut isolated = super::Hosted::new(asker, true);
             page.with_session(|session| session.project_search_row(id, index, Some(library.environment()), limit, |row| {
                 let mut layout = loom_runtime::layout::page::PageLayout::default();
                 if let Some(width) = width {
@@ -4902,6 +4906,8 @@ fn measure_honors_both_limits_without_replacing_placed_frames() {
     let answer = measure(Input::Int(43)).unwrap();
     assert_eq!(answer, [91.5_f64.to_le_bytes(), 43_f64.to_le_bytes()].concat());
     assert!(measure(Input::Null).is_none());
+    assert!(measure(Input::Double(f64::NAN)).is_none());
+    assert!(measure(Input::Int(-2)).is_none());
     assert_eq!(measure(Input::Int(-1)), query(id, &[Input::Text("measure"), Input::Double(91.5)]));
     assert_eq!(frame(), before);
     assert!(crate::free(id));

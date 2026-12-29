@@ -1,7 +1,9 @@
 use super::{
     Environment, Prepared, Screen, Test,
     drive::{bounds, everything, validation::validate},
-    prepare, sites,
+    prepare,
+    screen::RowWindow,
+    sites,
 };
 use crate::process_clock::process_cpu_time;
 use crate::{
@@ -76,7 +78,7 @@ impl<'a> Page<'a> {
         run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         scenario.validate(&self.prepared.compiled, self.prepared.registry)?;
-        Screen::run_rows(&self.prepared, scenario, true, run)
+        Screen::run_rows(&self.prepared, scenario, RowWindow::Nearest, run)
     }
 
     pub fn preview(&self, scenario: &Scenario, dark: bool) -> Result<Preview, String> {

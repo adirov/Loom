@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCore
 import Foundation
 
@@ -72,10 +73,10 @@ struct LoomTokenArrangement: Equatable {
 struct LoomTokenHeight {
     private var applied: CGFloat?
 
-    mutating func apply(_ content: CGFloat) -> (height: CGFloat, isFirst: Bool)? {
-        let height = min(content, LoomTokenFlow.maximumHeight)
-        guard height != applied else { return nil }
-        defer { applied = height }
-        return (height, applied == nil)
+    mutating func apply(_ content: CGFloat, animated: Bool = false) -> (height: CGFloat, isFirst: Bool, animate: Bool, notify: Bool)? {
+        let resize = loom_token_resize(content, Double(applied ?? 0), applied == nil, animated)
+        guard resize.changed else { return nil }
+        applied = CGFloat(resize.height)
+        return (CGFloat(resize.height), resize.first, resize.animate, resize.notify)
     }
 }

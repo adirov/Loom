@@ -249,11 +249,11 @@ fn contrast_follows_inherited_fonts_and_local_overrides() {
 }
 
 #[test]
-fn a_list_is_judged_with_the_rows_a_quarter_of_the_window_ahead() {
+fn a_list_is_judged_with_the_rows_ready_on_the_first_frame() {
     let list = r##"ScrollView { List(spacing: 0) { for i in range(0, 100) key i { Rect().fill("#123456").frame(width: 50, height: 40).id("row-\(i)") } } }.id("page")"##;
     let folder = Folder::new("validate-list", &[("list.loom", list)]);
     let mut expected = vec!["clipping | @0.0 | list.loom:1:14 | page".to_owned()];
-    expected.extend((17..22).map(|i| format!("clipping | row-{i} | list.loom:1:64 | page")));
+    expected.extend((17..20).map(|i| format!("clipping | row-{i} | list.loom:1:64 | page")));
     let expected = expected.iter().map(String::as_str).collect::<Vec<_>>();
     assert_eq!(folder.findings("list.loom"), both(&expected));
 }
@@ -314,18 +314,32 @@ fn wrong_arguments_keep_the_words_and_the_order_of_the_checks() {
 }
 
 #[test]
-fn rows_ahead_are_judged_once_the_actions_are_over() {
-    let mock = r#"{"scenarios":{"open":{"actions":[{"tap":"bar"}]}}}"#;
+fn a_resize_and_scroll_each_update_the_rows_judged_for_clipping() {
+    let mock = r#"{"scenarios":{
+        "open":{"actions":[{"tap":"bar"}]},
+        "top":{"actions":[{"scroll":0}]},
+        "middle":{"actions":[{"scroll":3000}]},
+        "up":{"actions":[{"scroll":9000},{"scroll":-4300}]}
+    }}"#;
     let files = [("rows.loom", ROWS), ("rows.mock.json", mock)];
     let folder = Folder::new("validate-rows", &files);
     for (words, rows) in [
-        ("rows.loom", 16..=20),
-        ("rows.loom --scenario open", 12..=31),
+        ("rows.loom", (16..=18).collect::<Vec<_>>()),
+        ("rows.loom --scenario open", (12..=24).collect()),
+        ("rows.loom --scenario top", (16..=24).collect()),
+        (
+            "rows.loom --scenario middle",
+            (58..=73).chain(91..=99).collect(),
+        ),
+        (
+            "rows.loom --scenario up",
+            (67..=74).chain(92..=108).collect(),
+        ),
     ] {
         let line = |row| format!("clipping | row-{row} | rows.loom:6:44 | page");
         let list = "clipping | @0.1.0 | rows.loom:5:9 | page".to_owned();
         let expected = std::iter::once(list)
-            .chain(rows.map(line))
+            .chain(rows.into_iter().map(line))
             .collect::<Vec<_>>();
         let expected = expected.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(folder.findings(words), both(&expected), "{words}");

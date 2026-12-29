@@ -79,6 +79,90 @@ fn next_key(id: i64, parts: &mut HashMap<i64, u32>) -> TokenKey {
     TokenKey { id, part: *part }
 }
 
+fn part_for(previous: Option<u32>, last: &mut u32) -> u32 {
+    previous.unwrap_or_else(|| {
+        *last = last.wrapping_add(1).max(1);
+        *last
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PreviousPart {
+    pub id: i64,
+    pub part: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Label {
+    pub id: i64,
+    pub width: f64,
+    pub height: f64,
+}
+
+pub struct Strip {
+    pub input: Frame,
+    pub height: f64,
+    pub last: u32,
+    pub added: bool,
+}
+
+pub fn render_strip(
+    previous: &[PreviousPart],
+    labels: &[Label],
+    mut last: u32,
+    width: f64,
+    mirrored: bool,
+    mut place: impl FnMut(usize, u32, Frame, Frame, Frame),
+) -> Strip {
+    let mut occurrences = HashMap::with_capacity(previous.len().max(labels.len()));
+    let mut parts = HashMap::with_capacity(previous.len());
+    for token in previous {
+        parts.insert(next_key(token.id, &mut occurrences), token.part);
+    }
+    occurrences.clear();
+    let widths: Vec<_> = labels.iter().map(|label| label.width + tokens::CHROME).collect();
+    let flow = tokens::flow(&widths, width, false);
+    let mut added = false;
+    for (i, (label, at)) in labels.iter().zip(flow.origins).enumerate() {
+        let key = next_key(label.id, &mut occurrences);
+        let previous = parts.get(&key).copied();
+        added |= key.part == 1 && previous.is_none();
+        let part = part_for(previous, &mut last);
+        let title = Point { x: label.width, y: label.height };
+        let chip = tokens::chip(title, Point { x: 13., y: 13. }, false);
+        let placed = |local: Frame| {
+            let x = at.x + local.x;
+            Frame { x: if mirrored { width - (x + local.width) } else { x }, y: at.y + local.y, ..local }
+        };
+        let frame = placed(Frame { width: chip.size.x, height: chip.size.y, ..Frame::default() });
+        place(i, part, frame, placed(chip.title), placed(chip.clear));
+    }
+    Strip { input: tokens::input(flow.end, width, 0., mirrored), height: flow.height, last, added }
+}
+
+pub fn scroll(height: f64, padding: f64, visible: f64, offset: f64) -> (f64, f64) {
+    let overflow = (height + padding - visible).max(0.);
+    (offset.clamp(0., overflow), overflow)
+}
+
+pub fn reveal(offset: f64, overflow: f64, padding: f64, y: f64, visible: f64) -> f64 {
+    let top = padding + y - 4.;
+    top.min(offset.max(top + 30. - visible)).clamp(0., overflow)
+}
+
+pub fn step_key(name: &str, mirrored: bool, selected: bool, empty: bool, rtl: impl FnOnce() -> bool) -> Option<Option<Key>> {
+    let back = if mirrored { "right" } else { "left" };
+    Some(match name {
+        "left" | "right" if name != back => Some(Key::Right),
+        "left" | "right" => (selected || empty || !mirrored && !rtl()).then_some(Key::Left),
+        "backspace" => Some(Key::Backspace),
+        "enter" => Some(Key::Newline),
+        _ => return None,
+    })
+}
+
 pub(crate) fn token_keys(session: &Session<'_>, instance: u32) -> Result<Vec<TokenKey>> {
     let mut parts = HashMap::new();
     tokens::read(session.values(), steps(session, instance)?)?
@@ -166,10 +250,7 @@ impl PageLayout {
             let mut last_part = old.as_ref().map_or(0, |places| places.last_part);
             let mut parts = HashMap::new();
             for &key in &keys {
-                let part = old.as_ref().and_then(|p| p.parts.get(&key)).copied().unwrap_or_else(|| {
-                    last_part = last_part.wrapping_add(1).max(1);
-                    last_part
-                });
+                let part = part_for(old.as_ref().and_then(|p| p.parts.get(&key)).copied(), &mut last_part);
                 parts.insert(key, part);
             }
             let places = Places {
@@ -294,8 +375,7 @@ impl PageLayout {
 
     fn token_scroll(&self, e: u32, height: f64) -> (f64, f64) {
         let tree = &self.layout.tree;
-        let overflow = (height + tree.style(e).padding.vertical() - tree.n(e).frame.height).max(0.);
-        (tree.scroll(e).map_or(0., |s| s.offset.y.clamp(0., overflow)), overflow)
+        scroll(height, tree.style(e).padding.vertical(), tree.n(e).frame.height, tree.scroll(e).map_or(0., |s| s.offset.y))
     }
 
     fn token_origin(&self, e: u32, places: &Places) -> Point {
@@ -374,9 +454,8 @@ impl PageLayout {
             return;
         }
         let tree = &mut self.layout.tree;
-        let top = tree.style(e).padding.top + frame.y - 4.;
-        let lowest = offset.max(top + 30. - tree.n(e).frame.height);
-        tree.own_scroll(e).offset.y = top.min(lowest).clamp(0., overflow);
+        let target = reveal(offset, overflow, tree.style(e).padding.top, frame.y, tree.n(e).frame.height);
+        tree.own_scroll(e).offset.y = target;
     }
 
     pub(crate) fn choose_token(&mut self, session: &Session<'_>, instance: u32, token: Option<TokenKey>, changes: &mut Vec<Change>) -> Result<()> {
@@ -417,15 +496,9 @@ pub(crate) fn key(page: &mut PageLayout, session: &Session<'_>, scene: &Scene<'_
     let chosen = active.token.and_then(|token| kept.iter().position(|key| *key == token));
     let mirrored = page.element(instance as usize).is_some_and(|e| page.layout.tree.n(e).has(bit::RTL));
     let text = active.edit.text();
-    let back = if mirrored { "right" } else { "left" };
-    let step_key = match name {
-        "left" | "right" if name != back => Some(Key::Right),
-        "left" | "right" => {
-            (chosen.is_some() || text.is_empty() || !mirrored && !is_right_to_left(text)).then_some(Key::Left)
-        }
-        "backspace" => Some(Key::Backspace),
-        "return" | "enter" => Some(Key::Newline),
-        _ => return Ok(false),
+    let name = if name == "return" { "enter" } else { name };
+    let Some(step_key) = step_key(name, mirrored, chosen.is_some(), text.is_empty(), || is_right_to_left(text)) else {
+        return Ok(false);
     };
     let removes_at_start = all.is_empty() && takes_removal(session, instance);
     let (action, handled) = tokens::step(step_key, true, active.edit.selection(), chosen, kept.len(), removes_at_start);
@@ -509,5 +582,73 @@ pub(super) fn route(
         }
         Input::Key(name) => key(page, session, scene, name, changes),
         _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renderer_reuses_parts_by_occurrence_and_detects_only_new_ids() {
+        let prior = [
+            PreviousPart { id: 8, part: 31 },
+            PreviousPart { id: -5, part: 4 },
+            PreviousPart { id: 8, part: 12 },
+        ];
+        for (ids, expected, added) in [
+            ([-5, 8, 8, 8], [4, 31, 12, 1], false),
+            ([8, 10, 8, -5], [31, 1, 12, 4], true),
+        ] {
+            let labels = ids.map(|id| Label { id, width: 14., height: 12. });
+            let mut parts = Vec::new();
+            let strip = render_strip(&prior, &labels, u32::MAX, 125., false, |_, part, _, _, _| parts.push(part));
+            assert_eq!(parts, expected);
+            assert_eq!((strip.last, strip.added), (1, added));
+        }
+        let empty = render_strip(&prior, &[], 31, 6., true, |_, _, _, _, _| unreachable!());
+        assert_eq!((empty.last, empty.added, empty.height), (31, false, 30.));
+        assert_eq!(empty.input, Frame { x: -4., y: 4., width: 0., height: 22. });
+    }
+
+    #[test]
+    fn renderer_places_wrapped_chips_labels_and_clear_buttons_at_three_scales() {
+        for scale in [1_f64, 1.5, 2.] {
+            let measured = (20.4 * scale).round() / scale;
+            let labels = [
+                Label { id: 10, width: measured, height: 13. },
+                Label { id: 11, width: 36., height: 14. },
+                Label { id: 12, width: 12., height: 15. },
+            ];
+            for rtl in [false, true] {
+                let expected = |x: f64, y: f64, width: f64, height: f64| Frame {
+                    x: if rtl { 180. - (x + width) } else { x }, y, width, height,
+                };
+                let strip = render_strip(&[], &labels, 0, 180., rtl, |i, part, chip, title, clear| {
+                    let (x, y, dy) = [(5., 4., 5.), (44. + measured, 4., 4.), (5., 30., 4.)][i];
+                    let label = labels[i];
+                    assert_eq!(part, i as u32 + 1);
+                    assert_eq!(chip, expected(x, y, label.width + 34., 22.));
+                    assert_eq!(title, expected(x + 9., y + dy, label.width, label.height));
+                    assert_eq!(clear, expected(x + (label.width + 34. - 8. - 13.), y + 4.5, 13., 13.));
+                });
+                assert_eq!(strip.input, expected(61., 30., 114., 22.));
+                assert_eq!((strip.last, strip.added, strip.height), (3, true, 56.));
+            }
+        }
+    }
+
+    #[test]
+    fn renderer_scroll_and_direction_preserve_editor_boundaries() {
+        assert_eq!(scroll(56., 8., 33., 90.), (31., 31.));
+        assert_eq!(scroll(56., 8., 33., -1.), (0., 31.));
+        assert_eq!(reveal(4., 31., 4., 30., 33.), 27.);
+        assert_eq!(reveal(31., 31., 4., 4., 33.), 4.);
+        assert_eq!(step_key("right", true, false, false, || false), Some(None));
+        assert_eq!(step_key("left", false, false, false, || true), Some(None));
+        assert_eq!(step_key("right", true, true, false, || true), Some(Some(Key::Left)));
+        assert_eq!(step_key("left", true, false, false, || true), Some(Some(Key::Right)));
+        assert_eq!(step_key("enter", false, false, false, || false), Some(Some(Key::Newline)));
+        assert_eq!(step_key("return", false, false, false, || false), None);
     }
 }

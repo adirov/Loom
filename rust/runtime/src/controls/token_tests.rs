@@ -368,3 +368,55 @@ fn id_changes_match_membership_across_the_small_list_boundary() {
         }
     }
 }
+
+#[test]
+fn chip_frames_at_three_image_scales() {
+    for scale in [1., 1.5, 2.] {
+        let clear = p(26. / scale, 26. / scale);
+        for rasterized in [true, false] {
+            let item = chip(p(40., 18.), clear, rasterized);
+            assert_eq!(item.size, p(74., 22.));
+            assert_eq!(item.title, f(9., if rasterized { 1. } else { 2. }, 40., 18.));
+            let y = (22. - clear.y) / 2.;
+            let expected = if rasterized { y.round() } else { y };
+            assert_eq!(item.clear, f(66. - clear.x, expected, clear.x, clear.y));
+        }
+    }
+}
+
+#[test]
+fn bulk_slots_match_measurement_and_editor_insets() {
+    for s in [1., 1.5, 2.] {
+        for widths in [vec![], vec![60., 90., 120., 200.], vec![300.; 120]] {
+            let widths: Vec<_> = widths.into_iter().map(|w| w / s).collect();
+            let mut slots: Vec<_> = widths.iter().map(|&width| Slot { width, ..Slot::default() }).collect();
+            let end = place(&mut slots, 340.);
+            let full = flow(&widths, 340., false);
+            assert_eq!(end, full.end);
+            assert_eq!(slots.iter().map(|slot| p(slot.x, slot.y)).collect::<Vec<_>>(), full.origins);
+            assert_eq!(content_height(end).min(108.), flow(&widths, 340., true).height.min(108.));
+        }
+    }
+    assert_eq!(editor(p(5., 4.), 340.), (f(5., 7., 330., 16.), p(11., 7.)));
+    assert_eq!(editor(p(210., 30.), 340.), (f(210., 33., 125., 16.), p(216., 33.)));
+}
+
+#[test]
+fn motion_and_height_preserve_the_first_layout_and_reduced_motion() {
+    for fresh in [true, false] {
+        for reduced in [true, false] {
+            assert_eq!(Motion::new(fresh, false, reduced), Motion::default());
+            let motion = Motion::new(fresh, true, reduced);
+            assert_eq!(motion.fades, fresh);
+            assert_eq!(motion.pops, fresh && !reduced);
+            assert_eq!(motion.movement, if fresh { 0 } else if reduced { 1 } else { 2 });
+        }
+    }
+    let initial = resize(30., None, true);
+    assert!(initial.changed && initial.first && !initial.animate && !initial.notify);
+    assert!(!resize(56., None, true).notify);
+    let grown = resize(500., Some(30.), true);
+    assert_eq!(grown.height, 108.);
+    assert!(grown.animate && grown.notify && !grown.first);
+    assert!(!resize(900., Some(108.), true).changed);
+}

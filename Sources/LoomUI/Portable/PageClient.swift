@@ -33,10 +33,10 @@ public extension LoomView {
     func measurePage(in size: CGSize) -> CGSize { layoutEngine.proposedSize(runtime, size) }
     func layoutPage(in size: CGSize) -> CGSize {
         #if LOOM_PORTABLE
-        _ = layoutEngine.placePage(runtime, in: size)
+        guard layoutEngine.placePage(runtime, in: size) else { return .zero }
         #else
         syncRustPage(.update)
-        _ = rustPage?.adoptOpeningFrames()
+        guard rustPage?.adoptOpeningFrames() == true else { return .zero }
         #endif
         return runtime.root.frame.size
     }
@@ -333,6 +333,10 @@ public extension LoomListHost {
         request(key, .string(forMotion ? "target" : "inspect")).flatMap { root.rowTarget($0, inspect: !forMotion) }
     }
     func realizedRowPart(key: Int, id: String) -> Element? { request(key, .string("part"), id: id).flatMap { root.rowTarget($0) } }
+    func realizedRowPress(key: Int, at point: CGPoint) -> Element? {
+        let p = root.projectedPoint(fromView: point)
+        return request(key, .list([.double(p.x), .double(p.y)])).flatMap { root.rowTarget($0) }
+    }
     func realizedRowFrames(key: Int) -> [(String, CGRect)] {
         guard let query = request(key, .string("frames")), var r = root.presentedPage?.observe(query) else { return [] }
         return r.items(minimum: 36) { r in
