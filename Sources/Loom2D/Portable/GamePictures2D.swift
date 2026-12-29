@@ -58,7 +58,6 @@ public struct LoomGameAtlas {
     public let image: String
     let art: LoomPixelArt?
 
-    public var isDrawnInDocument: Bool { art != nil }
     public func pixels() -> LoomGamePixels? { art.flatMap { LoomGamePixels(width: $0.width, height: $0.height, bytes: $0.premultipliedRGBA()) } }
 }
 

@@ -19,7 +19,6 @@ public struct LoomAnimationTiming: Hashable {
     }
 
     public static let maximumResponse = 3600.0
-    public static let maximumMass = 10_000.0
 
     public static func spring(response: Double, bounce: Double, delay: Double = 0) -> LoomAnimationTiming {
         let r = min(maximumResponse, max(0.05, response))

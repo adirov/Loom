@@ -1048,16 +1048,6 @@ public class LoomPhysicsSimulation {
         return Float(rng % 10_000) / 10_000
     }
 
-    public func followScrolls() {
-        for w in [self] + followers where w.config.inertia > 0 {
-            var e = w.container?.parent
-            while let x = e {
-                if x.kind.isScroll { w.scrolled(x) }
-                e = x.parent
-            }
-        }
-    }
-
     func scrolled(_ scroll: Element) {
         guard config.inertia > 0, let c = container else { return }
         let key = ObjectIdentifier(scroll)
