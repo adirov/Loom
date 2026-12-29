@@ -1,0 +1,18 @@
+import g3d
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("3D soft bodies & cloth").font(.title)
+    Text("Pull the mesh, cloth or rope across the platform.").font(.caption).color(.secondary)
+    Button("Reset") { g3d.reset() }
+    Scene3D(camera: .ortho(size: 9, position: [6, 4, 12], target: [0, 1.9, 0]), background: "#182234", seed: 7, shadows: false) {
+        Light(.ambient, color: "#c5dafd", intensity: 0.6)
+        Light(.directional, direction: [-1, -2, -1], intensity: 1.1)
+        Mesh(.box).size([9, 0.3, 6]).position([0, -0.15, 0]).color("#465672").body3d(.static)
+        Mesh(.sphere).size([1.6, 1.5, 1.6]).position([-2, 2.2, 0.9]).color("#63cde6")
+            .body3d(.soft, pressure: 1, compressibility: 0.8, minVolume: 0.52, stiffness: 0.65, particles: 24, drag: true).id("bubble")
+        Mesh(.plane).size([2.1, 1.6, 0.1]).position([0.35, 2.85, -0.5]).color("#f2aa72")
+            .body3d(.cloth, pinned: true, tear: 1.7, particles: 30, drag: true).id("cloth")
+        Mesh(.box).size([1.8, 0.09, 0.09]).position([2.0, 3.2, 1.4]).color("#cda1f3")
+            .body3d(.rope, pinned: true, particles: 14, drag: true).id("rope")
+    }.frame(width: 400, height: 318).cornerRadius(12).clip()
+}.padding(16)

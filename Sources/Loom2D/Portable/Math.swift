@@ -1,12 +1,10 @@
 import Foundation
-import LoomSIMD
 
 public typealias V2 = SIMD2<Float>
 
 @inline(__always) func dot(_ a: V2, _ b: V2) -> Float { a.x * b.x + a.y * b.y }
 @inline(__always) func lengthSquared(_ v: V2) -> Float { v.x * v.x + v.y * v.y }
 @inline(__always) func length(_ v: V2) -> Float { (v.x * v.x + v.y * v.y).squareRoot() }
-@inline(__always) func vmax(_ a: V2, _ b: V2) -> V2 { simd_max(a, b) }
 
 @inline(__always) func normalize(_ v: V2) -> V2 {
     let l = length(v)

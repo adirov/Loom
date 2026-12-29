@@ -2,11 +2,8 @@ import LoomCore
 import LoomUI
 
 extension LoomPhysicsSimulation {
-    public var isRunning: Bool { worlds.contains { $0.stopFrames != nil } }
 
     var drivesKeys: Bool { game.controllers.contains { $0.keys } }
-
-    public var hearsKeys: Bool { handlers.contains("key") && worlds.contains { $0.containerOnScreen } }
 
     public func pressKey(_ key: String, name: String, isRepeat: Bool, offer: ([Value]) -> Bool) -> Bool {
         let shown = worlds.filter { $0.containerOnScreen }

@@ -26,7 +26,8 @@ extension LoomPhysicsSimulation {
         }
         guard let parsed = LoomGameValues.spriteSheet(r["sheet"]) else { return false }
         if host?.effectBudget != nil, !admitsSprite(parsed.sheet, parsed.pixels) { return false }
-        let atlas = registerAtlas(parsed.sheet.image, pixels: parsed.pixels)
+        let atlas = atlasKey(parsed.sheet.image, parsed.pixels)
+        loadAtlas(atlas, parsed.pixels)
         game.sprites.append(LoomGameRules2D.Sprite(element: e, sheet: parsed.sheet, atlas: atlas, drawing: spriteDrawing()))
         let i = game.sprites.count - 1
         game.spriteIndex[key] = i
@@ -133,12 +134,6 @@ extension LoomPhysicsSimulation {
     func atlasKey(_ image: String, _ pixels: LoomPixelArt?) -> String {
         guard let pixels else { return "image:" + image }
         return "pixels:" + image + ":" + String(pixels.indices.count) + ":" + String(pixels.palette.count)
-    }
-
-    func registerAtlas(_ image: String, pixels: LoomPixelArt?) -> String {
-        let key = atlasKey(image, pixels)
-        loadAtlas(key, image, pixels)
-        return key
     }
 
     func playSprite(_ id: String, _ clip: String, restart: Bool) {

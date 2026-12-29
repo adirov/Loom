@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomFrameRatePreference: Equatable, Sendable {
@@ -16,63 +17,51 @@ public struct LoomFrameRatePreference: Equatable, Sendable {
     }
 
     public static func fast(screenRate: Float, lowPower: Bool) -> LoomFrameRatePreference? {
-        guard !lowPower, screenRate >= 80 else { return nil }
-        let top = min(120, screenRate)
-        return LoomFrameRatePreference(minimum: 80, maximum: top, preferred: top)
+        resolve(wantsFast: true, pacedRate: nil, maxRate: 0, screenRate: screenRate, lowPower: lowPower)
     }
 
     public static func resolve(wantsFast: Bool, pacedRate: Float?, maxRate: Float, screenRate: Float, lowPower: Bool) -> LoomFrameRatePreference? {
-        if wantsFast {
-            if let pacedRate { return .steady(pacedRate) }
-            return .fast(screenRate: screenRate, lowPower: lowPower)
-        }
-        let rate = pacedRate ?? maxRate
-        return rate > 0 ? LoomFrameRatePreference(minimum: min(rate, 10), maximum: rate, preferred: rate) : nil
+        let choice = loom_clock_rate(wantsFast, pacedRate != nil, pacedRate ?? 0, maxRate, screenRate, lowPower)
+        guard choice.valid else { return nil }
+        return LoomFrameRatePreference(minimum: choice.minimum, maximum: choice.maximum, preferred: choice.preferred)
     }
 }
 
 public enum LoomFrameClockPolicy {
-    public static let untrustedFrameRate: Double = 30
     public static let minFramePeriod: Double = 1.0 / 480
     public static let maxFramePeriod: Double = 0.1
 
     public static func clampedFramePeriod(_ delta: Double) -> Double {
-        min(max(delta, minFramePeriod), maxFramePeriod)
+        loom_clock_clamp_period(delta)
     }
 
     public static func clampedRequestedFps(_ maxFps: Double, untrusted: Bool) -> Double {
-        var fps = maxFps.isFinite ? max(0, maxFps) : 0
-        if untrusted { fps = fps > 0 ? min(fps, untrustedFrameRate) : untrustedFrameRate }
-        return fps
+        loom_clock_requested_fps(maxFps, untrusted)
     }
 
     public static func clampedBenchRate(_ rate: Int) -> Int {
-        min(max(rate, 1), 240)
+        Int(loom_clock_bench_rate(Int64(rate)))
     }
 
     public static func topRate(cap: Float, screenRate: Float) -> Float {
-        min(cap, screenRate)
+        loom_clock_top_rate(cap, screenRate)
     }
 
     public static func divisor(screenRate: Float, pacedScreenRate: Float, fixedDivisor: Int?, systemCapped: Bool, pacerDivisor: Int) -> Int {
-        guard screenRate >= pacedScreenRate else { return 1 }
-        if let fixedDivisor { return fixedDivisor }
-        return max(systemCapped ? 2 : 1, pacerDivisor)
+        Int(loom_clock_divisor(screenRate, pacedScreenRate, fixedDivisor != nil, Int64(fixedDivisor ?? 0), systemCapped, Int64(pacerDivisor)))
     }
 
     public static func pacedRate(divisor: Int, topRate: Float, requestedRate: Float) -> Float? {
-        guard divisor > 1 else { return nil }
-        let rate = topRate / Float(divisor)
-        return requestedRate > rate ? rate : nil
+        let rate = loom_clock_paced_rate(Int64(divisor), topRate, requestedRate)
+        return rate.isNaN ? nil : rate
     }
 
     public static func shouldPace(isAutoMode: Bool, screenRate: Float, pacedScreenRate: Float, requestedRate: Float, topRate: Float) -> Bool {
-        isAutoMode && screenRate >= pacedScreenRate && requestedRate > topRate / Float(LoomFramePacer.lowest)
+        loom_clock_should_pace(isAutoMode, screenRate, pacedScreenRate, requestedRate, topRate)
     }
 
     public static func desiredTimerRate(wantsFast: Bool, screenRate: Float, maxRate: Float, pacedRate: Float?) -> Double {
-        let rate = wantsFast ? Double(max(60, screenRate)) : maxRate > 0 ? Double(maxRate) : 60
-        return pacedRate.map { min(rate, Double($0)) } ?? rate
+        loom_clock_timer_rate(wantsFast, screenRate, maxRate, pacedRate != nil, pacedRate ?? 0)
     }
 }
 

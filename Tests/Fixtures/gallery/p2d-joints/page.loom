@@ -1,0 +1,53 @@
+title "Loom2D: joints and motors"
+// .joint(kind:) ties bodies together: a motorised revolute rotor, rope links, a prismatic lift, revolute bridge planks, a weld and a rover on two wheel joints
+import p2d
+
+state drive = 0
+state lift = 60.0
+state hits = 0
+
+on key(code, down) {
+    if code == "left" || code == "a" { drive = down ? -1 : (drive < 0 ? 0 : drive); p2d.motor("rotor", drive * 360) }
+    if code == "right" || code == "d" { drive = down ? 1 : (drive > 0 ? 0 : drive); p2d.motor("rotor", drive * 360) }
+    if down && code == "space" { p2d.push("bob", 600, -200) }
+}
+
+VStack(spacing: 12, alignment: .leading) {
+    VStack(spacing: 2, alignment: .leading) {
+        Text("Joints and motors").font(.title)
+        Text("Click the scene first · ← → spin the rotor (a revolute joint with a motor) to bat the balls · Space kicks the rope pendulum · the slider runs the prismatic lift motor · the rover drives on sprung wheel joints · drag anything").font(.caption).color(.secondary)
+    }
+    Wrap(10) {
+        Button("↺ Spin") { p2d.motor("rotor", -360) }.id("joints.back")
+        Button("Stop") { p2d.motor("rotor", 0) }.id("joints.stop")
+        Button("Spin ↻") { p2d.motor("rotor", 360) }.id("joints.fwd")
+        Text("Lift \(round(lift)) pt/s").font(.caption).monospaced("digits")
+        Slider(value: $lift, min: -120, max: 120).frame(width: 160).onChange { p2d.motor("lift", newValue) }.id("joints.lift")
+        Button("◀ Rover") { p2d.motor("rover", -540) }.id("joints.roverBack")
+        Button("Rover ▶") { p2d.motor("rover", 540) }.id("joints.roverFwd")
+        Button("Reset") { lift = 60.0; p2d.reset() }.id("joints.reset")
+    }
+    Physics(gravity: [0, 1200]) {
+        Rect().fill("#55607a").frame(width: 600, height: 16).offset(x: 0, y: 404).body(.static, friction: 0.9)
+        Rect().fill("#e5484d").frame(width: 170, height: 14).cornerRadius(7).offset(x: 40, y: 262).body(.dynamic, density: 2).joint(to: "hub", kind: .revolute, motor: 0, torque: 20000).id("rotor")
+        Circle().fill("#55607a").frame(width: 12, height: 12).offset(x: 119, y: 263).body(.static).id("hub")
+        for i in range(4) key i {
+            Circle().fill(hsl(i * 70 + 20, 70, 55)).frame(width: 22, height: 22).offset(x: 30 + i * 40, y: 370).body(.dynamic, restitution: 0.5, drag: true).id("ball\(i)")
+        }
+        Rect().fill("#8d6e63").frame(width: 120, height: 12).cornerRadius(3).offset(x: 180, y: 370).rotation(-14).body(.static).id("ramp")
+        Circle().fill("#ffd166").frame(width: 34, height: 34).offset(x: 300, y: 170).body(.dynamic, density: 4).joint(to: "pin", kind: .rope, max: 150, links: 10, width: 3, color: "#9aa3b5").id("bob")
+        Circle().fill("#9aa3b5").frame(width: 10, height: 10).offset(x: 312, y: 20).body(.static).id("pin")
+        for i in range(7) key i {
+            Rect().fill(hsl(30 + i * 6, 45, 48)).frame(width: 30, height: 10).cornerRadius(3).offset(x: 352 + i * 32, y: 250).body(.dynamic, density: 0.6).joint(to: i == 0 ? "postL" : "plank\(i - 1)", kind: .revolute, at: [-16, 0], anchor: i == 0 ? [0, -75] : [16, 0]).id("plank\(i)")
+        }
+        Rect().fill("#55607a").frame(width: 10, height: 160).offset(x: 342, y: 250).body(.static).id("postL")
+        Rect().fill("#55607a").frame(width: 10, height: 160).offset(x: 580, y: 250).body(.static).joint(to: "plank6", kind: .revolute, at: [0, -75], anchor: [16, 0]).id("postR")
+        ZStack { Text("ROVER").font(size: 9, weight: .bold).color("#ffffff") }.frame(width: 90, height: 18).background("#f5a524").cornerRadius(5).offset(x: 420, y: 352).body(.dynamic, density: 2).joint(to: "wheelL", kind: .wheel, hertz: 5, motor: 0).joint(to: "wheelR", kind: .wheel, hertz: 5, motor: 0).id("rover")
+        Circle().fill("#3a3f4b").frame(width: 28, height: 28).offset(x: 418, y: 368).body(.dynamic, friction: 1).id("wheelL")
+        Circle().fill("#3a3f4b").frame(width: 28, height: 28).offset(x: 474, y: 368).body(.dynamic, friction: 1).id("wheelR")
+        ZStack { Text("LIFT").font(size: 10, weight: .bold).color("#ffffff") }.frame(width: 70, height: 16).background("#4c8bf5").cornerRadius(4).offset(x: 470, y: 120).body(.dynamic, density: 2).joint(kind: .prismatic, axis: [0, 1], lower: -90, upper: 100, motor: 60).id("lift")
+        Rect().fill("#34c759").frame(width: 24, height: 24).cornerRadius(5).offset(x: 493, y: 80).body(.dynamic, drag: true).id("crate")
+        ZStack { Text("weld").font(size: 10).color("#ffffff") }.frame(width: 60, height: 20).background("#a259ff").cornerRadius(5).offset(x: 200, y: 60).body(.dynamic, drag: true).id("weldA")
+        Circle().fill("#a259ff").frame(width: 28, height: 28).offset(x: 246, y: 56).body(.dynamic, drag: true).joint(to: "weldA", kind: .weld, hertz: 3).id("weldB")
+    }.frame(width: 600, height: 420).background(.surface).cornerRadius(14).clip().id("joints.physics")
+}.padding(20)

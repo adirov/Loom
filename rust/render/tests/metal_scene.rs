@@ -365,6 +365,12 @@ fn page_model_clips_move_the_joint_palette_and_rest_at_zero_speed() {
         let n = word(&first, 24) as usize;
         let j = word(&first, 28) as usize;
         assert!(n > 0 && j > 0);
+        assert_eq!(n, 4);
+        assert_eq!(j, 26);
+        for i in 0..n {
+            assert_eq!(word(&first, 1056 + i * 80 + 72), 0);
+            assert_eq!(word(&first, 1056 + i * 80 + 76), j as u32);
+        }
         let start = 1056 + 80 * n;
         for tick in 1..=12 {
             page.step(

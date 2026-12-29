@@ -1,0 +1,94 @@
+pixels tiles(palette: ["g": "#5bbf4a", "G": "#8fe07a", "d": "#7a4b2a", "D": "#5e3a20", "p": "#c98b4f", "P": "#8a5a2e", "s": "#b8c0cc", "S": "#7d8794", "y": "#ffd43b", "Y": "#fff3b0"], size: [64, 8], data: """
+gggggggg dddddddd pppppppp .......g g....... ........ ........ ssssssss
+gGgggGgg ddDddddd PPPPPPPP ......gd dg...... ........ ..yyyy.. sSsssSss
+dgddddgd dddddDdd .P....P. .....gdd ddg..... ...s...s .yYyyyy. ssssssss
+ddDddddd dDdddddd .P....P. ....gddd dddg.... ..sss.ss .yYyyyy. SsssSsss
+dddddDdd ddddDddd ........ ...gdddd ddddg... ..sss.ss .yYyyyy. ssssssss
+dDdddddd dddddddd ........ ..gddddd dddddg.. .sssssss .yyyyyy. ssSsssSs
+ddddDddd ddDddddd ........ .gdddddd ddddddg. .sssssss ..yyyy.. ssssssss
+dddddddd dddddddd ........ gddddddd dddddddg ssssssss ........ sSssssss
+""")
+pixels heroArt(palette: ["k": "#1d1d2b", "y": "#ffcf99", "r": "#e5484d"], size: [48, 8], data: """
+..kkkk.. ........ ..kkkk.. ..kkkk.. ..kkkk.. k.kkkk.k
+.kyyyyk. ..kkkk.. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+.kykyky. .kyyyyk. .kyykyk. .kyykyk. .kyykyk. .kyykyk.
+.kyyyyk. .kykyky. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+..krrk.. .kyyyyk. ..krrk.. ..krrk.. k.krrk.k ..krrk..
+.krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk.
+..k..k.. ..k..k.. .k...k.. ...kk... ..k..k.. .k....k.
+..k..k.. ..k..k.. k.....k. ...kk... .k....k. ..k..k..
+""")
+spritesheet hero(image: "heroArt", frame: 8, clips: [
+    "idle": ["frames": [0, 1], "fps": 2],
+    "run": ["frames": [2, 3], "fps": 10, "events": ["0": "step", "1": "step"]],
+    "jump": ["frames": [4]],
+    "fall": ["frames": [5]],
+    "wave": ["frames": [0, 4, 0, 4], "fps": 6, "loop": false, "next": "idle", "events": ["3": "waved"]]
+])
+tilemap level(tileset: "tiles", tile: 8, legend: ["#": 0, "%": 1, "=": 2, "/": 3, "(": 4, "^": 5, "c": 6], collision: ["#": .solid, "%": .solid, "=": .oneWay, "/": .slopeRight, "(": .slopeLeft], triggers: ["^": "spikes"], markers: ["@": "spawn"], data: """
+...............................................................
+...............................................................
+...............................................................
+.................c.c.c.........................................
+................=====...........c.c............................
+................................=====.............c............
+.....@......c.......................................====.......
+...........####...............................####.............
+..........#%%%%#......^^...........c.c.c.....#%%%%.......c.....
+....../###%%%%%%(....####....=====......../##%%%%%....####.....
+#######%%%%%%%%%%####%%%%####.....#########%%%%%%%####%%%%#####
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%^^^^^%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+""")
+title "Platformer controller"
+import p2d
+state coins = 0
+state deaths = 0
+state info = ""
+state airJumps = 0
+
+on fixedTick(dt) {
+    let h = p2d.controller("hero")
+    if h != nil {
+        info = "\(h.state) · grounded \(h.grounded) · vx \(round(h.vx)) vy \(round(h.vy))"
+        if p2d.tile(h.x, h.y) == 7 {
+            p2d.setTile(h.x, h.y, 0)
+            coins += 1
+        }
+    }
+    let lift = p2d.body("lift")
+    if lift != nil {
+        if lift.x > 960 { p2d.velocity("lift", -60, 0) }
+        if lift.x < 860 { p2d.velocity("lift", 60, 0) }
+    }
+}
+on sensor(zone, other) {
+    if zone == "spikes" && other == "hero" {
+        deaths += 1
+        p2d.cameraShake(0.6)
+        p2d.place("hero", 80, 90)
+        p2d.velocity("hero", 0, 0)
+    }
+}
+on land(id, speed) { if speed > 700 { p2d.cameraShake(0.3) } }
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Platformer controller").font(.title)
+    Text("Click the level. ← → or A/D run, Space / ↑ jumps (hold for higher), ↓ + Space drops through planks. Jumps still work just after leaving a ledge (coyote time) and a press just before landing is kept (jump buffer).").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button(airJumps == 0 ? "Double jump off" : "Double jump on") { airJumps = airJumps == 0 ? 1 : 0 }.id("platformer.double")
+        Button("Respawn") { p2d.place("hero", 80, 90); p2d.velocity("hero", 0, 0) }.id("platformer.respawn")
+        Spacer()
+        Text("coins \(coins) · deaths \(deaths) · \(info)").font(.caption).color(.secondary).monospaced("digits")
+    }
+    Physics(gravity: [0, 1100], bounds: false, layers: ["hero", "ground"], world: [1008, 192], camera: .follow("hero", smoothing: 0.12, deadZone: [80, 40], lookAhead: [0.2, 0], zoom: 1.25)) {
+        Tilemap("level", scale: 2, layer: "ground")
+        Rect().fill("#c98b4f").frame(width: 48, height: 8).cornerRadius(3).offset(x: 860, y: 70).body(.kinematic, layer: "ground", velocity: [60, 0]).id("lift")
+        Sprite("hero", scale: 2).offset(x: 80, y: 90).body(.platformer, layer: "hero", collidesWith: ["ground"], speed: 200, jumpHeight: 60, airJumps: airJumps).id("hero")
+    }.frame(height: 240).fillWidth().background("#9fd8ff").cornerRadius(12).clip().id("platformer.physics")
+    HStack(spacing: 8) {
+        Button("◀") { p2d.input("hero", -1, false) }.id("platformer.left")
+        Button("Stop") { p2d.input("hero", 0, false) }.id("platformer.stop")
+        Button("▶") { p2d.input("hero", 1, false) }.id("platformer.right")
+        Button("Jump") { p2d.input("hero", 0, true) }.id("platformer.jump")
+    }
+}.padding(16)

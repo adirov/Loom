@@ -6,7 +6,6 @@ import simd
 import LoomCompiler
 import LoomCore
 import LoomTools
-import LoomGalleryDemos
 
 final class FlightModuleTests: Headless3DTestCase {
     static func doc(preset: String, y: Double, speed: Double, input: String, pilot: String = "nil", windSpeed: Double = 0) -> String {
@@ -121,7 +120,7 @@ final class FlightGalleryTests: XCTestCase {
         Loom3D.install()
         Loom3D.headless = true
         defer { Loom3D.headless = false }
-        let page = try XCTUnwrap(LoomGallery.page("g3d-flight"))
+        let page = try XCTUnwrap(GalleryFixtures.page("g3d-flight"))
         let v = try loomView(page.source, width: 800, height: 600, trust: .user)
         v.startSources()
         v.updateNow()

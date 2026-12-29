@@ -1,0 +1,61 @@
+pixels tiles(palette: ["g": "#5bbf4a", "G": "#8fe07a", "d": "#7a4b2a", "D": "#5e3a20", "p": "#c98b4f", "P": "#8a5a2e", "s": "#b8c0cc", "S": "#7d8794", "y": "#ffd43b", "Y": "#fff3b0"], size: [64, 8], data: """
+gggggggg dddddddd pppppppp .......g g....... ........ ........ ssssssss
+gGgggGgg ddDddddd PPPPPPPP ......gd dg...... ........ ..yyyy.. sSsssSss
+dgddddgd dddddDdd .P....P. .....gdd ddg..... ...s...s .yYyyyy. ssssssss
+ddDddddd dDdddddd .P....P. ....gddd dddg.... ..sss.ss .yYyyyy. SsssSsss
+dddddDdd ddddDddd ........ ...gdddd ddddg... ..sss.ss .yYyyyy. ssssssss
+dDdddddd dddddddd ........ ..gddddd dddddg.. .sssssss .yyyyyy. ssSsssSs
+ddddDddd ddDddddd ........ .gdddddd ddddddg. .sssssss ..yyyy.. ssssssss
+dddddddd dddddddd ........ gddddddd dddddddg ssssssss ........ sSssssss
+""")
+pixels heroArt(palette: ["k": "#1d1d2b", "y": "#ffcf99", "r": "#e5484d"], size: [48, 8], data: """
+..kkkk.. ........ ..kkkk.. ..kkkk.. ..kkkk.. k.kkkk.k
+.kyyyyk. ..kkkk.. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+.kykyky. .kyyyyk. .kyykyk. .kyykyk. .kyykyk. .kyykyk.
+.kyyyyk. .kykyky. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+..krrk.. .kyyyyk. ..krrk.. ..krrk.. k.krrk.k ..krrk..
+.krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk.
+..k..k.. ..k..k.. .k...k.. ...kk... ..k..k.. .k....k.
+..k..k.. ..k..k.. k.....k. ...kk... .k....k. ..k..k..
+""")
+spritesheet hero(image: "heroArt", frame: 8, clips: [
+    "idle": ["frames": [0, 1], "fps": 2],
+    "run": ["frames": [2, 3], "fps": 10, "events": ["0": "step", "1": "step"]],
+    "jump": ["frames": [4]],
+    "fall": ["frames": [5]],
+    "wave": ["frames": [0, 4, 0, 4], "fps": 6, "loop": false, "next": "idle", "events": ["3": "waved"]]
+])
+title "Sprite animation"
+import p2d
+state clip = "idle"
+state flip = false
+state speed = 1
+state steps = 0
+state waves = 0
+state ended = ""
+
+on spriteEvent(name, id, current) {
+    if name == "step" { steps += 1 }
+    if name == "waved" { waves += 1 }
+}
+on spriteEnd(id, current) { ended = current }
+
+VStack(spacing: 12, alignment: .leading) {
+    Text("Sprite animation").font(.title)
+    Text("spritesheet hero cuts an 8×8 grid from a pixels atlas into clips. run fires a step event on every frame, wave plays once, fires waved on its last frame and continues with idle.").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        for c in ["idle", "run", "jump", "fall"] key c {
+            Button(c) { clip = c }.id("sprites.\(c)")
+        }
+        Button("wave") { p2d.play("big", "wave", true) }.id("sprites.wave")
+        Button(flip ? "Face right" : "Face left") { flip = !flip }.id("sprites.flip")
+        Button("Speed ×\(speed)") { speed = speed == 1 ? 0.25 : (speed == 0.25 ? 3 : 1) }.id("sprites.speed")
+    }
+    Text("\(steps) steps · \(waves) waves · last ended: \(ended)").font(.caption).color(.secondary).monospaced("digits")
+    Physics(gravity: [0, 0], bounds: false) {
+        Sprite("hero", clip: clip, flip: flip, speed: speed, scale: 16).offset(x: 20, y: 10).id("big")
+        for i in range(6) key i {
+            Sprite("hero", clip: ["idle", "run", "jump", "fall", "run", "idle"][i], speed: 0.5 + i * 0.3, scale: 4).offset(x: 180 + (i % 3) * 48, y: 20 + floor(i / 3) * 60).id("small\(i)")
+        }
+    }.frame(height: 160).fillWidth().background(.card).cornerRadius(12).id("sprites.physics")
+}.padding(16)

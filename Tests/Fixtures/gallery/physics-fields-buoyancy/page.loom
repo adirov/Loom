@@ -1,0 +1,24 @@
+import p2d
+state crossings = 0
+
+on physicsSensorEnter(sensor, other) { if sensor == "waterline" { crossings += 1 } }
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Fields & buoyancy").font(.title)
+    Text("Drag the bodies between the wind, vortex, magnet and water. Water entries: \(crossings).").font(.caption).color(.secondary)
+    Button("Reset") { crossings = 0; p2d.reset() }
+    Physics(gravity: [0, 480], fields: [
+        .wind(center: [65, 128], size: [100, 228], vector: [20, -590]),
+        .magnet(center: [306, 95], radius: 96, strength: 850, mask: 2),
+        .drag(center: [300, 124], radius: 102, strength: 1.2),
+        .buoyancy(center: [200, 267], size: [400, 86], strength: 1.45),
+        .vortex(center: [190, 95], radius: 60, strength: 700)
+    ]) {
+        Rect().fill("#244f70").frame(width: 400, height: 86).offset(x: 0, y: 224).body(.sensor).id("waterline")
+        Rect().fill("#253d57").frame(width: 100, height: 216).offset(x: 15, y: 8)
+        Circle().fill("#47506f").frame(width: 132, height: 132).offset(x: 240, y: 29)
+        Rect().fill("#92a1c2").frame(width: 92, height: 10).offset(x: 138, y: 169).body(.static, oneWay: true)
+        Circle().fill("#f5a568").frame(width: 38, height: 38).offset(x: 165, y: 40).body(.dynamic, material: .rubber, drag: true).id("rubber")
+        Circle().fill("#76d9c9").frame(width: 38, height: 38).offset(x: 265, y: 21).body(.dynamic, material: .metal, category: 2, drag: true).id("metal")
+    }.frame(width: 400, height: 310).background("#182234").cornerRadius(12).clip()
+}.padding(16)

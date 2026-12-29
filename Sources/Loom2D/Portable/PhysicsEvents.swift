@@ -4,8 +4,7 @@ import LoomSIMD
 
 extension LoomPhysicsSimulation {
     func eventID(_ body: Int32) -> String {
-        if let i = byBody[body] { return bodies[i].element.style.id }
-        return tileOwner(body) ?? ""
+        byBody[body].map { bodies[$0].element.style.id } ?? ""
     }
 
     func reportsContact(_ a: Int32, _ b: Int32) -> Bool {
@@ -96,7 +95,7 @@ extension LoomPhysicsSimulation {
 
     func sensorNames(_ e: P2ContactEvent) -> (sensor: String, visitor: String) {
         let first = world.isSensor(e.shapeA)
-        let sensor = tileSensorID(first ? e.shapeA : e.shapeB, first ? e.bodyA : e.bodyB) ?? eventID(first ? e.bodyA : e.bodyB)
+        let sensor = eventID(first ? e.bodyA : e.bodyB)
         return (sensor, eventID(first ? e.bodyB : e.bodyA))
     }
 

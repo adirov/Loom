@@ -8,13 +8,6 @@ import XCTest
 final class GameRulesTests: XCTestCase {
     private func record(_ pairs: (String, Value)...) -> Value { .record(LoomRecord(pairs: pairs)) }
 
-    private func map(width: Int, height: Int, gids: [UInt32]? = nil) -> LoomTilemap {
-        LoomTilemap(width: width, height: height, tileWidth: 8, tileHeight: 16, tilesets: [], layers: [
-            LoomTileLayer(name: "back", width: width, height: height, gids: Array(repeating: 0, count: width * height), collides: false),
-            LoomTileLayer(name: "ground", width: width, height: height, gids: gids ?? Array(repeating: 0, count: width * height)),
-        ])
-    }
-
     func testCameraReadsItsOptionsAndKeepsThemInRange() {
         var rig = LoomCameraRig()
         let camera = P2Camera(record(("case", .string("follow")), ("_0", .string("hero")), ("zoom", .double(100)), ("smoothing", .double(-1)),
@@ -68,59 +61,11 @@ final class GameRulesTests: XCTestCase {
         XCTAssertEqual(camera.viewHalf(CGSize(width: 200, height: 100)), SIMD3(50, 25, 0))
     }
 
-    func testVisibleChunksKeepHalfAChunkAroundTheView() throws {
-        let layout = P2TileLayout(map(width: 40, height: 33), origin: CGPoint(x: 10, y: 0), scale: 2)
-        XCTAssertEqual(layout.columns, 3)
-        XCTAssertEqual(layout.rows, 3)
-        XCTAssertEqual(layout.size, CGSize(width: 640, height: 1056))
-        XCTAssertEqual(layout.chunkSize, CGSize(width: 256, height: 512))
-        XCTAssertEqual(layout.chunkFrame(1, 2), CGRect(x: 256, y: 1024, width: 256, height: 512))
-        XCTAssertEqual(layout.chunks(in: CGRect(x: 10, y: 0, width: 100, height: 100)), SIMD4(0, 0, 0, 0))
-        XCTAssertEqual(layout.chunks(in: CGRect(x: 10, y: 0, width: 200, height: 300)), SIMD4(0, 0, 1, 1))
-        let away = try XCTUnwrap(layout.chunks(in: CGRect(x: 5000, y: 0, width: 10, height: 10)))
-        XCTAssertGreaterThan(away.x, away.z)
-        XCTAssertNil(layout.chunks(in: CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1)))
-        XCTAssertNil(P2TileLayout(map(width: 4, height: 4), origin: .zero, scale: 0).chunks(in: CGRect(x: 0, y: 0, width: 10, height: 10)))
-    }
-
-    func testTileLookupsStopAtTheMapAndCellsDoNot() {
-        let layout = P2TileLayout(map(width: 20, height: 20), origin: CGPoint(x: 100, y: 0), scale: 1)
-        XCTAssertNil(layout.tile(at: CGPoint(x: 99, y: 5)))
-        XCTAssertNil(layout.tile(at: CGPoint(x: 260, y: 5)))
-        XCTAssertEqual(layout.tile(at: CGPoint(x: 259, y: 319)).map { [$0.x, $0.y] }, [19, 19])
-        XCTAssertEqual(layout.chunk(ofTile: 19, 19), 3)
-        XCTAssertEqual(layout.cell(at: CGPoint(x: 99, y: -1)), SIMD2(-1, -1))
-        XCTAssertNil(layout.cell(at: CGPoint(x: 1e12, y: 0)))
-        XCTAssertEqual(layout.center(of: SIMD2(1, 2)), CGPoint(x: 112, y: 40))
-    }
-
-    func testLayerLookupPrefersTheCollidingLayer() {
-        let tiles = map(width: 2, height: 2)
-        XCTAssertEqual(tiles.layerIndex(named: nil), 1)
-        XCTAssertEqual(tiles.layerIndex(named: "back"), 0)
-        XCTAssertNil(tiles.layerIndex(named: "sky"))
-    }
-
     func testAtlasRectMustLieInsideTheImage() {
         XCTAssertEqual(P2Atlas.unitRect((8, 0, 8, 8), width: 16, height: 8), CGRect(x: 0.5, y: 0, width: 0.5, height: 1))
         for r in [(9, 0, 8, 8), (0, 1, 8, 8), (-1, 0, 8, 8), (0, 0, 0, 8), (0, 0, 17, 8), (Int.max, 0, 8, 8)] {
             XCTAssertNil(P2Atlas.unitRect(r, width: 16, height: 8))
         }
-    }
-
-    func testTileBodyStopsAFallingBoxAndNamesItsTriggers() {
-        let world = P2World(P2WorldDef(gravity: V2(0, 10)))
-        let layout = P2TileLayout(map(width: 16, height: 16), origin: CGPoint(x: 0, y: 100), scale: 1)
-        var names: [String] = []
-        let colliders = LoomTileColliders(solids: [LoomTileRect(x: 0, y: 2, width: 16, height: 1)], triggers: [(name: "door", rect: LoomTileRect(x: 0, y: 0, width: 1, height: 1))])
-        let ground = world.createTileBody(colliders, layout: layout, scale: 10, shape: P2ShapeDef()) { names.append($0); return 7 }
-        XCTAssertGreaterThanOrEqual(ground, 0)
-        XCTAssertEqual(names, ["door"])
-        let box = world.createBody(P2BodyDef(type: .dynamic, position: V2(6, 11)))
-        world.addShape(box, .box(halfWidth: 0.5, halfHeight: 0.5, center: .zero, angle: 0, radius: 0))
-        for _ in 0 ..< 240 { world.step(1 / 60) }
-        XCTAssertEqual(world.position(box).y, 12.7, accuracy: 0.05)
-        XCTAssertEqual(world.createTileBody(LoomTileColliders(), layout: layout, scale: 10, shape: P2ShapeDef()) { _ in 0 }, -1)
     }
 
     func testControllerWalksOnTheGroundAndJumps() {

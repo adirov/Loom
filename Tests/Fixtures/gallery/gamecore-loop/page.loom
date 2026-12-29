@@ -1,0 +1,32 @@
+title "Game loop"
+import p2d
+state scale = 1
+state paused = false
+state ticks = 0
+state time = 0
+
+on fixedTick(dt) {
+    ticks += 1
+    time = p2d.time()
+}
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Fixed-step game loop").font(.title)
+    Text("Physics steps at a fixed 120 Hz and draws interpolated frames; on fixedTick runs 30 times per second of game time. Slow motion scales game time, pause stops it, and the same inputs give the same results on a 60 Hz or a 120 Hz display.").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button(paused ? "Resume" : "Pause") { paused = !paused }.id("loop.pause")
+        Button("Slow motion") { scale = 0.2 }.id("loop.slow")
+        Button("Normal") { scale = 1 }.id("loop.normal")
+        Button("Fast") { scale = 2 }.id("loop.fast")
+        Button("Reset") { p2d.reset() }.id("loop.reset")
+        Spacer()
+        Text("×\(scale) · \(ticks) fixed ticks · \(round(time * 10) / 10) s").font(.caption).color(.secondary).monospaced("digits")
+    }
+    Physics(gravity: [0, 900], paused: paused, timeScale: scale, tickHz: 30) {
+        for i in range(24) key i {
+            Circle().fill(hsl(i * 37 % 360, 70, 58)).frame(width: 24, height: 24).offset(x: 24 + (i % 12) * 30, y: 10 + floor(i / 12) * 34).body(.dynamic, shape: .circle, restitution: 0.55).id("ball\(i)")
+        }
+        Rect().fill(.secondary, opacity: 0.5).frame(width: 180, height: 12).cornerRadius(6).offset(x: 40, y: 170).rotation(14).body(.static)
+        Rect().fill(.secondary, opacity: 0.5).frame(width: 180, height: 12).cornerRadius(6).offset(x: 220, y: 240).rotation(-14).body(.static)
+    }.frame(height: 340).fillWidth().background(.card).cornerRadius(12).clip().id("loop.physics")
+}.padding(16)

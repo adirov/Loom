@@ -89,6 +89,7 @@ let p3MaxWorkers = 64
 @inline(__always) func cross3(_ a: V3, _ b: V3) -> V3 { V3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 @inline(__always) func lenSq3(_ a: V3) -> Float { dot3(a, a) }
 @inline(__always) func len3(_ a: V3) -> Float { lenSq3(a).squareRoot() }
+@inline(__always) func vmin3(_ a: V3, _ b: V3) -> V3 { simd_min(a, b) }
 @inline(__always) func vmax3(_ a: V3, _ b: V3) -> V3 { simd_max(a, b) }
 
 @inline(__always) func norm3(_ v: V3) -> V3 {
@@ -100,6 +101,16 @@ let p3MaxWorkers = 64
     let u = q.imag
     let t = 2 * simd_cross(u, v)
     return v + q.real * t + simd_cross(u, t)
+}
+
+@inline(__always) func anyPerpendicular(_ n: V3) -> V3 {
+    let a = abs(n.x) < 0.57735 ? V3(1, 0, 0) : (abs(n.y) < 0.57735 ? V3(0, 1, 0) : V3(0, 0, 1))
+    return simd_normalize(simd_cross(n, a))
+}
+
+@inline(__always) func tangentBasis(_ n: V3) -> (V3, V3) {
+    let t1 = anyPerpendicular(n)
+    return (t1, simd_cross(n, t1))
 }
 
 public struct P3Transform: Equatable {
@@ -142,6 +153,14 @@ public enum P3BodyType: UInt8 {
     case `static` = 0
     case kinematic = 1
     case dynamic = 2
+}
+
+public enum P3ShapeKind: UInt8 {
+    case sphere = 0
+    case capsule = 1
+    case poly = 2
+    case triangle = 3
+    case heightfield = 4
 }
 
 public enum P3Geometry {

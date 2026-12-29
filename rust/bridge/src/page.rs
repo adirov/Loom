@@ -2409,12 +2409,9 @@ fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields:
 pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
     bytes(|| {
         if phase >= 4 {
-            let (name, label, fields) = with_page_snapshot(id, |s| {
-                s.display.drawing()?.physics_pointer(phase, [x, y], |key| {
-                    let index = s.session.instances().iter().position(|i| i.identity == key)?;
-                    Some(s.layout.element_origin(s.layout.element(index)?))
-                })
-            })??;
+            let handle = find::<PageHandle>(id)?;
+            let mut guard = handle.try_lock().ok()?;
+            let (name, label, fields) = guard.as_mut()?.page.physics_pointer(phase, [x, y])?;
             let mut out = frame::Writer(Vec::new());
             write_physics_event(&mut out, name, &label, fields)?;
             return Some(out.0);

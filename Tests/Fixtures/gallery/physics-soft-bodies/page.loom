@@ -1,0 +1,15 @@
+import p2d
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Soft bodies & jelly").font(.title)
+    Text("Drag the rings through the chute. Blue holds more air than pink.").font(.caption).color(.secondary)
+    Button("Reset") { p2d.reset() }
+    Physics(gravity: [0, 620], seed: 17) {
+        Rect().fill("#65728d").frame(width: 162, height: 20).offset(x: 0, y: 167).cornerRadius(10).body(.static)
+        Rect().fill("#65728d").frame(width: 162, height: 20).offset(x: 238, y: 167).cornerRadius(10).body(.static)
+        Circle().fill("#6cbcff").frame(width: 98, height: 98).offset(x: 70, y: 26)
+            .body(.soft, pressure: 1, compressibility: 0.06, minArea: 0.62, stiffness: 0.7, particles: 24, drag: true).id("air")
+        Circle().fill("#fb84b2").frame(width: 98, height: 98).offset(x: 230, y: 25)
+            .body(.soft, pressure: 1, compressibility: 5, minArea: 0.42, stiffness: 0.35, particles: 24, drag: true).id("jelly")
+    }.frame(width: 400, height: 316).background("#182234").cornerRadius(12).clip()
+}.padding(16)

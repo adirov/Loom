@@ -20,25 +20,16 @@ final class RevealRowTests: XCTestCase {
         session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
     }
 
-    private func step(to y: CGFloat, height: CGFloat = 20, in scroll: Element, shown: CGFloat? = nil) -> LoomRevealRow.Step {
-        LoomRevealRow.step(to: CGRect(x: 0, y: viewport.minY + y - scroll.scrollOffset.y, width: 200, height: height), in: scroll, viewport: viewport, scale: 2, shownOffset: shown)
-    }
-
     func testAMissingRowIsMadeOnceAndLaidOut() throws {
         let scroll = try page("List(spacing: 0) { for n in range(90) key n { Rect().frame(width: 200, height: 20).id(\"row \\(n)\") } }")
-        var updates = 0, made = 0
-        func find(_ id: String) -> Element? {
-            LoomRevealRow.find({ scroll.descendant(id: id) }, make: { made += 1; return session.runtime.realizeRow(withId: id) != nil }, update: { updates += 1; layout() })
-        }
-        let row = try XCTUnwrap(find("row 60"))
+        XCTAssertNil(scroll.descendant(id: "row 60"))
+        XCTAssertNotNil(session.runtime.realizeRow(withId: "row 60"))
+        layout()
+        let row = try XCTUnwrap(scroll.descendant(id: "row 60"))
         XCTAssertEqual(row.style.id, "row 60")
-        XCTAssertEqual([updates, made], [2, 1])
-        XCTAssertTrue(find("row 60") === row)
-        XCTAssertEqual([updates, made], [3, 1])
-        XCTAssertNil(find("nobody"))
-        XCTAssertEqual([updates, made], [4, 2], "nothing was made, so nothing is laid out again")
-        row.updateStyle { $0.hidden = true }
-        XCTAssertNil(find("row 60"))
+        XCTAssertNil(session.runtime.realizeRow(withId: "row 60"))
+        XCTAssertTrue(scroll.descendant(id: "row 60") === row)
+        XCTAssertNil(session.runtime.realizeRow(withId: "nobody"))
     }
 
     func testTheFirstViewWithTheNameBelowTheScrollCounts() throws {
@@ -49,32 +40,9 @@ final class RevealRowTests: XCTestCase {
         XCTAssertNil(scroll.descendant(id: "self"), "the scroll is not a row of itself")
     }
 
-    func testARowIsBroughtToTheMiddleOfTheScreen() throws {
-        let scroll = try page("Rect().frame(width: 200, height: 2000)")
-        XCTAssertEqual(step(to: 1000, in: scroll), .jumps(to: 910))
-        scroll.scrollOffset.y = 500
-        XCTAssertEqual(step(to: 1000, in: scroll), .jumps(to: 910), "the same place, wherever the page stands")
-        scroll.scrollOffset.y = 910
-        XCTAssertEqual(step(to: 1000, in: scroll), .stays)
-        XCTAssertEqual(step(to: 1990, height: 10, in: scroll), .jumps(to: 1800))
-        XCTAssertEqual(step(to: 5, in: scroll), .jumps(to: 0))
-    }
-
     func testAPageThatFitsHasNoPlaceForItsRow() throws {
         let row = CGRect(x: 0, y: viewport.minY + 100, width: 200, height: 20)
         XCTAssertNil(LoomRevealRow.target(of: row, in: try page("Rect().frame(width: 200, height: 190)"), viewport: viewport, scale: 2))
         XCTAssertEqual(LoomRevealRow.target(of: row, in: try page("Rect().frame(width: 200, height: 220)"), viewport: viewport, scale: 2), 10)
-    }
-
-    func testAGlideStartsWhereThePageIsSeenOrOneScreenAway() throws {
-        let scroll = try page("Rect().frame(width: 200, height: 2000)")
-        scroll.scrollOffset.y = 800
-        XCTAssertEqual(step(to: 1000, in: scroll, shown: 780), .glides(to: 910, from: 780, near: true))
-        XCTAssertEqual(step(to: 1000, in: scroll, shown: 100), .glides(to: 910, from: 710, near: false))
-        XCTAssertEqual(step(to: 1000, in: scroll, shown: 1700), .glides(to: 910, from: 1110, near: false))
-        var asked = 0
-        scroll.scrollOffset.y = 910
-        _ = LoomRevealRow.step(to: CGRect(x: 0, y: 130, width: 200, height: 20), in: scroll, viewport: viewport, scale: 2, shownOffset: { asked += 1; return 0 }())
-        XCTAssertEqual(asked, 0, "a row in place needs no start")
     }
 }

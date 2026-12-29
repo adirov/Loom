@@ -114,7 +114,7 @@ impl MediaPlayers {
             self.generation = self.generation.wrapping_add(1);
         }
         self.shown.insert(element);
-        self.moves |= shown.moves;
+        self.moves |= shown.moves && (emits || !shown.identical_frames);
         image
     }
 

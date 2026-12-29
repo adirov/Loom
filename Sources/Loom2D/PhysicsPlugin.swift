@@ -20,7 +20,7 @@ extension Loom2D {
 }
 
 extension LoomView: LoomPhysicsHost {
-    public var physicsSimulation: LoomPhysicsSimulation? { plugin(LoomPhysicsPlugin.self) }
+    public var physicsSimulation: LoomPhysicsSimulation? { presentsPageScenes ? nil : plugin(LoomPhysicsPlugin.self) }
 
     public func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? {
         (container.renderObject as? LoomPluginLayer)?.convert(point, from: contentLayer)
@@ -44,13 +44,11 @@ extension LoomPhysicsSimulation.JointRecord {
 }
 
 public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
-    package let usesPageScene: Bool
-    private let pointerFlags: UInt32
+    package var usesPageScene: Bool { view?.presentsPageScenes == true }
     package let pagePhysicsEvents: [Value]
     weak var view: LoomView?
-    private let layered: LoomGame2D
+    private lazy var layered = LoomGame2D()
     override var game: LoomGame2D { layered }
-    var stopChunkFrames: (() -> Void)?
     var particleRenderer: P2ParticleRenderer?
     var movesHostedViews = false
     var focusObservers: [NSObjectProtocol] = []
@@ -61,33 +59,20 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     init(view: LoomView) {
         self.view = view
         let doc = view.runtime.document
-        pagePhysicsEvents = doc.handlers.map(\.name).filter { $0.hasPrefix("physics") || ["collide", "sensor", "arrive", "settle"].contains($0) }.map(Value.string)
-        let flags: UInt32 = (view.runtime.hasHandler("tap") ? 8 : 0) | (view.runtime.hasHandler("drag") || view.runtime.hasHandler("drop") ? 16 : 0)
-        pointerFlags = flags
-        usesPageScene = view.presentsPageScenes && (flags == 0 || !doc.uses(.onTap)) && !doc.uses(.onDrag) &&
-            !doc.handlers.contains { $0.name == "fixedTick" } &&
-            !doc.functions.contains { $0.hasPrefix("game.") || $0 == "p2d.watch" } &&
-            !doc.nodes.contains { node in node.props.contains { prop in
-                guard prop.key == .body else { return false }
-                if node.props.contains(where: { $0.key == .onTap }) { return true }
-                guard case let .constant(.record(body)) = prop.value else { return false }
-                return body["drag"]?.isTruthy == true && ["cloth", "soft", "rope", "chain", "fluid", "particles"].contains(body["type"]?.asString ?? "")
-            } }
-        layered = LoomGame2D()
-        usesCamera = view.runtime.document.nodes.contains { n in
+        pagePhysicsEvents = doc.handlers.map(\.name).filter { $0.hasPrefix("physics") || ["collide", "sensor", "arrive", "settle", "land", "jump"].contains($0) }.map(Value.string)
+        usesCamera = !view.presentsPageScenes && doc.nodes.contains { n in
             n.props.contains { p in
                 guard p.key == .physics else { return false }
                 if case let .constant(.record(r)) = p.value { return r["camera"] != nil }
                 return p.value != .constant(.null)
             }
         }
-        super.init(host: view, document: view.runtime.document, rules: layered)
-        if usesPageScene { pageCall = { [weak view] in view?.sceneCall($0, $1, $2) } }
+        super.init(host: view, document: doc, pointerTime: LoomTraceClock.uptime)
+        pageCall = { [weak view] in view?.sceneCall($0, $1, $2) }
         uptimeNanoseconds = { DispatchTime.now().uptimeNanoseconds }
     }
 
     deinit {
-        stopChunkFrames?()
         focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
@@ -98,7 +83,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     public var ownsPose: Bool { true }
 
     public func detach(_ view: LoomView) { detach() }
-    public func didRender(_ view: LoomView) { if !usesPageScene || !view.presentsPageScenes { sync() } }
+    public func didRender(_ view: LoomView) { if !view.presentsPageScenes { sync() } }
     public func didScroll(_ view: LoomView, _ scroll: Element) { for w in worlds { w.scrolled(scroll) } }
 
     override func makeSecondary(_ host: LoomPhysicsHost) -> LoomPhysicsSimulation {
@@ -111,7 +96,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
 
     override func detachExtras() {
         if config.pauseAnimations { view?.loomPauseAnimationsWhenHidden(in: nil) }
-        endChunkFrames()
         for r in records { r.rope?.remove() }
         super.detachExtras()
     }
@@ -131,10 +115,10 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     }
 
     override func spriteDrawing() -> P2GameDrawing? { LoomSpriteLayer() }
-    override func tilemapDrawing() -> P2GameDrawing? { LoomTilemapLayers() }
     override func showSprite(_ i: Int) { attachSpriteLayer(i) }
-    override func showTilemap(_ i: Int) { attachTilemapRoot(i) }
-    override func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { readAtlas(key, image, pixels) }
+    override func loadAtlas(_ key: String, _ pixels: LoomPixelArt?) {
+        if game.atlases[key] == nil, let pixels { game.atlases[key] = Self.image(pixels) }
+    }
     override func showCamera(_ view: P2CameraView?) -> Bool { moveContent(view) }
 
     override func finishElements() {
@@ -150,7 +134,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
         guard game.camera != nil else { return }
         LoomLayerTransaction.begin(animated: false)
         applyCamera(1)
-        cullTilemaps()
         LoomLayerTransaction.commit()
     }
 
@@ -174,18 +157,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     }
 
     override func hideBrokenBody(_ e: Element) { (e.renderObject as? LoomPluginLayer)?.opacity = 0 }
-
-    override func willStart() {
-        super.willStart()
-        endChunkFrames()
-    }
-
-    override func didStop() { startChunkFramesIfNeeded() }
-
-    override func releaseExtras() {
-        super.releaseExtras()
-        endChunkFrames()
-    }
 
     override func pressPoint(_ p: CGPoint) -> CGPoint? {
         guard let view, let l = container?.renderObject as? LoomPluginLayer else { return nil }
@@ -272,19 +243,44 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
         return awake + deformables.filter { !$0.body.sleeping }.count
     }
 
+    public override func tick(_ dt: Double) {
+        if let view, view.presentsPageScenes {
+            view.advancePageScene(by: dt)
+        } else {
+            super.tick(dt)
+        }
+    }
+
+    private func pagePose(_ element: Element, in view: LoomView) -> LoomPluginTransform? {
+        var paths: [ObjectIdentifier: [Value]] = [:]
+        guard let way = view.runtime.pagePath(to: element, &paths),
+              var r = view.runtime.handle?.observe([.string("bodyPose"), .list(way)]),
+              let x = r.double(), let y = r.double(), let cosine = r.double(), let sine = r.double() else { return nil }
+        return Self.transform(x, y, cosine, sine)
+    }
+
     public func transform(for element: Element) -> LoomPluginTransform? {
+        if let view, view.presentsPageScenes { return pagePose(element, in: view) }
         if let t = transformHere(for: element) { return t }
         for case let w as LoomPhysicsPlugin in followers { if let t = w.transformHere(for: element) { return t } }
         return nil
     }
 
     public func hitTransform(for element: Element) -> LoomPluginTransform? {
+        if let view, view.presentsPageScenes { return pagePose(element, in: view) }
         if let t = hitTransformHere(for: element) { return t }
         for case let w as LoomPhysicsPlugin in followers { if let t = w.hitTransformHere(for: element) { return t } }
         return nil
     }
 
     public func contentTransform(for element: Element) -> CGAffineTransform? {
+        if let view, view.presentsPageScenes {
+            var paths: [ObjectIdentifier: [Value]] = [:]
+            guard let way = view.runtime.pagePath(to: element, &paths),
+                  var r = view.runtime.handle?.observe([.string("bodyCamera"), .list(way)]),
+                  let x = r.double(), let y = r.double(), let zoom = r.double(), zoom > 0 else { return nil }
+            return CGAffineTransform(translationX: -x / zoom, y: -y / zoom).scaledBy(x: 1 / zoom, y: 1 / zoom)
+        }
         if let t = contentTransformHere(for: element) { return t }
         for case let w as LoomPhysicsPlugin in followers { if let t = w.contentTransformHere(for: element) { return t } }
         return nil
@@ -306,10 +302,17 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
 
     @inline(__always) func transform(_ b: Body, alpha: Float) -> LoomPluginTransform {
         let pose = pose(b, alpha: alpha)
+        return Self.transform(pose.dx, pose.dy, pose.cos, pose.sin)
+    }
+
+    private static func transform(_ x: CGFloat, _ y: CGFloat, _ cosine: CGFloat, _ sine: CGFloat) -> LoomPluginTransform {
         var t = LoomPluginLayerPose.identity
-        t.m11 = pose.cos; t.m12 = pose.sin
-        t.m21 = -pose.sin; t.m22 = pose.cos
-        t.m41 = pose.dx; t.m42 = pose.dy
+        t.m11 = cosine
+        t.m12 = sine
+        t.m21 = -sine
+        t.m22 = cosine
+        t.m41 = x
+        t.m42 = y
         return t
     }
 
@@ -338,9 +341,9 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
         focusObservers.removeAll()
     }
 
-    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 4, p) != nil : pointerDown(at: p) }
-    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 5, p) != nil : pointerDragged(to: p) }
-    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool { usesPageScene && view.presentsPageScenes ? view.scenePointer(pointerFlags | 6, p) != nil : pointerUp(at: p) }
+    public func mouseDown(_ view: LoomView, at p: CGPoint, event: LoomInputEvent) -> Bool { view.presentsPageScenes ? view.scenePointer(4, p) != nil : pointerDown(at: p) }
+    public func mouseDragged(_ view: LoomView, at p: CGPoint) -> Bool { view.presentsPageScenes ? view.scenePointer(5, p) != nil : pointerDragged(to: p) }
+    public func mouseUp(_ view: LoomView, at p: CGPoint) -> Bool { view.presentsPageScenes ? view.scenePointer(6, p) != nil : pointerUp(at: p) }
 
     func drawRopes(alpha: Float) {
         for r in records {
@@ -357,13 +360,16 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomPage2D {
     }
 
     public func keyDown(_ view: LoomView, event: LoomInputEvent) -> Bool {
-        if usesPageScene && view.presentsPageScenes { return view.sceneKey("p2d.keys", event, down: true) }
+        if view.presentsPageScenes {
+            guard var stats = view.runtime.handle?.observe([.string("physicsStats")]), let worlds = stats.count(), worlds > 0 else { return false }
+            return view.sceneKey("p2d.keys", event, down: true)
+        }
         return pressKey(String(event.keyCode), name: LoomPhysicsPlugin.keyName(event), isRepeat: event.isARepeat) {
             view.handleTaking("key", $0, directInput: view.routesShortcutKeys)
         }
     }
 
-    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { usesPageScene && view.presentsPageScenes ? view.sceneKey("p2d.keys", event, down: false) : releaseKey(String(event.keyCode)) }
+    public func keyUp(_ view: LoomView, event: LoomInputEvent) -> Bool { view.presentsPageScenes ? view.sceneKey("p2d.keys", event, down: false) : releaseKey(String(event.keyCode)) }
 
     override func drawDeformable(_ model: P2Deformable) -> Bool {
         guard let host = container?.renderObject as? LoomPluginLayer, let element = model.element, let layer = element.renderObject as? LoomPluginLayer else { return false }

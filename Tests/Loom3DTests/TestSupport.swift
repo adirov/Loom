@@ -4,6 +4,7 @@ import Metal
 import LoomCompiler
 @testable import LoomCore
 import LoomUI
+@testable import LoomTools
 import XCTest
 
 class Loom3DTestCase: XCTestCase {
@@ -111,5 +112,15 @@ extension LoomScenePlugin {
         var pixels = [UInt8](repeating: 0, count: target.width * target.height * 4)
         target.getBytes(&pixels, bytesPerRow: target.width * 4, from: MTLRegionMake2D(0, 0, target.width, target.height), mipmapLevel: 0)
         return pixels
+    }
+}
+
+enum GalleryFixtures {
+    static let pages = LoomDemoCatalog.read(
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Fixtures")
+    ).engine
+
+    static func page(_ id: String) -> LoomGalleryPage? {
+        pages.first { $0.id == id }
     }
 }

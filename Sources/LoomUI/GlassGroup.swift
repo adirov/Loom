@@ -1,4 +1,3 @@
-import CLoomMacDisplay
 import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
@@ -283,10 +282,7 @@ extension LoomGlassHost {
         member.pendingPlacement = nil
         member.placed = frame
         if let resize = layer.animation(forKey: "loom.resize.bounds") as? CABasicAnimation {
-            place(frame)
-            for target in member.placedLayers { LoomMacMatchResize(target, resize) }
-            if let ghost = member.glass.view.layer, !member.placedLayers.contains(ghost) { LoomMacMatchResize(ghost, resize) }
-            return
+            return place(frame, LoomGlassTransition(duration: resize.duration, timingFunction: resize.timingFunction ?? CAMediaTimingFunction(name: .easeOut)))
         }
         if layer.superlayer === group, layer.animationKeys()?.isEmpty != false { return place(frame) }
         let clock = glassPlacementClock, now = clock()

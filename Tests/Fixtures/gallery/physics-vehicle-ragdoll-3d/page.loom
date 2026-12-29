@@ -1,0 +1,61 @@
+import g3d
+state throttle = 0
+state steer = 0
+state brake = 0
+state speed = 0
+
+component Hinge(id, size, at, to, pin, lower, upper, color) {
+    Mesh(.box).size(size).position(at).color(color).body3d(.dynamic, friction: 0.8)
+        .joint3d(to: to, kind: .hinge, at: pin, axis: [1, 0, 0], lower: lower, upper: upper).id(id)
+}
+
+component Ball(id, size, at, to, pin, color) {
+    Mesh(.box).size(size).position(at).color(color).body3d(.dynamic, friction: 0.8).joint3d(to: to, kind: .ball, at: pin).id(id)
+}
+
+component Ragdoll(id, x = 0, z = 0, y = 0, color = "#ffcc66") {
+    Group {
+        Mesh(.box).size([0.36, 0.2, 0.2]).position([x, y + 1.0, z]).color(color).body3d(.dynamic, friction: 0.8).id(id + ".pelvis")
+        Hinge(id: id + ".torso", size: [0.4, 0.45, 0.22], at: [x, y + 1.33, z], to: id + ".pelvis", pin: [0, -0.22, 0], lower: -30, upper: 60, color: color)
+        Hinge(id: id + ".head", size: [0.24, 0.26, 0.24], at: [x, y + 1.72, z], to: id + ".torso", pin: [0, -0.13, 0], lower: -40, upper: 40, color: color)
+        for s in [-1, 1] key s {
+            Ball(id: id + ".arm" + s, size: [0.12, 0.34, 0.12], at: [x + s * 0.29, y + 1.38, z], to: id + ".torso", pin: [0, 0.17, 0], color: color)
+            Hinge(id: id + ".forearm" + s, size: [0.1, 0.3, 0.1], at: [x + s * 0.29, y + 1.06, z], to: id + ".arm" + s, pin: [0, 0.15, 0], lower: 0, upper: 140, color: color)
+            Ball(id: id + ".thigh" + s, size: [0.15, 0.42, 0.15], at: [x + s * 0.1, y + 0.69, z], to: id + ".pelvis", pin: [0, 0.21, 0], color: color)
+            Hinge(id: id + ".shin" + s, size: [0.13, 0.4, 0.13], at: [x + s * 0.1, y + 0.27, z], to: id + ".thigh" + s, pin: [0, 0.2, 0], lower: -140, upper: 0, color: color)
+        }
+    }
+}
+
+on key(code, down) {
+    if code == "up" || code == "w" { throttle = down ? 1 : 0 }
+    if code == "down" || code == "s" { throttle = down ? -0.6 : 0 }
+    if code == "left" || code == "a" { steer = down ? -1 : 0 }
+    if code == "right" || code == "d" { steer = down ? 1 : 0 }
+    if code == "space" { brake = down ? 1 : 0 }
+    g3d.drive("car", throttle, steer, brake)
+}
+on tick(dt) { speed = g3d.vehicle("car")?.speed ?? 0 }
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Vehicle & ragdolls").font(.title)
+    Text("Click the scene: arrows or WASD drive, Space brakes. Speed \(fixed(speed, 1)) m/s").font(.caption).color(.secondary).monospaced("digits")
+    HStack(spacing: 8) {
+        Button("Drive") { g3d.drive("car", 1, 0) }
+        Button("Turn") { g3d.drive("car", 0.7, 1) }
+        Button("Brake") { g3d.drive("car", 0, 0, 1) }
+        Button("Reset") { g3d.reset() }
+    }
+    Scene3D(camera: .follow("car", offset: [0, 7, 10], smoothing: 0.25), background: "#182234") {
+        Light(.ambient, intensity: 0.5)
+        Light(.directional, direction: [-0.5, -1, -0.4], intensity: 0.9)
+        Mesh(.plane).size([120, 1, 120]).color("#3d5a73").body3d(.static, friction: 1)
+        Mesh(.box).size([6, 0.4, 4]).position([0, 0.1, -14]).rotation([-8, 0, 0]).color("#92a1c2").body3d(.static)
+        Mesh(.box).size([1.6, 0.5, 3]).position([0, 1, 0]).color("#e5484d").body3d(.vehicle, engine: 9, steer: 32, hertz: 4, damping: 0.5, travel: 0.3, grip: 1.3).id("car")
+        for i in range(4) key i {
+            Mesh(.cylinder).size([0.7, 0.3, 0.7]).rotation([0, 0, 90]).position([i % 2 == 0 ? -0.9 : 0.9, 0.75, i < 2 ? -1.1 : 1.1]).color("#222222").body3d(.wheel, vehicle: "car", drive: i >= 2)
+        }
+        Ragdoll(id: "bob", x: -3, z: -8, y: 0.5)
+        Ragdoll(id: "ann", x: 3, z: -10, y: 2, color: "#76d9c9")
+    }.frame(height: 440)
+}.padding(16)

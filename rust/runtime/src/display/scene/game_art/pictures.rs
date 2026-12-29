@@ -244,6 +244,7 @@ pub(super) struct Batch<'a> {
     pub(super) transform: Option<Affine>,
     pub(super) turn: u64,
     pub(super) capture: bool,
+    pub(super) eager: bool,
     pub(super) pictures: &'a mut Pictures,
     pub(super) shown: Vec<Tile>,
     pub(super) pending: Vec<(u64, usize)>,
@@ -269,13 +270,13 @@ impl Batch<'_> {
         entry.turn = self.turn;
         if entry.change == change && entry.size == size {
             entry.waiting = u64::MAX;
-        } else if entry.size == [0; 2] || self.capture {
+        } else if self.capture || self.eager && entry.size == [0; 2] {
             if self.limit > self.pending.len() {
                 self.limit -= 1;
             }
             tile.update(self.pictures, &self.source);
         } else {
-            if entry.change != change || entry.asked == size {
+            if entry.size == [0; 2] || entry.change != change || entry.asked == size {
                 entry.waiting = entry.waiting.min(self.turn);
                 let at = self
                     .pending

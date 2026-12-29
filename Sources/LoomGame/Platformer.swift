@@ -14,10 +14,6 @@ public struct LoomCastHit: Equatable {
     }
 }
 
-public protocol LoomPlatformerWorld {
-    func cast(halfSize: SIMD2<Float>, from: SIMD2<Float>, by: SIMD2<Float>, oneWay: Bool) -> LoomCastHit?
-}
-
 public struct LoomPlatformerInput: Equatable {
     public var move: Float
     public var jump: Bool

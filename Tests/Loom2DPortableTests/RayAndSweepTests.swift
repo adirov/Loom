@@ -130,7 +130,7 @@ final class RayAndSweepTests: XCTestCase {
         XCTAssertEqual(passing(capsule, velocity: V2(90, 0), spin: 20), 0)
     }
 
-    private func bullets(_ workers: Int) -> [V2] {
+    private func bullets(_ workers: Int) throws -> [V2] {
         var numbers = Numbers(state: 3)
         let world = world(workers)
         for axis in 0..<2 {
@@ -153,15 +153,15 @@ final class RayAndSweepTests: XCTestCase {
         var fastest = 0
         for _ in 0..<240 {
             world.step(1 / 60)
-            fastest = max(fastest, world.fast.count)
+            fastest = max(fastest, try XCTUnwrap(world.listed(.fast)).numbers().count)
         }
         XCTAssertGreaterThan(fastest, 64)
         return bodies.map(world.position)
     }
 
-    func testBulletsStopAtWallsTheSameWithAnyNumberOfWorkers() {
-        let positions = bullets(1)
+    func testBulletsStopAtWallsTheSameWithAnyNumberOfWorkers() throws {
+        let positions = try bullets(1)
         XCTAssertEqual(positions.filter { max(abs($0.x), abs($0.y)) < 10 }.count, 160)
-        XCTAssertEqual(positions, bullets(4))
+        XCTAssertEqual(positions, try bullets(4))
     }
 }

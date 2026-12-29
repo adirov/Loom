@@ -812,11 +812,15 @@ final class PhysicsSimulationTests: XCTestCase {
 
     """
 
-    private func shown(_ host: Host, _ id: String) throws -> LoomSpritePicture { try XCTUnwrap(host.physics.sprite(of: try XCTUnwrap(host.element(withId: id)))) }
+    private func sprite(_ host: Host, _ id: String) throws -> LoomGameRules2D.Sprite {
+        let element = try XCTUnwrap(host.element(withId: id))
+        return try XCTUnwrap(host.physics.game.sprites.first { $0.element === element })
+    }
 
-    private func texel(_ pixels: LoomGamePixels?, _ x: Int, _ y: Int) throws -> [UInt8] {
-        let pixels = try XCTUnwrap(pixels), at = (y * pixels.width + x) * 4
-        return Array(pixels.bytes[at..<at + 4])
+    private func frame(_ host: Host, _ id: String) throws -> [Int] {
+        let image = try sprite(host, id)
+        let rect = image.sheet.sourceRect(frame: image.animator.frame(in: image.sheet))
+        return [rect.x, rect.y, rect.width, rect.height]
     }
 
     func testTheCameraFollowsItsTargetAndMovesThePointer() throws {
@@ -878,20 +882,24 @@ final class PhysicsSimulationTests: XCTestCase {
         """)
         XCTAssertEqual(host.element(withId: "free")?.frame.size, CGSize(width: 6, height: 6))
         XCTAssertTrue(host.frames.isEmpty)
-        let free = try shown(host, "free")
-        XCTAssertEqual(free.part, LoomPixelRect(x: 0, y: 0, width: 2, height: 2))
-        XCTAssertFalse(free.flipped)
-        XCTAssertTrue(try shown(host, "still").flipped)
-        XCTAssertEqual(try texel(free.atlas.pixels(), 0, 0), [255, 0, 0, 255])
-        XCTAssertEqual(try texel(free.atlas.pixels(), 3, 1), [0, 0, 255, 255])
+        let free = try sprite(host, "free")
+        XCTAssertEqual(try frame(host, "free"), [0, 0, 2, 2])
+        XCTAssertFalse(host.physics.facesLeft(free))
+        XCTAssertTrue(host.physics.facesLeft(try sprite(host, "still")))
+        let pixels = try XCTUnwrap(host.physics.game.arts[free.atlas])
+        XCTAssertEqual(pixels.width, 4)
+        XCTAssertEqual(pixels.height, 2)
+        let rgba = pixels.premultipliedRGBA()
+        XCTAssertEqual(Array(rgba.prefix(4)), [255, 0, 0, 255])
+        XCTAssertEqual(Array(rgba.suffix(4)), [0, 0, 255, 255])
 
         host.set("clip", .string("walk"))
         XCTAssertEqual(host.frames.count, 1)
         host.run(0.15)
-        XCTAssertEqual(try shown(host, "free").part.x, 2)
+        XCTAssertEqual(try frame(host, "free")[0], 2)
         XCTAssertEqual(host.events, ["spriteEvent step free walk"])
         host.run(0.1)
-        XCTAssertEqual(try shown(host, "free").part.x, 0)
+        XCTAssertEqual(try frame(host, "free")[0], 0)
 
         host.set("clip", .string("idle"))
         host.run(0.1)
@@ -899,7 +907,7 @@ final class PhysicsSimulationTests: XCTestCase {
         host.events = []
         host.pictureChanges = 0
         host.physics.perform("p2d.play", [.string("free"), .string("hop")])
-        XCTAssertEqual(try shown(host, "free").part.x, 2)
+        XCTAssertEqual(try frame(host, "free")[0], 2)
         XCTAssertEqual(host.pictureChanges, 1)
         host.run(0.3)
         XCTAssertEqual(host.events, ["spriteEnd free hop"])
@@ -907,189 +915,18 @@ final class PhysicsSimulationTests: XCTestCase {
 
         let gone = try XCTUnwrap(host.element(withId: "free"))
         host.set("shown", .bool(false))
-        XCTAssertNil(host.physics.sprite(of: gone))
-        XCTAssertNotNil(try shown(host, "still"))
+        XCTAssertFalse(host.physics.game.sprites.contains { $0.element === gone })
+        XCTAssertNotNil(try sprite(host, "still"))
     }
 
     func testASpriteFacesTheWayItsBodyWalks() throws {
         let host = try Host(Self.art + """
         Physics(gravity: [0, 0], bounds: false) { Sprite("hero").offset(x: 80, y: 40).body(.dynamic).id("cow") }.frame(width: 100, height: 100)
         """)
-        XCTAssertFalse(try shown(host, "cow").flipped)
+        XCTAssertFalse(host.physics.facesLeft(try sprite(host, "cow")))
         host.physics.perform("p2d.steer", [.string("cow"), .int(20), .int(40), .int(60)])
         host.run(0.15)
-        XCTAssertTrue(try shown(host, "cow").flipped)
-        XCTAssertEqual(try shown(host, "cow").part.x, 2)
-    }
-
-    private static let level = art + """
-    tilemap level(tileset: "tiles", tile: 2, legend: ["#": 0, "^": 1], collision: ["#": .solid], triggers: ["^": "spikes"], markers: ["@": "spawn"], data: \"\"\"
-    ....................
-    @...................
-    .........^..........
-    ########################################
-    \"\"\")
-
-    """
-
-    func testTilemapsCollideAnswerAndFollowSetTile() throws {
-        let host = try Host(Self.level + """
-        on sensor(a, b) {}
-        VStack {
-            Physics(gravity: [0, 600], bounds: false) {
-                Tilemap("level", scale: 5).id("map")
-                Rect().frame(width: 8, height: 8).offset(x: 91, y: 0).body(.dynamic).id("box")
-            }.frame(width: 200, height: 100)
-        }
-        """)
-        let physics = host.physics
-        XCTAssertEqual(host.element(withId: "map")?.frame.size, CGSize(width: 400, height: 40))
-        host.run(1.5)
-        XCTAssertEqual(try host.place("box").y, 26, accuracy: 0.6)
-        XCTAssertEqual(host.events, ["sensor spikes box"])
-        XCTAssertTrue(host.frames.isEmpty)
-        XCTAssertEqual(physics.query("p2d.tile", [.int(95), .int(35)]), .int(1))
-        XCTAssertEqual(physics.query("p2d.objects", [.string("spawn")]).asList?.count, 1)
-        XCTAssertNotEqual(physics.query("p2d.path", [.int(5), .int(5), .int(150), .int(25)]), .null)
-        guard case let .record(ray) = physics.query("p2d.raycast", [.int(15), .int(0), .int(15), .int(90)]) else { return XCTFail("no hit") }
-        XCTAssertEqual(try XCTUnwrap(ray["y"]?.asDouble), 30, accuracy: 0.5)
-
-        let map = try XCTUnwrap(host.element(withId: "map")), before = try XCTUnwrap(physics.tilemap(of: map))
-        XCTAssertEqual(before.chunks.map(\.index), [0, 1])
-        XCTAssertEqual(before.chunks.map(\.frame), [CGRect(x: 0, y: 0, width: 160, height: 160), CGRect(x: 160, y: 0, width: 160, height: 160)])
-        for tile in 8...10 { physics.perform("p2d.setTile", [.int(tile * 10 + 5), .int(35), .int(0)]) }
-        XCTAssertEqual(host.pictureChanges, 3)
-        let after = try XCTUnwrap(physics.tilemap(of: map))
-        XCTAssertGreaterThan(after.chunks[0].change, before.chunks[0].change)
-        XCTAssertEqual(after.chunks[1].change, before.chunks[1].change)
-        XCTAssertEqual(physics.query("p2d.tile", [.int(95), .int(35)]), .int(0))
-        host.run(0.5)
-        XCTAssertGreaterThan(try host.place("box").y, 60)
-    }
-
-    func testAMapThatComesBackIsANewPicture() throws {
-        let host = try Host(Self.level + """
-        state on = true
-        state shown = true
-        VStack { if on { Physics(bounds: false) { if shown { Tilemap("level").id("map") } }.frame(width: 100, height: 100) } }
-        """)
-        func change() throws -> Int { try XCTUnwrap(host.physics.tilemap(of: try XCTUnwrap(host.element(withId: "map")))?.chunks.first).change }
-        var changes = [try change()]
-        for name in ["shown", "on"] {
-            host.set(name, .bool(false))
-            XCTAssertTrue(host.physics.game.tilemaps.isEmpty)
-            XCTAssertTrue(host.physics.game.tileBodies.isEmpty)
-            XCTAssertEqual(host.physics.world.bodyCount, 0)
-            host.set(name, .bool(true))
-            changes.append(try change())
-            XCTAssertGreaterThan(host.physics.world.bodyCount, 0)
-        }
-        XCTAssertEqual(changes, Array(Set(changes)).sorted())
-    }
-
-    func testOnlyTheChunksUnderTheCameraAreShown() throws {
-        let rows = Array(repeating: String(repeating: "#", count: 80), count: 60).joined(separator: "\n")
-        let host = try Host(Self.art + """
-        tilemap board(tileset: "tiles", tile: 2, legend: ["#": 0], data: \"\"\"
-        \(rows)
-        \"\"\")
-        state x = 0
-        VStack { Physics(paused: true, bounds: false, camera: .fixed(at: [x, 0])) { Tilemap("board", scale: 4).id("map") }.frame(width: 100, height: 100) }
-        """)
-        func chunks() throws -> [Int] { try XCTUnwrap(host.physics.tilemap(of: try XCTUnwrap(host.element(withId: "map")))).chunks.map(\.index) }
-        XCTAssertEqual(try chunks(), [0])
-        host.set("x", .int(300))
-        XCTAssertEqual(try chunks(), [1, 2, 3])
-        host.set("x", .int(5000))
-        XCTAssertEqual(try chunks(), [])
-    }
-
-    func testTilesKeepTheirTurnsOrderAndOpacityAtEverySize() throws {
-        let turns = (0..<8).map { ($0 & 1 != 0 ? LoomTilemap.flipHorizontal : 0) | ($0 & 2 != 0 ? LoomTilemap.flipVertical : 0) | ($0 & 4 != 0 ? LoomTilemap.flipDiagonal : 0) }
-        let gids = turns.map { String($0 | 1) }.joined(separator: ","), over = turns.map { _ in "2" }.joined(separator: ",")
-        let host = try Host("""
-        import p2d
-        pixels four(palette: ["r": "#ff0000", "g": "#00ff00", "b": "#0000ff", "w": "#ffffff"], size: [4, 2], data: "rgw. bw..")
-        tilemap board(tiled: \"\"\"
-        {"width":8,"height":1,"tilewidth":2,"tileheight":2,"orientation":"orthogonal",
-         "tilesets":[{"firstgid":1,"image":"four","imagewidth":4,"imageheight":2,"tilewidth":2,"tileheight":2,"columns":2,"tilecount":2}],
-         "layers":[{"type":"tilelayer","name":"ground","width":8,"height":1,"data":[\(gids)]},{"type":"tilelayer","name":"over","opacity":0.5,"width":8,"height":1,"data":[\(over)]}]}
-        \"\"\")
-        Physics(bounds: false) { Tilemap("board").id("map") }.frame(width: 100, height: 100)
-        """)
-        let map = try XCTUnwrap(host.physics.tilemap(of: try XCTUnwrap(host.element(withId: "map")))), chunk = try XCTUnwrap(map.chunks.first)
-        XCTAssertEqual([map.chunkWidth, map.chunkHeight], [32, 32])
-        let atlases = map.atlases.map { $0.pixels() }, whole = LoomPixelRect(x: 0, y: 0, width: 32, height: 32)
-        let native = try XCTUnwrap(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: atlases))
-        let r: [UInt8] = [255, 0, 0, 255], g: [UInt8] = [0, 255, 0, 255], b: [UInt8] = [0, 0, 255, 255], w: [UInt8] = [255, 255, 255, 255]
-        let faces = [[r, g, b, w], [g, r, w, b], [b, w, r, g], [w, b, g, r], [r, b, g, w], [b, r, w, g], [g, w, r, b], [w, g, b, r]]
-        for (tile, face) in faces.enumerated() {
-            let lit = face[0].map { (channel: UInt8) -> UInt8 in channel == 255 ? 255 : 128 }
-            XCTAssertEqual(try texel(native, tile * 2, 0), lit, "\(tile)")
-            XCTAssertEqual([try texel(native, tile * 2 + 1, 0), try texel(native, tile * 2, 1), try texel(native, tile * 2 + 1, 1)], Array(face[1...]), "\(tile)")
-        }
-        XCTAssertEqual(try texel(native, 16, 0), [0, 0, 0, 0])
-        XCTAssertEqual(try texel(native, 0, 2), [0, 0, 0, 0])
-        for (part, width, height) in [(whole, 96, 64), (whole, 47, 71), (LoomPixelRect(x: 0, y: 0, width: 16, height: 2), 9, 1), (LoomPixelRect(x: 3, y: 0, width: 10, height: 2), 33, 7), (LoomPixelRect(x: 5, y: 1, width: 1, height: 1), 4, 4)] {
-            XCTAssertEqual(map.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, native.scaled(part, width: width, height: height)?.bytes, "\(part) \(width) \(height)")
-        }
-        XCTAssertNil(map.pixels(of: chunk, LoomPixelRect(x: 0, y: 8, width: 32, height: 8), width: 32, height: 8, atlases: atlases))
-        XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: [nil]))
-    }
-
-    func testALargePictureIsDrawnInTexelsAndThenEnlarged() throws {
-        var state: UInt64 = 11
-        func next(_ limit: Int) -> Int {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int((state >> 33) % UInt64(limit))
-        }
-        for round in 0..<18 {
-            let (width, height) = [(2, 3), (3, 2), (4, 4)][round % 3]
-            let sets = [LoomTileset(firstGid: 1, image: "a", tileWidth: width, tileHeight: height, columns: 6, tileCount: 6),
-                        LoomTileset(firstGid: 7, image: "b", tileWidth: width + 2, tileHeight: height + 3, columns: 6, tileCount: 6)]
-            let atlases = sets.map { set in
-                LoomGamePixels(width: 6 * set.tileWidth, height: set.tileHeight, bytes: (0..<6 * set.tileWidth * set.tileHeight).flatMap { _ -> [UInt8] in
-                    let alpha = [0, 255, 255, 128 + next(128)][next(4)]
-                    return (0..<3).map { _ in UInt8(next(alpha + 1)) } + [UInt8(alpha)]
-                })
-            }
-            let layers = (0..<3).map { layer in
-                LoomTileLayer(name: "\(layer)", width: 20, height: 18, gids: (0..<360).map { _ in next(3) == 0 ? 0 : UInt32(next(12) + 1) | UInt32(next(8)) << 29 },
-                              opacity: [1, 0.5, 0.2, 0][next(4)])
-            }
-            let map = LoomTilemap(width: 20, height: 18, tileWidth: width, tileHeight: height, tilesets: sets, layers: layers)
-            var tiles = LoomGameRules2D.Tilemap(element: nil, mapValue: .null, map: map, origin: .zero, atlasKeys: ["a", "b"], drawing: nil)
-            tiles.changed()
-            let picture = LoomTilemapPicture(tiles, visible: CGRect(x: 0, y: 0, width: 200, height: 200), arts: [:]), chunk = picture.chunks[next(picture.chunks.count)]
-            let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight), x = next(whole.width), y = next(whole.height)
-            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: atlases)?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
-            for part in [whole, LoomPixelRect(x: x, y: y, width: next(whole.width - x) + 1, height: next(whole.height - y) + 1)] {
-                for (width, height) in [(part.width, part.height), (2 * part.width, 3 * part.height), (next(90) + 1, next(90) + 1), (1, 2 * part.height + 1), (2 * part.width + 1, 1)] {
-                    let nearest = (0..<width * height).flatMap { pixel -> ArraySlice<UInt8> in
-                        let column = part.x + (2 * (pixel % width) + 1) * part.width / (2 * width), row = part.y + (2 * (pixel / width) + 1) * part.height / (2 * height)
-                        return native[(row * whole.width + column) * 4..<(row * whole.width + column + 1) * 4]
-                    }
-                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, atlases: atlases)
-                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
-                    XCTAssertLessThan((drawn?.bytes.count ?? 0) / 4, 2 * part.width * part.height, "\(round) \(part) \(width) \(height)")
-                }
-            }
-        }
-    }
-
-    func testAPictureIsEnlargedByWholePixels() throws {
-        let pixels = try XCTUnwrap(LoomGamePixels(width: 3, height: 1, bytes: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]))
-        func columns(_ part: LoomPixelRect, _ width: Int, flipped: Bool = false) -> [UInt8]? {
-            guard let made = pixels.scaled(part, width: width, height: 2, flipped: flipped) else { return nil }
-            return (0..<width).map { (column: Int) -> UInt8 in made.bytes[(width + column) * 4] }
-        }
-        let whole = LoomPixelRect(x: 0, y: 0, width: 3, height: 1)
-        XCTAssertEqual(columns(whole, 6), [1, 1, 2, 2, 3, 3])
-        XCTAssertEqual(columns(whole, 6, flipped: true), [3, 3, 2, 2, 1, 1])
-        XCTAssertEqual(columns(whole, 4), [1, 2, 2, 3])
-        XCTAssertEqual(columns(LoomPixelRect(x: 1, y: 0, width: 2, height: 1), 4), [2, 2, 3, 3])
-        XCTAssertNil(columns(LoomPixelRect(x: 2, y: 0, width: 2, height: 1), 4))
-        XCTAssertNil(columns(whole, 0))
-        XCTAssertNil(LoomGamePixels(width: 2, height: 2, bytes: [0]))
+        XCTAssertTrue(host.physics.facesLeft(try sprite(host, "cow")))
+        XCTAssertEqual(try frame(host, "cow")[0], 2)
     }
 }

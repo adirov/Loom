@@ -158,7 +158,9 @@ final class BoundedPhysicsTests: Loom2DTestCase {
         import p2d
         Physics { Tilemap("level") }.frame(width: 100, height: 100)
         """#)
-        XCTAssertTrue(p.game.tilemaps.isEmpty)
+        XCTAssertEqual(p.query("p2d.tile", [.int(4), .int(4)]), .int(0))
+        XCTAssertEqual(p.query("p2d.objects", []), .list([]))
+        XCTAssertEqual(p.query("p2d.raycast", [.int(4), .int(1), .int(4), .int(9)]), .null)
     }
 
     func testOnlyOneWorldRunsPerSurface() throws {

@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-@testable import Loom2D
 @testable import LoomUI
 import LoomCompiler
 @testable import LoomCore
@@ -15,7 +14,6 @@ final class PhysicsTests: SteppedScreenTestCase {
 
     private func moves(_ screen: Screen) -> Bool { screen.hostedPage?.isMoving == true || !screen.clock.frames.isEmpty }
     private func stats(_ screen: Screen) throws -> (worlds: Int, bodies: Int, steps: Int, updates: Int, held: Bool, running: Bool) {
-        if let old = screen.physicsSimulation { return (old.stats.worlds, old.world.bodyCount, old.stats.steps, old.stats.worlds, old.holdsPointer, old.stats.running) }
         var r = try XCTUnwrap(screen.hostedPage?.observe([.string("physicsStats")]))
         return try (XCTUnwrap(r.count()), XCTUnwrap(r.count()), Int(XCTUnwrap(r.integer(8))), Int(XCTUnwrap(r.integer(8))), XCTUnwrap(r.byte()) == 1, XCTUnwrap(r.byte()) == 1)
     }
@@ -525,7 +523,6 @@ final class PhysicsTests: SteppedScreenTestCase {
         }
         """)
         screen.frame(size, scale: 1, time: 0)
-        screen.physicsSimulation?.stats.worlds = 99
         let initial = try stats(screen).updates
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(try stats(screen).updates, initial)
@@ -533,7 +530,6 @@ final class PhysicsTests: SteppedScreenTestCase {
         XCTAssertNotEqual(try stats(screen).updates, initial)
         XCTAssertEqual(try stats(screen).worlds, 1)
         XCTAssertEqual(try center(screen, "post").x, 50, accuracy: 0.001)
-        screen.physicsSimulation?.stats.worlds = 99
         let changed = try stats(screen).updates
         screen.frame(CGSize(width: 400, height: 500), scale: 1, time: 0)
         XCTAssertNotEqual(try stats(screen).updates, changed)
@@ -591,7 +587,8 @@ final class PhysicsTests: SteppedScreenTestCase {
 
     func testADocumentWithoutPhysicsHasNoWorld() throws {
         let screen = try open("VStack { Text(\"a\") Rect().frame(width: 10, height: 10) }")
-        XCTAssertNil(screen.physicsSimulation)
+        XCTAssertEqual(try stats(screen).worlds, 0)
+        XCTAssertEqual(try stats(screen).bodies, 0)
         XCTAssertNil(screen.painter.bodies)
         XCTAssertFalse(moves(screen))
     }

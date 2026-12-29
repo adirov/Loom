@@ -2522,6 +2522,29 @@ extern "C" fn loom_ascii_3d_grid(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ascii_3d_fine(
+    cw: usize,
+    ch: usize,
+    cols: usize,
+    rows: usize,
+    w: usize,
+    h: usize,
+    rects: *const f32,
+    floats: usize,
+    output: *mut f32,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut count = 0;
+        let result = fill(rects, floats, output, capacity, |rects, output| {
+            count = ascii_3d::fine([cw, ch, cols, rows, w, h], rects, output).unwrap_or(0);
+            true
+        });
+        if result == DONE { count } else { 0 }
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_ascii_3d_sample(
     pixels: *const u8,
     size: usize,
@@ -9041,6 +9064,23 @@ control_calls! {
         lend(indices,count,|data|lend_written(order,count,|out|Some(crate::page::style::order_rows(data?,out?)))).unwrap_or(false)
     };
     fn loom_style_row_estimate(estimate:f64) -> f64 = 0., crate::page::style::row_estimate(estimate);
+    fn loom_format_builtin(op:u8) -> bool = false, matches!(op,81..=87 | 102 | 103);
+    fn loom_format_locale(name:*const u8,n:usize) -> u8 = 0, code_text(name,n,0,crate::page::library::locale_flags);
+    fn loom_format_template(name:*const u8,n:usize) -> bool = false, code_text(name,n,false,loom_runtime::environment::template);
+    fn loom_format_names_zone(name:*const u8,n:usize) -> bool = false, code_text(name,n,false,|s|s.contains(['z','v','V']));
+    fn loom_format_date(seconds:f64) -> bool = false, loom_runtime::environment::valid_date(seconds);
+    fn loom_format_time(hours:i64,minutes:i64) -> bool = false, loom_runtime::environment::valid_time(hours,minutes);
+    fn loom_format_duration(seconds:f64) -> isize = -2, crate::page::library::duration(seconds);
+    fn loom_format_digits(digits:isize) -> isize = 0, digits.clamp(0,12);
+    fn loom_format_degrees(celsius:f64,fahrenheit:bool) -> f64 = 0.0, (if fahrenheit { celsius*9.0/5.0+32.0 } else { celsius }).round_ties_even()+0.0;
+    fn loom_format_lms(r:f64,g:f64,b:f64) -> crate::page::color::Components = crate::page::color::Components([0.0;4]), {
+        let [x,y,z] = loom_runtime::environment::lms([r,g,b]);
+        crate::page::color::Components([x,y,z,0.0])
+    };
+    fn loom_format_fields(name:*const u8,n:usize) -> LoomBridgeAnswer = FAILED_ANSWER, code_text(name,n,FAILED_ANSWER,crate::page::library::fields);
+    fn loom_format_replacing(name:*const u8,n:usize,fields:*const u8,len:usize) -> LoomBridgeAnswer = FAILED_ANSWER, code_text(name,n,FAILED_ANSWER,|s|lend(fields,len,|d|d.map_or(FAILED_ANSWER,|values|crate::page::library::replace(s,values))));
+    fn loom_format_calendar(pattern:usize,missing:bool,name:*const u8,n:usize) -> u8 = 0, code_text(name,n,0,|s|crate::page::library::calendar(pattern,missing,s));
+    fn loom_format_zone_field(name:*const u8,n:usize) -> u8 = 0, code_text(name,n,0,crate::page::library::zone_field);
     fn loom_style_extent(text:*const u8,len:usize) -> crate::page::style::Extent = Default::default(), code_text(text,len,Default::default(),crate::page::style::extent);
     fn loom_style_short_extent(head:u64,tail:u64,len:usize) -> crate::page::style::Extent = Default::default(), crate::page::style::short_text(head,tail,len,crate::page::style::extent);
     fn loom_style_coordinate(value:f64,length:bool) -> f64 = f64::NAN, crate::page::style::coordinate(value,length);
@@ -9052,6 +9092,7 @@ control_calls! {
     fn loom_style_anchor(name:*const u8,len:usize,rtl:bool) -> u8 = 5, code_text(name,len,5,|s|crate::page::style::anchor(s,rtl));
 }
 
+mod frame_clock;
 mod inline_media;
 use loom_render::text::letters;
 use crate::clock::ParsedCurve;

@@ -214,6 +214,13 @@ pub(crate) struct Resolved<'a> {
     standard: bool,
 }
 
+fn physics_query(name: &str) -> bool {
+    matches!(
+        name,
+        "p2d.camera" | "p2d.objects" | "p2d.path" | "p2d.time" | "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+    )
+}
+
 fn standard(name: &str) -> Option<Resolved<'static>> {
     const SIGNATURES: &[(&str, Kind, u8, u8)] = &[
         ("scroll.to", Kind::Action, 1, 4),
@@ -221,6 +228,8 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("scroll.toOffset", Kind::Action, 2, 3),
         ("scroll.reveal", Kind::Action, 1, 3),
         ("p2d.setTile", Kind::Action, 3, 4),
+        ("p2d.play", Kind::Action, 2, 3),
+        ("p2d.cameraShake", Kind::Action, 0, 1),
         ("p2d.push", Kind::Action, 3, 3),
         ("p2d.velocity", Kind::Action, 3, 3),
         ("p2d.spin", Kind::Action, 2, 2),
@@ -311,6 +320,10 @@ pub(crate) struct Hosts<'a> {
 }
 
 impl<'a> Hosts<'a> {
+    pub(crate) fn has_physics_call(&self, name: &str) -> bool {
+        self.game_queries.is_some() && name.starts_with("p2d.") && (physics_query(name) || standard(name).is_some())
+    }
+
     pub(crate) fn deadline(&self, start: f64, seconds: f64) -> f64 {
         if self.environment.as_deref().is_some_and(|e| e.millisecond_clock) {
             let milliseconds = |seconds: f64| {
@@ -341,7 +354,7 @@ impl<'a> Hosts<'a> {
         }
         let mut functions = Vec::with_capacity(document.functions.len());
         let mut overloads = Vec::new();
-        let mut game_queries = None;
+        let mut game_queries = crate::display::GameQueries::needed(document).then(GameLink::default);
         for &id in &document.functions {
             let start = overloads.len();
             let name = document
@@ -511,12 +524,9 @@ impl<'a> Hosts<'a> {
             let keys: Vec<_> = names.iter().map(|name| Input::Text(name)).collect();
             return Input::List(&keys).value(&doc.constants, arena);
         }
-        if matches!(
-            name,
-            "p2d.time" | "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
-        ) && let Some(link) = &self.game_queries {
+        if physics_query(name) && let Some(link) = &self.game_queries {
             let mut call = LibraryCall::new(&doc.constants, arena);
-            link.lock().map_err(|_| Error::PageFault)?.query(name, args, &mut call)?;
+            link.lock().map_err(|_| Error::PageFault)?.query(name, args, trust, &mut call)?;
             if let Some(answer) = call.taken() {
                 return Ok(answer);
             }

@@ -1,6 +1,7 @@
 import CLoomBridge
 
 public enum GlassTabInk {
+    public static let highlightBlur = loom_tab_ink_blur()
     public static let same = matrix(LOOM_TAB_SAME)
 
     private static func matrix(_ mode: UInt32, dark: Bool = false, color: [Double] = [], source: [Double] = [], amount: Double = 0) -> [Double] {

@@ -26,20 +26,11 @@ final class PortableNumericBoundsTests: XCTestCase {
         XCTAssertNotNil(LoomPixelStepTrack(from: 0, to: 4, scale: 2, controls: (0, 0, 1, 1)))
     }
 
-    func testBlurKernelsAndSoftwareExtendHandleExtremeAndNonFiniteInputs() {
+    func testBlurTapsHandleExtremeAndNonFiniteInputs() {
         XCTAssertEqual(LoomBlurKernel.taps(sigma: .infinity), [0, 1])
         XCTAssertEqual(LoomBlurKernel.taps(sigma: .nan), [0, 1])
         let maxTaps = LoomBlurKernel.taps(sigma: 1e20)
         XCTAssertGreaterThanOrEqual(maxTaps.count, 2)
-
-        XCTAssertEqual(LoomSoftwarePasses.kernel(sigma: .infinity), [1])
-        XCTAssertEqual(LoomSoftwarePasses.kernel(sigma: .nan), [1])
-        let cappedKernel = LoomSoftwarePasses.kernel(sigma: 1e20)
-        XCTAssertEqual(cappedKernel.count, 4096 * 2 + 1)
-
-        var bitmap = LoomSoftwarePasses.Bitmap(width: 4, height: 4, pixels: [Float](repeating: 0.5, count: 64))
-        LoomSoftwarePasses.extend(&bitmap, within: SIMD4<Float>(-1e20, .nan, 1e20, .infinity))
-        XCTAssertEqual(bitmap.pixels.count, 64)
     }
 
     func testShaderTrailClampsExtremeMotionWithoutTrapping() {

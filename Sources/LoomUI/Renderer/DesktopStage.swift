@@ -1618,7 +1618,7 @@ public final class DesktopStage: LoomWindowSystem {
     private func walkOrder(keeping own: Screen?) -> [LoomView] {
         return Self.readingOrder(order.compactMap { view -> (view: LoomView, frame: CGRect, top: CGFloat)? in
             guard view.isReachable, !view.isHidden, view.superview?.isHidden == false, let pane = view.surface as? Screen, let frame = shownFrame(of: view) else { return nil }
-            let first = pane.tabStops(keeping: nil).first
+            let first = pane.tabStop()
             guard pane === own || first != nil else { return nil }
             return (view, frame, first.map { view.convert(LoomFocusTraversal.absoluteFrame($0), to: nil).minY } ?? frame.minY)
         })
@@ -2538,7 +2538,7 @@ extension Screen {
     }
 
     func takeKeyboard(back: Bool) -> Bool {
-        guard let stop = back ? tabStops(keeping: nil).last : tabStops(keeping: nil).first else { return false }
+        guard let stop = tabStop(back: back) else { return false }
         focusControl(stop)
         return true
     }

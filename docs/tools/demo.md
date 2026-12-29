@@ -1,16 +1,18 @@
 # Loom Demo tools
 
-The Demo pages of `LoomGallery`, a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
+The Demo pages in [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo), a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
 
 ```swift
 LoomEditorView.openDemo = {
-    if let page = LoomGallery.page("state") {
-        LoomEditorWindow.present(LoomGallery.configuration(page, context: context, prelude: prelude, completion: LoomCompletionData()))
+    LoomDemoCatalog.shared.load { demos in
+        if let page = demos.engine.first(where: { $0.id == "state" }) {
+            LoomEditorWindow.present(LoomGallery.configuration(page, context: context, prelude: prelude, completion: LoomCompletionData()))
+        }
     }
 }
 ```
 
-The pages live in `Sources/LoomTools/Gallery/`; a host opens them from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name.
+The catalog code lives in `Sources/LoomTools/Gallery/`; a host opens them from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name.
 
 | Pane | Demo page | Try it |
 |---|---|---|

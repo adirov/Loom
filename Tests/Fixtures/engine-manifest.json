@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "pages": [
+    {
+      "id": "ascii-farm",
+      "section": "Loom3D",
+      "title": "ASCII farm",
+      "summary": "",
+      "path": "gallery/ascii-farm/page.loom"
+    },
+    {
+      "id": "g3d-flight",
+      "section": "Loom3D",
+      "title": "Flight",
+      "summary": "",
+      "path": "gallery/g3d-flight/page.loom"
+    },
+    {
+      "id": "g3d-joints",
+      "section": "Loom3D",
+      "title": "Joints and motors in 3D",
+      "summary": "",
+      "path": "gallery/g3d-joints/page.loom"
+    },
+    {
+      "id": "game-breaker",
+      "section": "Games",
+      "title": "Shard Breaker",
+      "summary": "",
+      "path": "gallery/game-breaker/page.loom"
+    },
+    {
+      "id": "game-glide",
+      "section": "Games",
+      "title": "Canyon Glide",
+      "summary": "",
+      "path": "gallery/game-glide/page.loom"
+    },
+    {
+      "id": "game-message-finder",
+      "section": "Games",
+      "title": "Message Finder",
+      "summary": "",
+      "path": "gallery/game-message-finder/page.loom",
+      "images": {
+        "demo.message-finder.mask": "message-finder-mask.png"
+      }
+    },
+    {
+      "id": "gamecore-camera",
+      "section": "Game core",
+      "title": "Game camera",
+      "summary": "",
+      "path": "gallery/gamecore-camera/page.loom"
+    },
+    {
+      "id": "gamecore-layers",
+      "section": "Game core",
+      "title": "Collision layers",
+      "summary": "",
+      "path": "gallery/gamecore-layers/page.loom"
+    },
+    {
+      "id": "gamecore-loop",
+      "section": "Game core",
+      "title": "Game loop",
+      "summary": "",
+      "path": "gallery/gamecore-loop/page.loom"
+    },
+    {
+      "id": "gamecore-navmesh",
+      "section": "Game core",
+      "title": "3D navmesh",
+      "summary": "",
+      "path": "gallery/gamecore-navmesh/page.loom"
+    },
+    {
+      "id": "gamecore-pathfinding",
+      "section": "Game core",
+      "title": "A* pathfinding",
+      "summary": "",
+      "path": "gallery/gamecore-pathfinding/page.loom"
+    },
+    {
+      "id": "gamecore-platformer",
+      "section": "Game core",
+      "title": "Platformer controller",
+      "summary": "",
+      "path": "gallery/gamecore-platformer/page.loom"
+    },
+    {
+      "id": "gamecore-sprites",
+      "section": "Game core",
+      "title": "Sprite animation",
+      "summary": "",
+      "path": "gallery/gamecore-sprites/page.loom"
+    },
+    {
+      "id": "gamecore-tilemap",
+      "section": "Game core",
+      "title": "Tilemaps",
+      "summary": "",
+      "path": "gallery/gamecore-tilemap/page.loom"
+    },
+    {
+      "id": "loom3d-native",
+      "section": "Native + 3D",
+      "title": "Loom3D + native views",
+      "summary": "",
+      "path": "gallery/loom3d-native/page.loom"
+    },
+    {
+      "id": "native2d-controls",
+      "section": "Native + 2D",
+      "title": "Native controls drive 2D",
+      "summary": "",
+      "path": "gallery/native2d-controls/page.loom"
+    },
+    {
+      "id": "p2d-joints",
+      "section": "Loom2D",
+      "title": "Joints and motors",
+      "summary": "",
+      "path": "gallery/p2d-joints/page.loom"
+    },
+    {
+      "id": "physics-character-3d",
+      "section": "Loom3D",
+      "title": "3D character controller",
+      "summary": "",
+      "path": "gallery/physics-character-3d/page.loom"
+    },
+    {
+      "id": "physics-fields-buoyancy",
+      "section": "Loom2D",
+      "title": "Fields & buoyancy",
+      "summary": "",
+      "path": "gallery/physics-fields-buoyancy/page.loom"
+    },
+    {
+      "id": "physics-fluids-particles",
+      "section": "Loom2D",
+      "title": "Fluids & particles",
+      "summary": "",
+      "path": "gallery/physics-fluids-particles/page.loom"
+    },
+    {
+      "id": "physics-joint-playground",
+      "section": "Loom2D",
+      "title": "Joints playground",
+      "summary": "",
+      "path": "gallery/physics-joint-playground/page.loom"
+    },
+    {
+      "id": "physics-ropes-cloth",
+      "section": "Loom2D",
+      "title": "Ropes & cloth",
+      "summary": "",
+      "path": "gallery/physics-ropes-cloth/page.loom"
+    },
+    {
+      "id": "physics-soft-bodies",
+      "section": "Loom2D",
+      "title": "Soft bodies & jelly",
+      "summary": "",
+      "path": "gallery/physics-soft-bodies/page.loom"
+    },
+    {
+      "id": "physics-soft-cloth-3d",
+      "section": "Loom3D",
+      "title": "3D soft bodies & cloth",
+      "summary": "",
+      "path": "gallery/physics-soft-cloth-3d/page.loom"
+    },
+    {
+      "id": "physics-vehicle-ragdoll-3d",
+      "section": "Loom3D",
+      "title": "Vehicle & ragdolls",
+      "summary": "",
+      "path": "gallery/physics-vehicle-ragdoll-3d/page.loom"
+    }
+  ]
+}

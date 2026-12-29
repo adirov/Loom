@@ -1,5 +1,5 @@
 use loom_animation_clock::{
-    Change, Curve, Frames, Easing, FramePacer, Keyframe, LayerState, Output, Property, Timeline, Key, Kind, Preset, RateMode, RatePreference, Reason, ScalarTrack, Segment, StrokeKeyframes,
+    Change, Curve, Frames, Easing, FramePacer, Keyframe, LayerState, Output, Property, Timeline, Key, Kind, Preset, RateMode, RatePreference, ScalarTrack, Segment, StrokeKeyframes,
     Timing, Values, FrameClockRegistry, bezier, clamped_bench_rate, clamped_frame_period, clamped_requested_fps, desired_timer_rate, divisor,
     paced_rate, remaining, residual_spring, should_pace, snapping_bezier, top_rate,
 };
@@ -368,13 +368,7 @@ fn single(out: &mut String, value: f32) {
 }
 
 fn state(pacer: &FramePacer, out: &mut String) {
-    let reason = match pacer.reason {
-        Reason::None => 0,
-        Reason::Projected => 1,
-        Reason::Hot => 2,
-        Reason::Late => 3,
-        Reason::Probe => 4,
-    };
+    let reason = pacer.reason;
     write!(out, " {} {} {reason}", pacer.divisor, pacer.transitions).unwrap();
     for value in [pacer.recovery_delay, pacer.level, pacer.trend, pacer.peak] {
         put(out, value);

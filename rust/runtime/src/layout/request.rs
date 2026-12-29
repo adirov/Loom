@@ -382,6 +382,7 @@ impl PageLayout {
         request: &ScrollRequest,
     ) -> Result<Option<(u32, f64)>> {
         let (scroll, edge) = if let Some(e) = self.find(session, &request.id)? {
+            if self.is_hidden(e) { return Ok(None); }
             let Some(to) = self.destination(request.aim, e, None) else { return Ok(None) };
             let limit = furthest(&self.layout.tree, to.scroll);
             let edge = if NavigationPlan::is_settled(clamped(to.offset, limit), 0.0) {

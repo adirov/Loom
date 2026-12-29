@@ -1,6 +1,7 @@
 use crate::swift;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Reason {
     None,
     Projected,
@@ -40,11 +41,12 @@ const RECOVERY_WARM_SHARE: i64 = 10;
 const PROBE_FRAMES: i64 = 16;
 const STALE_HISTORY: f64 = 1.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FramePacer {
     pub divisor: i64,
     pub transitions: i64,
-    pub reason: Reason,
+    pub reason: u8,
     pub recovery_delay: f64,
     pub level: f64,
     pub trend: f64,
@@ -58,7 +60,7 @@ pub struct FramePacer {
     projected_run: i64,
     last: f64,
     changed_at: f64,
-    stepped_up: bool,
+    stepped_up: u8,
     warm_since: f64,
     recovery_since: f64,
     recovery_count: i64,
@@ -71,7 +73,7 @@ impl Default for FramePacer {
         Self {
             divisor: 1,
             transitions: 0,
-            reason: Reason::None,
+            reason: Reason::None as u8,
             recovery_delay: RECOVERY_SECONDS,
             level: 0.0,
             trend: 0.0,
@@ -85,7 +87,7 @@ impl Default for FramePacer {
             projected_run: 0,
             last: 0.0,
             changed_at: f64::NEG_INFINITY,
-            stepped_up: false,
+            stepped_up: 0,
             warm_since: 0.0,
             recovery_since: 0.0,
             recovery_count: 0,
@@ -141,13 +143,18 @@ impl FramePacer {
         let gap = if self.last > 0.0 { timestamp - self.last } else { 0.0 };
         self.last = timestamp;
         let missed = gap > period * MISSED_GAP;
-        let is_late = missed || work > period || end > timestamp + period;
+        let overrun = work > period;
+        let overdue = end > timestamp + period;
+        let is_late = missed | overrun | overdue;
         let is_hot = work > period * HOT_LOAD;
-        self.late = self.late << 1 | u64::from(is_late);
-        self.missed = self.missed << 1 | u64::from(missed);
-        self.overrun = self.overrun << 1 | u64::from(work > period);
-        self.overdue = self.overdue << 1 | u64::from(!missed && work <= period && end > timestamp + period);
-        self.hot = self.hot << 1 | u64::from(is_hot);
+        let pressure = (self.late | self.hot != 0) | is_late | is_hot;
+        if pressure {
+            self.late = self.late << 1 | u64::from(is_late);
+            self.missed = self.missed << 1 | u64::from(missed);
+            self.overrun = self.overrun << 1 | u64::from(overrun);
+            self.overdue = self.overdue << 1 | u64::from(!missed & (work <= period) & overdue);
+            self.hot = self.hot << 1 | u64::from(is_hot);
+        }
         if self.observed == 0 {
             self.warm_since = timestamp;
         }
@@ -177,12 +184,12 @@ impl FramePacer {
             }
         }
         let floor = period * PROJECTION_FLOOR;
-        let projected = self.level + swift::max(0.0, self.trend) * (HORIZON / period);
-        let short = projected > period * (1.0 - HEADROOM_MARGIN);
-        self.projected_run = if short && self.level > floor && work > floor { self.projected_run + 1 } else { 0 };
+        let short = work > floor && self.level > floor
+            && self.level + swift::max(0.0, self.trend) * (HORIZON / period) > period * (1.0 - HEADROOM_MARGIN);
+        self.projected_run = if short { self.projected_run + 1 } else { 0 };
         let warm = self.observed >= WARMUP_FRAMES && timestamp - self.warm_since >= WARMUP;
-        let wait = if self.stepped_up { DWELL } else { DESCENT };
-        if self.divisor < LOWEST && warm && timestamp - self.changed_at >= wait {
+        let wait = if self.stepped_up != 0 { DWELL } else { DESCENT };
+        if (pressure | short) && self.divisor < LOWEST && warm && timestamp - self.changed_at >= wait {
             let late_share = self.observed >= LATE_FRAMES && self.late_frames() * LATE_SHARE >= self.observed;
             let why = if self.projected_run >= PROJECTED_FRAMES {
                 Some(Reason::Projected)
@@ -229,9 +236,9 @@ impl FramePacer {
         }
         self.divisor -= 1;
         self.transitions += 1;
-        self.reason = Reason::None;
+        self.reason = Reason::None as u8;
         self.changed_at = timestamp;
-        self.stepped_up = true;
+        self.stepped_up = 1;
         self.forget();
         self.last = 0.0;
         self.probe = PROBE_FRAMES;
@@ -240,7 +247,7 @@ impl FramePacer {
     }
 
     fn step(&mut self, target: i64, timestamp: f64, why: Reason) -> bool {
-        if self.stepped_up {
+        if self.stepped_up != 0 {
             let relapsed = timestamp - self.changed_at < RELAPSE;
             self.recovery_delay = if relapsed {
                 swift::min(LONGEST_RECOVERY, self.recovery_delay * 2.0)
@@ -250,9 +257,9 @@ impl FramePacer {
         }
         self.divisor = LOWEST.min((self.divisor + 1).max(target));
         self.transitions += 1;
-        self.reason = why;
+        self.reason = why as u8;
         self.changed_at = timestamp;
-        self.stepped_up = false;
+        self.stepped_up = 0;
         self.probe = 0;
         self.late = 0;
         self.missed = 0;

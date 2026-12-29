@@ -7,7 +7,6 @@ import LoomUI
 import simd
 import XCTest
 @testable import Loom3D
-import LoomGalleryDemos
 
 final class DeformablePhysics3DTests: Headless3DTestCase {
     private func makeView(_ source: String) throws -> LoomView {
@@ -17,7 +16,7 @@ final class DeformablePhysics3DTests: Headless3DTestCase {
     }
 
     func testGalleryMeshDeformsAndRaycastSupportsDragging() throws {
-        let page = try XCTUnwrap(LoomGallery.page("physics-soft-cloth-3d"))
+        let page = try XCTUnwrap(GalleryFixtures.page("physics-soft-cloth-3d"))
         let view = try makeView(page.source)
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         let physics = try XCTUnwrap(plugin.physics)

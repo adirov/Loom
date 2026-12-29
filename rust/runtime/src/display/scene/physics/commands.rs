@@ -74,6 +74,16 @@ impl Simulation {
         let values = call.values();
         let s = self.config.scale;
         match name {
+            "p2d.camera" => {
+                let Some([x, y, zoom]) = self.camera else { return Ok(false) };
+                call.answer(Input::Record(&[
+                    ("x", Input::Double(-x / zoom)),
+                    ("y", Input::Double(-y / zoom)),
+                    ("w", Input::Double(self.size[0] / zoom)),
+                    ("h", Input::Double(self.size[1] / zoom)),
+                ]))?;
+                Ok(true)
+            }
             "p2d.time" => {
                 call.answer(Input::Double((self.clock.time() * 10_000.).round() / 10_000.))?;
                 Ok(true)
@@ -291,6 +301,10 @@ impl Simulation {
     }
 
     fn perform_here(&mut self, name: &str, args: &[Value], values: Values<'_>) {
+        if name == "p2d.cameraShake" {
+            self.shake_camera(num(values, args, 0).unwrap_or(0.5));
+            return;
+        }
         if matches!(name, "p2d.push" | "p2d.velocity" | "p2d.place")
             && let Some(id) = text(values, args, 0)
             && self.soft_named(id).is_some()
@@ -408,6 +422,7 @@ impl Simulation {
                 if let (Some(b), Some(x), Some(y)) =
                     (target, num(values, args, 1), num(values, args, 2))
                 {
+                    if self.camera.is_some() { self.started = true; }
                     let angle = num(values, args, 3).map(|deg| deg * PI / 180.);
                     self.world
                         .set_transform(b, V2::new(x, y) / s, angle.unwrap_or_else(|| self.world.angle(b)));

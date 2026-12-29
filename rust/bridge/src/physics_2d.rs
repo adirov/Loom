@@ -1,4 +1,4 @@
-use std::{io::Write, mem::take, sync::Mutex};
+use std::{mem::take, sync::Mutex};
 
 use loom_physics_2d::{
     Kernels,
@@ -46,7 +46,6 @@ mod command {
     pub const SET_TARGET: u32 = 18;
     pub const SET_ANCHOR: u32 = 19;
     pub const SET_MOTOR_SPEED: u32 = 20;
-    pub const SET_ISLAND: u32 = 21;
     pub const EVENTS: u32 = 22;
     pub const RAY: u32 = 23;
     pub const POINT: u32 = 24;
@@ -61,23 +60,13 @@ mod command {
     pub const JOINT_IMPULSE: u32 = 33;
     pub const JOINT_FORCE: u32 = 34;
     pub const OUTLINE: u32 = 35;
-    pub const PROFILE: u32 = 36;
     pub const COUNTS: u32 = 37;
-    pub const SET_PROFILING: u32 = 38;
-    pub const UPDATE_PAIRS: u32 = 39;
-    pub const SLEEP_ISLANDS: u32 = 40;
-    pub const ISLAND: u32 = 41;
 }
 
 mod list {
     pub const REFUSAL: u32 = 0;
-    pub const MEMORY: u32 = 1;
     pub const CONTACTS: u32 = 2;
-    pub const JOINTS: u32 = 3;
-    pub const SLEEP_TIMES: u32 = 4;
-    pub const AWAKE: u32 = 5;
     pub const FAST: u32 = 6;
-    pub const SOLVED_CONTACTS: u32 = 7;
 }
 
 const JOINTS: [JointType; 7] = [
@@ -183,30 +172,12 @@ pub(crate) fn list(id: u64, what: u32) -> LoomBridgeAnswer {
         };
         match what {
             list::REFUSAL => list.extend(world.last_admission_error().unwrap_or_default().bytes()),
-            list::MEMORY => {
-                for (name, size) in world.memory_report() {
-                    writeln!(list, "{name} {size}").ok()?;
-                }
-            }
             list::CONTACTS => {
                 for contact in world.contacts().iter() {
                     add(&[contact.flags.into(), contact.body_a, contact.body_b]);
                 }
             }
-            list::JOINTS => {
-                for joint in world.joints() {
-                    let kind = if joint.alive { joint.kind as i32 } else { -1 };
-                    add(&[kind, joint.body_a, joint.body_b]);
-                }
-            }
-            list::SLEEP_TIMES => {
-                for sim in world.sims() {
-                    add(&[sim.sleep_time.to_bits().cast_signed()]);
-                }
-            }
-            list::AWAKE => add(world.awake_bodies()),
             list::FAST => add(world.fast_bodies()),
-            list::SOLVED_CONTACTS => add(world.solved_contacts()),
             _ => return None,
         }
         Some(list)
@@ -524,10 +495,6 @@ impl Turn<'_> {
             command::SET_TARGET => world.set_joint_target(input.id()?, input.vector()?),
             command::SET_ANCHOR => world.set_joint_anchor_a(input.id()?, input.vector()?),
             command::SET_MOTOR_SPEED => world.set_motor_speed(input.id()?, input.number()?),
-            command::SET_PROFILING => world.set_profiling(input.word()? != 0),
-            command::UPDATE_PAIRS => world.update_pairs(),
-            command::SLEEP_ISLANDS => world.sleep_islands(),
-            command::SET_ISLAND => world.set_island_parent(input.id()?, input.id()?),
             question => self.ask(question)?,
         }
         Some(())
@@ -628,21 +595,6 @@ impl Turn<'_> {
                     output.word(0)?;
                 }
             }
-            command::PROFILE => {
-                let times = world.profile();
-                output.numbers(
-                    [
-                        times.pairs,
-                        times.collide,
-                        times.solve,
-                        times.finalize,
-                        times.continuous,
-                        times.sleep,
-                        times.total(),
-                    ]
-                    .map(|time| time as f32),
-                )?;
-            }
             command::COUNTS => {
                 let stats = world.solver_stats();
                 [
@@ -655,7 +607,6 @@ impl Turn<'_> {
                 .into_iter()
                 .try_for_each(|count| output.word(count as u32))?;
             }
-            command::ISLAND => output.id(world.island_parent(input.id()?))?,
             _ => return None,
         }
         Some(())
@@ -773,7 +724,7 @@ mod tests {
             assert_eq!(ask(id, &whole[..length], 1), None);
         }
         assert_eq!(ask(id, &whole, 0), None);
-        assert_eq!(ask(id, &[command::ISLAND + 1], 9), None);
+        assert_eq!(ask(id, &[42], 9), None);
         assert_eq!(ask(id, &body(3, 0.0), 1), None);
         assert_eq!(ask(id, &[command::OUTLINE, 3, 0, u32::MAX, 0], 9), None);
         assert_eq!(ask(id, &[command::EVENTS, 4], 7), None);
@@ -790,7 +741,7 @@ mod tests {
         let id = open(Kernels::default()).id;
         let empty = ask(id, &[], 0);
         for word in [u32::MAX, i32::MAX.cast_unsigned(), i32::MIN.cast_unsigned(), 0] {
-            for command in command::DESTROY_BODY..=command::ISLAND {
+            for command in command::DESTROY_BODY..=41 {
                 let commands = [&[command, word], &[0; 40][..]].concat();
                 for count in 1..commands.len() {
                     ask(id, &commands[..count], 64);

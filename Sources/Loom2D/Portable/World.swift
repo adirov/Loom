@@ -81,19 +81,6 @@ public struct P2WorldDef {
     public init(gravity: V2 = V2(0, -10)) { self.gravity = gravity }
 }
 
-public struct P2Profile {
-    public var pairs: Double = 0
-    public var collide: Double = 0
-    public var solve: Double = 0
-    public var finalize: Double = 0
-    public var continuous: Double = 0
-    public var sleep: Double = 0
-    public var total: Double = 0
-    public init(pairs: Double = 0, collide: Double = 0, solve: Double = 0, finalize: Double = 0, continuous: Double = 0, sleep: Double = 0, total: Double = 0) {
-        self.pairs = pairs; self.collide = collide; self.solve = solve; self.finalize = finalize; self.continuous = continuous; self.sleep = sleep; self.total = total
-    }
-}
-
 struct P2Border {
     static let start = P2Count.allCases.count
 
@@ -138,12 +125,6 @@ public final class P2World {
         didSet { def = configured(def) }
     }
     public var gravity: V2 { get { def.gravity } set { def.gravity = newValue } }
-    public var profile = P2Profile()
-    public var profiling = false {
-        didSet {
-            write(.setProfiling) { $0.append(profiling ? 1 : 0) }
-        }
-    }
 
     public init(_ def: P2WorldDef = P2WorldDef()) {
         self.def = def
@@ -287,32 +268,8 @@ public final class P2World {
     public var stepCount: Int { count(.steps) }
     public var contactCount: Int { count(.contacts) }
     public var jointCount: Int { count(.joints) }
-    public var touchingContactCount: Int { solverStats.touching }
 
-    public var solverStats: (touching: Int, onePoint: Int, bundles: Int, bundleLanes: Int) {
-        let counts = statistics
-        return (counts[0], counts[1], counts[2], counts[3])
-    }
-
-    var geometryRows: Int { statistics[4] }
-
-    private var statistics: [Int] {
-        let answer = ask(.counts, 5)
-        return (0..<5).map { Int(answer[Self.start + $0]) }
-    }
-
-    public var memoryReport: [(String, Int)] {
-        let text = (try? listed(.memory)?.bytes()) ?? []
-        let rows = String(decoding: text, as: UTF8.self).split(separator: "\n").compactMap { line -> (String, Int)? in
-            let parts = line.split(separator: " ")
-            return parts.count == 2 ? Int(parts[1]).map { (String(parts[0]), $0) } : nil
-        }
-        let words = border.commands.capacity + border.answer.capacity + bodies.capacity * 18
-        let events = events.reduce(0) { $0 + $1.list.capacity * MemoryLayout<P2ContactEvent>.stride }
-        return rows + [("border", words * 4 + types.capacity + events)]
-    }
-
-    public var memoryBytes: Int { memoryReport.reduce(0) { $0 + $1.1 } }
+    var geometryRows: Int { Int(ask(.counts, 5)[Self.start + 4]) }
 
     // MARK: bodies
 
@@ -482,8 +439,6 @@ public final class P2World {
         return border.hasFailed ? nil : UInt8(exactly: answer.id(Self.start)).flatMap(P2JointType.init)
     }
 
-    public func isJointAlive(_ joint: Int32) -> Bool { jointType(joint) != nil }
-
     public func jointImpulse(_ id: Int32) -> Float { ask(.jointImpulse, 1) { $0.add(id) }.number(Self.start) }
 
     func jointImpulses(_ joints: [Int32]) -> [Float] {
@@ -500,11 +455,7 @@ public final class P2World {
     public func step(_ dt: Float, substeps: Int = 4) {
         write(.step) { $0.add(dt); $0.add(Int32(clamping: substeps)) }
         changedAll()
-        guard profiling else { ask(); return }
-        let answer = ask(.profile, 7)
-        let times = (0..<7).map { Double(answer.number(Self.start + $0)) }
-        profile = P2Profile(pairs: times[0], collide: times[1], solve: times[2], finalize: times[3], continuous: times[4],
-                            sleep: times[5], total: times[6])
+        ask()
     }
 
     // MARK: events

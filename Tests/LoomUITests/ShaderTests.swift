@@ -106,7 +106,7 @@ final class ShaderTests: XCTestCase {
         view.runtime.set("k", .double(1))
         view.updateNow()
         settle()
-        XCTAssertNotEqual(state.shownArgs, state.args, "the arguments are still on their way")
+        XCTAssertNotEqual(state.args, LoomShaderState.pack([1], theme: view.theme), "the arguments are still on their way")
         let metal = try XCTUnwrap(state.metalLayer, "moving arguments present drawables instead of a new surface on every commit")
         XCTAssertFalse(metal.isHidden)
         XCTAssertTrue(state.frameLayer.isHidden)

@@ -6,7 +6,8 @@ pub const SAMPLE_RATE: f64 = 120.;
 pub const MAX_DURATION: f64 = 1.5;
 pub const GEOMETRY_TOLERANCE: f64 = 0.2;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Spring {
     pub omega: f64,
     pub damping: f64,
@@ -60,7 +61,8 @@ pub fn springs(opening: bool) -> Springs {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Channel {
     pub from: f64,
     pub to: f64,
@@ -70,7 +72,10 @@ pub struct Channel {
 }
 impl Channel {
     pub fn value(self, t: f64) -> f64 {
-        self.to + (self.from - self.to) * self.spring.remaining(t) + self.initial_velocity * self.spring.impulse(t)
+        self.at(spring_response(self.spring.omega, self.spring.damping, t))
+    }
+    fn at(self, (remaining, impulse): (f64, f64)) -> f64 {
+        self.to + (self.from - self.to) * remaining + self.initial_velocity * impulse
     }
     pub fn velocity(self, t: f64) -> f64 {
         (self.from - self.to) * self.spring.remaining_velocity(t)
@@ -81,7 +86,8 @@ impl Channel {
     }
 }
 
-#[derive(Clone, Debug)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ModalMotion {
     channels: [Channel; 4],
     pub modal: Rect,
@@ -116,22 +122,19 @@ impl ModalMotion {
             spring: springs[i],
             tolerance: GEOMETRY_TOLERANCE,
         });
-        let duration = settle(MAX_DURATION, 1. / SAMPLE_RATE, |t| {
-            channels.iter().all(|c| (c.value(t) - c.to).abs() <= c.tolerance)
+        let mut motion = Self { channels, duration: 0., modal, start_size, start_fraction };
+        motion.duration = settle(MAX_DURATION, 1. / SAMPLE_RATE, |t| {
+            motion.values(t).into_iter().zip(&motion.channels).all(|(value, c)| (value - c.to).abs() <= c.tolerance)
         });
-        Self { channels, duration, modal, start_size, start_fraction }
+        motion
     }
     pub fn channels(&self) -> &[Channel; 4] {
         &self.channels
     }
     fn values(&self, t: f64) -> [f64; 4] {
         let [x, y, w, h] = self.channels;
-        let response = |c: Channel| spring_response(c.spring.omega, c.spring.damping, t);
-        let value = |c: Channel, (remaining, impulse): (f64, f64)| {
-            c.to + (c.from - c.to) * remaining + c.initial_velocity * impulse
-        };
-        let position = response(x);
-        [value(x, position), value(y, position), value(w, response(w)), value(h, response(h))]
+        let position = spring_response(x.spring.omega, x.spring.damping, t);
+        [x.at(position), y.at(position), w.value(t), h.value(t)]
     }
     pub fn can_retarget(&self, modal: Rect) -> bool {
         modal != self.modal && modal.width() >= 1. && modal.height() >= 1.

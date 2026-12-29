@@ -2032,10 +2032,6 @@ static void resizeFromBottom(CALayer *layer, CGSize size, LayerStyle style) {
     resizeLayer(layer, size, glass ? style.radii[1] : style.args[5], timing, style.flags, glass);
 }
 
-void LoomMacMatchResize(CALayer *layer, CABasicAnimation *bounds) {
-    resizeLayer(layer, [bounds.fromValue rectValue].size, bounds.duration, bounds.timingFunction, 0, NO);
-}
-
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
                   const LayerStyle *s, const uint8_t *bytes, size_t length, const uint64_t *children, size_t count) {
     LoomMacDisplay *display = (__bridge LoomMacDisplay *)(void *)context;

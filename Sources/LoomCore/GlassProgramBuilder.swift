@@ -267,44 +267,6 @@ public final class GlassProgramBuilder {
         }
     }
 
-    public func tabHighlight(_ f: GlassProgramTabs, opacity: Double, gamma: Double) -> Bool {
-        tabs(f, gamma: gamma, plan: nil) { $0.word(0); $0.number(opacity) }
-    }
-
-    public func tabBackdrop(_ f: GlassProgramTabs, plan: MetalGlassPlan) -> Bool { tabs(f, plan: plan) { $0.word(1) } }
-
-    public func tabGlass(_ f: GlassProgramTabs, plan: MetalGlassPlan) -> Bool { tabs(f, plan: plan) { $0.word(2) } }
-
-    public func tabContent(_ f: GlassProgramTabs, bend: Int, plan: MetalGlassPlan) -> Bool { tabs(f, plan: plan) { $0.word(3); $0.integer(bend) } }
-
-    public func tabEdge(_ f: GlassProgramTabs, plan: MetalGlassPlan) -> Bool { tabs(f, plan: plan) { $0.word(4) } }
-
-    private func tabs(_ f: GlassProgramTabs, gamma: Double = 2.2, plan: MetalGlassPlan?, layer: (inout GlassProgramWords) -> Void) -> Bool {
-        command(4) {
-            $0.rect(f.tabs.rect)
-            $0.size(f.tabs.size)
-            $0.number(f.tabs.optics)
-            $0.number(f.tabs.progress)
-            $0.flag(f.dark)
-            $0.numbers(f.canvas)
-            $0.number(f.scale)
-            $0.number(gamma)
-            layer(&$0)
-            $0.flag(plan != nil)
-            if let plan { $0.plan(plan) }
-        }
-    }
-
-    public func tabInk(_ matrix: [Double], over area: CGRect, press: GlassProgramPress?, canvas: CGSize, scale: Double, gamma: Double) -> Bool {
-        command(5) {
-            $0.numbers(matrix)
-            $0.rect(area)
-            $0.flag(press != nil)
-            if let press { $0.press(press) }
-            $0.canvas(canvas, scale: scale, gamma: gamma)
-        }
-    }
-
     func warmUp() {
         _ = command(7) { _ in }
     }

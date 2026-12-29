@@ -1,0 +1,35 @@
+title "3D navmesh"
+import g3d
+state route = []
+state arrived = 0
+state info = "Click a platform"
+
+on tap3d(id, x, y, z) {
+    let from = g3d.position("hero")
+    let found = g3d.navPath(from[0], from[1] - 0.9, from[2], x, y, z)
+    route = found ?? []
+    info = found == nil ? "not reachable" : "\(count(route)) corners"
+    if found != nil { g3d.navigate("hero", x, y, z, 4) }
+}
+on arrive3d(id) { arrived += 1 }
+
+VStack(spacing: 12, alignment: .leading) {
+    Text("3D navmesh").font(.title)
+    Text("Platforms marked .navmesh() join into a walkable mesh where their edges meet and steps stay under 0.35 units. Clicking routes the character with a funnel-smoothed path and g3d.navigate walks it there; the far island is not connected.").font(.caption).color(.secondary)
+    Text("\(info) · arrived \(arrived) times").font(.caption).color(.secondary)
+    Scene3D(camera: .follow("hero", offset: [0, 9, 9], smoothing: 0.25), background: "#18202c") {
+        Light(.ambient, intensity: 0.5)
+        Light(.directional, direction: [-0.4, -1, -0.3], intensity: 0.9)
+        Mesh(.box).size([6, 0.4, 6]).position([0, -0.2, 0]).color("#3d5a73").body3d(.static).navmesh()
+        Mesh(.box).size([2, 0.4, 6]).position([4, -0.2, 0]).color("#4b6a85").body3d(.static).navmesh()
+        Mesh(.box).size([6, 0.4, 6]).position([8, -0.2, 0]).color("#3d5a73").body3d(.static).navmesh()
+        Mesh(.box).size([6, 0.4, 2]).position([8, -0.2, -4]).color("#4b6a85").body3d(.static).navmesh()
+        Mesh(.box).size([6, 0.6, 6]).position([8, 0, -8]).color("#5c7fa0").body3d(.static).navmesh()
+        Mesh(.box).size([4, 0.4, 4]).position([-6, -0.2, -8]).color("#6b5a73").body3d(.static).navmesh()
+        Mesh(.box).size([1, 1.5, 1]).position([8, 0.75, 1]).color("#7d8fb3").body3d(.static)
+        for p, i in route key i {
+            Mesh(.sphere).size(0.25).position([p[0], p[1] + 0.15, p[2]]).color("#ff9f43")
+        }
+        Mesh(.box).size([0.6, 1.8, 0.6]).position([-1, 1.2, 1]).color("#ffcc66").body3d(.character).id("hero")
+    }.frame(height: 360).cornerRadius(12)
+}.padding(16)

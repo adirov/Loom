@@ -6,7 +6,6 @@ import simd
 @testable import LoomUI
 import LoomCompiler
 import LoomCore
-import LoomGalleryDemos
 import LoomTools
 
 final class ComposeTests: Loom3DTestCase {
@@ -221,7 +220,7 @@ final class ComposeTests: Loom3DTestCase {
             let view = NSView()
             func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
         }
-        let source = try XCTUnwrap(LoomGallery.page("loom3d-native")).source
+        let source = try XCTUnwrap(GalleryFixtures.page("loom3d-native")).source
         let ignored = LoomView.framesIgnoreOcclusion
         LoomView.framesIgnoreOcclusion = true
         defer { LoomView.framesIgnoreOcclusion = ignored }

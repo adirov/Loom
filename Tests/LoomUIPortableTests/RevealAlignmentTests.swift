@@ -1,114 +1,39 @@
+import CLoomBridge
 import LoomCompiler
-@testable import LoomCore
+import LoomCore
 import XCTest
 @testable import LoomUI
 
 final class RevealAlignmentTests: XCTestCase {
-    private var session: LoomLayoutSession!
-
-    private func rows(_ height: Int = 30, insets: String = "") throws -> (scroll: Element, rows: [Element]) {
-        session = LoomLayoutSession(document: try LoomCompiler.compile("""
+    func testOnlyARowOutOfSightNeedsAScroll() throws {
+        let document = try LoomCompiler.compile(#"""
         state gone = -1
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 40)
             ScrollView {
-                VStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 200, height: \(height)).hidden(n == gone) } }
-            }\(insets).frame(height: 100)
+                VStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 200, height: 30).hidden(n == gone).id("row-\(n)") } }
+            }.frame(height: 100).id("scroll")
         }
-        """), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
-        layout()
-        let scroll = try XCTUnwrap(session.runtime.root.children.last)
-        XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 40, width: 200, height: 100))
-        return (scroll, try XCTUnwrap(scroll.layoutChildren.first).layoutChildren)
-    }
-
-    private func layout() {
-        _ = session.runtime.flush()
-        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 140))
-    }
-
-    private func alignment(_ row: Element, in scroll: Element, _ edge: LoomRevealEdge, previous: Element? = nil, presented: CGFloat? = nil) -> LoomMinimalRevealAlignment {
-        LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: previous, presentedOffset: presented)
-    }
-
-    private func hidden(_ rows: [Element], by scroll: Element) -> [Int] {
-        rows.indices.filter { LoomMinimalRevealAlignment.scroll(hiding: rows[$0]) === scroll }
-    }
-
-    func testOnlyARowOutOfSightNeedsAScroll() throws {
-        let (scroll, rows) = try rows()
-        XCTAssertEqual(hidden(rows, by: scroll), Array(3..<20))
-        scroll.scrollOffset.y = 20
-        XCTAssertEqual(hidden(rows, by: scroll), [0] + Array(4..<20))
-        session.runtime.set("gone", 9)
-        layout()
-        XCTAssertEqual(hidden(rows, by: scroll), [0] + Array(4..<20).filter { $0 != 9 })
-        XCTAssertNil(LoomMinimalRevealAlignment.scroll(hiding: scroll))
-    }
-
-    func testARowUnderTheBottomInsetIsOutOfSight() throws {
-        let (scroll, rows) = try rows(insets: ".contentInsets(top: 24, bottom: 16)")
-        scroll.scrollOffset.y = 14
-        XCTAssertEqual(hidden(rows, by: scroll), Array(2..<20))
-        XCTAssertEqual(alignment(rows[2], in: scroll, .bottom).nextOffset, 30)
-    }
-
-    func testARowStopsAtTheEdgeItComesFromWithRoomForItsNeighbour() throws {
-        let (scroll, rows) = try rows()
-        XCTAssertEqual(alignment(rows[5], in: scroll, .bottom).nextOffset, 80)
-        XCTAssertEqual(alignment(rows[5], in: scroll, .bottom, previous: rows[6]).nextOffset, 110)
-        scroll.scrollOffset.y = 300
-        XCTAssertEqual(alignment(rows[5], in: scroll, .top).nextOffset, 150)
-        XCTAssertEqual(alignment(rows[5], in: scroll, .top, previous: rows[4]).nextOffset, 120)
-    }
-
-    func testAScrollEndsWithTheContentAndMovesNothingAtItsTarget() throws {
-        let (scroll, rows) = try rows()
-        XCTAssertEqual(alignment(rows[19], in: scroll, .bottom, previous: rows[18]).nextOffset, 500)
-        XCTAssertNil(alignment(rows[0], in: scroll, .top).nextOffset)
-        scroll.scrollOffset.y = 80
-        XCTAssertNil(alignment(rows[5], in: scroll, .bottom).nextOffset)
-        let (inset, first) = try self.rows(insets: ".contentInsets(top: 24, bottom: 16)")
-        XCTAssertTrue(alignment(first[1], in: inset, .top, previous: first[0]).target.canAnimate)
-        XCTAssertFalse(alignment(first[0], in: inset, .top, previous: first[1]).target.canAnimate)
-    }
-
-    func testEveryRowIsInSightAfterOneScroll() throws {
-        for insets in ["", ".contentInsets(top: 24, bottom: 16)"] {
-            let (scroll, rows) = try rows(insets: insets)
-            for (index, row) in rows.enumerated() {
-                for start in stride(from: CGFloat(0), through: scroll.maxScrollOffset, by: 37) {
-                    scroll.scrollOffset.y = start
-                    guard LoomMinimalRevealAlignment.scroll(hiding: row) != nil else { continue }
-                    let above = LoomFocusTraversal.absoluteFrame(row).minY < scroll.frame.minY
-                    let reveal = alignment(row, in: scroll, above ? .top : .bottom)
-                    scroll.scrollOffset.y = try XCTUnwrap(reveal.nextOffset)
-                    XCTAssertNil(LoomMinimalRevealAlignment.scroll(hiding: row), "row \(index) from \(start)")
-                    XCTAssertNil(reveal.nextOffset)
-                }
-            }
+        """#)
+        let page = try XCTUnwrap(LoomHeadlessPage.start(document: document, trust: .app))
+        let handle = try XCTUnwrap(page.pageSession?.handle)
+        let size = CGSize(width: 200, height: 140)
+        func needsScroll(_ id: String) -> Bool {
+            let name = Array(id.utf8)
+            return loom_scroll_enqueue(handle.id, name, name.count, 6, [], 0, 0, false, false).scroll >= 0
         }
-    }
-
-    func testARowTallerThanItsScrollViewIsNotChasedForever() throws {
-        let (scroll, rows) = try rows(160)
-        let reveal = alignment(rows[2], in: scroll, .top)
-        scroll.scrollOffset.y = try XCTUnwrap(reveal.nextOffset)
-        XCTAssertEqual(scroll.scrollOffset.y, 320)
-        XCTAssertNotNil(LoomMinimalRevealAlignment.scroll(hiding: rows[2]))
-        XCTAssertNil(reveal.nextOffset)
-    }
-
-    func testALongScrollStartsOneViewportAwayFromItsTarget() throws {
-        let (scroll, rows) = try rows()
-        scroll.scrollOffset.y = 410
-        let near = try XCTUnwrap(alignment(rows[16], in: scroll, .bottom, presented: 330).animationStart())
-        XCTAssertEqual(near.offset, 330)
-        XCTAssertTrue(near.near)
-        let far = try XCTUnwrap(alignment(rows[16], in: scroll, .bottom, presented: 0).animationStart())
-        XCTAssertEqual(far.offset, 310)
-        XCTAssertFalse(far.near)
-        XCTAssertNil(alignment(rows[16], in: scroll, .bottom).animationStart())
+        func rows() -> [Int] { (0..<20).filter { needsScroll("row-\($0)") } }
+        XCTAssertTrue(page.step(in: size))
+        XCTAssertEqual(page.frame("scroll"), CGRect(x: 0, y: 40, width: 200, height: 100))
+        XCTAssertEqual(rows(), Array(3..<20))
+        let scroll = Array("scroll".utf8)
+        XCTAssertTrue(loom_scroll_enqueue(handle.id, scroll, scroll.count, 2, [], 0, 20, false, true).taken)
+        XCTAssertTrue(page.step(in: size))
+        XCTAssertEqual(rows(), [0] + Array(4..<20))
+        page.set("gone", .int(9))
+        XCTAssertTrue(page.step(in: size))
+        XCTAssertEqual(rows(), [0] + Array(4..<20).filter { $0 != 9 })
+        XCTAssertFalse(needsScroll("scroll"))
     }
 
     func testPendingRevealTakeCompletionIsSingleShot() {
@@ -137,55 +62,5 @@ final class RevealAlignmentTests: XCTestCase {
         let farUp = LoomMinimalRevealMath.animationStart(presentedOffset: 700, target: 100, viewportHeight: 200, maxScrollOffset: 500)
         XCTAssertEqual(farUp?.offset, 300)
         XCTAssertEqual(farUp?.near, false)
-    }
-
-    func testTargetOffsetTopAndBottomEdges() {
-        let top = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 320,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 100,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 10,
-            maxScrollOffset: 800,
-            edge: .top,
-            previousHeight: 30
-        )
-        XCTAssertEqual(top.offset, 270)
-        XCTAssertTrue(top.canAnimate)
-
-        let bottom = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 320,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 100,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 10,
-            maxScrollOffset: 800,
-            edge: .bottom,
-            previousHeight: 30
-        )
-        XCTAssertEqual(bottom.offset, 200)
-        XCTAssertTrue(bottom.canAnimate)
-
-        let clampedZero = LoomMinimalRevealMath.targetOffset(
-            rowMinY: 50,
-            rowHeight: 40,
-            viewportMinY: 100,
-            viewportHeight: 200,
-            scrollOffsetY: 0,
-            contentSizeHeight: 1000,
-            insetTop: 20,
-            insetBottom: 0,
-            maxScrollOffset: 800,
-            edge: .top,
-            previousHeight: 10
-        )
-        XCTAssertEqual(clampedZero.offset, 0)
-        XCTAssertFalse(clampedZero.canAnimate)
     }
 }

@@ -1,0 +1,14 @@
+import p2d
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Ropes & cloth").font(.title)
+    Text("Drag a link or pull the net until a seam tears.").font(.caption).color(.secondary)
+    Button("Reset") { p2d.reset() }
+    Physics(gravity: [0, 320]) {
+        Rect().fill("#7ce7ca").frame(width: 150, height: 8).offset(x: 34, y: 58)
+            .body(.chain, particles: 16, pinned: true, tear: 1.75, drag: true).id("chain")
+        Rect().fill("#f39c67").frame(width: 166, height: 112).offset(x: 202, y: 62)
+            .body(.cloth, particles: 48, pinned: true, tear: 1.48, drag: true).id("net")
+        Rect().fill("#596780").frame(width: 154, height: 14).offset(x: 145, y: 262).cornerRadius(7).body(.static)
+    }.frame(width: 400, height: 310).background("#182234").cornerRadius(12).clip()
+}.padding(16)

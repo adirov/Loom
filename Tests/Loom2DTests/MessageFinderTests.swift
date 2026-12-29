@@ -5,7 +5,6 @@ import LoomCore
 import LoomTools
 import XCTest
 @testable import LoomUI
-import LoomGalleryDemos
 
 final class MessageFinderTests: XCTestCase {
     private let messages = LoomHostProfile.current.tooling.galleryMessages.name
@@ -13,8 +12,9 @@ final class MessageFinderTests: XCTestCase {
     private func makeGame(fixtures: Bool = true, configure: (inout LoomEditorConfiguration) -> Void = { _ in }) throws -> (LoomView, LoomPhysicsPlugin) {
         _ = NSApplication.shared
         Loom2D.install()
-        let page = try XCTUnwrap(LoomGallery.page("game-message-finder"))
+        let page = try XCTUnwrap(GalleryFixtures.page("game-message-finder"))
         XCTAssertEqual(page.section, "Games")
+        XCTAssertNotNil(page.images[LoomGallery.messageFinderMaskName])
         let context = LoomUIContext(theme: .light, localize: { $0 })
         var config = LoomGallery.configuration(page, context: context, prelude: nil, completion: LoomCompletionData())
         if fixtures {

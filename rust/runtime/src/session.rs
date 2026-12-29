@@ -1858,7 +1858,7 @@ impl<'a> Session<'a> {
     }
 
     pub fn scene_call<T>(&self, name: &str, arguments: &[Input<'_>], action: bool, answer: impl FnOnce(Values<'_>, Value) -> T) -> Result<T> {
-        if arguments.len() > 16 || !self.document.functions.iter().any(|&id| self.document.constants.string(id) == Some(name)) {
+        if arguments.len() > 16 || !self.hosts.has_physics_call(name) && !self.document.functions.iter().any(|&id| self.document.constants.string(id) == Some(name)) {
             return Err(Error::InvalidReference);
         }
         let constants = &self.document.constants;
@@ -1871,7 +1871,7 @@ impl<'a> Session<'a> {
         } else if name.starts_with("p2d.") {
             let link = self.hosts.game_queries.as_ref().ok_or(Error::InvalidReference)?;
             let host = link.lock().map_err(|_| Error::PageFault)?;
-            if action { host.perform(name, &args, call.values()); } else { host.query(name, &args, &mut call)?; }
+            if action { host.perform(name, &args, call.values()); } else { host.query(name, &args, self.trust, &mut call)?; }
         } else {
             return Err(Error::InvalidReference);
         }

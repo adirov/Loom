@@ -6,13 +6,12 @@ enum P2Command: UInt32 {
     case setLinearVelocity, setAngularVelocity, setTransform
     case applyImpulse, applyAngularImpulse, applyForce, applyTorque
     case wake, sleep, restartTurns, setTarget, setAnchor, setMotorSpeed
-    case setIsland, events, ray, point, region, shapeCast, boxCast, contactImpulse, contactImpulses
-    case shape, body, joint, jointImpulse, jointForce, outline, profile, counts
-    case setProfiling, updatePairs, sleepIslands, island
+    case events = 22, ray, point, region, shapeCast, boxCast, contactImpulse, contactImpulses
+    case shape, body, joint, jointImpulse, jointForce, outline, counts = 37
 }
 
 enum P2Listing: UInt32 {
-    case refusal, memory, contacts, joints, sleepTimes, awake, fast, solvedContacts
+    case refusal, fast = 6
 }
 
 enum P2Count: Int, CaseIterable {

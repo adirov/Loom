@@ -180,6 +180,9 @@ impl Controllers {
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Controller> {
         self.order.get_mut(*self.indices.get(&id)?)
     }
+    pub fn iter(&self) -> impl Iterator<Item = &Controller> {
+        self.order.iter()
+    }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Controller> {
         self.order.iter_mut()
     }

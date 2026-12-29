@@ -2,6 +2,7 @@
 #define LOOM_CLOCK_H
 
 #include "loom_bridge.h"
+#include "loom_frame_clock.h"
 
 typedef struct {
     double duration, delay, a, b, c, d;

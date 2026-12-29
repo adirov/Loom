@@ -703,28 +703,8 @@ final class LoomShaderState {
     var trusted = false
     private var overBudget = 0
     var soloDraws = 0
-    private struct Tween<Value> {
-        var start: Value?
-        var curve: LoomCurve?
-        var elapsed = 0.0
-
-        var progress: Float? { curve.map { Float($0.progress(at: elapsed)) } }
-        mutating func begin(from start: Value, curve: LoomCurve) { (self.start, self.curve, elapsed) = (start, curve, 0) }
-        mutating func clear() { (start, curve) = (nil, nil) }
-        mutating func step(_ dt: Double) {
-            guard let curve else { return }
-            elapsed += dt
-            if elapsed >= curve.duration + curve.delay { clear() }
-        }
-    }
-
     var args: [Float] = Array(repeating: 0, count: 32)
-    private var argTween = Tween<[Float]>()
     private var clock: LoomShaderClockState?
-    var shownArgs: [Float] {
-        guard let k = argTween.progress, let start = argTween.start else { return args }
-        return zip(start, args).map { $0 + ($1 - $0) * k }
-    }
     var fill = false
     var animated = false
     private(set) var maxFps: Double = 0
@@ -746,11 +726,9 @@ final class LoomShaderState {
     var inputs: LoomShaderTextures?
     var holdsTexture: Bool { texture != nil }
     private(set) var passes: [LoomShaderPass] = []
-    private var passTween = Tween<[LoomShaderPass]>()
-    private var stopMotionFrames: (() -> Void)?
     private(set) var instances: [LoomShaderInstance]?
     private(set) var place: String?
-    private var instanceMotion: LoomInstanceMotion?
+    private(set) var shownInstances: [[Float]] = []
     private var instanceRevision = 0
     private var packedInstances: (revision: Int, buffer: MTLBuffer)?
     var packedInstanceBuffer: MTLBuffer? { packedInstances?.buffer }
@@ -758,10 +736,6 @@ final class LoomShaderState {
     weak var host: LoomView?
     private static var passUsers = 0
 
-    var shownPasses: [LoomShaderPass] {
-        guard let k = passTween.progress, let start = passTween.start else { return passes }
-        return LoomShaderPass.mix(start, passes, k)
-    }
     #if DEBUG || LOOM_TEST_CLOCK
     weak var manualClock: LoomFrameClock?
     private var manualStart: TimeInterval = 0
@@ -825,7 +799,6 @@ final class LoomShaderState {
         LoomShaders.shared.states.remove(self)
         if let stillKey { LoomStillShaderCache.shared.release(stillKey) }
         LoomShaderTicker.shared.remove(self)
-        stopMotionFrames?()
         if !passes.isEmpty { LoomShaderState.releasePassUser() }
     }
 
@@ -834,14 +807,8 @@ final class LoomShaderState {
         if passUsers == 0 { LoomPassTexturePool.shared.drain() }
     }
 
-    func setPasses(_ new: [LoomShaderPass], curve: LoomCurve?) {
+    func setPasses(_ new: [LoomShaderPass], curve _: LoomCurve? = nil) {
         guard new != passes else { return }
-        if let curve, draws > 0, LoomShaderPass.sameShape(new, passes) {
-            passTween.begin(from: shownPasses, curve: curve)
-            startMotion()
-        } else {
-            passTween.clear()
-        }
         if passes.isEmpty && !new.isEmpty { LoomShaderState.passUsers += 1 }
         if !passes.isEmpty && new.isEmpty { LoomShaderState.releasePassUser() }
         passes = new
@@ -849,18 +816,9 @@ final class LoomShaderState {
         needsDraw = true
     }
 
-    var shownInstances: [[Float]] { instanceMotion?.shown ?? instances?.map(\.values) ?? [] }
-
-    private func setInstances(_ new: [LoomShaderInstance]?, curve: LoomCurve?) {
+    private func setInstances(_ new: [LoomShaderInstance]?) {
         guard new != instances else { return }
-        if let new {
-            let motion = instanceMotion ?? LoomInstanceMotion()
-            instanceMotion = motion
-            motion.retarget(old: instances ?? [], new: new, curve: draws > 0 ? curve : nil)
-            if motion.isMoving { startMotion() }
-        } else {
-            instanceMotion = nil
-        }
+        shownInstances = new?.map { $0.values.count == LoomShaderInstance.fieldCount ? $0.values : LoomShaderInstance.defaults } ?? []
         instances = new
         instanceRevision &+= 1
         if draws > 0 { dynamic = true }
@@ -868,28 +826,11 @@ final class LoomShaderState {
     }
 
     private func instanceBuffer(_ instances: [LoomShaderInstance], atlas: LoomShaderAtlas?) -> MTLBuffer? {
-        let reusable = atlas == nil && instanceMotion?.isMoving != true
+        let reusable = atlas == nil
         if reusable, let packedInstances, packedInstances.revision == instanceRevision { return packedInstances.buffer }
         let buffer = LoomShaderChain.instanceBuffer(LoomShaderInstance.pack(instances, shown: shownInstances, atlas: atlas))
         packedInstances = reusable ? buffer.map { (instanceRevision, $0) } : nil
         return buffer
-    }
-
-    private func startMotion() {
-        guard stopMotionFrames == nil, let host else { return }
-        stopMotionFrames = host.loomFrames(maxFps: maxFps) { [weak self] dt in self?.stepMotion(dt) }
-    }
-
-    private func stepMotion(_ dt: Double) {
-        passTween.step(dt)
-        argTween.step(dt)
-        instanceMotion?.step(dt)
-        if passTween.curve == nil && argTween.curve == nil && instanceMotion?.isMoving != true {
-            stopMotionFrames?()
-            stopMotionFrames = nil
-        }
-        needsDraw = true
-        if !animated { refresh() }
     }
 
     static func context(_ w: Int, _ h: Int) -> CGContext? {
@@ -920,16 +861,16 @@ final class LoomShaderState {
     var trippedKey: String { "\(library ?? 0):\(name)" }
 
     @discardableResult
-    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, curve: LoomCurve? = nil, uniforms: [Float]? = nil) -> Bool {
+    func update(_ v: Value, theme: LoomTheme, bounded: Bool = false, uniforms: [Float]? = nil) -> Bool {
         let spec = LoomShaderSpec(v)
         setClock(LoomShaderClock(spec.clock))
         maxFps = spec.clampedFps
         let space = spec.fill ? LoomRasterSpace.sRGB : displaySpace
         if spec.passes != .null {
             guard let list = LoomShaderPass.list(spec.passes, trusted: !bounded, theme: theme, space: space) else { return false }
-            setPasses(list, curve: curve)
+            setPasses(list)
         } else if !passes.isEmpty {
-            setPasses([], curve: nil)
+            setPasses([])
         }
         if spec.place != place {
             place = spec.place
@@ -937,21 +878,15 @@ final class LoomShaderState {
         }
         if let placeName = spec.place, !placeName.isEmpty {
             guard spec.fill, let count = spec.instances.asDouble, count.isFinite else { return false }
-            setInstances(Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: LoomShaderArguments.clampInstanceCount(count, trusted: !bounded)), curve: nil)
+            setInstances(Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: LoomShaderArguments.clampInstanceCount(count, trusted: !bounded)))
         } else if spec.instances != .null {
             guard spec.fill, let list = LoomShaderInstance.list(spec.instances, limit: LoomShaderArguments.instanceLimit(trusted: !bounded)) else { return false }
-            setInstances(list, curve: curve)
+            setInstances(list)
         } else if instances != nil {
-            setInstances(nil, curve: nil)
+            setInstances(nil)
         }
         let packed = uniforms ?? LoomShaderState.pack(spec.args, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
         if spec.name != name || packed != args || spec.fill != fill {
-            if spec.animatesArgs, let curve, draws > 0, spec.name == name, spec.fill == fill {
-                argTween.begin(from: shownArgs, curve: curve)
-                startMotion()
-            } else {
-                argTween.clear()
-            }
             if draws > 0 { dynamic = true }
             name = spec.name
             args = packed
@@ -1178,9 +1113,9 @@ final class LoomShaderState {
             return
         }
         #if DEBUG || LOOM_TEST_CLOCK
-        let moving = (animated || stopMotionFrames != nil) && manualClock == nil
+        let moving = animated && manualClock == nil
         #else
-        let moving = animated || stopMotionFrames != nil
+        let moving = animated
         #endif
         let continuous = moving && snapshot == nil
         if continuous {
@@ -1197,7 +1132,7 @@ final class LoomShaderState {
         var steps: [LoomShaderChain.Step] = []
         var builtins: LoomShaderChain.Builtins?
         if !passes.isEmpty {
-            guard let resolved = LoomShaderChain.resolve(shownPasses, library: library), let b = s.passBuiltins else {
+            guard let resolved = LoomShaderChain.resolve(passes, library: library), let b = s.passBuiltins else {
                 owner.endShading()
                 return
             }
@@ -1205,7 +1140,7 @@ final class LoomShaderState {
             builtins = b
         }
         let time = LoomShaderSpec.seconds(from: shaderTime, still: still, moving: moving)
-        let shaderArgs = argTween.curve == nil ? args : shownArgs
+        let shaderArgs = args
         let uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: time, args: shaderArgs)
         let ownContent = fill ? nil : texture
         let grid = LoomScatterDraw.grid(name, size: size, args: shaderArgs, trusted: trusted)
@@ -1316,7 +1251,7 @@ final class LoomShaderState {
     }
 
     private func drawSoftware(_ owner: LoomLayer) {
-        let shown = shownPasses
+        let shown = passes
         guard !fill, instances == nil, LoomSoftwarePasses.supports(name: name, passes: shown) else {
             owner.endShading()
             return
@@ -1388,7 +1323,7 @@ final class LoomShaderState {
         let shared = inputs?.bindings.allSatisfy { $0 == nil } != false
         var key = Hasher()
         key.combine(name); key.combine(library); key.combine(args)
-        key.combine(shownPasses); key.combine(shownInstances)
+        key.combine(passes); key.combine(shownInstances)
         key.combine(width); key.combine(height); key.combine(scale)
         let wanted = key.finalize()
         if shared, stillKey == wanted, stillLayer.contents != nil {
@@ -1648,8 +1583,7 @@ extension LoomShaderHost {
         s.budget = trusted ? 0.008 : 0.002
         s.trusted = trusted
         s.host = hostView as? LoomView; s.shaderHost = self
-        let curve = l.animating && !CATransaction.disableActions() ? l.curve : nil
-        if !s.update(v, theme: theme, bounded: !trusted, curve: curve, uniforms: trusted ? packed : nil) { l.endShading() }
+        if !s.update(v, theme: theme, bounded: !trusted, uniforms: trusted ? packed : nil) { l.endShading() }
     }
 }
 

@@ -9,7 +9,7 @@ pub(crate) mod format_host;
 pub(crate) mod graphemes;
 mod json;
 mod keys;
-mod locale;
+pub(crate) mod locale;
 pub(crate) mod locale_integer;
 mod motion;
 pub(crate) mod numeric;

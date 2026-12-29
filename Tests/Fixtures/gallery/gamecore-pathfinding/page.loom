@@ -1,0 +1,81 @@
+pixels tiles(palette: ["g": "#5bbf4a", "G": "#8fe07a", "d": "#7a4b2a", "D": "#5e3a20", "p": "#c98b4f", "P": "#8a5a2e", "s": "#b8c0cc", "S": "#7d8794", "y": "#ffd43b", "Y": "#fff3b0"], size: [64, 8], data: """
+gggggggg dddddddd pppppppp .......g g....... ........ ........ ssssssss
+gGgggGgg ddDddddd PPPPPPPP ......gd dg...... ........ ..yyyy.. sSsssSss
+dgddddgd dddddDdd .P....P. .....gdd ddg..... ...s...s .yYyyyy. ssssssss
+ddDddddd dDdddddd .P....P. ....gddd dddg.... ..sss.ss .yYyyyy. SsssSsss
+dddddDdd ddddDddd ........ ...gdddd ddddg... ..sss.ss .yYyyyy. ssssssss
+dDdddddd dddddddd ........ ..gddddd dddddg.. .sssssss .yyyyyy. ssSsssSs
+ddddDddd ddDddddd ........ .gdddddd ddddddg. .sssssss ..yyyy.. ssssssss
+dddddddd dddddddd ........ gddddddd dddddddg ssssssss ........ sSssssss
+""")
+pixels heroArt(palette: ["k": "#1d1d2b", "y": "#ffcf99", "r": "#e5484d"], size: [48, 8], data: """
+..kkkk.. ........ ..kkkk.. ..kkkk.. ..kkkk.. k.kkkk.k
+.kyyyyk. ..kkkk.. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+.kykyky. .kyyyyk. .kyykyk. .kyykyk. .kyykyk. .kyykyk.
+.kyyyyk. .kykyky. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+..krrk.. .kyyyyk. ..krrk.. ..krrk.. k.krrk.k ..krrk..
+.krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk.
+..k..k.. ..k..k.. .k...k.. ...kk... ..k..k.. .k....k.
+..k..k.. ..k..k.. k.....k. ...kk... .k....k. ..k..k..
+""")
+spritesheet hero(image: "heroArt", frame: 8, clips: [
+    "idle": ["frames": [0, 1], "fps": 2],
+    "run": ["frames": [2, 3], "fps": 10, "events": ["0": "step", "1": "step"]],
+    "jump": ["frames": [4]],
+    "fall": ["frames": [5]],
+    "wave": ["frames": [0, 4, 0, 4], "fps": 6, "loop": false, "next": "idle", "events": ["3": "waved"]]
+])
+title "A* pathfinding"
+import p2d
+tilemap maze(tileset: "tiles", tile: 8, legend: ["#": 7], collision: ["#": .solid], data: """
+##############################
+#....#.........#.............#
+#....#..####...#....######...#
+#....#..#......#.........#...#
+#.......#..#####..####...#...#
+#####...#.........#......#...#
+#.......#######...#..#####...#
+#...#.............#..........#
+#...#####..########..######..#
+#.........................#..#
+##############################
+""")
+state route = []
+state diagonal = true
+state build = false
+state goal = [440, 140]
+state info = ""
+
+on tap(x, y) {
+    if build {
+        let t = p2d.tile(x, y)
+        p2d.setTile(x, y, t == 0 ? 8 : 0)
+    } else {
+        goal = [x, y]
+    }
+    let found = p2d.path(24, 24, goal[0], goal[1], diagonal)
+    route = found ?? []
+    info = found == nil ? "no path" : "\(count(route)) corners"
+}
+
+VStack(spacing: 12, alignment: .leading) {
+    Text("A* pathfinding").font(.title)
+    Text("Click a floor tile to route there from the top-left corner, or switch to building walls; the path is smoothed to the fewest corners with a clear line between them.").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button(build ? "Click builds walls" : "Click sets the goal") { build = !build }.id("path.mode")
+        Button(diagonal ? "Diagonal moves" : "4-way moves") {
+            diagonal = !diagonal
+            route = p2d.path(24, 24, goal[0], goal[1], diagonal) ?? []
+        }.id("path.diagonal")
+        Spacer()
+        Text(info).font(.caption).color(.secondary)
+    }
+    Physics(gravity: [0, 0], bounds: false) {
+        Tilemap("maze", scale: 2)
+        for p, i in route key i {
+            Circle().fill(.orange).frame(width: 10, height: 10).offset(x: p[0] - 5, y: p[1] - 5)
+        }
+        Circle().fill(.green).frame(width: 12, height: 12).offset(x: 18, y: 18)
+        Circle().border(.red, 2).frame(width: 14, height: 14).offset(x: goal[0] - 7, y: goal[1] - 7)
+    }.frame(width: 480, height: 176).background(.card).cornerRadius(12).id("path.physics")
+}.padding(16)

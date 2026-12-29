@@ -1,3 +1,5 @@
+import CLoomBridge
+
 extension LoomScalarTrack {
     public var isValid: Bool {
         guard duration.isFinite, duration > 0 else { return false }
@@ -17,16 +19,7 @@ extension LoomScalarTrack {
 
     public func sample(elapsed: Double) -> Double? {
         guard elapsed.isFinite, isValid else { return nil }
-        let time = max(0, elapsed)
-        let phase: Double
-        if repeats {
-            let nearest = (time / duration).rounded()
-            let atBoundary = nearest < 0x1p53 && nearest * duration == time
-            phase = atBoundary ? 0 : time.truncatingRemainder(dividingBy: duration) / duration
-        } else {
-            phase = min(1, time / duration)
-        }
-        let t = curve.progress(phase)
+        let t = loom_clock_phase(curve == .linear ? 0 : curve == .easeOut ? 1 : 2, elapsed, duration, repeats)
         switch values {
         case let .tween(from, to):
             return (1 - t) * from + t * to
@@ -38,20 +31,5 @@ extension LoomScalarTrack {
             }
             return keys.last?.value
         }
-    }
-}
-
-extension LoomScalarTrack.Curve {
-    func progress(_ x: Double) -> Double {
-        guard self != .linear, x > 0, x < 1 else { return x }
-        let x1 = self == .easeOut ? 0.0 : 0.42
-        var low = 0.0, high = 1.0
-        for _ in 0..<24 {
-            let t = (low + high) * 0.5, u = 1 - t
-            let position = 3 * u * t * (u * x1 + t * 0.58) + t * t * t
-            if position < x { low = t } else { high = t }
-        }
-        let t = (low + high) * 0.5
-        return t * t * (3 - 2 * t)
     }
 }

@@ -87,17 +87,33 @@ pub fn pointer() -> Option<Spot> {
     with(|server, _| server.pointer())
 }
 
-fn enclose(area: Area) -> bool {
-    free();
+fn delete_barrier(barrier: Barrier) {
+    with_server(|server| Ok(server.connection.xfixes_delete_pointer_barrier(barrier)?.check()?));
+}
+
+fn enclose_with(area: Area, mut create: impl FnMut([u16; 4]) -> Option<Barrier>, mut delete: impl FnMut(Barrier)) -> bool {
+    for barrier in WALLS.take().barriers {
+        delete(barrier);
+    }
     let [left, top, right, bottom] = [area.left, area.top, area.right, area.bottom].map(|edge| edge as u16);
     let edges = [[left, top, left, bottom], [right, top, right, bottom], [left, top, right, top], [left, bottom, right, bottom]];
     let is_closed = edges.into_iter().all(|edge| {
-        let barrier = with(|server, _| server.barrier(edge));
+        let barrier = create(edge);
         WALLS.with_borrow_mut(|walls| walls.barriers.extend(barrier));
         barrier.is_some()
     });
-    WALLS.with_borrow_mut(|walls| walls.area = Some(area).filter(|_| is_closed));
+    if is_closed {
+        WALLS.with_borrow_mut(|walls| walls.area = Some(area));
+    } else {
+        for barrier in WALLS.take().barriers {
+            delete(barrier);
+        }
+    }
     is_closed
+}
+
+fn enclose(area: Area) -> bool {
+    enclose_with(area, |edge| with(|server, _| server.barrier(edge)), delete_barrier)
 }
 
 pub fn hold(area: Area) -> bool {
@@ -110,7 +126,7 @@ pub fn place(spot: Spot) -> bool {
 
 pub fn free() {
     for barrier in WALLS.take().barriers {
-        with_server(|server| Ok(server.connection.xfixes_delete_pointer_barrier(barrier)?.check()?));
+        delete_barrier(barrier);
     }
 }
 
@@ -192,5 +208,45 @@ mod tests {
             assert!(SERVER.with(|server| server.get().is_none()));
         }
         PRESSED.set(None);
+    }
+
+    #[test]
+    fn enclose_cleans_up_partial_barriers_on_failure() {
+        let area = Area { left: 10, top: 20, right: 110, bottom: 220 };
+        for fail_at in [1, 2, 3] {
+            WALLS.set(Walls { area: Some(area), barriers: vec![99] });
+            let mut next = 10;
+            let mut deleted = Vec::new();
+            let ok = enclose_with(
+                area,
+                |_| {
+                    let id = next;
+                    next += 1;
+                    (id - 10 != fail_at).then_some(id)
+                },
+                |barrier| deleted.push(barrier),
+            );
+            assert!(!ok, "expected failure on edge {}", fail_at + 1);
+            let mut expected = vec![99];
+            expected.extend(10..10 + fail_at);
+            assert_eq!(deleted, expected, "expected partial barriers deleted on edge {} failure", fail_at + 1);
+            assert_eq!(WALLS.take(), Walls::default());
+        }
+
+        WALLS.set(Walls { area: None, barriers: vec![77] });
+        let mut next = 20;
+        let mut deleted = Vec::new();
+        let ok = enclose_with(
+            area,
+            |_| {
+                let id = next;
+                next += 1;
+                Some(id)
+            },
+            |barrier| deleted.push(barrier),
+        );
+        assert!(ok);
+        assert_eq!(deleted, vec![77]);
+        assert_eq!(WALLS.take(), Walls { area: Some(area), barriers: vec![20, 21, 22, 23] });
     }
 }

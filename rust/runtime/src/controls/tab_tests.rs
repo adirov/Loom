@@ -424,3 +424,81 @@ fn missing_tabs_clamp_once() {
     s.apply(settings(2, false), Point::default(), &[], &[]);
     assert_eq!(s.selected, 0);
 }
+
+#[test]
+fn pill_follows_selection_lift_and_pickup() {
+    use crate::controls::tab_feedback::{Pill, Stretch};
+
+    let f = layout(false);
+    let read = |s: &State, native, reduced, origin, stretch| {
+        s.pill(&f.layout(), native, reduced, origin, stretch, |i| (f.items[i], 30.))
+    };
+    let zero = Point::default();
+    let idle = state(2, false, false);
+    let flat = Pill { frame: Frame { x: 200., y: 3., ..f.items[2] }, lifted: false, lens: false, pill: true, plate: false };
+    assert_eq!(read(&idle, false, false, point(4., 1.), None), flat);
+    assert_eq!(read(&idle, true, false, zero, None), Pill { frame: f.items[2], pill: false, lens: true, ..flat });
+    let stretch = Stretch { scale: point(2., 1.), translation: point(12., 3.) };
+    for elastic in [false, true] {
+        let mut s = state(0, false, elastic);
+        assert_eq!(s.bar_stretch(zero), None);
+        s.press(1, point(154., 20.), 154., 154., 10., &f.layout());
+        let raised = Pill { frame: Frame { x: 96., y: -4., width: 116., height: 56. }, lifted: true, plate: true, ..flat };
+        assert_eq!(read(&s, false, false, zero, None), raised);
+        assert_eq!(read(&s, true, false, zero, None), Pill {
+            frame: Frame { x: 94., width: 120., ..raised.frame }, lens: true, pill: false, plate: false, ..raised
+        });
+        assert_eq!(read(&s, false, true, zero, Some(stretch)), Pill { frame: f.items[1], ..flat });
+        let moved = if elastic { Frame { x: 98., y: -3., ..raised.frame } } else { raised.frame };
+        assert_eq!(read(&s, false, false, zero, Some(stretch)).frame, moved);
+        assert_eq!(s.bar_stretch(point(159., 18.)), elastic.then(|| Stretch::tracking(point(408., 48.), point(5., -2.), 4.)));
+        let mut held = state(0, false, elastic);
+        held.glass = true;
+        press(&mut held, 3, &f);
+        held.drag(at(500.), 11., &f.layout());
+        let frame = Frame { x: if elastic { 300. } else { 296. }, ..raised.frame };
+        assert_eq!(read(&held, true, false, zero, Some(stretch)).frame, frame);
+    }
+    let mut s = state(1, true, false);
+    press(&mut s, 0, &f);
+    s.drag(at(200.), 11., &f.layout());
+    assert!(s.reordering().is_some());
+    assert_eq!(read(&s, false, false, zero, None), Pill { frame: Frame { x: 134., ..f.items[1] }, pill: false, ..flat });
+    assert!(!read(&s, true, false, zero, None).lens);
+    assert!(read(&s, false, true, zero, None).pill);
+    assert_eq!(Pill::dropped(Frame { x: 0., y: 0., width: 100., height: 40. }), Frame { x: 10., y: 8., width: 80., height: 24. });
+}
+
+#[test]
+fn glass_follows_in_whole_points_after_lift_until_pickup() {
+    use crate::controls::tab_feedback::{Spring, Stretch};
+
+    let f = layout(false);
+    let touch = point(158.6, 18.4);
+    for elastic in [false, true] {
+        for glass in [false, true] {
+            let mut s = state(0, false, elastic);
+            s.glass = glass;
+            assert_eq!(s.stretches(), elastic);
+            assert_eq!(s.followed(touch), touch);
+            assert!(!glass || !s.bar_follows(20.));
+            assert!(s.bar_stretch(touch).is_none());
+            let start = point(154., 20.);
+            s.press(1, start, 154., 154., 10., &f.layout());
+            assert_eq!(s.followed(touch), if glass && elastic { point(159., 18.4) } else { touch });
+            assert_eq!([10., 10.44, 10.46].map(|t| s.bar_follows(t)), [!glass, !glass, true]);
+            if glass {
+                assert_eq!(s.bar_stretch(touch), elastic.then(|| Stretch::bar(point(408., 48.), start, touch)));
+            }
+            let mut held = state(0, true, elastic);
+            held.glass = glass;
+            press(&mut held, 0, &f);
+            assert_eq!(held.stretches(), elastic && glass);
+            held.drag(at(200.), 11., &f.layout());
+            assert!(held.reordering().is_some());
+            assert!(!held.stretches());
+        }
+    }
+    let springs = [Spring::Lift, Spring::Drop, Spring::BarLift, Spring::BarDrop];
+    assert_eq!(springs.map(|spring| spring.parameters().1), [568., 460., 411., 311.5]);
+}

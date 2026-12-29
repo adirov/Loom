@@ -66,6 +66,16 @@ struct AsciiBridge3D {
         guard state == LOOM_BRIDGE_DONE else { throw state == LOOM_BRIDGE_REFUSED ? LoomBridgeError.refused : .failed }
     }
 
+    mutating func uniforms(_ frame: AsciiInput3D, glyphs: AsciiGlyphSet, target: SIMD2<Int>) -> [F4] {
+        var block = [F4](repeating: .zero, count: 55)
+        do {
+            try render(LOOM_ASCII_UNIFORMS, frame, glyphs: glyphs, width: target.x, height: target.y, into: &block)
+            return block
+        } catch {
+            return []
+        }
+    }
+
     mutating func draw(_ frame: AsciiInput3D, width: Int, height: Int, atlas: AsciiMasks3D, fine: AsciiMasks3D?,
                        cells: AsciiImage3D? = nil, pixels: inout [UInt8]) -> Bool {
         guard (1...16384).contains(width), (1...16384).contains(height) else { return false }

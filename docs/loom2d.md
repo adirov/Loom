@@ -105,37 +105,13 @@ A view with an effect budget (`LoomView.effectBudget`; Telegram sets `LoomEffect
 
 ## Benchmarks and profiling
 
-Static bodies skip mass and extent recomputation as shapes are attached. A tilemap chunk can add many shapes to one static body, so registration inserts each collider into the broad phase without walking the body's existing shapes.
+Measure the Rust solver in Release from the Loom root. The comparison tool builds a historical Swift reference from the revision pinned in `rust/physics-2d/build_reference.py`, runs the same inputs through both solvers and checks their final positions.
 
 ```sh
-LOOM_BENCH=1 swift build -c release --product loom2dbench && .build/release/loom2dbench
+python3 -B rust/physics-2d/world_bench.py "$TMPDIR/loom-physics" --workers 1 --repeats 5
 ```
 
-The scenes mirror Box2D's samples: large pyramid, many bodies, tumbler and joint grid. Options:
-
-| Option | Effect |
-|---|---|
-| `--threads N` | Worker threads (default 1) |
-| `--quick` | Shorter runs |
-| `--only <name part>` | Run matching scenes only |
-| `--steps N` | Steps per scene |
-| `--repeat N` | Run each scene N times, for profiling |
-| `--phases` | Per-phase ms from `P2World.profile` |
-| `--trace N` | Awake bodies and contacts every N steps |
-| `--memory` | Bytes per buffer |
-| `--stats` | Touching and one-point contacts, bundles |
-
-The table has avg, median, min, p95 and max ms, instructions per step (whole process, from `proc_pid_rusage`), allocations during timed steps and during their last half, bytes per body, and instructions per awake body-step. Instructions are the number to compare on a busy machine. When a scene falls asleep at a different step in two builds, compare instructions per awake body-step.
-
-For readable profiles, build with debug info and a dSYM, then record with xctrace:
-
-```sh
-LOOM_BENCH=1 swift build -c release --product loom2dbench -Xswiftc -g
-dsymutil .build/release/loom2dbench -o .build/release/loom2dbench.dSYM
-xctrace record --template 'Time Profiler' --output pyr.trace --launch -- .build/release/loom2dbench --only "100 rows" --threads 1
-```
-
-Without the dSYM the release binary's frames stay unsymbolicated; with it, inlined frames appear too.
+For a page, time the full step and draw data preparation at the same display cadence. Compare the visible frames, contact events and the motion reply once the bodies settle.
 
 ## Demos
 

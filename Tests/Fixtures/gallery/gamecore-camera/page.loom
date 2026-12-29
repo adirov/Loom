@@ -1,0 +1,74 @@
+pixels tiles(palette: ["g": "#5bbf4a", "G": "#8fe07a", "d": "#7a4b2a", "D": "#5e3a20", "p": "#c98b4f", "P": "#8a5a2e", "s": "#b8c0cc", "S": "#7d8794", "y": "#ffd43b", "Y": "#fff3b0"], size: [64, 8], data: """
+gggggggg dddddddd pppppppp .......g g....... ........ ........ ssssssss
+gGgggGgg ddDddddd PPPPPPPP ......gd dg...... ........ ..yyyy.. sSsssSss
+dgddddgd dddddDdd .P....P. .....gdd ddg..... ...s...s .yYyyyy. ssssssss
+ddDddddd dDdddddd .P....P. ....gddd dddg.... ..sss.ss .yYyyyy. SsssSsss
+dddddDdd ddddDddd ........ ...gdddd ddddg... ..sss.ss .yYyyyy. ssssssss
+dDdddddd dddddddd ........ ..gddddd dddddg.. .sssssss .yyyyyy. ssSsssSs
+ddddDddd ddDddddd ........ .gdddddd ddddddg. .sssssss ..yyyy.. ssssssss
+dddddddd dddddddd ........ gddddddd dddddddg ssssssss ........ sSssssss
+""")
+pixels heroArt(palette: ["k": "#1d1d2b", "y": "#ffcf99", "r": "#e5484d"], size: [48, 8], data: """
+..kkkk.. ........ ..kkkk.. ..kkkk.. ..kkkk.. k.kkkk.k
+.kyyyyk. ..kkkk.. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+.kykyky. .kyyyyk. .kyykyk. .kyykyk. .kyykyk. .kyykyk.
+.kyyyyk. .kykyky. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+..krrk.. .kyyyyk. ..krrk.. ..krrk.. k.krrk.k ..krrk..
+.krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk.
+..k..k.. ..k..k.. .k...k.. ...kk... ..k..k.. .k....k.
+..k..k.. ..k..k.. k.....k. ...kk... .k....k. ..k..k..
+""")
+spritesheet hero(image: "heroArt", frame: 8, clips: [
+    "idle": ["frames": [0, 1], "fps": 2],
+    "run": ["frames": [2, 3], "fps": 10, "events": ["0": "step", "1": "step"]],
+    "jump": ["frames": [4]],
+    "fall": ["frames": [5]],
+    "wave": ["frames": [0, 4, 0, 4], "fps": 6, "loop": false, "next": "idle", "events": ["3": "waved"]]
+])
+tilemap level(tileset: "tiles", tile: 8, legend: ["#": 0, "%": 1, "=": 2, "/": 3, "(": 4, "^": 5, "c": 6], collision: ["#": .solid, "%": .solid, "=": .oneWay, "/": .slopeRight, "(": .slopeLeft], triggers: ["^": "spikes"], markers: ["@": "spawn"], data: """
+...............................................................
+...............................................................
+...............................................................
+.................c.c.c.........................................
+................=====...........c.c............................
+................................=====.............c............
+.....@......c.......................................====.......
+...........####...............................####.............
+..........#%%%%#......^^...........c.c.c.....#%%%%.......c.....
+....../###%%%%%%(....####....=====......../##%%%%%....####.....
+#######%%%%%%%%%%####%%%%####.....#########%%%%%%%####%%%%#####
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%^^^^^%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+""")
+title "Game camera"
+import p2d
+import g3d
+state smooth = 0.15
+state dead = true
+state look = true
+state kicks = 0
+
+VStack(spacing: 12, alignment: .leading) {
+    Text("Game camera").font(.title)
+    Text("Click the level and run with the arrows or A/D, jump with Space. The dashed box is the dead zone: the camera only moves when the hero leaves it, leads in the running direction and stops at the level edges.").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button(dead ? "Dead zone on" : "Dead zone off") { dead = !dead }.id("camera.dead")
+        Button(look ? "Look-ahead on" : "Look-ahead off") { look = !look }.id("camera.look")
+        Button("Smooth \(smooth)") { smooth = smooth == 0 ? 0.15 : (smooth == 0.15 ? 0.5 : 0) }.id("camera.smooth")
+        Button("Shake") { p2d.cameraShake(0.7) }.id("camera.shake")
+        Button("Big shake 3D") { g3d.cameraShake(1) }.id("camera.shake3d")
+    }
+    Physics(gravity: [0, 1100], bounds: false, world: [1008, 192], camera: .follow("hero", smoothing: smooth, deadZone: dead ? [96, 48] : [0, 0], lookAhead: look ? [0.25, 0] : [0, 0], zoom: 1.25, shake: 14)) {
+        Tilemap("level", scale: 2)
+        Sprite("hero", scale: 2).offset(x: 80, y: 90).body(.platformer, speed: 200, jumpHeight: 60).id("hero")
+    }.frame(height: 240).fillWidth().background("#9fd8ff").cornerRadius(12).clip().id("camera.physics")
+    Scene3D(camera: .follow("ball", offset: [0, 5, 7], smoothing: smooth, deadZone: dead ? [2, 0, 2] : [0, 0, 0], lookAhead: look ? 0.3 : 0, bounds: [[-8, 0, -8], [8, 0, 8]], shake: 0.35), background: "#18202c") {
+        Light(.ambient, intensity: 0.5)
+        Light(.directional, direction: [-0.4, -1, -0.3], intensity: 0.9)
+        Mesh(.box).size([20, 0.5, 20]).position([0, -0.25, 0]).color("#3d5a73").body3d(.static)
+        for i in range(8) key i {
+            Mesh(.box).size([1, 0.6, 1]).position([-7 + i * 2, 0.3, -2 + (i % 3) * 2]).color("#7d8fb3").body3d(.static)
+        }
+        Mesh(.sphere).size(0.8).position([0, 1, 0]).color("#ffcc66").body3d(.dynamic, velocity: [4, 0, 2.5], restitution: 0.4).id("ball")
+    }.frame(height: 220).cornerRadius(12)
+    Button("Kick the ball") { kicks += 1; g3d.push("ball", 6 - random(kicks * 2) * 12, 2, 6 - random(kicks * 2 + 1) * 12) }.id("camera.kick")
+}.padding(16)

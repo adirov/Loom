@@ -6,6 +6,57 @@ use loom_game::{self as game, SpriteAnimator, SpriteClip, SpriteSheet};
 use loom_scene_2d::Pixels;
 use std::sync::Arc;
 
+#[derive(Clone)]
+struct Play {
+    name: String,
+    clip: String,
+    restart: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Plays {
+    pending: Option<Arc<std::sync::Mutex<Vec<Play>>>>,
+    current: Vec<Play>,
+}
+
+impl Plays {
+    pub(super) fn begin(&mut self) {
+        self.current.clear();
+        if let Some(pending) = self.pending.as_ref()
+            && let Ok(mut pending) = pending.lock()
+        {
+            std::mem::swap(&mut self.current, &mut pending);
+        }
+    }
+
+    pub(super) fn play(&self, args: &[Value], values: crate::values::Values<'_>) -> bool {
+        let [Value::String(id), Value::String(clip), extra @ ..] = args else {
+            return false;
+        };
+        let (Ok(name), Ok(clip)) = (values.string(*id), values.string(*clip)) else {
+            return false;
+        };
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        let Ok(mut pending) = pending.lock() else {
+            return false;
+        };
+        if pending.len() >= 256 || name.len() > 4096 || clip.len() > 4096 {
+            return false;
+        }
+        let restart = extra
+            .first()
+            .is_some_and(|&r| values.truth(r).unwrap_or(false));
+        pending.push(Play {
+            name: name.to_owned(),
+            clip: clip.to_owned(),
+            restart,
+        });
+        true
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Atlas {
     Embedded(Arc<Pixels>),
@@ -173,7 +224,26 @@ impl Sprite {
             track.clip = self.clip;
             track.time = None;
         }
+        let plays = &mut pen.into.game.clips;
+        if !self.name.is_empty() {
+            plays.pending.get_or_insert_with(Default::default);
+            for play in &plays.current {
+                if self.name == play.name
+                    && let Some(clip) = self.sheet.clip_index(&play.clip)
+                {
+                    let clip = clip as i64;
+                    if play.restart || track.animator.clip() != clip {
+                        track.animator.play(clip, play.restart);
+                        track.time = None;
+                    }
+                }
+            }
+        }
+        if track.time.is_some() && track.animator.speed == 0. && self.speed > 0. {
+            track.time = now;
+        }
         track.animator.speed = self.speed;
+        let prior_notes = pen.into.sprite_notes.len();
         let notes = std::cell::RefCell::new(&mut pen.into.sprite_notes);
         let notify = |index: i64, event: Option<&str>| {
             let Some(clip) = self.sheet.clips.get(index as usize) else {
@@ -218,15 +288,9 @@ impl Sprite {
             );
         }
         track.time = now;
-        if now.is_some()
-            && self.speed > 0.
-            && !track.animator.finished()
-            && self
-                .sheet
-                .clips
-                .get(track.animator.clip() as usize)
-                .is_some_and(SpriteClip::is_animated)
-        {
+        let playing = !track.animator.finished()
+            && self.sheet.clips.get(track.animator.clip() as usize).is_some_and(SpriteClip::is_animated);
+        if now.is_some() && self.speed > 0. && (playing || pen.into.sprite_notes.len() > prior_notes) {
             pen.into.wake = Some(pen.into.wake.map_or(FRAME, |w| w.min(FRAME)));
         }
         let source = self.sheet.source_rect(track.animator.frame(&self.sheet));

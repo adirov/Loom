@@ -8,6 +8,7 @@
 #define LOOM_ASCII_EDGES 2u
 #define LOOM_ASCII_REFINE 3u
 #define LOOM_ASCII_COMPOSE 4u
+#define LOOM_ASCII_UNIFORMS 5u
 
 typedef struct { float center, band, blur; } LoomTiltFocus;
 typedef struct { intptr_t top, bottom; } LoomTiltRows;
@@ -25,6 +26,8 @@ uint32_t loom_glyph_levels(const uint8_t *_Nonnull alpha, size_t count,
                            uint8_t *_Nonnull output, size_t length);
 uint32_t loom_ascii_3d_grid(const uint32_t *_Nonnull settings, size_t count, size_t budget,
                             uint32_t *_Nonnull output, size_t length);
+size_t loom_ascii_3d_fine(size_t cw, size_t ch, size_t cols, size_t rows, size_t w, size_t h,
+                          const void *_Nonnull rects, size_t floats, void *_Nonnull output, size_t capacity);
 uint32_t loom_ascii_3d_sample(const uint8_t *_Nonnull pixels, size_t size, size_t width, size_t height,
                               float u, float v, float *_Nonnull output, size_t length);
 uint32_t loom_ascii_3d_render(uint64_t id, const uint32_t *_Nonnull settings, size_t count,

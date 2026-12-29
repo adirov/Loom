@@ -182,15 +182,10 @@ final class LoomMetalGlassGroup {
         return CGFloat(shown.doubleValue)
     }
 
-    func move(spacing next: CGFloat, on owner: CALayer, curve: LoomCurve?) {
+    func move(spacing next: CGFloat, on owner: CALayer) {
         guard spacing != next else { return }
-        let shown = shownSpacing(on: owner, live: true)
         owner.setValue(NSNumber(value: Double(next)), forKey: Self.spacingKey)
-        if let curve {
-            owner.add(curve.animation(keyPath: Self.spacingKey, from: NSNumber(value: Double(shown)), to: NSNumber(value: Double(next))), forKey: Self.spacingKey)
-        } else {
-            owner.removeAnimation(forKey: Self.spacingKey)
-        }
+        owner.removeAnimation(forKey: Self.spacingKey)
         spacing = next
         dirty = true
     }
@@ -1999,7 +1994,7 @@ extension LoomMetalGlassHost {
 
     func moveMetalGlassSpacing(of group: LoomMetalGlassGroup, to spacing: CGFloat, on l: LoomLayer) {
         guard group.spacing != spacing else { return }
-        group.move(spacing: spacing, on: l, curve: l.animating && !LoomLayerTransaction.actionsDisabled ? l.curve : nil)
+        group.move(spacing: spacing, on: l)
         scheduleMetalGlass()
     }
 
@@ -2019,7 +2014,7 @@ extension LoomMetalGlassHost {
     }
 
     func followPageGlass(_ l: LoomLayer) {
-        if let group = l.surface?.metalGlassGroup, let spacing = l.value(forKey: LoomMetalGlassGroup.spacingKey) as? CGFloat { group.move(spacing: spacing, on: l, curve: nil) }
+        if let group = l.surface?.metalGlassGroup, let spacing = l.value(forKey: LoomMetalGlassGroup.spacingKey) as? CGFloat { group.move(spacing: spacing, on: l) }
         guard let glass = l.surface?.metalGlass else { return }
         if let radius = l.value(forKey: "loomGlassRadius") as? CGFloat {
             glass.followsLayerRadius = false

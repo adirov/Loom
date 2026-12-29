@@ -1,3 +1,4 @@
+use super::physics::{MapSource, Material};
 use super::{Affine, Effect, Frame, Grid, Pen, Pixels, Shell, Step};
 use crate::display::effects::Fields;
 use crate::model::Value;
@@ -7,10 +8,12 @@ use std::sync::{Arc, Mutex};
 use loom_scene_2d::{Options, Tiles};
 
 pub(super) mod pictures;
+mod queries;
 
 #[derive(Debug, PartialEq)]
 pub(in crate::display) struct GameArt {
     map: Tilemap,
+    material: Material,
     atlases: Vec<Option<Atlas>>,
     scale: f32,
     draw: Option<std::collections::BTreeSet<String>>,
@@ -64,6 +67,7 @@ fn tileset(f: &Fields<'_>) -> Option<Tileset> {
         tile_count: integer(f, "count")?,
         margin: integer(f, "margin")?,
         spacing: integer(f, "spacing")?,
+        tiles: queries::tiles(f)?,
         ..Tileset::default()
     })
 }
@@ -97,15 +101,27 @@ fn layer(f: &Fields<'_>) -> Option<TileLayer> {
 pub(crate) struct GameQueries {
     world: Option<(super::InstanceId, [f64; 2])>,
     maps: Vec<Arc<Mutex<Tiles>>>,
-    heroes: Vec<(u32, loom_scene_2d::ControllerRecord)>,
-    simulations: std::sync::Weak<std::sync::Mutex<super::physics::Simulations>>,
+    origins: Vec<(super::InstanceId, [f64; 2])>,
+    colliders: Vec<MapSource>,
+    paths: Option<Arc<Mutex<loom_scene_2d::Paths>>>,
+    pub(super) clips: super::sprite::Plays,
+    heroes: Vec<(u32, i32)>,
+    pub(super) simulations: std::sync::Weak<std::sync::Mutex<super::physics::Simulations>>,
 }
 
 impl GameQueries {
+    pub(crate) fn needed(document: &crate::document::Document<'_>) -> bool {
+        use crate::display::effects::key;
+        document.tree.properties.iter().any(|p| matches!(p.key, key::GAME | key::PHYSICS))
+    }
+
     pub(super) fn clear(&mut self) {
+        self.clips.begin();
         self.world = None;
         self.heroes.clear();
         self.maps.clear();
+        self.origins.clear();
+        self.colliders.clear();
     }
 
     pub(super) fn attach_physics(
@@ -113,10 +129,17 @@ impl GameQueries {
         simulations: &std::sync::Arc<std::sync::Mutex<super::physics::Simulations>>,
     ) {
         self.simulations = std::sync::Arc::downgrade(simulations);
+        if self.world.is_some() && let Ok(mut sims) = simulations.lock() {
+            sims.sync_maps(&self.colliders);
+        }
     }
 
     pub(super) fn begin(&mut self, id: super::InstanceId, frame: Frame) {
-        self.world.get_or_insert((id, [frame.x, frame.y]));
+        if self.world.is_none() {
+            self.world = Some((id, [frame.x, frame.y]));
+        } else if self.origins.len() < 15 {
+            self.origins.push((id, [frame.x, frame.y]));
+        }
     }
 
     pub(super) fn add(
@@ -129,26 +152,45 @@ impl GameQueries {
         pictures: &mut pictures::Pictures,
         turn: u64,
     ) {
-        let Some((world, [x, y])) = self.world else { return };
+        let Some((world, origin)) = self.world else { return };
+        let [x, y] = if world == id {
+            origin
+        } else if let Some((_, p)) = self.origins.iter().find(|(w, _)| *w == id) {
+            *p
+        } else {
+            return;
+        };
         let origin = [frame.x - x + offset[0], frame.y - y + offset[1]];
-        let options = Options { origin, scale: art.scale, ..Default::default() };
-        if world == id && let Some(tiles) = pictures.tiles(map, art, options, turn) {
-            self.maps.push(tiles);
+        let options = Options {
+            origin,
+            scale: art.scale,
+            collide: art.material.collide,
+            friction: art.material.friction,
+            ..Default::default()
+        };
+        if let Some(tiles) = pictures.tiles(map, art, options, turn) {
+            if world == id {
+                self.paths.get_or_insert_with(Default::default);
+                self.maps.push(tiles.clone());
+            }
+            if art.material.collide {
+                self.colliders.push(MapSource { world: id, tiles, material: art.material.clone() });
+            }
         }
     }
 
-    pub(super) fn controller(&mut self, world: super::InstanceId, name: u32, record: loom_scene_2d::ControllerRecord) {
+    pub(super) fn controller(&mut self, world: super::InstanceId, name: u32, body: i32) {
         if self.world.is_some_and(|(id, _)| id == world) {
-            self.heroes.push((name, record));
+            self.heroes.push((name, body));
         }
     }
 
-    pub(crate) fn query(&self, name: &str, args: &[Value], call: &mut crate::host::LibraryCall<'_, '_>) -> crate::values::Result<()> {
+    pub(crate) fn query(&self, name: &str, args: &[Value], trust: crate::model::Trust, call: &mut crate::host::LibraryCall<'_, '_>) -> crate::values::Result<()> {
         use crate::session::Input;
         let values = call.values();
         if matches!(
             name,
-            "p2d.time" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+            "p2d.time" | "p2d.camera" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
         ) {
             if let Some(sims) = self.simulations.upgrade()
                 && let Ok(mut sims) = sims.lock()
@@ -161,10 +203,20 @@ impl GameQueries {
         if self.world.is_none() {
             return Ok(());
         }
+        if name == "p2d.path" {
+            return self.path(args, trust, call);
+        }
+        if name == "p2d.objects" {
+            return self.map_objects(args, call);
+        }
         if name == "p2d.controller" {
             let Some(Value::String(id)) = args.first() else { return call.answer(Input::Null) };
             let label = crate::layout::page::label(values.string(*id)?);
-            let Some((_, h)) = self.heroes.iter().find(|(n, _)| Some(*n) == label) else {
+            let Some((world, _)) = self.world else { return call.answer(Input::Null) };
+            let Some(&(_, body)) = self.heroes.iter().find(|(n, _)| Some(*n) == label) else {
+                return call.answer(Input::Null);
+            };
+            let Some(h) = self.simulations.upgrade().and_then(|s| s.lock().ok()?.controller_record(world, body)) else {
                 return call.answer(Input::Null);
             };
             return call.answer(Input::Record(&[
@@ -191,7 +243,9 @@ impl GameQueries {
         if let Some(sims) = self.simulations.upgrade()
             && let Ok(mut sims) = sims.lock()
         {
-            if name == "p2d.setTile" {
+            if name == "p2d.play" {
+                sims.changed |= self.clips.play(args, values);
+            } else if name == "p2d.setTile" {
                 let [x, y, gid, extra @ ..] = args else { return };
                 let (Some(x), Some(y), Some(gid)) = (values.double(*x), values.double(*y), values.integer(*gid).and_then(|n| u32::try_from(n).ok())) else { return };
                 let layer = match extra {
@@ -199,9 +253,14 @@ impl GameQueries {
                     [] => None,
                     _ => return,
                 };
-                for tiles in &self.maps {
-                    if let Ok(mut tiles) = tiles.lock() && tiles.tile([x, y], layer).is_some() {
-                        sims.changed |= tiles.edit([x, y], layer, gid);
+                for shared in &self.maps {
+                    if let Ok(mut tiles) = shared.lock() && tiles.tile([x, y], layer).is_some() {
+                        if tiles.edit([x, y], layer, gid) {
+                            sims.changed = true;
+                            if let Some(src) = self.colliders.iter().find(|s| Arc::ptr_eq(&s.tiles, shared)) {
+                                sims.edit_map(src, &mut tiles);
+                            }
+                        }
                         break;
                     }
                 }
@@ -233,6 +292,7 @@ impl GameArt {
             height: integer(&fields, "h")?,
             tile_width: integer(&fields, "tw")?,
             tile_height: integer(&fields, "th")?,
+            objects: queries::objects(&fields)?,
             ..Tilemap::default()
         };
         Layout::new(&map, [0.; 2], scale)?;
@@ -270,7 +330,8 @@ impl GameArt {
             ),
             None => None,
         };
-        atlases.iter().any(Option::is_some).then_some(Self {
+        Some(Self {
+            material: Material::read(f)?,
             map,
             atlases,
             scale,
@@ -308,6 +369,7 @@ impl GameArt {
         let mut batch = pictures::Batch {
             source: picture, map: id, tiles: &tiles, scale, transform, turn, capture,
             pictures: &mut pen.into.game_pictures, shown: Vec::new(), pending: Vec::new(),
+            eager: ((r - l + 1) * (b - t + 1)) as usize <= 2 * loom_scene_2d::CHUNK_DRAWS_PER_FRAME,
             limit: loom_scene_2d::CHUNK_DRAWS_PER_FRAME,
         };
         for y in t..=b {
@@ -378,6 +440,20 @@ mod tests {
     use crate::display::Scene;
 
     #[test]
+    fn tile_crops_respect_the_layout_of_each_tileset() {
+        let mut tiles = Tileset { tile_width: 8, tile_height: 8, columns: 2, tile_count: 2, ..Default::default() };
+        let crop = |set: &Tileset| loom_scene_2d::unit_rect(set.source_rect(1), 16, 8);
+        assert_eq!(crop(&tiles), Some([0.5, 0., 0.5, 1.]));
+        tiles.tile_width = 4;
+        assert_eq!(crop(&tiles), Some([0.25, 0., 0.25, 1.]));
+        tiles.spacing = 12;
+        assert_eq!(crop(&tiles), None);
+        tiles.spacing = 0;
+        tiles.tile_count = 1;
+        assert_eq!(crop(&tiles), None);
+    }
+
+    #[test]
     fn game_queries_follow_the_first_world_and_mask_flip_bits() {
         let layer = |name: &str, collides, gid| TileLayer {
             name: name.into(),
@@ -397,6 +473,7 @@ mod tests {
                 ..Default::default()
             },
             atlases: vec![],
+            material: Material::default(),
             scale: 2.,
             draw: None,
         });

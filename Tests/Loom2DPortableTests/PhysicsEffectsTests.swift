@@ -50,18 +50,6 @@ final class PhysicsEffectsTests: XCTestCase {
         override func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { update() }
     }
 
-    func testParticleSamplePreservesRGBOrderAndFade() {
-        let particles = P2Particles(limit: 4)
-        particles.spawn(1, colors: [0x12AB34], random: { 0.5 }) { _ in (10, 20, 0, 0) }
-        let full = particles.samples()[0]
-        XCTAssertEqual(full.rgb, 0x12AB34)
-        XCTAssertEqual(full.alpha, 1, accuracy: 1e-6)
-        particles.step(particles[0].life - 0.3, gravity: .zero, floor: nil)
-        let fading = particles.samples()[0]
-        XCTAssertEqual(fading.rgb, 0x12AB34)
-        XCTAssertEqual(fading.alpha, 0.5, accuracy: 1e-4)
-    }
-
     func testPortableConfettiReproducibleLimitsAndSettleOnce() throws {
         let source = """
         import p2d
@@ -77,10 +65,18 @@ final class PhysicsEffectsTests: XCTestCase {
         let c2 = try XCTUnwrap(second.element(withId: "world"))
         first.physics.perform("p2d.burst", [.double(100), .double(100), .double(12), .double(600), .list([.string("red"), .string("blue")])])
         second.physics.perform("p2d.burst", [.double(100), .double(100), .double(12), .double(600), .list([.string("red"), .string("blue")])])
-        let s1 = first.physics.particleSamples(in: c1)
-        let s2 = second.physics.particleSamples(in: c2)
-        XCTAssertEqual(s1, s2)
-        XCTAssertTrue(s1.allSatisfy { $0.rgb == 0xFF0000 || $0.rgb == 0x0000FF })
+        XCTAssertTrue(first.physics.container === c1)
+        XCTAssertTrue(second.physics.container === c2)
+        let s1 = try XCTUnwrap(first.physics.particles).instances()
+        let s2 = try XCTUnwrap(second.physics.particles).instances()
+        XCTAssertEqual(s1.count, 12)
+        XCTAssertEqual(s1.count, s2.count)
+        for (a, b) in zip(s1, s2) {
+            XCTAssertEqual([a.px, a.py, a.axx, a.axy, a.ayx, a.ayy], [b.px, b.py, b.axx, b.axy, b.ayx, b.ayy])
+            XCTAssertEqual(a.color, b.color)
+            XCTAssertEqual(a.shape, b.shape)
+            XCTAssertTrue(a.color == 0xFFFF0000 || a.color == 0xFF0000FF)
+        }
         XCTAssertGreaterThan(first.pictureChanges, 0)
 
         first.run(5.0)
@@ -165,13 +161,14 @@ final class PhysicsEffectsTests: XCTestCase {
         XCTAssertEqual(host.physics.stats.runs, 1)
         host.physics.perform("p2d.burst", [.double(100), .double(100), .double(10)])
         XCTAssertEqual(host.physics.portableParticleCount, 10)
-        XCTAssertEqual(host.physics.particleSamples(in: world).count, 10)
+        XCTAssertTrue(host.physics.container === world)
+        XCTAssertEqual(host.physics.particles?.instances().count, 10)
 
         host.run(2.2, fps: 30)
         XCTAssertTrue(host.physics.stats.frozen)
         XCTAssertFalse(host.physics.stats.running)
         XCTAssertEqual(host.physics.portableParticleCount, 0)
-        XCTAssertTrue(host.physics.particleSamples(in: world).isEmpty)
+        XCTAssertTrue(host.physics.particles?.instances().isEmpty ?? true)
 
         host.physics.perform("p2d.burst", [.double(100), .double(100), .double(10)])
         XCTAssertEqual(host.physics.portableParticleCount, 0)

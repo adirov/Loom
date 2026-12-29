@@ -8,6 +8,18 @@ pub enum Curve {
 }
 
 impl Curve {
+    pub fn phase(self, elapsed: f64, duration: f64, repeats: bool) -> f64 {
+        let time = swift::max(0.0, elapsed);
+        let phase = if repeats {
+            let nearest = (time / duration).round();
+            let at_boundary = nearest < 9007199254740992.0 && nearest * duration == time;
+            if at_boundary { 0.0 } else { time % duration / duration }
+        } else {
+            swift::min(1.0, time / duration)
+        };
+        self.progress(phase)
+    }
+
     fn progress(self, x: f64) -> f64 {
         if self == Self::Linear || !(x > 0.0 && x < 1.0) {
             return x;
@@ -94,15 +106,7 @@ impl ScalarTrack {
         if !ok {
             return None;
         }
-        let time = swift::max(0.0, elapsed);
-        let phase = if self.repeats {
-            let nearest = (time / self.duration).round();
-            let at_boundary = nearest < 9007199254740992.0 && nearest * self.duration == time;
-            if at_boundary { 0.0 } else { time % self.duration / self.duration }
-        } else {
-            swift::min(1.0, time / self.duration)
-        };
-        let t = self.curve.progress(phase);
+        let t = self.curve.phase(elapsed, self.duration, self.repeats);
         Some(match &self.values {
             Values::Tween(from, to) => (1.0 - t) * from + t * to,
             Values::Keyframes(keys) => {

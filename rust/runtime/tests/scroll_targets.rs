@@ -182,7 +182,9 @@ fn a_page_asks_with_its_own_words_and_a_hidden_view_is_no_target() {
     layout.layout.own_scroll(list).offset.y = 20.0;
     let moment = Moment { now: 1.0, reduces_motion: false };
     for (id, place) in [("nested", 20.0), ("nobody", 20.0), ("shown", 0.0)] {
-        layout.scroll_to(ask(id, Aim::Anchor(Anchor::Start, 0.0), false));
+        let request = ask(id, Aim::Anchor(Anchor::Start, 0.0), false);
+        assert_eq!(layout.scroll_moved_by(&mut session, &request).unwrap().is_some(), id == "shown", "{id}");
+        layout.scroll_to(request);
         let moved = layout.move_scrolls(&mut session, &mut Cells, VIEWPORT, moment).unwrap();
         assert!(!moved.moves_on && moved.turns.is_empty());
         assert_eq!(layout.layout.offset(list).y, place, "{id}");
@@ -390,4 +392,84 @@ fn direct_wheel_hit_agrees_with_synced_controls_across_nested_scrolls() {
         assert_eq!(direct.wheel_blocked(probe, false, None).unwrap(), synced.wheel_blocked(probe, false, None).unwrap());
         assert_eq!(direct.segment_wheel_at(probe, None).unwrap(), synced.segment_wheel_at(probe, None).unwrap());
     }
+}
+
+#[test]
+fn minimal_reveal_only_moves_rows_outside_the_visible_edges() {
+    use loom_runtime::layout::request::shows;
+    let hidden = |offset, top, bottom| {
+        (0..20)
+            .filter(|i| !shows(top + f64::from(*i) * 30. - offset, 30., offset, top, bottom, 100.))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hidden(0., 0., 0.), (3..20).collect::<Vec<_>>());
+    assert_eq!(hidden(20., 0., 0.), [0].into_iter().chain(4..20).collect::<Vec<_>>());
+    assert_eq!(hidden(14., 24., 16.), (2..20).collect::<Vec<_>>());
+    assert!(shows(0., 200., 0., 0., 0., 200.));
+    assert!(!shows(-1., 40., 0., 0., 0., 200.));
+    assert!(!shows(170., 40., 0., 0., 0., 200.));
+    assert!(shows(110., 40., 0., 20., 50., 200.));
+    assert!(!shows(111., 40., 0., 20., 50., 200.));
+}
+
+#[test]
+fn minimal_reveal_preserves_neighbours_and_clamps_at_the_content_ends() {
+    use loom_runtime::layout::request::minimal;
+    let target = |y, offset, top, previous| {
+        minimal(y - offset, 30., 100., offset, 600., 0., 0., 500., top, previous)
+    };
+    assert_eq!(target(150., 0., false, 0.), (80., true));
+    assert_eq!(target(150., 0., false, 30.), (110., true));
+    assert_eq!(target(150., 300., true, 0.), (150., true));
+    assert_eq!(target(150., 300., true, 30.), (120., true));
+    assert_eq!(target(570., 0., false, 30.), (500., true));
+    assert_eq!(target(0., 0., true, 0.), (0., true));
+    assert_eq!(target(150., 80., false, 0.), (80., true));
+    assert_eq!(minimal(70., 30., 100., 14., 640., 24., 16., 540., false, 0.), (30., true));
+    assert!(minimal(54., 30., 100., 0., 640., 24., 16., 540., true, 30.).1);
+    assert!(!minimal(24., 30., 100., 0., 640., 24., 16., 540., true, 30.).1);
+    assert_eq!(minimal(220., 40., 200., 100., 1000., 20., 10., 800., true, 30.), (270., true));
+    assert_eq!(minimal(220., 40., 200., 100., 1000., 20., 10., 800., false, 30.), (200., true));
+    assert_eq!(minimal(-50., 40., 200., 0., 1000., 20., 0., 800., true, 10.), (0., false));
+}
+
+#[test]
+fn minimal_reveal_settles_in_one_scroll_including_oversized_rows() {
+    use loom_runtime::layout::request::{minimal, shows};
+    for (top, bottom) in [(0., 0.), (24., 16.)] {
+        let content = top + 600. + bottom;
+        let end = content - 100.;
+        for index in 0..20 {
+            let y = top + f64::from(index) * 30.;
+            let visible = |offset| shows(y - offset, 30., offset, top, bottom, 100.);
+            for start in (0..=end as usize).step_by(37) {
+                let start = start as f64;
+                if visible(start) {
+                    continue;
+                }
+                let goal = |offset| minimal(y - offset, 30., 100., offset, content, top, bottom, end, y < start, 0.).0;
+                let next = goal(start);
+                assert_ne!(start, next);
+                assert!(visible(next), "row {index} from {start}");
+                assert_eq!(goal(next), next);
+            }
+        }
+    }
+    let target = |offset| minimal(320. - offset, 160., 100., offset, 3200., 0., 0., 3100., true, 0.).0;
+    assert_eq!(target(0.), 320.);
+    assert!(!shows(0., 160., 320., 0., 0., 100.));
+    assert_eq!(target(320.), 320.);
+}
+
+#[test]
+fn centered_reveal_is_independent_of_the_presented_offset() {
+    use loom_runtime::layout::request::center;
+    for offset in [0., 500., 910.] {
+        let row = 40. + 1000. - offset;
+        assert_eq!(center(200., 0., 0., 2000., 2., row - 40. + offset, 20.), 910.);
+    }
+    assert_eq!(center(200., 0., 0., 2000., 2., 1990., 10.), 1800.);
+    assert_eq!(center(200., 0., 0., 2000., 2., 5., 20.), 0.);
+    assert!(center(200., 0., 0., 190., 2., 100., 20.).is_nan());
+    assert_eq!(center(200., 0., 0., 220., 2., 100., 20.), 10.);
 }

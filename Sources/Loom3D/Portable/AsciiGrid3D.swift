@@ -4,7 +4,6 @@ import LoomSIMD
 
 struct AsciiGrid3D {
     static let maxFineCells = 4096
-    static let maxFineHeight: Float = 28
     static let maxFineRects = 8
 
     let cellPixels: SIMD2<Int>
@@ -13,30 +12,8 @@ struct AsciiGrid3D {
     var gridPixels: SIMD2<Int> { grid &* cellPixels }
     var cellBytes: Int { grid.x * grid.y * 8 }
 
-    static func cellPixels(_ config: Ascii3DConfig, scale: Float) -> SIMD2<Int> {
-        SIMD2(max(2, Int((config.cell.x * scale).rounded())), max(2, Int((config.cell.y * scale).rounded())))
-    }
-
     init(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int, bytesPerPixel: Int) {
-        let cellPx = Self.cellPixels(config, scale: scale)
-        let cols = (drawable.x + cellPx.x - 1) / cellPx.x, rows = (drawable.y + cellPx.y - 1) / cellPx.y
-        var sw = cols * AsciiCells3D.samplesX, sh = rows * AsciiCells3D.samplesY
-        let gridPixels = SIMD2(cols * cellPx.x, rows * cellPx.y)
-        sw = min(sw, gridPixels.x)
-        sh = min(sh, gridPixels.y)
-        let perPixel = bytesPerPixel
-        let cellBytes = cols * rows * 8
-        let available = max(1 << 18, budget - cellBytes - 64 * cellPx.x * cellPx.y)
-        if sw * sh * perPixel > available {
-            let k = (Double(available) / Double(sw * sh * perPixel)).squareRoot()
-            sw = max(cols, Int(Double(sw) * k))
-            sh = max(rows, Int(Double(sh) * k))
-        }
-        sw = min(sw, 16_384)
-        sh = min(sh, 16_384)
-        cellPixels = cellPx
-        grid = SIMD2(cols, rows)
-        sceneSize = SIMD2(sw, sh)
+        self = Self.layout(drawable, scale, config, budget, bytesPerPixel) ?? Self(cellPixels: .zero, grid: .zero, sceneSize: .zero)
     }
 
     private init(cellPixels: SIMD2<Int>, grid: SIMD2<Int>, sceneSize: SIMD2<Int>) {
@@ -46,10 +23,15 @@ struct AsciiGrid3D {
     }
 
     static func desktop(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> AsciiGrid3D? {
-        guard budget >= 1 << 18, let w = UInt32(exactly: drawable.x), let h = UInt32(exactly: drawable.y) else { return nil }
-        let settings = [w, h, scale.bitPattern, config.cell.x.bitPattern, config.cell.y.bitPattern]
+        layout(drawable, scale, config, budget, nil)
+    }
+
+    private static func layout(_ drawable: SIMD2<Int>, _ scale: Float, _ config: Ascii3DConfig, _ budget: Int, _ pixel: Int?) -> AsciiGrid3D? {
+        guard let w = UInt32(exactly: drawable.x), let h = UInt32(exactly: drawable.y) else { return nil }
+        var settings = [w, h, scale.bitPattern, config.cell.x.bitPattern, config.cell.y.bitPattern]
+        if let pixel { settings.append(UInt32(clamping: pixel)) }
         var result = [UInt32](repeating: 0, count: 6)
-        guard loom_ascii_3d_grid(settings, settings.count, budget, &result, 6) == LOOM_BRIDGE_DONE else { return nil }
+        guard loom_ascii_3d_grid(settings, settings.count, max(0, budget), &result, 6) == LOOM_BRIDGE_DONE else { return nil }
         func pair(_ i: Int) -> SIMD2<Int> { SIMD2(Int(result[i]), Int(result[i + 1])) }
         return AsciiGrid3D(cellPixels: pair(0), grid: pair(2), sceneSize: pair(4))
     }
@@ -62,25 +44,11 @@ struct AsciiGrid3D {
     }
 
     static func fineCellRects(cellPixels: SIMD2<Int>, grid: SIMD2<Int>, _ rects: [SIMD4<Float>], target: SIMD2<Int>) -> [SIMD4<Float>] {
-        guard !rects.isEmpty, cellPixels.x >= 4, cellPixels.y >= 4, grid.x > 0, grid.y > 0 else { return [] }
-        let cols = Float(grid.x), rows = Float(grid.y)
-        let scale = SIMD2<Float>(Float(target.x) / Float(cellPixels.x), Float(target.y) / Float(cellPixels.y))
-        var out: [SIMD4<Float>] = []
-        var area: Float = 0
-        for r in rects.prefix(32) {
-            guard r.x.isFinite, r.y.isFinite, r.z.isFinite, r.w.isFinite, r.z > r.x, r.w > r.y else { continue }
-            let height = (r.w - r.y) * scale.y
-            guard height > 0, height <= Self.maxFineHeight else { continue }
-            let lo = SIMD2(r.x, r.y) * scale - 1, hi = SIMD2(r.z, r.w) * scale + 1
-            let x0 = max(0, lo.x.rounded(.down)), y0 = max(0, lo.y.rounded(.down))
-            let x1 = min(cols, hi.x.rounded(.up)), y1 = min(rows, hi.y.rounded(.up))
-            guard x1 > x0, y1 > y0 else { continue }
-            let next = (x1 - x0) * (y1 - y0)
-            guard area + next <= Float(Self.maxFineCells), out.count < Self.maxFineRects else { continue }
-            area += next
-            out.append(SIMD4(x0, y0, x1, y1))
-        }
-        return out
+        guard !rects.isEmpty else { return [] }
+        var result = [SIMD4<Float>](repeating: .zero, count: maxFineRects)
+        let count = loom_ascii_3d_fine(cellPixels.x, cellPixels.y, grid.x, grid.y, target.x, target.y,
+                                       rects, min(rects.count, 32) * 4, &result, maxFineRects * 4)
+        return Array(result.prefix(count))
     }
 }
 

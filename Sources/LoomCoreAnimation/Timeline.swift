@@ -20,7 +20,7 @@ private extension [UInt64] {
         let head: UInt64, parameters: (Double, Double, Double, Double)
         switch timing.kind {
         case let .timing(name):
-            head = name == "linear" ? 0 : name == "easeIn" ? 1 << 16 : name == "easeOut" ? 2 << 16 : name == "easeInOut" ? 3 << 16 : 4 << 16
+            head = UInt64(LoomAnimationTiming.presetIndex(name)) << 16
             parameters = (0, 0, 0, 0)
         case let .spring(mass, stiffness, damping, springDuration): (head, parameters) = (1, (mass, stiffness, damping, springDuration))
         case let .bezier(a, b, c, d): (head, parameters) = (2, (a, b, c, d))

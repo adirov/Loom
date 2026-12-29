@@ -1,0 +1,99 @@
+pixels tiles(palette: ["g": "#5bbf4a", "G": "#8fe07a", "d": "#7a4b2a", "D": "#5e3a20", "p": "#c98b4f", "P": "#8a5a2e", "s": "#b8c0cc", "S": "#7d8794", "y": "#ffd43b", "Y": "#fff3b0"], size: [64, 8], data: """
+gggggggg dddddddd pppppppp .......g g....... ........ ........ ssssssss
+gGgggGgg ddDddddd PPPPPPPP ......gd dg...... ........ ..yyyy.. sSsssSss
+dgddddgd dddddDdd .P....P. .....gdd ddg..... ...s...s .yYyyyy. ssssssss
+ddDddddd dDdddddd .P....P. ....gddd dddg.... ..sss.ss .yYyyyy. SsssSsss
+dddddDdd ddddDddd ........ ...gdddd ddddg... ..sss.ss .yYyyyy. ssssssss
+dDdddddd dddddddd ........ ..gddddd dddddg.. .sssssss .yyyyyy. ssSsssSs
+ddddDddd ddDddddd ........ .gdddddd ddddddg. .sssssss ..yyyy.. ssssssss
+dddddddd dddddddd ........ gddddddd dddddddg ssssssss ........ sSssssss
+""")
+pixels heroArt(palette: ["k": "#1d1d2b", "y": "#ffcf99", "r": "#e5484d"], size: [48, 8], data: """
+..kkkk.. ........ ..kkkk.. ..kkkk.. ..kkkk.. k.kkkk.k
+.kyyyyk. ..kkkk.. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+.kykyky. .kyyyyk. .kyykyk. .kyykyk. .kyykyk. .kyykyk.
+.kyyyyk. .kykyky. .kyyyyk. .kyyyyk. .kyyyyk. .kyyyyk.
+..krrk.. .kyyyyk. ..krrk.. ..krrk.. k.krrk.k ..krrk..
+.krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk. .krrrrk.
+..k..k.. ..k..k.. .k...k.. ...kk... ..k..k.. .k....k.
+..k..k.. ..k..k.. k.....k. ...kk... .k....k. ..k..k..
+""")
+spritesheet hero(image: "heroArt", frame: 8, clips: [
+    "idle": ["frames": [0, 1], "fps": 2],
+    "run": ["frames": [2, 3], "fps": 10, "events": ["0": "step", "1": "step"]],
+    "jump": ["frames": [4]],
+    "fall": ["frames": [5]],
+    "wave": ["frames": [0, 4, 0, 4], "fps": 6, "loop": false, "next": "idle", "events": ["3": "waved"]]
+])
+tilemap level(tileset: "tiles", tile: 8, legend: ["#": 0, "%": 1, "=": 2, "/": 3, "(": 4, "^": 5, "c": 6], collision: ["#": .solid, "%": .solid, "=": .oneWay, "/": .slopeRight, "(": .slopeLeft], triggers: ["^": "spikes"], markers: ["@": "spawn"], data: """
+...............................................................
+...............................................................
+...............................................................
+.................c.c.c.........................................
+................=====...........c.c............................
+................................=====.............c............
+.....@......c.......................................====.......
+...........####...............................####.............
+..........#%%%%#......^^...........c.c.c.....#%%%%.......c.....
+....../###%%%%%%(....####....=====......../##%%%%%....####.....
+#######%%%%%%%%%%####%%%%####.....#########%%%%%%%####%%%%#####
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%^^^^^%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+""")
+title "Tilemaps"
+import p2d
+state dig = true
+state tiled = false
+state balls = [0, 1, 2]
+state next = 3
+state spiked = 0
+state info = ""
+
+tilemap castle(tiled: """
+{"width": 12, "height": 6, "tilewidth": 8, "tileheight": 8, "orientation": "orthogonal",
+ "tilesets": [{"firstgid": 1, "image": "tiles", "imagewidth": 64, "imageheight": 8, "tilewidth": 8, "tileheight": 8, "columns": 8, "tilecount": 8,
+   "tiles": [{"id": 7, "properties": [{"name": "collision", "type": "string", "value": "solid"}]},
+             {"id": 2, "type": "oneWay"},
+             {"id": 3, "objectgroup": {"objects": [{"x": 0, "y": 0, "polygon": [{"x": 0, "y": 8}, {"x": 8, "y": 0}, {"x": 8, "y": 8}]}]}}]}],
+ "layers": [{"type": "tilelayer", "name": "walls", "width": 12, "height": 6, "data": [
+   8,0,0,0,0,0,0,0,0,0,0,8,
+   8,0,0,0,0,0,0,0,0,0,0,8,
+   8,0,0,3,3,3,0,0,0,0,0,8,
+   8,0,0,0,0,0,0,0,0,0,4,8,
+   8,0,0,0,0,0,0,0,0,4,8,8,
+   8,8,8,8,8,8,8,8,8,8,8,8]},
+   {"type": "objectgroup", "name": "spawns", "objects": [{"id": 1, "name": "drop", "type": "spawn", "x": 40, "y": 8, "width": 8, "height": 8}]}]}
+""")
+
+on sensor(zone, other) { if zone == "spikes" { spiked += 1 } }
+on tap(x, y) {
+    if dig {
+        let t = p2d.tile(x, y)
+        p2d.setTile(x, y, t == 0 ? 8 : 0)
+        info = "tile \(t) → \(t == 0 ? 8 : 0) at \(floor(x)), \(floor(y))"
+    } else {
+        balls = balls + [next]
+        next += 1
+    }
+}
+
+VStack(spacing: 12, alignment: .leading) {
+    Text("Tilemaps").font(.title)
+    Text("The level is ASCII rows over a pixel-art tileset: grass and dirt merge into a few box colliders per 16×16 chunk, planks are one-way, slopes are polygons and spikes are triggers. Click to dig or build (setTile rebuilds one chunk), or switch to dropping balls. The second map is imported from Tiled JSON: stone walls, a one-way shelf and polygon slopes.").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button(dig ? "Click digs" : "Click drops balls") { dig = !dig }.id("tilemap.mode")
+        Button("Reset balls") { balls = [0, 1, 2]; p2d.reset() }.id("tilemap.reset")
+        Button(tiled ? "Show the ASCII level" : "Show the Tiled import") { tiled = !tiled; balls = [0, 1, 2]; p2d.reset() }.id("tilemap.source")
+        Spacer()
+        Text("\(info) · spikes hit \(spiked)").font(.caption).color(.secondary)
+    }
+    Physics(gravity: [0, 900], bounds: false, world: tiled ? [288, 144] : [1008, 192], camera: .follow("ball0", smoothing: 0.3)) {
+        if tiled {
+            Tilemap("castle", scale: 3)
+        } else {
+            Tilemap("level", scale: 2)
+        }
+        for b in balls key b {
+            Circle().fill(hsl(b * 53 % 360, 75, 60)).frame(width: 14, height: 14).offset(x: tiled ? 40 + b * 70 : 40 + (b * 97) % 900, y: 0).body(.dynamic, shape: .circle, restitution: 0.3).id("ball\(b)")
+        }
+    }.frame(height: 192).fillWidth().background(tiled ? "#2c3442" : "#9fd8ff").cornerRadius(12).clip().id("tilemap.physics")
+}.padding(16)

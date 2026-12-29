@@ -4,18 +4,6 @@ import LoomCore
 import LoomSIMD
 import LoomUI
 
-public struct P2ParticleSample: Equatable {
-    public var px: Float
-    public var py: Float
-    public var axx: Float
-    public var axy: Float
-    public var ayx: Float
-    public var ayy: Float
-    public var rgb: UInt32
-    public var alpha: Float
-    public var shape: UInt32
-}
-
 public struct P2LetterTransform: Equatable {
     public var dx: CGFloat
     public var dy: CGFloat
@@ -61,13 +49,6 @@ extension LoomPhysicsSimulation {
     public var portableLetterBodies: Int { portableLetterSets.reduce(0) { $0 + $1.ids.count } }
 
     public var portableParticleCount: Int { particles?.count ?? 0 }
-
-    public func particleSamples(in container: Element) -> [P2ParticleSample] {
-        guard let target = worlds.first(where: { $0.container === container }),
-              let particles = target.particles,
-              particles.count > 0 else { return [] }
-        return particles.samples()
-    }
 
     func emitParticles(_ n: Int, colors: [UInt32] = [], start: LoomConfettiEmission) {
         guard let host, canEmitParticles() else { return }

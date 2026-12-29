@@ -474,7 +474,7 @@ fn triple(v: Values<'_>, a: Value) -> Result<Option<[f64; 3]>> {
         .map(|((a, b), c)| [a, b, c])
         .filter(|v| v.iter().all(|c| c.is_finite())))
 }
-fn lms(rgb: [f64; 3]) -> [f64; 3] {
+pub fn lms(rgb: [f64; 3]) -> [f64; 3] {
     let [r, g, b] = rgb.map(|c| {
         let c = unit(c);
         if c <= 0.04045 {

@@ -126,15 +126,20 @@ final class GameInputStageTests: WindowStageTestCase {
 
     func testAPlatformerRunsUntilTheKeyIsReleased() throws {
         try show("""
+        import p2d
+        state held = []
+        on look() { held = p2d.keys() }
         Physics(gravity: [0, 0], bounds: false) {
             Rect().frame(width: 20, height: 20).offset(x: 20, y: 40).body(.platformer, speed: 100).id("hero")
         }.frame(width: 200, height: 100)
         """)
         let screen = try XCTUnwrap(view.surface as? Screen)
         XCTAssertTrue(letterOffered(0, "d"))
-        XCTAssertEqual(screen.physicsSimulation?.gameKeys.pressed, ["d"])
+        screen.send("look")
+        XCTAssertEqual(screen.runtime.value(of: "held"), .list([.string("d")]))
         keyUp("d")
-        XCTAssertEqual(screen.physicsSimulation?.gameKeys.pressed, [])
+        screen.send("look")
+        XCTAssertEqual(screen.runtime.value(of: "held"), .list([]))
     }
 
     func testAWheelAndATouchpadStayWithTheHandlerTheyBeganOver() throws {

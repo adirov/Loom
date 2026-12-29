@@ -68,7 +68,7 @@ public class LoomPhysicsSimulation {
         world.def.enableSleep = true
         return world
     }()
-    private let rules: LoomGameRules2D
+    private lazy var rules = LoomGameRules2D()
     var game: LoomGameRules2D { rules }
     var config = Config(), configValue: Value = .null
     public internal(set) weak var container: Element?
@@ -129,7 +129,6 @@ public class LoomPhysicsSimulation {
     var runGate = LoomUserActionGate(runsPerAction: 1)
     var portableLetterHosts: [ObjectIdentifier: PortableLetterHost] = [:], portableLetterSets: [PortableLetterSet] = []
     private var shownAlpha: Float = 1
-    private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
     var followers: [LoomPhysicsSimulation] = []
     var lastAnswered = 0
@@ -147,14 +146,9 @@ public class LoomPhysicsSimulation {
     public internal(set) var stats = LoomPhysicsStats()
     public var onFrame: ((LoomPhysicsStats) -> Void)?
 
-    public convenience init(host: LoomPhysicsHost, document: Document, pointerTime: @escaping () -> Double) {
-        self.init(host: host, document: document, rules: LoomGameRules2D())
-        self.pointerTime = pointerTime
-    }
-
-    init(host: LoomPhysicsHost, document: Document, rules: LoomGameRules2D) {
+    public init(host: LoomPhysicsHost, document: Document, pointerTime: @escaping () -> Double) {
         self.host = host
-        self.rules = rules
+        self.pointerTime = pointerTime
         handlers = Set(document.handlers.map { $0.name })
         gameKeys = LoomGameKeys(document, hearsKeyUp: true)
         ticking = handlers.contains("tick")
@@ -169,8 +163,7 @@ public class LoomPhysicsSimulation {
     }
 
     func makeSecondary(_ host: LoomPhysicsHost) -> LoomPhysicsSimulation {
-        let made = LoomPhysicsSimulation(host: host, document: host.runtime.document, rules: LoomGameRules2D())
-        made.pointerTime = pointerTime
+        let made = LoomPhysicsSimulation(host: host, document: host.runtime.document, pointerTime: pointerTime)
         made.uptimeNanoseconds = uptimeNanoseconds
         return made
     }
@@ -225,10 +218,8 @@ public class LoomPhysicsSimulation {
         if config.continuous, live.paused != nil, stopFrames == nil, !config.paused { startIfNeeded() }
     }
     func spriteDrawing() -> P2GameDrawing? { nil }
-    func tilemapDrawing() -> P2GameDrawing? { nil }
     func showSprite(_ i: Int) {}
-    func showTilemap(_ i: Int) {}
-    func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { game.arts[key] = pixels }
+    func loadAtlas(_ key: String, _ pixels: LoomPixelArt?) { game.arts[key] = pixels }
     @discardableResult func showCamera(_ view: P2CameraView?) -> Bool { true }
     func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
         if P2BodyPlan.isLetters(e.style.body) {
@@ -252,7 +243,6 @@ public class LoomPhysicsSimulation {
     func bodyPlaced(_ e: Element) {}
     func hideBrokenBody(_ e: Element) {}
     func willStart() { deformableTime = 0 }
-    func didStop() {}
     func stopExtras() { endAllPortableLetters() }
     func releaseExtras() {
         removeDeformables()
@@ -319,7 +309,6 @@ public class LoomPhysicsSimulation {
     func beginSync() {
         deformableSeen.removeAll(keepingCapacity: true)
         portableLetterHosts.removeAll(keepingCapacity: true)
-        tilemapSeen.removeAll(keepingCapacity: true)
         guard usesGame, let host else { return }
         if owner == nil {
             syncSprites(host.runtime.root, skipping: Set(followers.compactMap { $0.assigned.map(ObjectIdentifier.init) }))
@@ -329,7 +318,6 @@ public class LoomPhysicsSimulation {
     }
 
     func finishElements() {
-        if !game.tilemaps.isEmpty { pruneTilemaps(tilemapSeen) }
         guard !deformables.isEmpty else { return }
         pruneDeformables()
         showDeformables(alpha: 1)
@@ -340,28 +328,8 @@ public class LoomPhysicsSimulation {
         if game.camera != nil { stepCamera(Float(h)) }
     }
 
-    func scaleChanged() {
-        for i in game.tilemaps.indices {
-            game.tilemaps[i].spec = .null
-            game.tilemaps[i].scale = 0
-        }
-    }
-
-    func tileOwner(_ body: Int32) -> String? {
-        guard let t = game.tileBodies[body], t < game.tilemaps.count else { return nil }
-        return game.tilemaps[t].element?.style.id ?? ""
-    }
-
-    func tileSensorID(_ shape: Int32, _ body: Int32) -> String? {
-        guard let i = game.tileBodies[body], i < game.tilemaps.count else { return nil }
-        let u = Int(world.shapeUserData(shape))
-        if u > 0, u <= game.tilemaps[i].triggers.count { return game.tilemaps[i].triggers[u - 1] }
-        return game.tilemaps[i].element?.style.id
-    }
-
     func containerLeft() {
         scrollOffsets.removeAll()
-        pruneTilemaps([])
         if !game.sprites.isEmpty { startIfNeeded() }
         guard world.bodyCount > 0 else { return }
         let gravity = world.gravity
@@ -560,7 +528,7 @@ public class LoomPhysicsSimulation {
             }
             let o = CGPoint(x: origin.x + frame.minX, y: origin.y + frame.minY)
             if usesGame, !child.style.hidden, child.style.body == .null, case let .record(g) = child.style.game, g["kind"]?.asString == "tilemap" {
-                if syncTilemap(child, origin: o) { tilemapSeen.insert(ObjectIdentifier(child)) }
+                if host?.effectBudget != nil { recordAdmissionFailure("Tilemap", "Tilemaps are not available under an effect budget") }
                 continue
             }
             if child.style.body != .null {
@@ -623,7 +591,6 @@ public class LoomPhysicsSimulation {
         rng = c.seed
         world.gravity = c.gravity / c.scale
         if rescale {
-            scaleChanged()
             rebuildAll()
         }
         for b in bodies where b.dynamic { world.wake(b.id) }
@@ -841,7 +808,6 @@ public class LoomPhysicsSimulation {
         stopFrames?()
         stopFrames = nil
         stats.running = false
-        didStop()
     }
 
     public func tick(_ dt: Double) {
@@ -1046,6 +1012,16 @@ public class LoomPhysicsSimulation {
         rng ^= rng >> 7
         rng ^= rng << 17
         return Float(rng % 10_000) / 10_000
+    }
+
+    public func followScrolls() {
+        for w in [self] + followers where w.config.inertia > 0 {
+            var e = w.container?.parent
+            while let x = e {
+                if x.kind.isScroll { w.scrolled(x) }
+                e = x.parent
+            }
+        }
     }
 
     func scrolled(_ scroll: Element) {

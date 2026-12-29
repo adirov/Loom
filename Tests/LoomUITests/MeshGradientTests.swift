@@ -145,6 +145,7 @@ final class MeshGradientTests: XCTestCase {
         var phase = shader.shaderTime
         XCTAssertEqual(phase, 0.5 * clock.time, accuracy: 0.02, "the phase advances half a step a second")
         let first = shader.args
+        let target = LoomShaderState.pack(Self.colorSets[2].map(hex) + [0, [1, 1, 0], [-0.1, -0.1, 1.2, 1.2]], theme: view.theme)
         view.runtime.set("index", .int(2))
         var telegram = phase
         var acceleration: [Double] = []
@@ -154,14 +155,14 @@ final class MeshGradientTests: XCTestCase {
             acceleration.append(1 - LoomCurve(kind: .timing("easeInOut"), duration: 1, delay: 0).progress(at: progress))
             telegram += (0.5 / 30) * (1 + 0.5 * acceleration.last!)
             if frame == 4 {
-                let shown = shader.shownArgs
+                let shown = shader.args
                 let k = Float(LoomCurve(kind: .timing("easeInOut"), duration: 0.3, delay: 0).progress(at: 5.0 / 30))
-                XCTAssertEqual(shown[0], first[0] + (shader.args[0] - first[0]) * k, accuracy: 0.02, "colours cross-fade on the element's curve")
+                XCTAssertEqual(shown[0], first[0] + (target[0] - first[0]) * k, accuracy: 0.02, "colours cross-fade on the element's curve")
             }
         }
         phase = shader.shaderTime
         XCTAssertEqual(phase, telegram, accuracy: 0.02, "a state change boosts the phase like CallBackgroundLayer's phaseAcceleration")
-        XCTAssertEqual(shader.shownArgs, shader.args)
+        XCTAssertEqual(shader.args, target)
     }
 
     @MainActor private func windowed(_ document: Document, width: CGFloat, height: CGFloat, fps: Int) throws -> (LoomView, LoomTestAnimationClock, NSWindow) {

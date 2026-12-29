@@ -1,0 +1,61 @@
+title "Loom3D with native views"
+import g3d
+
+voxels sprout(palette: ["g": "#4caf50", "d": "#2e7d32", "b": "#8d6e63", "o": "#ff9f43"], size: [3, 4, 3], data: """
+... .b. ...
+... .b. ...
+.g. gdg .g.
+... .o. ...
+""", scale: 0.35)
+
+state spin = true
+state picked = "Click a shape"
+state dark = false
+state sounds = true
+state volume = 0.6
+state saved = 0
+state name = ""
+
+on tap3d(id, x, y, z) { picked = id == "" ? "Ground at \(round(x)), \(round(z))" : "Picked \(id)" }
+
+component Demo(title, note) {
+    VStack(spacing: 6, alignment: .leading) {
+        Text(title).font(.headline)
+        Text(note).font(.caption).color(.secondary)
+        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
+    }
+}
+
+ScrollView {
+    VStack(spacing: 22, alignment: .leading) {
+        VStack(spacing: 4, alignment: .leading) {
+            Text("Loom3D with native views").font(.largeTitle)
+            Text("Real controls in a 3D scene and a native field over it (one Scene3D per view, so this is its own page)").color(.secondary)
+        }
+
+        Demo(title: "3D with native views", note: "Panel3D(.layers) puts real controls in the scene (taps, focus, VoiceOver work); a native text field floats over the Metal layer") {
+            ZStack(alignment: .topLeading) {
+                Scene3D(camera: .perspective(fov: 50, position: [0, 2.6, 6.2], target: [0, 1.9, 0]), background: dark ? "#0f131c" : "#2a3550") {
+                    Light(.ambient, intensity: 0.7)
+                    Light(.directional, intensity: 0.85, direction: [-0.45, -1, -0.55])
+                    Mesh(.plane).size([30, 1, 30]).color("#34405a")
+                    Mesh(.sphere).size(0.9).position([2.6, 0.45, -0.6]).material(.pbr("#ff9f43", roughness: 0.35))
+                    Mesh(.box).size(0.7).position([-2.7, 0.35, -1.2]).color("#e5484d").spin([0, 30, 0])
+                    Panel3D(width: 3.4) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Settings in 3D").font(size: 17, weight: .bold)
+                            HStack { Text("Sounds"); Spacer(); Toggle(isOn: $sounds).id("panel.sounds") }
+                            HStack { Text("Dark scene"); Spacer(); Toggle(isOn: $dark).id("panel.dark") }
+                            Slider(value: $volume).id("panel.volume")
+                            Button(saved == 0 ? "Save" : "Saved \(saved)×") { saved += 1 }.padding(h: 14, v: 7).background("#4c8bf5").foreground("#ffffff").cornerRadius(10).id("panel.save")
+                        }.padding(16).frame(width: 260).background("#ffffff").cornerRadius(16)
+                    }.position([-0.4, 2.2, 0]).rotation([0, 16, 0]).id("panel")
+                }.frame(height: 320).fillWidth()
+                VStack(spacing: 6, alignment: .leading) {
+                    TextField("Native field over the scene", text: $name).frame(width: 220).id("g3d.field")
+                    if name != "" { Text("Typed: \(name)").font(.caption).color("#ffffff") }
+                }.padding(12)
+            }.cornerRadius(12).clip().id("scene3d.native")
+        }
+    }.padding(20)
+}.background(.surface)

@@ -1,0 +1,14 @@
+import p2d
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Fluids & particles").font(.title)
+    Text("Drag the cyan droplets or the amber grains.").font(.caption).color(.secondary)
+    Button("Reset") { p2d.reset() }
+    Physics(gravity: [0, 430], seed: 71) {
+        Rect().fill("#5e708e").frame(width: 10, height: 200).offset(x: 195, y: 110).cornerRadius(5).body(.static)
+        Rect().fill("#5e708e").frame(width: 103, height: 12).offset(x: 42, y: 172).rotation(20).cornerRadius(6).body(.static)
+        Rect().fill("#5e708e").frame(width: 103, height: 12).offset(x: 256, y: 172).rotation(-20).cornerRadius(6).body(.static)
+        Rect().fill("#74dcf2").frame(width: 108, height: 96).offset(x: 41, y: 24).body(.fluid, particles: 32, drag: true).id("water")
+        Rect().fill("#ffd179").frame(width: 108, height: 96).offset(x: 249, y: 24).body(.particles, particles: 32, drag: true).id("sand")
+    }.frame(width: 400, height: 310).background("#182234").cornerRadius(12).clip()
+}.padding(16)

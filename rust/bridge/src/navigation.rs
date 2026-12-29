@@ -1154,3 +1154,21 @@ fn landing_ignores_new_drags_and_consumes_the_release() {
     let landed = drag_state(2, 3, 3);
     assert_eq!((landed.drag, landed.release, landed.cancel), (0, 2, 1));
 }
+
+#[test]
+fn reveal_launch_uses_the_presented_position_or_one_viewport_from_the_target() {
+    for (shown, target, height, limit, expected, near) in [
+        (330., 410., 100., 500., 330., true),
+        (0., 410., 100., 500., 310., false),
+        (250., 100., 200., 500., 250., true),
+        (0., 400., 200., 500., 200., false),
+        (700., 100., 200., 500., 300., false),
+        (780., 910., 200., 1800., 780., true),
+        (100., 910., 200., 1800., 710., false),
+        (1700., 910., 200., 1800., 1110., false),
+        (1110., 910., 200., 1800., 1110., true),
+    ] {
+        let result = launch(shown, target, height, limit);
+        assert_eq!((result.value, result.possible), (expected, near));
+    }
+}

@@ -121,6 +121,8 @@ def page(path):
 def local(swift, folder):
     generated = folder / "generated"
     subprocess.run([swift, "generate", generated], check=True)
+    commit = subprocess.check_output(["git", "-C", os.environ["LOOM_DEMOS_DIR"], "rev-parse", "HEAD"])
+    (generated / "loom-demo-commit").write_bytes(commit)
     fixture = ROOT / "Tests/Fixtures/demos/message-finder.mock.json"
     shutil.copyfile(fixture, generated / "gallery/game-message-finder/page.mock.json")
     yield from sorted(generated.glob("gallery/*/page.loom"))
@@ -130,7 +132,7 @@ def local(swift, folder):
         yield target
     for name in sorted(subprocess.check_output(["git", "ls-files", "*.loom", "*.loomb"], cwd=ROOT, text=True).splitlines()):
         source = ROOT / name
-        if not page(source):
+        if not page(source) or name.startswith("Tests/Fixtures/gallery/"):
             continue
         if "LoomLayoutBench/Scenes/Scenarios/" in name:
             target = generated / source.name

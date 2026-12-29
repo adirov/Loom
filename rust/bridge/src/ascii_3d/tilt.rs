@@ -56,7 +56,7 @@ impl Focus {
 
 pub(crate) fn level(sigma: f32) -> f32 {
     let mut level = 0.;
-    for (index, [low, high]) in RADII.array_windows().copied().enumerate() {
+    for (index, (&low, &high)) in RADII.iter().zip(&RADII[1..]).enumerate() {
         if sigma > low {
             level = index as f32
                 + ((sigma * sigma - low * low) / (high * high - low * low)).clamp(0., 1.);

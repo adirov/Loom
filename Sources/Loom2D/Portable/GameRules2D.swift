@@ -20,43 +20,6 @@ class LoomGameRules2D {
         var drawing: P2GameDrawing?
     }
 
-    struct Tilemap {
-        weak var element: Element?
-        var spec: Value = .null
-        var mapValue: Value
-        var map: LoomTilemap
-        var scale: Float = 1
-        var origin: CGPoint
-        var draw: Set<String>?
-        var collide = true
-        var category: UInt32 = 1
-        var mask: UInt32 = .max
-        var friction: Float = 0.6
-        var atlasKeys: [String]
-        var bodies: [Int32] = []
-        var dirty: [Bool] = []
-        var anyDirty = true
-        var changes: [Int] = []
-        private(set) var lastChange = 0
-        var triggers: [String] = []
-        var blocked: [UInt8]?
-        var collisionCodes: LoomTileCodeTable?
-        var drawing: P2GameDrawing?
-        var layout: P2TileLayout { P2TileLayout(map, origin: origin, scale: scale) }
-        var columns: Int { layout.columns }
-        var rows: Int { layout.rows }
-
-        private static var changeCount = 0
-
-        mutating func changed(chunk: Int? = nil) {
-            Self.changeCount += 1
-            lastChange = Self.changeCount
-            if let chunk { changes[chunk] = lastChange } else { changes = Array(repeating: lastChange, count: columns * rows) }
-        }
-    }
-
-    static let chunkTiles = P2TileLayout.chunkTiles
-
     var clock = LoomFixedClock(hz: 120), tickEvery = Int.max, fixedTicking = false
     var declaredLayers: [String] = [], layerNames: [String] = []
     var worldSize: CGSize?
@@ -70,10 +33,7 @@ class LoomGameRules2D {
     var camera: P2Camera?, rig = LoomCameraRig()
     var cameraShown = CGPoint(x: CGFloat.nan, y: CGFloat.nan), cameraZoomShown: CGFloat = 1, cameraSizeShown = CGSize.zero
     var sprites: [Sprite] = [], spriteIndex: [ObjectIdentifier: Int] = [:]
-    var tilemaps: [Tilemap] = [], tilemapIndex: [ObjectIdentifier: Int] = [:], tileBodies: [Int32: Int] = [:]
     var arts: [String: LoomPixelArt] = [:]
-    let pathfinder = LoomGridPathfinder()
-    var pathScratch: [SIMD2<Int32>] = []
 
     var wantsClock: Bool {
         !controllers.isEmpty || fixedTicking || sprites.contains(where: Self.animates) || camera?.motion.moving == true

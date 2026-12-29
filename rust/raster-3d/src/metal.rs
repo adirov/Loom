@@ -204,11 +204,17 @@ impl Draw {
         }
         self.alpha.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let has_alpha = !self.alpha.is_empty();
-        let joints = scene
-            .instances
-            .iter()
-            .try_fold(0usize, |n, item| n.checked_add(item.mesh.1.as_ref().map_or(0, |pose| pose.len())))
-            .ok_or(Error::Limit)?;
+        let poses = || {
+            let mut last = None;
+            scene.instances.iter().map(move |item| {
+                let pose = item.mesh.1.as_ref();
+                let repeated = pose.zip(last).is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b));
+                last = pose;
+                (pose, repeated)
+            })
+        };
+        let palettes = || poses().filter_map(|(p, repeated)| p.filter(|_| !repeated));
+        let joints = palettes().try_fold(0usize, |n, p| n.checked_add(p.len())).ok_or(Error::Limit)?;
         let size = 32
             + UNIFORMS
             + count
@@ -243,14 +249,17 @@ impl Draw {
                 .flat_map(u32::to_le_bytes),
         );
         uniforms(scene, bytes);
-        let mut offset = 0u32;
-        for item in &scene.instances {
+        let mut end = 0u32;
+        for (item, (pose, repeated)) in scene.instances.iter().zip(poses()) {
             let surface = &item.surface;
-            let bones = item.mesh.1.as_ref().map_or(0, |m| m.len() as u32);
+            let bones = pose.map_or(0, |m| m.len() as u32);
+            if !repeated {
+                end += bones;
+            }
+            let offset = end - bones;
             let params = parameters(surface, item.mesh.0.model.is_some());
             floats(bytes, item.transform.into_iter().flatten());
             bytes.extend([item.color, params, offset, bones].into_iter().flat_map(u32::to_le_bytes));
-            offset += bones;
             self.inputs.push(Input {
                 mesh: item.mesh.clone(),
                 textures: [
@@ -261,11 +270,9 @@ impl Draw {
                 ],
             });
         }
-        for item in &scene.instances {
-            if let Some(pose) = &item.mesh.1 {
-                for matrix in pose.iter() {
-                    floats(bytes, matrix.iter().flatten().copied());
-                }
+        for pose in palettes() {
+            for matrix in pose.iter() {
+                floats(bytes, matrix.iter().flatten().copied());
             }
         }
         for item in &scene.instances {

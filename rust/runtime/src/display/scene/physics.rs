@@ -4,6 +4,9 @@ mod confetti;
 mod grab;
 pub(crate) mod events;
 mod layers;
+mod tiles;
+mod camera;
+pub(super) use tiles::{MapSource, Material};
 pub(in crate::display) mod letters;
 mod movement;
 pub(in crate::display) mod links;
@@ -68,6 +71,19 @@ pub(in crate::display) struct Config {
 }
 
 impl Config {
+    fn timing(&self, clock: &mut FixedClock, trust: Trust) -> i64 {
+        let speed = if trust == Trust::Untrusted { self.time_scale.min(1.) } else { self.time_scale };
+        clock.set_hz(self.hz);
+        clock.set_max_steps((4 * speed.ceil().max(1.) as i64).min(16));
+        clock.set_time_scale(speed);
+        let cap = match trust {
+            Trust::App => 60.,
+            Trust::User => 30.,
+            Trust::Untrusted => 15.,
+        };
+        FixedClock::ticks_every(self.hz, self.tick_hz.min(cap))
+    }
+
     pub(super) fn focused(&self, focused: bool) -> Self {
         let mut config = self.clone();
         config.paused |= config.continuous && !focused;
@@ -354,9 +370,11 @@ impl super::Scene {
 struct Simulation {
     config: Config,
     camera: Option<[f64; 3]>,
+    tracking: Option<Box<camera::Tracking>>,
     size: [f64; 2],
     names: LayerNames,
     world: World,
+    maps: Vec<Arc<std::sync::Mutex<loom_scene_2d::Tiles>>>,
     controllers: loom_scene_2d::Controllers,
     held: loom_game::PlatformerInput,
     clock: FixedClock,
@@ -367,6 +385,7 @@ struct Simulation {
     shattered: Map<InstanceId, (Body, bool)>,
     drawn: bool,
     reset_pending: bool,
+    refused_at_limit: bool,
     joints: usize,
     joint_limit: usize,
     limit: usize,
@@ -436,7 +455,14 @@ impl Simulations {
             sim.config.paused = config.paused;
             sim.time = time;
         }
+        if (sim.config.hz, sim.config.tick_hz, sim.config.time_scale) != (config.hz, config.tick_hz, config.time_scale) {
+            sim.tick_every = config.timing(&mut sim.clock, trust);
+            sim.config.hz = config.hz;
+            sim.config.tick_hz = config.tick_hz;
+            sim.config.time_scale = config.time_scale;
+        }
         if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
+            sim.release_maps();
             **sim = Simulation::new(config, size, trust, time);
         }
         sim.camera = None;
@@ -568,10 +594,16 @@ impl Simulations {
         self.primary = self.first.take();
         self.worlds.retain(|_, sim| {
             if !std::mem::take(&mut sim.drawn) {
+                sim.release_maps();
                 return false;
             }
             sim.release();
             sim.release_letters();
+            if std::mem::take(&mut sim.refused_at_limit) && sim.has_space() {
+                self.changed = true;
+                moving = true;
+            }
+            if sim.camera.is_none() { sim.tracking = None; }
             sim.shattered.retain(|_, (_, drawn)| std::mem::take(drawn));
             for m in sim.members.values_mut() {
                 m.drawn = false;
@@ -594,7 +626,10 @@ impl Simulations {
 impl Simulation {
     fn active(&self) -> bool {
         !self.config.paused && (self.world.awake_body_count() > 0 || self.softs_move()
+            || self.tracking.as_ref().is_some_and(|t| t.state.moving() || t.reaim || t.pending > 0.)
             || self.heard.keeps_time() || self.held != Default::default()
+            || self.controllers.iter().any(|c| c.input != Default::default() || c.state.velocity != [0.; 2]
+                || !c.state.grounded && self.world.def().gravity.y * c.gravity_scale != 0.)
             || !self.drives.is_empty() || self.confetti.active() || self.letters_active())
     }
 
@@ -615,6 +650,7 @@ impl Simulation {
         self.world.step(self.clock.dt() as f32, self.config.substeps);
         self.drive(true);
         self.break_ties();
+        self.step_camera();
     }
 
     fn show(&mut self) {
@@ -646,13 +682,8 @@ impl Simulation {
             Trust::User => (1000, 1000),
             Trust::App => (4000, 4000),
         };
-        let speed = if trust == Trust::Untrusted {
-            config.time_scale.min(1.)
-        } else {
-            config.time_scale
-        };
-        let mut clock = FixedClock::new(config.hz, (4 * speed.ceil().max(1.) as i64).min(16));
-        clock.set_time_scale(speed);
+        let mut clock = FixedClock::new(config.hz, 4);
+        let tick_every = config.timing(&mut clock, trust);
         let mut world = World::new(WorldDef {
             gravity: config.gravity / config.scale,
             max_bodies: limit + 2,
@@ -685,19 +716,14 @@ impl Simulation {
         }
         Self {
             camera: None,
+            tracking: None,
             names: LayerNames::declared(&config.layers),
             size,
             world,
+            maps: Vec::new(),
             controllers: Default::default(),
             held: Default::default(),
-            tick_every: FixedClock::ticks_every(
-                config.hz,
-                config.tick_hz.min(match trust {
-                    Trust::App => 60.,
-                    Trust::User => 30.,
-                    Trust::Untrusted => 15.,
-                }),
-            ),
+            tick_every,
             clock,
             time,
             members: Map::default(),
@@ -705,6 +731,7 @@ impl Simulation {
             shattered: Map::default(),
             drawn: true,
             reset_pending: false,
+            refused_at_limit: false,
             joints: 0,
             joint_limit,
             limit: limit as usize,
@@ -752,9 +779,17 @@ impl Simulation {
         }
     }
 
+    fn has_space(&self) -> bool {
+        self.members.len() + self.letter_count() < self.config.limit.min(self.limit)
+    }
+
     fn add(&mut self, key: InstanceId, item: Item, position: V2, angle: f32) -> Option<i32> {
         let Item { body, links, label, circle, corner, size, layout, .. } = item;
-        if self.members.len() + self.letter_count() >= self.config.limit.min(self.limit) || !(size[0] > 0. && size[1] > 0.) {
+        if !(size[0] > 0. && size[1] > 0.) {
+            return None;
+        }
+        if !self.has_space() {
+            self.refused_at_limit = true;
             return None;
         }
         let s = self.config.scale;

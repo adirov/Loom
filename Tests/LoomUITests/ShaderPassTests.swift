@@ -449,14 +449,14 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertGreaterThan(state.draws, 0)
         view.runtime.set("r", .int(10))
         for _ in 0..<30 { clock.advance() }
-        let mid = try XCTUnwrap(state.shownPasses.first?.radius)
+        let mid = try XCTUnwrap(state.passes.first?.radius)
         XCTAssertGreaterThan(mid, 3)
         XCTAssertLessThan(mid, 7)
         for _ in 0..<40 { clock.advance() }
-        XCTAssertEqual(state.shownPasses.first?.radius, 10)
+        XCTAssertEqual(state.passes.first?.radius, 10)
         view.runtime.set("r", .int(0))
         clock.advance()
-        XCTAssertLessThan(try XCTUnwrap(state.shownPasses.first?.radius), 10)
+        XCTAssertLessThan(try XCTUnwrap(state.passes.first?.radius), 10)
     }
     #endif
 }

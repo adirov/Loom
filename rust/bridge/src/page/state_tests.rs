@@ -4512,3 +4512,65 @@ fn a_name_keeps_its_place_until_the_page_is_laid_out_with_the_new_state() {
     assert_eq!((places("back"), places("search"), places("more")), (at(0.), at(310.), at(360.)));
     assert!(crate::free(page));
 }
+
+#[test]
+fn tab_elements_find_outermost_items_in_the_named_container() {
+    use loom_runtime::{
+        binary::DecodeProfile,
+        controls::{tab_elements::Elements, tabs::Settings},
+        document::decode,
+        model::{Trust, Value},
+        session::Session,
+    };
+
+    let source = r#"
+        state options = ["selected": 2, "reorder": true, "hidden": true]
+        state label = "tabs"
+        VStack {
+            HStack {
+                HStack {
+                    VStack { Text("in").id("tabs.item.inner") }.id("tabs.item.a")
+                    HStack { Text("b").id("tabs.item.b") }
+                    Text("x").id("other.item.c")
+                    Segments(items: ["1", "2"], selected: 0)
+                }.id("tabs.items")
+                Text("outside").id("tabs.item.d")
+            }.id("tabs")
+            HStack { Text("a").id("hidden.item.a") }.hidden(true).id("hidden")
+        }
+    "#;
+    let mut elements = Elements::default();
+    for (container, expected) in [
+        ("tabs.items", &["tabs.item.a", "tabs.item.b"][..]),
+        ("row", &["tabs.item.a", "tabs.item.b", "tabs.item.d"][..]),
+    ] {
+        let bytes = motion_tests::test_document(&source.replace("tabs.items", container));
+        let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let values = session.values();
+        assert_eq!(
+            Settings::read(values, session.state()[0]).unwrap(),
+            Settings { selected: 2, reorder: true, hidden: true }
+        );
+        for value in [Value::Null, session.state()[1]] {
+            assert_eq!(Settings::read(values, value).unwrap(), Settings::default());
+        }
+        assert!(elements.sync(&session, "tabs").unwrap());
+        assert!(elements.has_segments);
+        let group = elements.group.unwrap();
+        let row = elements.container.unwrap();
+        assert_eq!(elements.id(values, group).unwrap(), "tabs");
+        if container == "tabs.items" {
+            assert_eq!(elements.id(values, row).unwrap(), container);
+            assert_eq!(session.instances()[row as usize].parent, Some(group));
+            assert_ne!(session.instances()[group as usize].parent, Some(row));
+        } else {
+            assert_eq!(row, group);
+        }
+        let ids: Vec<_> = elements.items.iter().map(|&item| elements.id(values, item).unwrap()).collect();
+        assert_eq!(ids, expected);
+        for absent in ["missing", "hidden"] {
+            assert!(!elements.sync(&session, absent).unwrap());
+            assert!(elements.items.is_empty());
+        }
+    }
+}

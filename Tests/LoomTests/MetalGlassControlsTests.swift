@@ -310,19 +310,6 @@ final class MetalGlassControlsTests: XCTestCase {
         }
     }
 
-    func testTransactionsCountDeliveredFrames() throws {
-        let all = (0..<20).map { 1 + Double($0) * 0.00625 }
-        func start(without lost: Set<Int>) throws -> Double {
-            let grid = try XCTUnwrap(MetalGlassSegmentedLens.FrameGrid(targets: all.enumerated().filter { !lost.contains($0.offset) }.map(\.element)))
-            return grid.deliveredTarget(after: all[4] + 0.0006, frames: 2)
-        }
-        XCTAssertEqual(try start(without: []), all[7], accuracy: 1e-9)
-        XCTAssertEqual(try start(without: [6]), all[8], accuracy: 1e-9)
-        XCTAssertEqual(try start(without: [6, 7]), all[9], accuracy: 1e-9)
-        XCTAssertEqual(try start(without: [9]), all[7], accuracy: 1e-9)
-        XCTAssertEqual(try start(without: [5]), all[7], accuracy: 1e-9)
-    }
-
     func testDragStretchScalesThePressedSlotByOneAmount() {
         for (size, height) in [(MetalGlassSegmentSize.extraLarge, 36.0), (.large, 28), (.regular, 25)] {
             let l = MetalGlassSegmentedLayout(labels: ["One", "Two", "Three"], advances: [24, 25, 36], size: size)

@@ -396,12 +396,3 @@ extension Typesetter {
         return ChartLegendState.measureChart(options: e.style.chartOptions, maxWidth: width, textWidth: measure)
     }
 }
-
-extension Screen {
-    func zoomChart(_ e: Element, _ p: CGPoint) -> Bool {
-        let state = ChartState.of(e), click = state.click(at: p, in: e.frame.size)
-        ChartCard(around: e).show(click, on: state)
-        runtime.performChartClick(click, on: e)
-        return click != .none
-    }
-}

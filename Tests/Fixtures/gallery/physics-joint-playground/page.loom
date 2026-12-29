@@ -1,0 +1,18 @@
+import p2d
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("Joints playground").font(.title)
+    Text("Pull either weight, then drag a spoke to turn both wheels.").font(.caption).color(.secondary)
+    Button("Reset") { p2d.reset() }
+    Physics(gravity: [0, 460]) {
+        Circle().fill("#63d7c5").frame(width: 38, height: 38).offset(x: 23, y: 119).body(.dynamic, drag: true, material: .wood).id("weightA")
+        Circle().fill("#f9b16c").frame(width: 38, height: 38).offset(x: 101, y: 184).body(.dynamic, drag: true, material: .wood)
+            .joint(to: "weightA", kind: .pulley, anchor: [42, 46], pulleyAnchor: [120, 46], ratio: 1).id("weightB")
+        Rect().fill("#91a5fa").frame(width: 62, height: 22).offset(x: 169, y: 73).body(.dynamic, drag: true)
+            .joint(kind: .revolute, motor: 35, torque: 1.5).id("driver")
+        Rect().fill("#d7a0f6").frame(width: 56, height: 22).offset(x: 232, y: 73).body(.dynamic, drag: true)
+            .joint(kind: .revolute).joint(to: "driver", kind: .gear, ratio: 1.5).id("driven")
+        Rect().fill("#6abdf6").frame(width: 46, height: 30).offset(x: 310, y: 122).cornerRadius(7).body(.dynamic, drag: true)
+            .joint(kind: .spring, anchor: [333, 55], length: 40, hertz: 2, damping: 0.35, breakImpulse: 12).id("spring")
+    }.frame(width: 400, height: 292).background("#182234").cornerRadius(12).clip()
+}.padding(16)

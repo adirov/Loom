@@ -398,24 +398,6 @@ public final class MetalGlassSegmentedLens {
             self.period = period
         }
 
-        public init?(targets: [Double]) {
-            let ts = targets.sorted()
-            guard ts.count >= 2 else { return nil }
-            var ds = zip(ts.dropFirst(), ts).map { $0 - $1 }.filter { $0 > 1e-4 }.sorted()
-            guard !ds.isEmpty else { return nil }
-            let med = ds[ds.count / 2]
-            ds = ds.filter { abs($0 - med) < 0.25 * med }
-            var p = ds.reduce(0, +) / Double(max(ds.count, 1))
-            let k = ts.map { (($0 - ts[0]) / p).rounded() }
-            let n = Double(ts.count), sk = k.reduce(0, +), st = ts.reduce(0, +)
-            let skk = k.reduce(0) { $0 + $1 * $1 }, skt = zip(k, ts).reduce(0) { $0 + $1.0 * $1.1 }
-            let den = n * skk - sk * sk
-            if den > 0 { p = (n * skt - sk * st) / den }
-            origin = (st - p * sk) / n
-            period = p
-            known = ts
-        }
-
         public var linkTimes: [Double] = []
 
         public private(set) var live = false
@@ -452,14 +434,6 @@ public final class MetalGlassSegmentedLens {
                 if live, t0 == predicted, lo < known.count { t0 = known[lo] }
             }
             return t0 + startOffset
-        }
-
-        public func deliveredTarget(after t: Double, frames n: Int) -> Double {
-            let u0 = origin + (((t - callbackWindow - origin) / period).rounded(.up) + 1) * period
-            let lo = known.prefixEnd { $0 < u0 - period / 4 }
-            guard lo < known.count, known[lo] - u0 < period / 2 else { return target(after: t, frames: n) }
-            if lo + n < known.count { return known[lo + n] + startOffset }
-            return known[known.count - 1] + Double(lo + n - known.count + 1) * period + startOffset
         }
 
         public func delivered(_ target: Double) -> Bool {

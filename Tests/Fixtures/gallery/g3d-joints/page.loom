@@ -1,0 +1,56 @@
+title "Loom3D: joints and motors"
+// .joint3d(kind:) in 3D: a motorised hinge turnstile, a slider lift, a chain of ball joints, a spring and a fixed pair
+import g3d
+
+state speed = 60.0
+state lift = 0.8
+state kicks = 0
+
+on key(code, down) {
+    if down && (code == "left" || code == "a") { speed = max(-240, speed - 30); g3d.motor("turnstile", speed) }
+    if down && (code == "right" || code == "d") { speed = min(240, speed + 30); g3d.motor("turnstile", speed) }
+    if down && (code == "up" || code == "w") { lift = 1.2; g3d.motor("lift", lift) }
+    if down && (code == "down" || code == "s") { lift = -1.2; g3d.motor("lift", lift) }
+    if down && code == "space" { kicks += 1; g3d.push("link5", 4, 0, -3) }
+    if down && code == "r" { speed = 60.0; lift = 0.8; g3d.reset() }
+}
+
+on tap3d(id, x, y, z) { if id != "" { g3d.push(id, 0, 5, 0) } }
+
+VStack(spacing: 12, alignment: .leading) {
+    VStack(spacing: 2, alignment: .leading) {
+        Text("Joints and motors in 3D").font(.title)
+        Text("Click the scene first · ← → change the turnstile hinge motor · ↑ ↓ drive the slider lift · Space kicks the ball-joint chain · click a body to pop it up · R resets").font(.caption).color(.secondary)
+    }
+    Wrap(10) {
+        Text("Hinge motor \(round(speed))°/s").font(.caption).monospaced("digits")
+        Slider(value: $speed, min: -240, max: 240).frame(width: 180).onChange { g3d.motor("turnstile", newValue) }.id("j3d.speed")
+        Button("Lift ↑") { g3d.motor("lift", 1.2) }.id("j3d.up")
+        Button("Lift ↓") { g3d.motor("lift", -1.2) }.id("j3d.down")
+        Button("Kick chain") { g3d.push("link5", 4, 0, -3) }.id("j3d.kick")
+        Button("Reset") { speed = 60.0; lift = 0.8; g3d.reset() }.id("j3d.reset")
+    }
+    Scene3D(camera: .perspective(fov: 45, position: [0, 6, 11], target: [0, 1.5, 0]), background: "#e9eef6") {
+        Light(.ambient, intensity: 0.5)
+        Light(.directional, intensity: 0.85, direction: [-0.4, -1, -0.5])
+        Mesh(.plane).size([30, 1, 30]).color("#cdd5e2").body3d(.static, friction: 0.8)
+        Mesh(.cylinder).size([0.3, 1.2, 0.3]).position([-3, 0.6, 0]).color("#6b7280").body3d(.static).id("post")
+        Group {
+            Mesh(.box).size([3, 0.25, 0.25]).color("#e5484d")
+            Mesh(.box).size([0.25, 0.25, 3]).color("#e5484d")
+        }.position([-3, 1.35, 0]).body3d(.dynamic, density: 1).joint3d(to: "post", kind: .hinge, axis: [0, 1, 0], at: [0, 0, 0], anchor: [0, 0.75, 0], motor: 60, force: 3000).id("turnstile")
+        for i in range(5) key i {
+            Mesh(.sphere).size(0.45).position([-3.9 + (i % 3) * 0.9, 0.25, 1.5 + floor(i / 3) * 0.9 - 2.7]).material(.pbr(hsl(i * 60, 70, 55), roughness: 0.3)).body3d(.dynamic, density: 0.5, restitution: 0.4).id("ball\(i)")
+        }
+        Mesh(.box).size([0.2, 4, 0.2]).position([3.4, 2, -1]).color("#6b7280").body3d(.static).id("rail")
+        Mesh(.box).size([1.2, 0.2, 1.2]).position([3.4, 0.8, -0.3]).color("#4c8bf5").body3d(.dynamic, density: 3).joint3d(to: "rail", kind: .slider, axis: [0, 1, 0], lower: -0.7, upper: 1.8, motor: 0.8, force: 2000).id("lift")
+        Mesh(.box).size(0.5).position([3.4, 1.2, -0.3]).color("#34c759").body3d(.dynamic).id("rider")
+        Mesh(.box).size([0.4, 0.2, 0.4]).position([0.6, 4.6, -1]).color("#6b7280").body3d(.static).id("hook")
+        for i in range(6) key i {
+            Mesh(.sphere).size(0.32).position([0.6, 4.2 - i * 0.42, -1]).material(.pbr("#c0c4cc", roughness: 0.3, metalness: 0.8)).body3d(.dynamic, density: 2).joint3d(to: i == 0 ? "hook" : "link\(i - 1)", kind: .ball, at: [0, 0.21, 0], anchor: i == 0 ? [0, -0.1, 0] : [0, -0.21, 0]).id("link\(i)")
+        }
+        Mesh(.box).size(0.6).position([0.6, 2.2, 1.4]).color("#ff9f43").body3d(.dynamic).joint3d(kind: .spring, anchor: [0.6, 3.4, 1.4], hertz: 3, damping: 0.05).id("spring")
+        Mesh(.box).size([0.8, 0.4, 0.4]).position([-1, 0.2, 2.2]).color("#a259ff").body3d(.dynamic).id("fixedA")
+        Mesh(.sphere).size(0.5).position([-0.4, 0.25, 2.2]).color("#a259ff").body3d(.dynamic).joint3d(to: "fixedA", kind: .fixed).id("fixedB")
+    }.frame(height: 400).fillWidth().cornerRadius(14).clip().id("j3d.scene")
+}.padding(20)

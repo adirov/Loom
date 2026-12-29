@@ -140,7 +140,7 @@ extension LoomHostedMediaHost {
         LoomLayerTransaction.begin(animated: false)
         let previous = l.hostedSize
         l.hostedSize = l.bounds.size
-        LoomHostedLayersPlan.syncLayer(h, element: e, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme) { l.animating ? l.curve : nil }
+        LoomHostedLayersPlan.syncLayer(h, element: e, bounds: l.bounds, previousSize: previous, scale: scale, space: space, theme: theme)
         LoomLayerTransaction.commit()
         if h is LoomHostedMotionLayer { showHosted(l, hostsShown) }
     }

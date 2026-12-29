@@ -6,6 +6,7 @@ mod config;
 mod edges;
 mod grid;
 mod image;
+mod uniforms;
 
 pub use cells::{Analyzer, Table};
 pub use color::display_byte;

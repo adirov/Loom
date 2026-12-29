@@ -646,14 +646,4 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(w.awakeBodyCount, 0)
         XCTAssertTrue(w.isSleeping)
     }
-
-    func testMovingDynamicPairsCreateSingleContact() {
-        let w = P2World()
-        let a = w.createBody(P2BodyDef(type: .dynamic, position: V2(0, 0)))
-        let b = w.createBody(P2BodyDef(type: .dynamic, position: V2(0.5, 0)))
-        w.addShape(a, .box(0.5, 0.5))
-        w.addShape(b, .box(0.5, 0.5))
-        w.updatePairs()
-        XCTAssertEqual(w.contactCount, 1)
-    }
 }

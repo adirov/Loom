@@ -6593,6 +6593,43 @@ fn a_frames_picture_asks_to_be_drawn_again_only_when_an_answer_arrives() {
 }
 
 #[test]
+fn identical_loop_frames_only_keep_pace_when_the_player_emits_events() {
+    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
+    let _guard = media::tests::exclusive();
+    let mut players = resources::MediaPlayers::default();
+    let mut show = |name, emits| {
+        players.begin(0., true, [7].into_iter());
+        let id = players.frame_picture(7, 0, name, [2, 2], emits).id;
+        players.finish_frames();
+        (id, players.moves(), players.waits(true))
+    };
+    for (name, key, frames, stride, changes, idle) in [
+        ("frames:equal:loop", b"equal".as_slice(), 2, 8, false, true),
+        ("frames:padded:loop", b"padded".as_slice(), 2, 12, false, true),
+        ("frames:varied:loop", b"varied".as_slice(), 2, 8, true, false),
+        ("frames:partial:loop", b"partial".as_slice(), 5, 8, false, false),
+    ] {
+        assert_eq!(show(name, false).0, 0);
+        assert_eq!(taken_ask(), (1, 0, key.to_vec()));
+        loom_frames_opened(key.into(), 2, 2, frames, 1, false);
+        assert_eq!(show(name, false).0, 0);
+        let (kind, request, _) = taken_ask();
+        assert_eq!(kind, 2);
+        let row = stride as usize;
+        let mut pixels = vec![255; row * 2 * frames.min(4) as usize];
+        if changes { pixels[row * 2] = 0; }
+        if row > 8 { pixels[8..row].fill(0); }
+        assert!(loom_frames_deliver(request, stride, pixels.as_slice().into()));
+        let (id, moves, waits) = show(name, false);
+        assert_ne!(id, 0);
+        assert_eq!((moves, waits), (!idle, idle));
+        let (id, moves, waits) = show(name, true);
+        assert_ne!(id, 0);
+        assert_eq!((moves, waits), (true, false));
+    }
+}
+
+#[test]
 fn a_frames_picture_is_released_after_its_element() {
     use media::frame_pictures::{loom_frames_deliver, loom_frames_opened};
     let _guard = media::tests::exclusive();

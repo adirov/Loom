@@ -64,7 +64,8 @@ final class WindowFramesStageTests: LayerWindowTestCase {
         draw(at: 1.02)
         XCTAssertEqual(order, [])
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in order.append("step") }
-        stage.screen.wheelRoll = (stage.screen.runtime.root, .zero, .init(rest: 8, hidden: 8, speed: 0, time: -1))
+        _ = stage.screen.turnRustPage(.zero, dx: 0, dy: 8, precise: false)
+        XCTAssertNotNil(stage.screen.wheelRoll)
         draw(at: 1.04)
         XCTAssertEqual(order, ["step", "drawing, then the wheel"])
         XCTAssertNil(stage.screen.wheelRoll)

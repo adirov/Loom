@@ -13,6 +13,8 @@ public struct PreviewSheetLayout {
         }
     }
 
+    public static let pixelBudget = Int(loom_code_sheet_budget())
+
     public let width: Int
     public let height: Int
     private let grid: LoomCodeSheet

@@ -406,7 +406,10 @@ impl<'a> Builder<'a> {
                 return Some(Paint::None);
             };
             let mut reference = text::trimmed(v.get(text::offset(v, 4)..close).unwrap_or(""));
-            if text::starts_with(reference, "\"") || text::starts_with(reference, "'") {
+            if let Some((_, quote @ ("\"" | "'"))) = text::clusters(reference).next() {
+                if text::count(reference) < 2 || !text::ends_with(reference, quote) {
+                    return None;
+                }
                 reference = text::drop_ends(reference);
             }
             let spare = text::trimmed(&v[close + 1..]);

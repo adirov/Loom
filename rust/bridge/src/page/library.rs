@@ -514,3 +514,149 @@ fn host_grants_follow_trust_and_block_sensitive_overloads_independently() {
     assert_eq!(blur_limit(1), 200.0);
     assert_eq!(blur_limit(2), 200.0);
 }
+
+pub(crate) fn locale_flags(name: &str) -> u8 {
+    if !loom_runtime::environment::locale_name(name) {
+        return 0;
+    }
+    let plain = |tag: &str| tag.len() <= 8 && !tag.contains(['=', '.', '@']);
+    let (base, keyword) = name.split_once('@').map_or((name, None), |(s, k)| (s, Some(k)));
+    let (name_part, encoding) = base.split_once('.').map_or((base, None), |(s, e)| (s, Some(e)));
+    let mut tags = name_part.split(['-', '_']);
+    if tags.next().is_none_or(|s| s.len() < 2 || !plain(s)) || !tags.all(plain) {
+        return 1;
+    }
+    if let Some(encoding) = encoding {
+        let mut parts = encoding.split('-');
+        if encoding.contains('_') || parts.clone().count() > 2 || !parts.all(|s| !s.is_empty() && plain(s)) {
+            return 1;
+        }
+    }
+    if let Some(k) = keyword {
+        let mut pair = k.split('=');
+        if pair.clone().count() != 2 || !pair.all(|s| !s.is_empty() && !s.contains(['@', '.'])) {
+            return 1;
+        }
+    }
+    if name.split(['-', '_', '@', '=']).any(|s| s.eq_ignore_ascii_case("nu") || s.eq_ignore_ascii_case("numbers")) { 3 } else { 2 }
+}
+
+pub(crate) fn calendar(pattern: usize, default: bool, name: &str) -> u8 {
+    use loom_runtime::environment;
+    if !environment::date_pattern(pattern) {
+        return 0;
+    }
+    match environment::calendar(if default { "locale" } else { name }) {
+        Some(false) => 1,
+        Some(true) => 2,
+        None => 0,
+    }
+}
+
+pub(crate) fn zone_field(field: &str) -> u8 {
+    match field {
+        "z" | "zz" | "zzz" => 1,
+        "v" => 2,
+        "vvvv" => 3,
+        "V" => 4,
+        "VV" => 5,
+        "VVV" => 6,
+        "VVVV" => 7,
+        _ if field.starts_with('z') => 8,
+        _ => 0,
+    }
+}
+
+pub(crate) fn duration(n: f64) -> isize {
+    if !loom_runtime::environment::valid_duration(n) {
+        return -2;
+    }
+    if n >= 86370.0 {
+        return -1;
+    }
+    let whole = n as isize;
+    if whole >= 3600 && whole % 3600 >= 60 { (whole + 30) / 60 * 60 } else { whole }
+}
+
+fn pattern(source: &str, mut replace: impl FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut literal = String::new();
+    let mut quoted = false;
+    let flush = |out: &mut String, literal: &mut String| {
+        let quotes = !literal.bytes().all(|b| b == 39);
+        if quotes { out.push('\''); }
+        out.push_str(literal);
+        if quotes { out.push('\''); }
+        literal.clear();
+    };
+    let mut iter = source.char_indices().peekable();
+    while let Some((start, c)) = iter.next() {
+        if c == '\'' {
+            if iter.next_if(|&(_, v)| v == '\'').is_some() {
+                literal.push_str("''");
+            } else {
+                quoted = !quoted;
+            }
+        } else if quoted || !c.is_ascii_alphabetic() {
+            literal.push(c);
+        } else {
+            while iter.next_if(|&(_, v)| v == c).is_some() {}
+            let end = iter.peek().map_or(source.len(), |&(i, _)| i);
+            let field = &source[start..end];
+            if let Some(s) = replace(field) {
+                for ch in s.chars() {
+                    literal.push(ch);
+                    if ch == '\'' { literal.push(ch); }
+                }
+            } else {
+                flush(&mut out, &mut literal);
+                out.push_str(field);
+            }
+        }
+    }
+    flush(&mut out, &mut literal);
+    out
+}
+
+pub(crate) fn fields(source: &str) -> crate::LoomBridgeAnswer {
+    crate::bytes(|| {
+        let mut fields = Vec::new();
+        pattern(source, |field| { fields.push(field.to_owned()); None });
+        let mut writer = Writer(Vec::new());
+        writer.count(fields.len())?;
+        for field in fields { writer.string(&field)?; }
+        Some(writer.0)
+    })
+}
+
+pub(crate) fn replace(source: &str, values: &[u8]) -> crate::LoomBridgeAnswer {
+    crate::bytes(|| packet(values, |row| {
+        let mut replies = list(row)?.iter();
+        Some(pattern(source, |_| replies.next().and_then(|&item| text(item)).map(str::to_owned)).into_bytes())
+    }))
+}
+
+#[test]
+fn locale_components_and_pattern_quotes_match_the_host() {
+    assert_eq!(calendar(0, true, ""), 0);
+    assert_eq!(calendar(64, true, ""), 1);
+    assert_eq!(calendar(65, false, "current"), 0);
+    assert_eq!(calendar(1, false, "current"), 2);
+    assert_eq!(calendar(1, false, ""), 0);
+    assert_eq!(calendar(1, false, "locale"), 1);
+    for (code, field) in ["y", "zz", "v", "vvvv", "V", "VV", "VVV", "VVVV", "zzzz"].into_iter().enumerate() {
+        assert_eq!(zone_field(field), code as u8);
+    }
+    assert_eq!(locale_flags("en US"), 0);
+    assert_eq!(locale_flags("en_US.UTF-8"), 2);
+    assert_eq!(locale_flags("en-US-u-nu-latn"), 3);
+    assert_eq!(locale_flags("ar@numbers=arab"), 3);
+    assert_eq!(locale_flags("en@numbers="), 1);
+    assert_eq!(locale_flags("en..utf"), 1);
+    assert_eq!(pattern("h z", |field| (field == "z").then(|| "o'clock".to_owned())), "h' o''clock'");
+    assert_eq!(pattern("HH 'z' zzzz", |_| None), "HH' z 'zzzz");
+    assert_eq!(duration(f64::INFINITY), -2);
+    assert_eq!(duration(86370.0), -1);
+    assert_eq!(duration(3659.0), 3659);
+    assert_eq!(duration(3690.0), 3720);
+}

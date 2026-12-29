@@ -51,6 +51,7 @@ pub struct FramePixels {
 pub struct FrameShown {
     pub index: Option<usize>,
     pub moves: bool,
+    pub identical_frames: bool,
     pub tintable: bool,
     pub events: Vec<MediaEvent>,
 }
@@ -82,13 +83,14 @@ struct Pictures<P> {
     failed: bool,
     tintable: bool,
     loops: bool,
+    identical_frames: bool,
     total: usize,
     used: f64,
 }
 
 impl<P> Default for Pictures<P> {
     fn default() -> Self {
-        Self { frames: HashMap::new(), asked: None, latest: None, on_screen: None, failed: false, tintable: false, loops: false, total: 0, used: 0. }
+        Self { frames: HashMap::new(), asked: None, latest: None, on_screen: None, failed: false, tintable: false, loops: false, identical_frames: false, total: 0, used: 0. }
     }
 }
 
@@ -208,7 +210,7 @@ impl<P> FrameStore<P> {
     }
 
     pub fn show(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32) -> FrameShown {
-        let mut shown = FrameShown { index: None, moves: false, tintable: false, events: Vec::new() };
+        let mut shown = FrameShown { index: None, moves: false, identical_frames: false, tintable: false, events: Vec::new() };
         let Some(source) = MediaSource::read(name) else { return shown };
         let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else {
             let turn = self.turns.get(&owner).copied().unwrap_or(0);
@@ -251,6 +253,7 @@ impl<P> FrameStore<P> {
         {
             total = Some(info.frames);
             (pictures.tintable, shown.tintable) = (info.tintable, info.tintable);
+            pictures.identical_frames &= pictures.total == info.frames;
             (pictures.loops, pictures.total) = (pictures.loops || source.repeats(), info.frames);
             let holds = self.is_reduced && source.repeats();
             let every = info.rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize;
@@ -288,6 +291,7 @@ impl<P> FrameStore<P> {
             }
             if pictures.frames.contains_key(&wanted) {
                 (index, shown.moves) = (Some(wanted), plays);
+                shown.identical_frames = source.repeats() && pictures.identical_frames && pictures.frames.len() == info.frames;
             } else {
                 let shared = pictures.latest.filter(|latest| pictures.frames.contains_key(latest)).or(pictures.on_screen);
                 index = index.filter(|own| pictures.frames.contains_key(own)).or(shared.filter(|_| source.repeats()));
@@ -457,6 +461,7 @@ impl<P> FrameStore<P> {
     pub fn retain_pixels(&mut self, is_alive: impl Fn(&P) -> bool) {
         for pictures in self.pictures.values_mut() {
             let bytes = &mut self.bytes;
+            let previous_count = pictures.frames.len();
             pictures.frames.retain(|_, (picture, size)| {
                 let keeps = is_alive(picture);
                 if !keeps {
@@ -464,6 +469,7 @@ impl<P> FrameStore<P> {
                 }
                 keeps
             });
+            pictures.identical_frames &= pictures.frames.len() == previous_count;
             pictures.on_screen = pictures.on_screen.filter(|index| pictures.frames.contains_key(index));
         }
     }
@@ -515,15 +521,18 @@ impl<P> FrameStore<P> {
         is_tight: bool,
         mut make: impl FnMut(&FrameKey, &[u8]) -> Option<P>,
     ) -> bool {
-        let Some((frame, batch)) = self.pictures.iter_mut().find_map(|(frame, pictures)| {
+        let Some((frame, batch, compares_frames)) = self.pictures.iter_mut().find_map(|(frame, pictures)| {
             let batch = pictures.asked.filter(|batch| batch.request == request)?;
             pictures.asked = None;
-            Some((frame.clone(), batch))
+            pictures.identical_frames = false;
+            let compares_frames = pictures.loops && batch.first == 0 && batch.step == 1 && batch.count > 1 && batch.count == pictures.total;
+            Some((frame.clone(), batch, compares_frames))
         }) else {
             return false;
         };
+        let visible_row = frame.width as usize * 4;
         let size = row_bytes.saturating_mul(frame.height as usize);
-        let fits = row_bytes >= frame.width as usize * 4
+        let fits = row_bytes >= visible_row
             && row_bytes <= MAX_ROW_BYTES
             && row_bytes.is_multiple_of(4)
             && size <= MAX_FRAME_BYTES
@@ -534,7 +543,7 @@ impl<P> FrameStore<P> {
             }
             return false;
         }
-        let kept = if is_tight { frame.width as usize * 4 * frame.height as usize } else { size };
+        let kept = if is_tight { visible_row * frame.height as usize } else { size };
         for (number, pixels) in bytes.chunks_exact(size).enumerate() {
             if self.bytes + kept > STORE_BYTES {
                 self.make_room(kept * (batch.count - number));
@@ -554,6 +563,13 @@ impl<P> FrameStore<P> {
             }
             if number == 0 {
                 pictures.latest = Some(index);
+            }
+            if compares_frames && number + 1 == batch.count {
+                let first = &bytes[..size];
+                pictures.identical_frames = bytes.chunks_exact(size).skip(1).all(|pixels| {
+                    if row_bytes == visible_row { return pixels == first; }
+                    pixels.chunks_exact(row_bytes).zip(first.chunks_exact(row_bytes)).all(|(a, b)| a[..visible_row] == b[..visible_row])
+                });
             }
         }
         true

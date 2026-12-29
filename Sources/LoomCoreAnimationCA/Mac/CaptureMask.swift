@@ -59,6 +59,16 @@ public final class LoomCaptureMask: AVSampleBufferDisplayLayer {
         return objc_getAssociatedObject(layer, &requestKey) as? Request
     }
 
+    package static func setRequest(_ request: Request?, on layer: CALayer) {
+        if request == nil {
+            guard hasRequests, objc_getAssociatedObject(layer, &requestKey) != nil else { return }
+            objc_setAssociatedObject(layer, &requestKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return
+        }
+        hasRequests = true
+        objc_setAssociatedObject(layer, &requestKey, request, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
     package static func host(of layer: CALayer) -> CALayer { (layer.mask as? LoomCaptureMask) ?? layer }
 
     package static func install(_ mask: CALayer, on layer: CALayer) {

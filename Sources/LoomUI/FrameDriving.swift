@@ -35,6 +35,14 @@ extension LoomView: LoomFrameDriver, LoomFramePlayback {
         return LoomFrameDrivingPolicy.canDeferToFrames(supportsOS: supported, isVisible: loomIsVisible)
     }
 
+    package func advancePageScene(by interval: Double) {
+        guard let page = rustPage, interval.isFinite, interval > 0 else { return }
+        let target = (page.clock?() ?? frameClock?.manualTarget ?? Date().timeIntervalSince1970) + interval
+        page.clock = { target }
+        page.sync(.motion)
+        page.flushPendingSync()
+    }
+
     public var frameClockRunning: Bool { frameClock?.isRunning ?? false }
 
     public var frameClockDivisor: Int { LoomFrameDrivingPolicy.resolvedDivisor(frameClock?.rateDivisor) }

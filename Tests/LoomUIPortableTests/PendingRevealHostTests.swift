@@ -1,3 +1,4 @@
+import CLoomBridge
 import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
@@ -79,10 +80,16 @@ final class PendingRevealHostTests: XCTestCase {
 
         func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
             updateForMinimalReveal()
-            guard let row = element(id: id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: row) else { return log.append("in sight") }
-            let alignment = LoomMinimalRevealAlignment(row: row, scroll: scroll, edge: edge, previous: nil, presentedOffset: nil)
-            if let offset = alignment.nextOffset { scroll.scrollOffset.y = offset }
-            log.append("scroll \(Int(scroll.scrollOffset.y))")
+            guard let handle = runtime.pageSession?.handle else { return XCTFail("missing Rust page") }
+            let name = Array(id.utf8), anchor = Array((previous ?? "").utf8)
+            func offset() -> CGFloat? {
+                (try? handle.use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read)?.scrolls.first?.offset.y
+            }
+            let before = offset()
+            XCTAssertTrue(loom_scroll_enqueue(handle.id, name, name.count, edge == .top ? 5 : 6, anchor, anchor.count, 0, false, true).taken)
+            XCTAssertTrue(runtime.render([.double(200), .double(100), .double(0), .int(1), .double(1), .int(0), .null, .int(0)], []))
+            guard let after = offset() else { return XCTFail("missing scroll") }
+            log.append(after == before ? "in sight" : "scroll \(Int(after))")
         }
     }
 

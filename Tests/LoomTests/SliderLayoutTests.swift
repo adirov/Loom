@@ -74,6 +74,6 @@ final class SliderLayoutTests: XCTestCase {
         let step = LoomStepSliderPalette(s, resolve: show), time = LoomTimePickerPalette(resolve: show)
         XCTAssertEqual([step.accent, step.gray, step.secondary, time.selected], [s.tint, s.offTint, .token("secondary"), .token("accentText")])
         XCTAssertEqual(LoomColorPickerGeometry.pointerTriangles(in: CGRect(x: 0, y: 0, width: 12, height: 42)).map(\.tip), [CGPoint(x: 6, y: 6.5), CGPoint(x: 6, y: 35.5)])
-        XCTAssertEqual([TabGroupPill.pillAlpha(dark: false), TabGroupPill.pillAlpha(dark: true), LoomSegmentsInks.disabledOpacity], [0.08, 0.12, 0.45])
+        XCTAssertEqual(LoomSegmentsInks.disabledOpacity, 0.45)
     }
 }

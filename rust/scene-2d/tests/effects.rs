@@ -67,6 +67,14 @@ fn testBurstGenerationKeepsTheRandomOrderAndIsReproducible() {
         let s = 1000. * (0.45 + u * 0.55);
         assert!((p[2] - a.cos() * s).abs() < 1e-3 && (p[3] - a.sin() * s).abs() < 1e-3);
     }
+    let seeded = |mut seed: u32| {
+        burst(3., 4., 1234., &mut || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16777216.
+        })
+    };
+    assert_eq!(seeded(7), seeded(7));
+    assert_ne!(seeded(7)[2], seeded(8)[2]);
     assert_eq!(
         burst(3., 4., 1234., &mut seq(&[0.1, 0.7])),
         burst(3., 4., 1234., &mut seq(&[0.1, 0.7]))

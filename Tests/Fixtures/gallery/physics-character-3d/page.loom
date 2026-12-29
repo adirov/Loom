@@ -1,0 +1,40 @@
+import g3d
+state vx = 0
+state vz = 0
+state grounded = true
+
+on key(code, down) {
+    let s = down ? 3.5 : 0
+    if code == "left" || code == "a" { vx = -s }
+    if code == "right" || code == "d" { vx = s }
+    if code == "up" || code == "w" { vz = -s }
+    if code == "down" || code == "s" { vz = s }
+    if code == "space" && down { g3d.jump("hero") }
+    g3d.walk("hero", vx, vz)
+}
+on tick(dt) { grounded = g3d.grounded("hero") ?? false }
+
+VStack(spacing: 10, alignment: .leading) {
+    Text("3D character controller").font(.title)
+    Text("Click the scene, walk with the arrows or WASD, jump with Space. \(grounded ? "On the ground" : "In the air")").font(.caption).color(.secondary)
+    HStack(spacing: 8) {
+        Button("Walk right") { g3d.walk("hero", 3, 0) }
+        Button("Stop") { g3d.walk("hero", 0, 0) }
+        Button("Jump") { g3d.jump("hero") }
+        Button("Reset") { g3d.reset() }
+    }
+    Scene3D(camera: .follow("hero", offset: [0, 6, 9], smoothing: 0.2), background: "#182234") {
+        Light(.ambient, intensity: 0.5)
+        Light(.directional, direction: [-0.5, -1, -0.4], intensity: 0.9)
+        Mesh(.plane).size([40, 1, 40]).color("#3d5a73").body3d(.static)
+        for i in range(4) key i {
+            Mesh(.box).size([2, 0.25 * (i + 1), 3]).position([3 + i * 2, 0.125 * (i + 1), 0]).color("#7d8fb3").body3d(.static)
+        }
+        Mesh(.box).size([6, 0.2, 3]).position([2, 0.6, -5]).rotation([0, 0, 18]).color("#92a1c2").body3d(.static)
+        Mesh(.box).size([3, 0.2, 3]).position([-6, 0.1, 0]).color("#f5a568").body3d(.kinematic, velocity: [0, 0, 1.2]).move([0, 0, 1.2], wrap: [-6, 6])
+        for i in range(5) key i {
+            Mesh(.box).size(0.5).position([-2 + i * 0.6, 0.25, 3]).color("#76d9c9").body3d(.dynamic, material: .wood)
+        }
+        Mesh(.box).size([0.6, 1.8, 0.6]).position([0, 1.5, 0]).color("#ffcc66").body3d(.character, step: 0.3, slope: 40, jump: 5.5).id("hero")
+    }.frame(height: 420)
+}.padding(16)

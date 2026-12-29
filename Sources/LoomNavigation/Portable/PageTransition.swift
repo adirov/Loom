@@ -9,6 +9,10 @@ public struct LoomPageMetrics: Equatable {
     public init(keepLeft: CGFloat = 0, keepIn: Bool = false, insetLeft: CGFloat = 0, fullSlide: Bool = false, opaque: Bool = true) {
         (self.keepLeft, self.keepIn, self.insetLeft, self.fullSlide, self.opaque) = (keepLeft, keepIn, insetLeft, fullSlide, opaque)
     }
+
+    public func keptLeft(in width: CGFloat) -> CGFloat {
+        loom_route_kept(keepLeft, width)
+    }
 }
 
 public struct LoomPage<View> {

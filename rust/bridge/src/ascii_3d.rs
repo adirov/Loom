@@ -26,20 +26,21 @@ pub(crate) fn bytes(id: u64) -> Option<usize> {
 }
 
 pub(crate) fn grid(settings: &[u32], budget: usize, output: &mut [u32]) -> bool {
-    let &[width, height, scale, x, y] = settings else {
+    let &[width, height, scale, x, y, ref extra @ ..] = settings else {
         return false;
     };
     let config = Config {
         cell: [x, y].map(f32::from_bits),
         ..Config::default()
     };
-    let Some(grid) = Grid::desktop(
-        [width as usize, height as usize],
-        f32::from_bits(scale),
-        &config,
-        budget,
-    )
-    .filter(|_| output.len() == 6) else {
+    let drawable = [width as usize, height as usize];
+    let scale = f32::from_bits(scale);
+    let grid = match extra {
+        [] => Grid::desktop(drawable, scale, &config, budget),
+        &[pixel] => Grid::surface(drawable, scale, &config, budget, pixel),
+        _ => None,
+    };
+    let Some(grid) = grid.filter(|_| output.len() == 6) else {
         return false;
     };
     for (dst, src) in output
@@ -49,6 +50,24 @@ pub(crate) fn grid(settings: &[u32], budget: usize, output: &mut [u32]) -> bool 
         *dst = src as u32;
     }
     true
+}
+
+pub(crate) fn fine(
+    [cw, ch, cols, rows, w, h]: [usize; 6],
+    input: &[f32],
+    output: &mut [f32],
+) -> Option<usize> {
+    let (rects, rest) = input.as_chunks::<4>();
+    let (result, tail) = output.as_chunks_mut::<4>();
+    if !rest.is_empty() || !tail.is_empty() || rects.len() > 32 {
+        return None;
+    }
+    let grid = Grid {
+        cell: [cw, ch],
+        size: [cols, rows],
+        scene: [w, h],
+    };
+    Some(grid.fine_rects([w, h], rects, result.try_into().ok()?))
 }
 
 pub(crate) fn sample(
@@ -153,7 +172,7 @@ pub(crate) fn render(
     let ns = vectors(&mut words, ns, &mut sets)?;
     let nt = vectors(&mut words, nt, &mut tints)?;
     let nr = vectors(&mut words, nr, &mut rects)?;
-    if words.len() > 16 || levels > 64 || flags > 511 || !(1..=4).contains(&level) || action > 4 {
+    if words.len() > 16 || levels > 64 || flags > 511 || !(1..=4).contains(&level) || action > 5 {
         return None;
     }
     let config = Config {
@@ -204,10 +223,21 @@ pub(crate) fn render(
         fine_rects: &rects[..nr],
         config,
     };
-    frame.validate().ok()?;
-    let main = glyphs(main)?;
-    let fine = if fine == 0 { None } else { Some(glyphs(fine)?) };
     let pass = find::<Mutex<Pass>>(id)?;
+    let main = glyphs(main)?;
+    if action == 5 {
+        let block = frame.uniforms(main, [w, h]);
+        let (bytes, tail) = output.as_chunks_mut::<4>();
+        if !tail.is_empty() || bytes.len() != block.len() * 4 {
+            return None;
+        }
+        for (dst, value) in bytes.iter_mut().zip(block.into_iter().flatten()) {
+            *dst = value.to_ne_bytes();
+        }
+        return Some(());
+    }
+    frame.validate().ok()?;
+    let fine = if fine == 0 { None } else { Some(glyphs(fine)?) };
     let mut pass = pass.lock().ok()?;
     let Pass {
         analyzer,

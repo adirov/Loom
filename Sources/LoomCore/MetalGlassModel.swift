@@ -566,6 +566,7 @@ public struct MetalGlassPyramidPlan: Equatable {
     public var l0OriginCanvas: [Int] { loom_glass_l0_origin_canvas(raw).pair }
     public var storedSize: [Int] { loom_glass_stored_size(raw).pair }
     public var geometry: MetalGlassCapture { MetalGlassCapture(loom_glass_geometry(raw)) }
+    public static func lossyBounds(_ b: [Int]) -> Bool { loom_glass_lossy(b[0], b[1]) }
 
     public static func maxBlurRadiusPoints(_ i: MetalGlassInputs) -> Double {
         let n = i.numbers

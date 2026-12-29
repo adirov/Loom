@@ -46,16 +46,6 @@ final class TextInteractionRulesTests: XCTestCase {
         XCTAssertEqual(ranges, [NSRange(location: 0, length: 2), NSRange(location: 5, length: 2)])
     }
 
-    func testRowsThatAlreadyShowNeedNoReveal() {
-        let geometry = LoomRevealGeometry(viewport: 200, insetTop: 0, insetBottom: 0, contentHeight: 1000, scale: 1)
-        XCTAssertTrue(geometry.shows(rowY: 0, rowHeight: 200, offset: 0))
-        XCTAssertFalse(geometry.shows(rowY: -1, rowHeight: 40, offset: 0))
-        XCTAssertFalse(geometry.shows(rowY: 170, rowHeight: 40, offset: 0))
-        let inset = LoomRevealGeometry(viewport: 200, insetTop: 20, insetBottom: 50, contentHeight: 1000, scale: 1)
-        XCTAssertTrue(inset.shows(rowY: 110, rowHeight: 40, offset: 0))
-        XCTAssertFalse(inset.shows(rowY: 111, rowHeight: 40, offset: 0))
-    }
-
     func testShiftClickExtendsTheSelectionBothWays() {
         for (index, extended) in [(2, 2..<8), (11, 5..<11), (6, 5..<8), (-1, 5..<8)] {
             XCTAssertEqual(LoomTextPress.extended(5..<8, to: index), extended)

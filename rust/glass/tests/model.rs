@@ -778,3 +778,17 @@ fn flattening_moves_the_face_toward_grey_and_dims_the_rim() {
     assert!((after.key_amount - before.key_amount * 0.45).abs() < 1e-9);
     assert!((after.fill_amount - before.fill_amount * 0.45).abs() < 1e-9);
 }
+
+#[test]
+fn transactions_count_delivered_frames() {
+    use loom_glass::frame_grid::FrameGrid;
+
+    let all: Vec<_> = (0..20).map(|i| 1. + f64::from(i) * 0.00625).collect();
+    let start = |lost: &[usize]| {
+        let ticks: Vec<_> = all.iter().enumerate().filter_map(|(i, &t)| (!lost.contains(&i)).then_some(t)).collect();
+        FrameGrid::from_targets(&ticks).unwrap().delivered_target(all[4] + 0.0006, 2)
+    };
+    for (lost, index) in [(&[][..], 7), (&[6], 8), (&[6, 7], 9), (&[9], 7), (&[5], 7)] {
+        assert!((start(lost) - all[index]).abs() <= 1e-9);
+    }
+}

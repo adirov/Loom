@@ -19,6 +19,8 @@ public enum GlassProgramEntry: UInt32, CaseIterable, Sendable {
 
 public enum GlassProgramFormat: UInt32, Sendable {
     case rgba8Unorm = 0, rgba16Float = 1, r32Float = 2, r8Unorm = 3
+
+    public var bytesPerTexel: Int { Int(GlassProgramWords.model(3, rawValue).first ?? 0) }
 }
 
 public struct GlassProgramTexture: Equatable, Sendable {

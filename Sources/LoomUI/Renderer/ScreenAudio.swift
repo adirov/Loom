@@ -1,6 +1,5 @@
 #if LOOM_PORTABLE
 import Foundation
-import Loom2D
 import Loom3D
 import LoomAudio
 import LoomCore
@@ -9,7 +8,7 @@ import LoomUI
 extension Screen: LoomAudioHost {
     public var bounds: CGRect { CGRect(origin: .zero, size: size) }
     public var sounds: LoomAudioAssetSource? { hostingView?.sounds ?? ownSounds }
-    public var spatialAudioSources: [LoomSpatialAudioSource] { [physicsSimulation as LoomSpatialAudioSource?, scenes?.first].compactMap { $0 } }
+    public var spatialAudioSources: [LoomSpatialAudioSource] { scenes?.first.map { [$0] } ?? [] }
     public var audioPlugin: LoomAudioPlugin? { sound }
 
     func renderPageMedia(_ deliver: (Screen) -> Void) {

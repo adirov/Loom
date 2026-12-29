@@ -193,7 +193,35 @@ pub(crate) fn date_parts(
     record(c, arena, &fields[..8 + usize::from(include_ordinal)])
 }
 
-fn template(s: &str) -> bool {
+pub fn locale_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._@=".contains(&b))
+}
+
+pub fn valid_time(hour: i64, minute: i64) -> bool {
+    (0..24).contains(&hour) && (0..60).contains(&minute)
+}
+
+pub fn date_pattern(len: usize) -> bool {
+    (1..=64).contains(&len)
+}
+
+pub fn calendar(name: &str) -> Option<bool> {
+    match name {
+        "current" => Some(true),
+        "locale" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn valid_date(n: f64) -> bool {
+    n.abs() <= 253_402_300_799.0
+}
+
+pub fn valid_duration(n: f64) -> bool {
+    n >= 0.0 && valid_date(n)
+}
+
+pub fn template(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 48
         && s.bytes()
@@ -267,12 +295,7 @@ pub(super) fn call(
         if a(i) == Null {
             return Ok(true);
         }
-        Ok(string(i)?.is_some_and(|s| {
-            !s.is_empty()
-                && s.len() <= 40
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-._@=".contains(&b))
-        }))
+        Ok(string(i)?.is_some_and(locale_name))
     };
     let zone = |i| -> Result<bool> {
         if a(i) == Null {
@@ -285,7 +308,7 @@ pub(super) fn call(
                     .all(|b| b.is_ascii_alphanumeric() || b"+-/_".contains(&b))
         }))
     };
-    let date = |i| num(i).is_some_and(|n| n.abs() <= 253_402_300_799.0);
+    let date = |i| num(i).is_some_and(valid_date);
     let currency = |i, upper| -> Result<bool> {
         Ok(string(i)?.is_some_and(|s| {
             s.len() == 3
@@ -304,7 +327,7 @@ pub(super) fn call(
         57 => date(0) && date_option(v, a(1))? && locale(2)? && zone(3)?,
         58 => date(0) && date(1),
         59 => num(0).is_some_and(|n| n.is_finite() && n >= 0.0),
-        60 => num(0).is_some_and(|n| (0.0..=253_402_300_799.0).contains(&n)),
+        60 => num(0).is_some_and(valid_duration),
         65 => {
             let Some(source) = string(0)? else {
                 return Ok(Null);
@@ -343,8 +366,7 @@ pub(super) fn call(
             date(0) && zone(1)?
         }
         82 => {
-            integer(0).is_some_and(|h| (0..24).contains(&h))
-                && integer(1).is_some_and(|m| (0..60).contains(&m))
+            integer(0).zip(integer(1)).is_some_and(|(hour, minute)| valid_time(hour, minute))
                 && locale(2)?
         }
         83 => locale(0)?,
@@ -450,10 +472,10 @@ pub(super) fn call(
         }
         103 => {
             date(0)
-                && string(1)?.is_some_and(|s| !s.is_empty() && s.len() <= 64)
+                && string(1)?.is_some_and(|s| date_pattern(s.len()))
                 && locale(2)?
                 && zone(3)?
-                && (a(4) == Null || matches!(string(4)?, Some("current" | "locale")))
+                && (a(4) == Null || string(4)?.and_then(calendar).is_some())
         }
         _ => return Err(Error::Builtin(op)),
     };

@@ -7,7 +7,6 @@ import LoomUI
 import simd
 import XCTest
 @testable import Loom2D
-import LoomGalleryDemos
 
 final class DeformablePhysicsTests: XCTestCase {
     private func makeView(_ source: String) throws -> LoomView {
@@ -150,7 +149,9 @@ final class DeformablePhysicsTests: XCTestCase {
 
     func testGalleryPhysicsCompilesAndRecordsFrameCost() throws {
         Loom2D.install()
-        for page in LoomGallery.pages where page.section == "Loom2D" && page.id.hasPrefix("physics-") {
+        let pages = GalleryFixtures.pages.filter { $0.section == "Loom2D" && $0.id.hasPrefix("physics-") }
+        XCTAssertEqual(pages.count, 5)
+        for page in pages {
             let view = try makeView(page.source)
             let plugin = try XCTUnwrap(view.plugin(LoomPhysicsPlugin.self))
             XCTAssertTrue(plugin.deformables.count + plugin.bodies.count > 0, page.id)

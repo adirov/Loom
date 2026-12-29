@@ -78,7 +78,7 @@ Source paths below are relative to the repository root.
 | Asset syntax, physics and scene code generation, file imports | `LoomCompiler` | `Sources/LoomCompiler/GameCodegen.swift`, `Codegen.swift`, `Codegen3D.swift`, `Modules.swift` |
 | 2D game runtime and rigid-body solver | `Loom2D` | `Sources/Loom2D/Game2D.swift`, `PhysicsPlugin.swift`, `Portable/PhysicsSimulation.swift`, `Portable/GameRules2D.swift`, `Portable/World.swift`, `Portable/GameQueries2D.swift`, `Portable/GameActions2D.swift`, `Portable/GamePictures2D.swift`, `Portable/Camera2D.swift`, `Portable/Controllers2D.swift`, `Portable/Sprites2D.swift`, `Portable/Tilemaps2D.swift`, `Portable/Tiles2D.swift`, `Portable/Geometry.swift` |
 | 3D game runtime and rigid-body solver | `Loom3D`, `Loom3DPhysics` | `Sources/Loom3D/Game3D.swift`, `ScenePlugin.swift`, `Portable/GameCommands3D.swift`, `Portable/Physics3D.swift`, `Sources/Loom3DPhysics` |
-| Game core gallery | `LoomTools` | `Sources/LoomTools/Gallery/GalleryGameCore.swift` |
+| Game core gallery | Demo documents | [Loom-demo](https://github.com/TelegramMessenger/Loom-demo) |
 | Tests | `LoomGameTests`, `Loom2DPortableTests`, `Loom2DTests`, `Loom3DTests` | `Tests/LoomGameTests`, `Tests/Loom2DPortableTests/PhysicsSimulationTests.swift`, `Tests/Loom2DTests/GameCoreTests.swift`, `Tests/Loom3DTests/GameCore3DTests.swift` |
 
 ## Game loop

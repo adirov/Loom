@@ -1,0 +1,103 @@
+title "Shard Breaker"
+// Physics(gravity: [0, 0]) · static shards removed on collide · p2d.body reads the ball
+import p2d
+
+func shard(i) = ["id": "s\(i)", "x": 16 + (i % 8) * 46, "y": 56 + floor(i / 8) * 24, "hue": 190 + floor(i / 8) * 30]
+func clampX(x) = min(352, max(48, x))
+
+state wall = map(range(40), i => shard(i))
+state shards = map(range(40), i => shard(i))
+state score = 0
+state best = 0
+state lives = 3
+state ready = true
+state over = false
+state won = false
+state target = 200
+state steer = 0
+state speed = 420
+
+on key(code, down) {
+    if code == "left" || code == "a" { steer = down ? -1 : (steer < 0 ? 0 : steer) }
+    if code == "right" || code == "d" { steer = down ? 1 : (steer > 0 ? 0 : steer) }
+    if down && (code == "space" || code == "up") && ready && !over { ready = false; p2d.velocity("ball", steer * 160 + 90, 0 - speed) }
+    if down && code == "r" { shards = wall; score = 0; lives = 3; ready = true; over = false; won = false; speed = 420; p2d.reset() }
+}
+
+on tap(x, y) {
+    if ready && !over { ready = false; p2d.velocity("ball", (x - target) * 3, 0 - speed) }
+}
+
+on drag(id, x, y) { target = clampX(x) }
+
+on tick(dt) {
+    target = clampX(target + steer * 560 * dt)
+    let p = p2d.body("paddle")
+    if p != nil {
+        p2d.velocity("paddle", max(-1600, min(1600, (target - p.x) * 18)), 0)
+        if ready { p2d.place("ball", p.x, 390); p2d.velocity("ball", 0, 0) }
+    }
+    if !ready {
+        let b = p2d.body("ball")
+        if b != nil {
+            let vy = (b.vy < 0 ? -1 : 1) * max(abs(b.vy), speed * 0.35)
+            let s = sqrt(b.vx * b.vx + vy * vy)
+            if s > 1 && (abs(s - speed) > 12 || vy != b.vy) { p2d.velocity("ball", b.vx * speed / s, vy * speed / s) }
+        }
+    }
+}
+
+on collide(a, b, impact) {
+    let other = a == "ball" ? b : (b == "ball" ? a : "")
+    if other == "paddle" {
+        let bp = p2d.body("ball")
+        let pp = p2d.body("paddle")
+        if bp != nil && pp != nil { p2d.velocity("ball", (bp.x - pp.x) * 9, 0 - abs(bp.vy)) }
+    }
+    let hit = first(shards, k => k.id == other)
+    if hit != nil {
+        shards = filter(shards, k => k.id != other)
+        score += 10
+        speed = min(680, speed + 5)
+        p2d.burst(hit.x + 21, hit.y + 9, 14, 280)
+        if count(shards) == 0 { over = true; won = true; best = max(best, score); p2d.confetti(160) }
+    }
+}
+
+on sensor(s, o) {
+    if s == "pit" && o == "ball" && !ready && !over {
+        lives -= 1
+        ready = true
+        if lives <= 0 { over = true; best = max(best, score) }
+    }
+}
+
+VStack(spacing: 10, alignment: .leading) {
+    HStack(spacing: 12) {
+        VStack(spacing: 2, alignment: .leading) {
+            Text("Shard Breaker").font(.title)
+            Text("Click the game first · ← → or drag to steer · Space or click to launch · R restarts").font(.caption).color(.secondary)
+        }
+        Spacer()
+        VStack(spacing: 2, alignment: .trailing) {
+            Text("\(score)").font(size: 22, weight: "bold").monospaced("digits").id("breaker.score")
+            Text("\(lives) ♥ · best \(best)").font(.caption).color(.secondary).monospaced("digits")
+        }
+        Button("Launch") { if ready && !over { ready = false; p2d.velocity("ball", 90, 0 - speed) } }.id("breaker.launch")
+        Button("Restart") { shards = wall; score = 0; lives = 3; ready = true; over = false; won = false; speed = 420; p2d.reset() }.id("breaker.restart")
+    }
+    Physics(gravity: [0, 0], bounds: false) {
+        Rect().fill("#2a3048").frame(width: 400, height: 8).body(.static, friction: 0, restitution: 1)
+        Rect().fill("#2a3048").frame(width: 8, height: 440).body(.static, friction: 0, restitution: 1)
+        Rect().fill("#2a3048").frame(width: 8, height: 520).offset(x: 392, y: 0).body(.static, friction: 0, restitution: 1)
+        for k in shards key k.id {
+            Rect().fill(hsl(k.hue, 72, 60)).frame(width: 42, height: 18).cornerRadius(4).offset(x: k.x, y: k.y).body(.static, shape: .box, friction: 0, restitution: 1).id(k.id)
+        }
+        Rect().fill("#f2f4f8").frame(width: 80, height: 14).cornerRadius(7).offset(x: 160, y: 400).body(.kinematic, shape: .rounded, friction: 0, restitution: 1).id("paddle")
+        Circle().fill("#ffd166").frame(width: 14, height: 14).offset(x: 193, y: 383).body(.dynamic, friction: 0, restitution: 1, bullet: true, fixedRotation: true, gravityScale: 0).id("ball")
+        Rect().frame(width: 400, height: 10).offset(x: 0, y: 432).body(.static, sensor: true).id("pit")
+        if over {
+            Text(won ? "Cleared! Press R" : "Game over · press R").font(size: 20, weight: "bold").color("#ffffff").frame(width: 400).offset(x: 0, y: 220)
+        }
+    }.frame(width: 400, height: 440).background("#141826").cornerRadius(14).clip().id("breaker.field")
+}.padding(16)

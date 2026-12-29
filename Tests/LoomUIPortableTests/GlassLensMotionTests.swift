@@ -260,19 +260,6 @@ final class GlassLensMotionTests: XCTestCase {
 }
 
 final class TabGroupStretchTests: XCTestCase {
-    func testABarThatCanReorderStretchesOnlyUnderAGlassLensAndNeverWithoutTheOption() {
-        for elastic in [false, true] {
-            for asked in [false, true] {
-                var state = LoomTabGroupState(elastic: elastic)
-                state.hasGlassLens = asked
-                state.apply(.init(.record(["reorder": .bool(true)])), .init())
-                XCTAssertEqual(state.stretches, elastic && asked)
-                state.apply(.init(.record(["reorder": .bool(false)])), .init())
-                XCTAssertEqual(state.stretches, elastic)
-            }
-        }
-    }
-
     func testBarGlowFollowsApplesLevelsForItsHeight() {
         for (height, big, little, side) in [(62.0, 0.8448, 0.2845, 93.0), (51, 0.9397, 0.294, 76.5), (27, 1, 0.3, 40.5)] {
             let glow = LoomGlassTouchPlan.barGlow(height: height)

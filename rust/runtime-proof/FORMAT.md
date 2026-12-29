@@ -42,6 +42,8 @@ Run the following from the checkout after the Swift build. The decoder is the ex
     python3 -B rust/runtime-proof/corpus.py all --telegram /path/to/prland --rust-decoder ../out/rust/release/examples/decode --rust-session ../out/rust/release/examples/proof-session
     python3 -B rust/runtime-proof/bench.py
 
+The `local` and `all` selections take the gallery pages from a checkout of [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo): set `LOOM_DEMOS_DIR` to it. Its commit is written to `generated/loom-demo-commit`.
+
 Results go to ../out/proof. The corpus includes Telegram modules, English localization, tests and mocks, gallery sources and their modules, runtime fuzz samples and seeded layout benchmark pages. Paths identify source and binary inputs independently. results.jsonl records each page and bundle, preparation or playback error, observed parity, failed assertions and optional Rust decoder result.
 
 The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. Unmocked time.media returns the script clock in seconds. Generated layout benchmark dimensions are capped at the test host's 2,048-point limit. paint.scenePixels contains the current portable 3D raster bytes. Host windows, native resources and device compositor output are outside this projection.

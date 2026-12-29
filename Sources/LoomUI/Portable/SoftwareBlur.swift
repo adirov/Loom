@@ -41,21 +41,6 @@ enum LoomSoftwarePasses {
         report(loom_pixels_blur(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, look))
     }
 
-    static func kernel(sigma: Float) -> [Float] {
-        var weights = [Float](repeating: 0, count: 8193)
-        let count = loom_pixels_kernel(sigma, false, &weights, weights.count)
-        weights.removeLast(weights.count - count)
-        return weights
-    }
-
-    static func extend(_ bitmap: inout Bitmap, within: SIMD4<Float>) {
-        blur(&bitmap, radius: 0, radiusY: 0, within: within, extendsEdges: false, linearLight: false, size: .zero, scale: 1)
-    }
-
-    static func convolve(_ bitmap: inout Bitmap, horizontal: Bool, kernel: [Float], extendsEdges: Bool) {
-        report(loom_pixels_convolve(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, horizontal, kernel, kernel.count, extendsEdges))
-    }
-
     static func report(_ state: UInt32) {
         #if DEBUG
         if state != LOOM_BRIDGE_DONE { failure }
