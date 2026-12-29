@@ -255,6 +255,8 @@ pub struct Page<'doc> {
     retries: bool,
     reports_edits: bool,
     host_changed: bool,
+    why: String,
+    why_ids: Vec<u64>,
     told_offsets: Vec<(InstanceId, [f64; 2])>,
     pending_environment: bool,
     host_animation: Option<PendingAnimation>,
@@ -618,6 +620,8 @@ impl<'doc> Page<'doc> {
             retries: false,
             reports_edits: config.exits == Exits::Hosted,
             host_changed: config.deferred,
+            why: String::new(),
+            why_ids: Vec::new(),
             told_offsets: Vec::new(),
             pending_environment: false,
             host_animation: None,
@@ -647,7 +651,7 @@ impl<'doc> Page<'doc> {
         let held = active.map(|state| (state.controls.capture(&mut self.session), state));
         let answer = catch_unwind(AssertUnwindSafe(|| run(&mut self.session)));
         if self.session.revision() != before {
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
             if let Some(asked) = self.session.pending_animation()
                 && self.host_animation.is_none_or(|kept| asked.curve.duration > kept.curve.duration)
             {
@@ -721,7 +725,7 @@ impl<'doc> Page<'doc> {
             _ => "",
         };
         self.layout.redraw();
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         Some((event, id, [x, y, z, 0.]))
     }
 
@@ -734,7 +738,7 @@ impl<'doc> Page<'doc> {
             Some(self.layout.element_origin(self.layout.element(at as usize)?))
         })?;
         self.layout.redraw();
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         Some(event)
     }
 
@@ -755,6 +759,10 @@ impl<'doc> Page<'doc> {
 
     pub fn ensure_drawn(&mut self) -> Result<()> {
         if !self.failed && self.display.drawing().is_some_and(|scene| scene.is_behind(&self.layout)) {
+            if crate::why::is_on() {
+                let shown = self.display.drawing().and_then(|scene| scene.shown_stamp()).unwrap_or_default();
+                self.why = format!("again {}", crate::why::parts(shown, self.layout.stamp()));
+            }
             self.draw(self.surface)?;
             self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
         }
@@ -805,6 +813,7 @@ impl<'doc> Page<'doc> {
     pub fn place_host_frames<H: TextHost>(&mut self, host: &mut H, surface: Surface, options: HostPlacement, previous: &[(u32, Option<u64>, [f64; 6], bool, bool)], kept: Vec<(u64, u32)>, opening: (bool, u8, Option<f64>)) -> Result<()> {
         self.validate_render(surface, &[], None)?;
         let laid = self.layout.stamp();
+        let timed = crate::why::timed();
         let held = self.interaction.as_ref().map(|state| state.controls.capture(&mut self.session));
         self.layout.host_heights = options.heights;
         let mut windows = self.session.instances().iter().filter_map(|item| {
@@ -866,7 +875,7 @@ impl<'doc> Page<'doc> {
             if same && state.offset.x == x && state.offset.y == y && (!pager ||
                 (state.pager_shown == shown as i32 && state.pager_keep == keep as i32 && state.pager_offset == offset
                     && state.reveal_from.to_bits() == reveal.to_bits() && state.pager_shift == 0.)) { continue }
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
             let from = state.offset.x;
             state.offset.x = x;
             state.offset.y = y;
@@ -903,7 +912,8 @@ impl<'doc> Page<'doc> {
         let result = self.session.show(&mut self.layout, host, size).and_then(|_| self.follow_added_tokens(host, size));
         self.layout.host_kept.clear();
         self.layout.frames_only = false;
-        self.host_changed |= self.layout.stamp() != laid;
+        self.host_changed |= crate::why::host_if(self.layout.stamp() != laid, line!());
+        timed.note("place", self.session_id, || crate::why::parts(laid, self.layout.stamp()));
         if let Some((state, held)) = self.interaction.as_mut().zip(held) {
             state.controls.rebind(held, &mut self.session);
             state.revision = None;
@@ -939,19 +949,19 @@ impl<'doc> Page<'doc> {
 
     pub fn set_host_insets(&mut self, insets: Option<[f64; 2]>) -> Result<()> {
         Self::validate_insets(insets)?;
-        self.host_changed |= self.layout.set_host_insets(insets);
+        self.host_changed |= crate::why::host_if(self.layout.set_host_insets(insets), line!());
         Ok(())
     }
 
     pub fn set_host_heights(&mut self, heights: Vec<(u32, Vec<f64>)>) {
         if self.layout.host_heights != heights {
             self.layout.host_heights = heights;
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
     }
 
     pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
-        self.host_changed |= self.layout.set_host_rows(rows);
+        self.host_changed |= crate::why::host_if(self.layout.set_host_rows(rows), line!());
     }
 
     pub fn begin_host_frame(&mut self) -> bool {
@@ -976,7 +986,7 @@ impl<'doc> Page<'doc> {
         self.layout.host_texts = next;
         self.layout.host_text_layouts.retain_names(&self.layout.host_texts);
         self.resources += 1;
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.refresh_needed_host_texts();
         affected
     }
@@ -998,7 +1008,7 @@ impl<'doc> Page<'doc> {
         if replaced {
             self.resources += 1;
         }
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.refresh_needed_host_texts();
         affected
     }
@@ -1013,7 +1023,7 @@ impl<'doc> Page<'doc> {
         }
         let affected = self.layout.invalidate_host_texts(&self.session, |name| names.contains(&name));
         self.resources += 1;
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.refresh_needed_host_texts();
         affected
     }
@@ -1024,7 +1034,7 @@ impl<'doc> Page<'doc> {
         }
         let affected = self.layout.invalidate_host_texts(&self.session, |_| true);
         self.resources += 1;
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.refresh_needed_host_texts();
         affected
     }
@@ -1113,7 +1123,7 @@ impl<'doc> Page<'doc> {
 
     pub fn restore_swiped_rows(&mut self, rows: Vec<crate::controls::reveal::RowState>) {
         self.layout.restore_rows(rows);
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
     }
 
     pub fn held_swipe(&self) -> Option<crate::controls::swipe::Held> {
@@ -1135,7 +1145,7 @@ impl<'doc> Page<'doc> {
     pub fn follow_row_moves(&mut self, fades: bool, backdrop: Option<&str>) {
         if self.layout.follow_row_moves(fades, backdrop) && self.display.drawing().is_some() {
             self.layout.redraw();
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
     }
 
@@ -1144,17 +1154,17 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn set_flat_tabs(&mut self, flat: bool) {
-        self.host_changed |= std::mem::replace(&mut self.layout.tabs.flat, flat) != flat;
+        self.host_changed |= crate::why::host_if(std::mem::replace(&mut self.layout.tabs.flat, flat) != flat, line!());
     }
 
     pub fn set_tab_motion(&mut self, differs: bool) {
-        self.host_changed |= std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs;
+        self.host_changed |= crate::why::host_if(std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs, line!());
     }
 
     pub fn set_loop_pause(&mut self, pause: LoopPause) {
         if self.loop_pause != pause {
             self.loop_pause = pause;
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
     }
 
@@ -1191,12 +1201,12 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn set_timer_wall(&mut self, wall: Option<f64>) {
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.display.set_timer_wall(wall);
     }
 
     pub fn hold_row(&mut self, instance: Option<u32>, key: Option<crate::session::Input<'_>>, offset: f64, once: bool) -> Result<()> {
-        self.host_changed |= self.layout.hold_row(&self.session, instance, key, offset, once)?;
+        self.host_changed |= crate::why::host_if(self.layout.hold_row(&self.session, instance, key, offset, once)?, line!());
         Ok(())
     }
 
@@ -1524,7 +1534,7 @@ impl<'doc> Page<'doc> {
                 return Err(Error::PageFault);
             }
             self.failed = false;
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
@@ -1553,7 +1563,7 @@ impl<'doc> Page<'doc> {
     pub fn defer_environment(&mut self, environment: crate::environment::Environment<'doc>) -> Result<()> {
         self.with_session(|session| session.refresh_environment(environment))?;
         self.pending_environment = true;
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         Ok(())
     }
 
@@ -1960,7 +1970,7 @@ impl<'doc> Page<'doc> {
 
     pub fn keep_spoken_row(&mut self, name: &str) {
         let name = if self.session.trust() == crate::model::Trust::App { name } else { "" };
-        self.host_changed |= self.layout.set_spoken_row(name);
+        self.host_changed |= crate::why::host_if(self.layout.set_spoken_row(name), line!());
     }
 
     pub fn reveal_row(&mut self, name: &str, scale: f64, animated: bool, flash: bool) -> bool {
@@ -2006,7 +2016,7 @@ impl<'doc> Page<'doc> {
             let previous = self.layout.pin_scroll.as_deref();
             if changed || previous.is_none_or(|old| old.fixed != plan.fixed) {
                 self.layout.redraw();
-                self.host_changed = true;
+                { self.host_changed = true; crate::why::host(line!()); }
             } else if previous.is_some_and(|old| old.offset != plan.offset) && plan.local.len() > plan.fixed.len() {
                 self.slide_pin_groups(plan.offset);
             }
@@ -2031,7 +2041,7 @@ impl<'doc> Page<'doc> {
 
     fn slide_pin_groups(&mut self, offset: f64) {
         if !self.display.drawing_mut().is_some_and(|scene| scene.scroll_pins(offset)) { self.layout.redraw(); }
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
     }
 
     pub fn position_pins(&mut self, pins: std::collections::HashMap<crate::identity::InstanceId, f64>) -> Result<()> {
@@ -2040,7 +2050,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         if self.layout.limits.draws_pins && self.layout.place_pins(&pins) && self.display.drawing().is_some() {
             self.layout.redraw();
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
         let view = &mut self.interaction.as_mut().ok_or(Error::PageFault)?.view;
         view.pin_offset = 0.;
@@ -2050,7 +2060,7 @@ impl<'doc> Page<'doc> {
     pub fn mark_text(&mut self, marked: Option<(crate::identity::InstanceId, crate::layout::page::MarkedText)>) {
         if self.layout.mark_text(marked) {
             self.layout.redraw();
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
     }
 
@@ -2113,7 +2123,7 @@ impl<'doc> Page<'doc> {
 
     pub fn show_rows_again(&mut self) {
         self.layout.redraw();
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
     }
 
     pub fn land_motions(&mut self, ids: impl IntoIterator<Item = crate::identity::InstanceId>) {
@@ -2281,7 +2291,7 @@ impl<'doc> Page<'doc> {
         }
         if changed {
             self.layout.invalidate_layout();
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
     }
 
@@ -2292,7 +2302,7 @@ impl<'doc> Page<'doc> {
             }
         }
         self.layout.invalidate_layout();
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
     }
 
     pub fn measure_host<H: TextHost>(&mut self, host: &mut H, proposal: Size) -> Result<Size> {
@@ -2610,7 +2620,7 @@ impl<'doc> Page<'doc> {
         state.reveal_from = f64::NAN;
         self.slides.stop(self.layout.identity(e));
         self.layout.redraw();
-        self.host_changed = true;
+        { self.host_changed = true; crate::why::host(line!()); }
         self.keep_page(instance, -1)
     }
 
@@ -2624,7 +2634,7 @@ impl<'doc> Page<'doc> {
             tree.invalidate(e);
             self.layout.invalidate_layout();
             self.layout.redraw();
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
         }
         Some(())
     }
@@ -2943,7 +2953,7 @@ impl<'doc> Page<'doc> {
         text: &str,
         marks: &[std::ops::Range<usize>],
     ) -> Result<()> {
-        self.host_changed |= self.layout.mark_misspelled(&self.session, field, text, marks)?;
+        self.host_changed |= crate::why::host_if(self.layout.mark_misspelled(&self.session, field, text, marks)?, line!());
         Ok(())
     }
 
@@ -3764,12 +3774,12 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn raise_in_scrolls(&mut self, parts: Vec<(InstanceId, usize)>) {
-        self.host_changed |= self.layout.raised_in_scrolls != parts;
+        self.host_changed |= crate::why::host_if(self.layout.raised_in_scrolls != parts, line!());
         self.layout.raised_in_scrolls = parts;
     }
 
     pub fn mark_found(&mut self, marks: &[FoundMark]) {
-        self.host_changed |= self.layout.mark_found(marks);
+        self.host_changed |= crate::why::host_if(self.layout.mark_found(marks), line!());
     }
 
     pub fn shown_text(&self, instance: u32, host: &mut impl TextHost) -> Result<Option<ShownText>> {
@@ -4635,6 +4645,31 @@ impl<'doc> Page<'doc> {
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
         self.pager_turns.clear();
+        if crate::why::is_on() {
+            let scene = self.display.drawing();
+            let later = self.surface.now != surface.now;
+            let reasons = [
+                ("host", self.host_changed),
+                ("scene", scene_frame),
+                ("session", prior != self.session.revision()),
+                ("physics", scene.is_some_and(|s| self.layout.game_queries.is_some() && s.physics_changed())),
+                ("due", scene.is_some_and(|s| s.next(self.surface.now, false).is_some_and(|due| surface.now >= due))),
+                ("wake", scene.is_some_and(|s| surface.renders_frames && surface.now > self.surface.now && s.next_wake().is_some_and(|wake| wake <= crate::display::FRAME))),
+                ("slides", self.slides.moving() && later),
+                ("moving", self.layout.is_moving()),
+                ("rows", self.layout.awaits_rows()),
+                ("answers", self.layout.answers.is_due || self.layout.signs.is_due()),
+                ("drag", self.layout.row_drag.as_ref().is_some_and(|drag| drag.moves(self.surface.now))),
+                ("entrance", self.layout.needs_entrance_frames() && later),
+                ("content", self.layout.content_moving() && later),
+                ("signs", (self.layout.answers.moves() || !self.layout.signs.is_empty()) && later),
+                ("surface", Surface { now: surface.now, ..self.surface } != surface),
+                ("scrolls", !scrolls.is_empty()),
+            ];
+            let host = crate::why::take_host();
+            self.why = reasons.iter().filter(|r| r.1).map(|r| if r.0 == "host" { format!("host({host})") } else { r.0.to_owned() }).collect::<Vec<_>>().join(" ");
+            if self.why.is_empty() { crate::why::timed().note("still", self.session_id, String::new); }
+        }
         let mut changed = std::mem::take(&mut self.host_changed)
             || scene_frame
             || prior != self.session.revision()
@@ -4732,6 +4767,24 @@ impl<'doc> Page<'doc> {
     }
 
     fn draw(&mut self, surface: Surface) -> Result<()> {
+        if !crate::why::is_on() { return self.draw_now(surface); }
+        let before = self.display.drawing().map(|scene| scene.commands.clone()).unwrap_or_default();
+        let ids: Vec<_> = self.session.instances().iter().map(|item| item.identity.0).collect();
+        let renumbered = std::mem::replace(&mut self.why_ids, ids) != self.why_ids;
+        let reason = if self.why.starts_with("again") { std::mem::take(&mut self.why) } else { "present".to_owned() };
+        let timed = crate::why::timed();
+        self.draw_now(surface)?;
+        let (page, scene) = (self.session_id, self.display.drawing());
+        let after = scene.map_or(&[][..], |scene| &scene.commands);
+        timed.note("draw", page, || {
+            let same = |a: &crate::display::Command, b: &crate::display::Command| (a.element, a.step) == (b.element, b.step);
+            let what = if before == after { "same" } else if before.len() == after.len() && before.iter().zip(after).all(|(a, b)| same(a, b)) { "numbers only" } else { "changed" };
+            format!("{reason} | {what} | rows {} | {} of {} kept", if renumbered { "renumbered" } else { "as before" }, scene.map_or(0, |s| s.kept_commands()) * 10 / after.len().max(1) * 10, 100)
+        });
+        Ok(())
+    }
+
+    fn draw_now(&mut self, surface: Surface) -> Result<()> {
         let pause_loops = match &self.loop_pause {
             LoopPause::FollowWindow => crate::display::PauseLoops::FollowWindow,
             LoopPause::None => crate::display::PauseLoops::None,
@@ -4776,6 +4829,7 @@ impl<'doc> Page<'doc> {
         self.present_with_field(surface, host, environment_changed, None, None)
     }
 
+    #[track_caller]
     fn present_with_field(
         &mut self,
         surface: Surface,
@@ -4784,7 +4838,10 @@ impl<'doc> Page<'doc> {
         field: Option<crate::controls::field_display::FieldUpdate<'_>>,
         captured: Option<CapturedInstances>,
     ) -> Result<()> {
-        let mut focus_events = self.present_pass(surface, host, environment_changed, field, captured)?;
+        let (timed, from) = (crate::why::timed(), std::panic::Location::caller().line());
+        let first = self.present_pass(surface, host, environment_changed, field, captured);
+        timed.note("present", self.session_id, || format!("L{from} {}", std::mem::take(&mut self.why)));
+        let mut focus_events = first?;
         for _ in 0..8 {
             if focus_events.is_empty() {
                 break;
@@ -4895,7 +4952,7 @@ impl<'doc> Page<'doc> {
             if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
                 state.controls.rebind(captured, &mut self.session);
             }
-            self.host_changed = true;
+            { self.host_changed = true; crate::why::host(line!()); }
             return Ok(Vec::new());
         }
         let mut focus_events = Vec::new();
