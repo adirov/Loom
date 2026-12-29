@@ -2246,7 +2246,7 @@ pub fn with_painted_page<T>(
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
-    page.ensure_field_labels().ok()?;
+    page.ensure_drawn().ok()?;
     Some(work(page.snapshot().ok()?))
 }
 

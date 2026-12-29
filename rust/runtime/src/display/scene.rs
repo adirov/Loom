@@ -636,6 +636,11 @@ impl Scene {
         style.shown_tint(self.glass_tints)
     }
 
+    pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
+        let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
+        self.shown.is_some_and(|(stamp, ..)| numbered(stamp) != numbered(layout.stamp()))
+    }
+
     pub fn window_active(&self) -> Option<bool> {
         let ([_, _, active, ..], _) = self.shown?.3?;
         Some(active)

@@ -717,6 +717,14 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn ensure_drawn(&mut self) -> Result<()> {
+        if !self.failed && self.display.drawing().is_some_and(|scene| scene.is_behind(&self.layout)) {
+            self.draw(self.surface)?;
+            self.revision = self.revision.checked_add(1).ok_or(Error::Limit("revision"))?;
+        }
+        self.ensure_field_labels()
+    }
+
     pub fn ensure_field_labels(&mut self) -> Result<()> {
         if self.display.skip_field_labels { Ok(()) } else { self.ensure_display() }
     }
@@ -760,6 +768,7 @@ impl<'doc> Page<'doc> {
 
     pub fn place_host_frames<H: TextHost>(&mut self, host: &mut H, surface: Surface, options: HostPlacement, previous: &[(u32, Option<u64>, [f64; 6], bool, bool)], kept: Vec<(u64, u32)>, opening: (bool, u8, Option<f64>)) -> Result<()> {
         self.validate_render(surface, &[], None)?;
+        let laid = self.layout.stamp();
         let held = self.interaction.as_ref().map(|state| state.controls.capture(&mut self.session));
         self.layout.host_heights = options.heights;
         let mut windows = self.session.instances().iter().filter_map(|item| {
@@ -853,6 +862,7 @@ impl<'doc> Page<'doc> {
         let result = self.session.show(&mut self.layout, host, size).and_then(|_| self.follow_added_tokens(host, size));
         self.layout.host_kept.clear();
         self.layout.frames_only = false;
+        self.host_changed |= self.layout.stamp() != laid;
         if let Some((state, held)) = self.interaction.as_mut().zip(held) {
             state.controls.rebind(held, &mut self.session);
             state.revision = None;
@@ -4463,6 +4473,42 @@ impl<'doc> Page<'doc> {
         result
     }
 
+    fn draw(&mut self, surface: Surface) -> Result<()> {
+        let pause_loops = match &self.loop_pause {
+            LoopPause::FollowWindow => crate::display::PauseLoops::FollowWindow,
+            LoopPause::None => crate::display::PauseLoops::None,
+            LoopPause::All => crate::display::PauseLoops::All,
+            LoopPause::Below(id) => crate::display::PauseLoops::Below(
+                self.layout.find(&self.session, id)?.unwrap_or(crate::layout::tree::NIL),
+            ),
+        };
+        let stage = crate::display::Stage {
+            active: !surface.inactive || surface.app_active,
+            pause_loops,
+            reduces_motion: surface.reduces_motion,
+            rests: surface.rests,
+            is_tracking: std::mem::take(&mut self.follows_pointer),
+            media_offset: self.media.map_or(0.0, |media| media.offset),
+            ..crate::display::Stage::at(surface.now)
+        };
+        let unsent = self.display.drawing_mut().map(|scene| std::mem::take(&mut scene.timer_events)).unwrap_or_default();
+        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
+            && !self.display.skip_field_labels
+            && !self.display.flat_dirty
+        {
+            self.display.append_field_labels(&self.layout, &self.session)?;
+        }
+        if let Some(scene) = self.display.drawing_mut() {
+            scene.session_id = self.session_id;
+            scene.timer_events.splice(0..0, unsent);
+        }
+        if !self.display.is_complete() {
+            return Err(Error::Limit("display layers"));
+        }
+        self.refresh_needed_host_texts();
+        Ok(())
+    }
+
     fn present(
         &mut self,
         surface: Surface,
@@ -4569,23 +4615,6 @@ impl<'doc> Page<'doc> {
             self.host_changed = true;
             return Ok(());
         }
-        let pause_loops = match &self.loop_pause {
-            LoopPause::FollowWindow => crate::display::PauseLoops::FollowWindow,
-            LoopPause::None => crate::display::PauseLoops::None,
-            LoopPause::All => crate::display::PauseLoops::All,
-            LoopPause::Below(id) => crate::display::PauseLoops::Below(
-                self.layout.find(&self.session, id)?.unwrap_or(crate::layout::tree::NIL),
-            ),
-        };
-        let stage = crate::display::Stage {
-            active: !surface.inactive || surface.app_active,
-            pause_loops,
-            reduces_motion: surface.reduces_motion,
-            rests: surface.rests,
-            is_tracking: std::mem::take(&mut self.follows_pointer),
-            media_offset: self.media.map_or(0.0, |media| media.offset),
-            ..crate::display::Stage::at(surface.now)
-        };
         let mut focus_events = Vec::new();
         if let Some(state) = &mut self.interaction {
             let (pointed, focus) = match &captured {
@@ -4611,17 +4640,7 @@ impl<'doc> Page<'doc> {
             show_switches(&state.controls, &self.session, scene);
         }
         self.place_row(surface.now)?;
-        if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
-            && !self.display.skip_field_labels
-            && !self.display.flat_dirty
-        {
-            self.display.append_field_labels(&self.layout, &self.session)?;
-        }
-        if let Some(scene) = self.display.drawing_mut() { scene.session_id = self.session_id; }
-        if !self.display.is_complete() {
-            return Err(Error::Limit("display layers"));
-        }
-        self.refresh_needed_host_texts();
+        self.draw(surface)?;
         if let Some(events) = self
             .display
             .drawing_mut()
