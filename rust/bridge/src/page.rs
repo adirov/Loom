@@ -2394,7 +2394,13 @@ pub fn with_painted_page<T>(
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
     page.ensure_drawn().ok()?;
-    Some(work(page.snapshot().ok()?))
+    let timed = loom_runtime::why::timed();
+    let snapshot = page.snapshot().ok()?;
+    let (revision, rows, id) = (snapshot.revision, snapshot.session.instances().len(), snapshot.session_id);
+    let answer = work(snapshot);
+    thread_local! { static PAINTED: std::cell::RefCell<std::collections::HashMap<u64, u64>> = std::cell::RefCell::default(); }
+    timed.note("paint", id, || format!("{} | {rows} instances", if PAINTED.with_borrow_mut(|all| all.insert(id, revision)) == Some(revision) { "unchanged" } else { "new" }));
+    Some(answer)
 }
 
 fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields: [f64; 4]) -> Option<()> {

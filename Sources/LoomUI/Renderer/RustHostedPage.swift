@@ -283,6 +283,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     private func step(_ next: Surface, _ events: [Value], _ scrolls: [Value], _ names: Value? = nil, theme: (Value, Value)? = nil) -> Bool {
+        LoomHostLayout.why("step")
         guard let session, session === runtime?.pageSession, giveGradientSpaces(stepping: true) else { return false }
         if skipsEntrances, !events.isEmpty || session.dirty { skipsEntrances = false; _ = observe([.string("skipEntrances")]) }
         if let painter = (runtime?.delegate as? Screen)?.painter, painter.followsPointer {
@@ -840,6 +841,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     }
 
     fileprivate func tick() -> Bool {
+        LoomHostLayout.why("tick")
         let packet = Array("LPI0".utf8) + (0..<8).map { UInt8(truncatingIfNeeded: now.bitPattern >> (8 * $0)) }
         return page?.use { loom_page_advance($0, packet, packet.count) }.state == LOOM_BRIDGE_DONE && readMotion()
     }
