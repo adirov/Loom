@@ -1303,3 +1303,12 @@ fn typing_or_changing_the_mark_closes_the_menu() {
         assert!(!field.menu_open());
     }
 }
+
+#[test]
+fn every_pasted_line_break_starts_a_line() {
+    for mark in ["\n", "\r", "\r\n", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        let text = format!("one{mark}two");
+        assert_eq!(super::clean(&text, true), "one\ntwo", "{mark:?}");
+        assert_eq!(super::clean(&text, false), "onetwo", "{mark:?}");
+    }
+}

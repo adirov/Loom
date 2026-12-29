@@ -52,8 +52,7 @@ final class PropKeyFormatTests: XCTestCase {
             let source = try String(contentsOf: fixtures.appendingPathComponent("format.v\(expected).loom"), encoding: .utf8)
             let compiled = try LoomCompiler.compile(source)
             XCTAssertEqual(version(compiled.encoded()), compiledVersions[expected] ?? expected, "the compiler writes the format this source needs")
-            let runtime = LoomRuntime(document: document)
-            _ = runtime.flush()
+            let runtime = LoomTestPage(document: document)
             XCTAssertFalse(runtime.root.children.isEmpty)
         }
     }

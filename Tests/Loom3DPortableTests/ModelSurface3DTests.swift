@@ -25,7 +25,7 @@ final class ModelSurface3DTests: XCTestCase {
         let textures = pixels.isEmpty ? [] : [Payload.Texture(width: pixels.count / 4, height: 1, pixels: Data(pixels))]
         let asset = try Model3DAsset(id: "model", payload: Payload(meshes: meshes, materials: materials, textures: textures, skeleton: skeleton, animations: clips))
         driver.scene.modelResolver = { _, _ in asset }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Scene3D(camera: \(camera), background: "#0000ff", shadows: \(shadows)\(fog)) {
             \(lights.replacingOccurrences(of: ") Light", with: ")\n            Light"))
             Model("model")\(modifiers)

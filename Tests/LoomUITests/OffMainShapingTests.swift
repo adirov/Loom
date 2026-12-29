@@ -20,12 +20,9 @@ final class OffMainShapingTests: XCTestCase {
         XCTAssertFalse(view.hasPendingUpdate)
     }
 
-    private func text(_ view: LoomView, id: String) -> (Element, TextLayer)? {
-        var found: (Element, TextLayer)?
-        view.runtime.root.forEachDescendant { e in
-            if e.style.id == id, let l = e.renderObject as? TextLayer { found = (e, l) }
-        }
-        return found
+    private func text(_ view: LoomView, id: String) -> (Element, CALayer)? {
+        guard let e = view.element(id: id), let layer = view.attachmentLayers(id: id).first else { return nil }
+        return (e, layer)
     }
 
     private let source = """
@@ -55,9 +52,9 @@ final class OffMainShapingTests: XCTestCase {
         XCTAssertTrue(view.hasPendingUpdate)
         settle(view)
         guard let (e, layer) = text(view, id: "info") else { return XCTFail("no text layer") }
-        XCTAssertEqual((e.textLayout as? TextBox)?.string as String?, "SMS sent. We will call you in 1:29")
-        XCTAssertTrue(layer.box === e.textLayout as? TextBox)
-        XCTAssertTrue(layer.hasGlyphs)
+        XCTAssertEqual(view.textBox(e)?.string as String?, "SMS sent. We will call you in 1:29")
+        XCTAssertTrue(view.rustPage?.drawnText("info") === view.textBox(e))
+        XCTAssertTrue(layer.contents != nil || layer.sublayers?.contains { $0.contents != nil } == true)
         XCTAssertEqual(TextRasterizer.shared.rendered, before, "the new text was rasterized off the main thread")
     }
 
@@ -76,7 +73,7 @@ final class OffMainShapingTests: XCTestCase {
             guard let (ea, la) = text(a, id: id), let (eb, lb) = text(b, id: id) else { return XCTFail("missing \(id)") }
             XCTAssertEqual(ea.frame, eb.frame, id)
             XCTAssertEqual(la.frame, lb.frame, id)
-            XCTAssertEqual((ea.textLayout as? TextBox)?.string as String?, (eb.textLayout as? TextBox)?.string as String?, id)
+            XCTAssertEqual(a.textBox(ea)?.string as String?, b.textBox(eb)?.string as String?, id)
         }
     }
 
@@ -87,7 +84,7 @@ final class OffMainShapingTests: XCTestCase {
         view.runtime.set("rows", .int(0))
         RunLoop.current.run(mode: .default, before: Date())
         view.updateNow()
-        XCTAssertEqual((text(view, id: "info")?.0.textLayout as? TextBox)?.string as String?, "Changed while scrolling")
+        XCTAssertEqual(text(view, id: "info").flatMap { view.textBox($0.0) }?.string as String?, "Changed while scrolling")
         XCTAssertNil(text(view, id: "row0"))
         settle(view)
     }

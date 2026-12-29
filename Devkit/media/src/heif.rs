@@ -1,6 +1,6 @@
 use super::{
     MAX_INFO, MAX_INPUT, Media, Size,
-    jpeg::{MAX_FILE_EDGE, MAX_FILE_PIXELS, PIXELS_PER_BYTE},
+    jpeg::{MAX_FILE_PIXELS, PIXELS_PER_BYTE},
     process, read_bounded,
     video::boxes,
 };
@@ -9,6 +9,7 @@ use moxcms::ColorProfile;
 use std::{collections::HashMap, io::Write};
 use tempfile::NamedTempFile;
 
+const MAX_FILE_EDGE: usize = 16_384;
 const MAX_ENTRIES: usize = 4096;
 const MAX_TILES: usize = 512;
 const MAX_CONFIG: usize = 64 << 10;

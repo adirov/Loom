@@ -20,10 +20,10 @@ final class SortKeysTests: XCTestCase {
     private func check(_ keys: [Value], _ expected: [Int], _ place: String) throws {
         let rows = keys.enumerated().map { Value.record(["key": $0.element, "place": .int($0.offset)]) }
         for (name, source) in [("sortBy", "sortBy(rows, row => row.key)"), ("body", "sortBy(rows, row => row.place < 0 ? 0 : row.key)"), ("sort", "sort(rows, \"key\")")] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("state rows = []\nstate out = []\non go() { out = map(\(source), row => row.place) }\nText(\"\")"), trust: .app)
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("state rows = []\nstate out = []\non go() { out = map(\(source), row => row.place) }\nText(\"\")"), trust: .app)
             runtime.set("rows", .list(rows))
             XCTAssertTrue(runtime.handle("go"))
-            XCTAssertEqual(runtime.value(of: "out"), .list(expected.map(Value.int)), "\(name) \(place), \(keys.count) keys, \(runtime.lastActionError ?? "no error")")
+            XCTAssertEqual(runtime.value(of: "out"), .list(expected.map(Value.int)), "\(name) \(place), \(keys.count) keys, \(runtime.pageSession?.actionError ?? "no error")")
         }
     }
 
@@ -63,7 +63,7 @@ final class SortKeysTests: XCTestCase {
     }
 
     func testARowThatChangesAfterAQuickSortFindsItsPlace() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state rows = []
         VStack { for row in sortBy(rows, row => row.name) key row.id { Text(row.name) } }
         """), trust: .app)
@@ -71,11 +71,11 @@ final class SortKeysTests: XCTestCase {
         func row(_ id: Int, _ name: String) -> Value { .record(["id": .int(id), "name": .string(name)]) }
         var rows = (0 ..< 40).map { row($0, "Имя \(100 - $0)") }
         runtime.set("rows", .list(rows))
-        _ = runtime.flush()
+        runtime.flush()
         for (place, name) in [(3, "Аня"), (20, "Яна"), (39, "Имя 80"), (0, "Zoe")] {
             rows[place] = row(place, name)
             XCTAssertTrue(runtime.applyListOps("rows", [.update(key: .int(place), record: rows[place], at: place)]))
-            _ = runtime.flush()
+            runtime.flush()
             let shown = names(runtime.root)
             let expected = rows.compactMap { value -> String? in if case let .record(row) = value { return row["name"]?.asString } else { return nil } }
             XCTAssertEqual(shown.count, 40)

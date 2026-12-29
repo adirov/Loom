@@ -93,7 +93,7 @@ final class ScrollPathTests: OneWindowTestCase {
 
     func testAViewWithAFixedPathRestsAtThePoseOfTheOffsetWithoutTheDocument() throws {
         let (view, scroll, _) = try page(path, extra: "Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], y: [100, 0], scale: [1, 0.5]).id(\"fixed\")")
-        let fixed = try XCTUnwrap(view.element(withId: "fixed")?.renderObject as? CALayer)
+        let fixed = try XCTUnwrap(view.attachmentLayers(id: "fixed").first)
         XCTAssertNil(fixed.animation(forKey: "loom.scrollPath.position"))
         view.scroll(scroll, by: 100)
         view.updateNow()

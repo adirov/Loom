@@ -12,7 +12,7 @@ final class ContactShadow3DTests: XCTestCase {
         driver.scene.modelResolver = { name, _ in name == "rig.glb" ? rig : nil }
     }
 
-    private func draw(_ runtime: LoomRuntime, width: Int = 100, height: Int = 100) throws -> [UInt8] {
+    private func draw(_ runtime: LoomTestPage, width: Int = 100, height: Int = 100) throws -> [UInt8] {
         let container = try runtime.scene3D(CGFloat(width), CGFloat(height))
         driver.sync(container)
         XCTAssertTrue(driver.draw(width: width, height: height))
@@ -30,7 +30,7 @@ final class ContactShadow3DTests: XCTestCase {
                 Model("rig.glb").play("idle").speed(0).position([3, 0, 0]).id("hero")
             }.frame(width: 240, height: 180)
             """
-            return try draw(LoomRuntime(document: LoomCompiler.compile(source), trust: .app), width: 240, height: 180)
+            return try draw(LoomTestPage(document: LoomCompiler.compile(source), trust: .app), width: 240, height: 180)
         }
         let plain = try scene(", contactShadows: false")
         let strong = try scene(", shadowStrength: 1, shadowAmbient: 0.3")
@@ -52,7 +52,7 @@ final class ContactShadow3DTests: XCTestCase {
     }
 
     func testPointShadowsFollowTheLightOnlyOnReceivingSurfaces() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state contacts = false
         state receives = true
         state lightX = -1.5
@@ -87,7 +87,7 @@ final class ContactShadow3DTests: XCTestCase {
     }
 
     func testAmbientContactFollowsTheModelAndClearsWhenDisabled() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state x = -1.0
         state contacts = false
         state linearLight = false
@@ -143,7 +143,7 @@ final class ContactShadow3DTests: XCTestCase {
         let rigid = try Model3DAsset(id: "rigid", payload: payload)
         let resolve = driver.scene.modelResolver
         driver.scene.modelResolver = { name, trust in name == "rigid" ? rigid : resolve?(name, trust) }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state center = 0.0
         Scene3D(camera: .ortho(size: 10, position: [center, 10, 0], target: [center, 0, 0])) {
             Light(.ambient, intensity: 1)
@@ -167,7 +167,7 @@ final class ContactShadow3DTests: XCTestCase {
     }
 
     func testSunAloneKeepsLambertLightingUniformWithASkinnedModel() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Scene3D(camera: .ortho(size: 4, position: [0, 8, 0]), shadows: false) {
             Light(.directional, intensity: 1, direction: [0, -1, 0])
             Model("rig.glb")

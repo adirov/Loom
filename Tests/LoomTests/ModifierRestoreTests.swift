@@ -11,7 +11,7 @@ final class ModifierRestoreTests: XCTestCase {
         let prior = #"Rect().id("t").padding(4).paddingTop(12)"#
         let current = #"Rect().id("t").paddingTop(20)"#
         let restored = try restore("padding", in: current, from: prior)
-        let padding = LoomRuntime(document: try LoomCompiler.compile(restored)).root.style.padding
+        let padding = LoomTestPage(document: try LoomCompiler.compile(restored)).root.style.padding
         XCTAssertEqual(padding.top, 20, restored)
         XCTAssertEqual(padding.bottom, 4, restored)
     }

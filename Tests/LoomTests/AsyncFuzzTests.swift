@@ -209,7 +209,7 @@ final class AsyncFuzzTests: XCTestCase {
             let decoded = try Document(data: compiled.encoded())
             XCTAssertEqual(decoded, compiled, "Round trip failed for seed \(seed)")
 
-            let rt = LoomRuntime(document: decoded, libraries: libs, trust: .app)
+            let rt = LoomTestPage(document: decoded, libraries: libs, trust: .app)
             XCTAssertTrue(rt.handle("run"))
             let deadline = Date().addingTimeInterval(2.0)
             while rt.value(of: "finished") != .bool(true) && Date() < deadline {

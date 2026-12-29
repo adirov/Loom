@@ -157,7 +157,7 @@ final class RustHostedPinsTests: XCTestCase {
                 step()
                 let picture = try captureData(size, scale, frame: { page.frame(self.size, scale: $0, time: time) })
                 XCTAssertEqual(rows.drawsRustPage, rust, "\(at)")
-                XCTAssertEqual(over.drawsRustPage, pinsInRust, "\(at)")
+                XCTAssertEqual(over.drawsRustPage, RustHostedPage.rustOnly || pinsInRust, "\(at)")
                 return picture
             }
         }

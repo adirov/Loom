@@ -189,8 +189,8 @@ final class FormatterTests: XCTestCase {
             let formatted = LoomFormatter.format(original)
             let originalDocument = try LoomCompiler.compile(original)
             let formattedDocument = try LoomCompiler.compile(formatted)
-            let before = LoomRuntime(document: originalDocument).root.children.map(\.style.text)
-            let after = LoomRuntime(document: formattedDocument).root.children.map(\.style.text)
+            let before = LoomTestPage(document: originalDocument).root.children.map(\.style.text)
+            let after = LoomTestPage(document: formattedDocument).root.children.map(\.style.text)
             XCTAssertEqual(before, [
                 "Control",
                 ["Plain   ", "  Café 👩🏽‍💻", "", "", " same indent"].joined(separator: lineEnding),

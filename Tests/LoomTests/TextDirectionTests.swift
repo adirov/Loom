@@ -5,7 +5,7 @@ import XCTest
 final class TextDirectionTests: XCTestCase {
     private func rightToLeft(_ text: String) throws -> Bool? {
         let document = try LoomCompiler.compile("import text\nstate label = \"\"\nVStack { Text(label).id(\"label\").disabled(text.rightToLeft(label)) }", libraries: .standard)
-        let runtime = LoomRuntime(document: document, initialState: ["label": .string(text)], libraries: .standard, trust: .app)
+        let runtime = LoomTestPage(document: document, initialState: ["label": .string(text)], libraries: .standard, trust: .app)
         var found: Bool?
         runtime.root.forEachDescendant { if $0.style.id == "label" { found = $0.style.disabled } }
         return found

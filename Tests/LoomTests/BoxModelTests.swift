@@ -18,7 +18,7 @@ final class BaselineMeasurer: TextMeasurer {
 
 final class BoxModelTests: XCTestCase {
     private func layout(_ source: String, _ size: CGSize, measurer: TextMeasurer = FixedMeasurer()) throws -> Element {
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source))
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
         _ = rt.flush()
         LoomHostLayout(measurer: measurer).placePage(rt, in: size)
         return rt.root
@@ -149,11 +149,11 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testLeadingChildTracksMirroredParentResize() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         VStack(alignment: .leading) {
             Rect().frame(width: 100, height: 20).id("tile")
         }
-        """))
+        """), trust: .untrusted))
         _ = rt.flush()
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.rightToLeft = true
@@ -209,11 +209,11 @@ final class BoxModelTests: XCTestCase {
         ]
         for chain in chains {
             let document = try LoomCompiler.compile("state compact = false\nVStack { Text(\"Title\")\(chain).id(\"title\") }")
-            let runtime = LoomRuntime(document: document)
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
             for compact in [true, false] {
                 runtime.set("compact", .bool(compact))
                 _ = runtime.flush()
-                let fresh = LoomRuntime(document: document, initialState: ["compact": .bool(compact)])
+                let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: document, initialState: ["compact": .bool(compact)], trust: .untrusted))
                 let updated = find(runtime.root, "title").style, expected = find(fresh.root, "title").style
                 XCTAssertEqual(updated.padding, expected.padding, "\(chain) compact \(compact)")
                 XCTAssertEqual(updated.margin, expected.margin, "\(chain) compact \(compact)")
@@ -222,7 +222,7 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testModifiersOfAGroupFollowTheState() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         state open = false
         state log = []
         component Details() { Group { Text("One"); Text("Two") } }
@@ -231,7 +231,7 @@ final class BoxModelTests: XCTestCase {
             Details().hidden(!open).id("component")
             for row in [1, 2] key row { Group { Text("Row") }.hidden(open == (row == 1)).id("row-\\(row)") }
         }
-        """))
+        """), trust: .untrusted))
         _ = rt.flush()
         for open in [false, true, false] {
             rt.set("open", .bool(open))
@@ -246,7 +246,7 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testHiddenGroupsAndConditionsLeaveNoGap() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("""
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         state open = false
         component Label(open) { if open { Text("Open") } else { Text("Closed") } }
         component Rows() { for row in [1, 2] key row { Text("Row") } }
@@ -256,7 +256,7 @@ final class BoxModelTests: XCTestCase {
             Rows().hidden(!open)
             Text("Last").id("last")
         }
-        """))
+        """), trust: .untrusted))
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         for open in [false, true, false] {
             rt.set("open", .bool(open))
@@ -311,13 +311,13 @@ final class BoxModelTests: XCTestCase {
     func testPercentBeforeNonBreakingSpace() throws {
         let doc = try LoomCompiler.compile("state width = 50%\u{a0}\nText(str(17%\u{a0}5))")
         XCTAssertEqual(doc.state[0].initial, .string("50%"))
-        XCTAssertEqual(LoomRuntime(document: doc).root.style.text, "2")
+        XCTAssertEqual(try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted)).root.style.text, "2")
     }
 
     func testPercentIsNotModulo() throws {
         let doc = try LoomCompiler.compile("state a = 7\nstate b = 50%\nText(\"\\(a % 4) \\(a %4)\").frame(width: 10%)")
         XCTAssertEqual(doc.state[1].initial, .string("50%"))
-        let rt = LoomRuntime(document: doc)
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted))
         _ = rt.flush()
         XCTAssertEqual(rt.root.style.text, "3 3")
         XCTAssertEqual(rt.root.style.widthPercent ?? 0, 0.1, accuracy: 0.0001)
@@ -427,7 +427,7 @@ final class BoxModelTests: XCTestCase {
                 Text("B").font(size: 12)
             }
             """
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
             _ = runtime.flush()
             let engine = LoomHostLayout(measurer: BaselineMeasurer())
             for width in [320, 180, 320] {
@@ -547,7 +547,7 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testLineHeightInheritsLikeFont() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"))
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("VStack { Text(\"a\").id(\"a\"); Text(\"b\").lineHeight(points: 20).id(\"b\") }.font(size: 14).lineHeight(1.3)"), trust: .untrusted))
         _ = rt.flush()
         var a: Element?, b: Element?
         rt.root.forEachDescendant { if $0.style.id == "a" { a = $0 } else if $0.style.id == "b" { b = $0 } }
@@ -566,10 +566,10 @@ final class BoxModelTests: XCTestCase {
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
         for modifier in ["lineHeight(loose ? 2 : 1)", "lineHeight(points: loose ? 20 : 10)"] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
             state loose = false
             VStack(spacing: 0) { HStack { Text("Note").id("note") } }.\(modifier)
-            """))
+            """), trust: .untrusted))
             let engine = LoomHostLayout(measurer: LineMeasurer())
             for (loose, height) in [(false, 10), (true, 20), (false, 10)] as [(Bool, CGFloat)] {
                 runtime.set("loose", .bool(loose))

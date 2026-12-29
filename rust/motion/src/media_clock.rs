@@ -111,6 +111,7 @@ pub enum MediaEvent {
     Reached { frame: usize },
     Looped { frame: usize },
     Ended { frame: usize },
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +225,7 @@ mod tests {
             MediaEvent::Reached { frame } => format!("frame{frame}"),
             MediaEvent::Looped { frame } => format!("loop{frame}"),
             MediaEvent::Ended { frame } => format!("end{frame}"),
+            MediaEvent::Failed => "failed".to_owned(),
         }).collect();
         names.join(",")
     }

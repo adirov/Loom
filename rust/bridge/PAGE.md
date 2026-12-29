@@ -57,7 +57,7 @@ loom_page_input takes one LPI1 packet per native input event. Its fields are [su
 | Control | Fields in order |
 |---|---|
 | Press (with Shift held, a press on the track of a scroll bar jumps there) | 0, x, y, clickCount |
-| Release | 1, x, y, nativeTargetLocalPointOrNull, cancelled |
+| Release (with clickCount 2 a double tap runs first, unless the release is cancelled) | 1, x, y, nativeTargetLocalPointOrNull, cancelled, clickCount? |
 | Hover | 2, x, y, previousLocalPointOrNull, contentChanged |
 | Wheel | 3, x, y, dx, dy, phase, momentumPhase, precise, modifiers, inverted |
 | Focused key | 4, key name such as return, space or left |

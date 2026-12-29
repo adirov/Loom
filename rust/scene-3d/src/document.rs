@@ -2,6 +2,8 @@ mod ascii;
 pub use ascii::AsciiStyle;
 mod deformed_mesh;
 mod geometry;
+pub(crate) mod gloss;
+pub(crate) mod glyphs;
 mod rigid;
 pub(crate) mod soft_scene;
 pub(crate) mod material;
@@ -264,6 +266,7 @@ pub struct DocumentScene {
     pub driver: Driver,
     trust: Trust,
     stamp: Option<(u64, u64, u64)>,
+    pub hover_paused: bool,
     scope: Vec<Element>,
     next: Vec<Element>,
     geometry: [Option<Bounds>; 4],
@@ -358,6 +361,7 @@ impl DocumentScene {
             driver: Driver::new(trust),
             trust,
             stamp: None,
+            hover_paused: false,
             scope: vec![],
             next: vec![],
             geometry: [None; 4],
@@ -372,6 +376,11 @@ impl DocumentScene {
             .emitters()
             .map(|emitter| emitter.spec().image.as_str())
             .filter(|name| !name.is_empty())
+    }
+
+    pub fn gloss_images(&self) -> impl Iterator<Item = &str> {
+        let visible = self.trust == Trust::App && self.driver.picture.scene.view.linear;
+        self.driver.picture.gloss.values().filter(move |_| visible).flat_map(gloss::Material::names)
     }
 
     pub fn model_resource(
@@ -575,7 +584,7 @@ impl DocumentScene {
         } else {
             self.driver.scene.bodies().forms.remove(&element.key);
         }
-        if let Some(spec) = r.rigid(item.node, self.trust, filters) {
+        if let Some(spec) = r.rigid(item.node, self.trust, filters, self.driver.scene.bodies().contacts) {
             self.driver.scene.bodies().specs.insert(element.key, spec);
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
@@ -585,8 +594,13 @@ impl DocumentScene {
         } else {
             self.driver.ascii_nodes.remove(&element.key);
         }
+        self.driver.grass.remove(element.key);
+        self.driver.lettering.remove(&element.key);
         self.driver.clouds.remove(&element.key);
         self.driver.materials.remove(&element.key);
+        if self.driver.picture.gloss.remove(&element.key).is_some() {
+            self.driver.picture.changed_gloss.push(element.key);
+        }
         self.driver.sprites.remove(&element.key);
         match r.text("kind").unwrap_or("group") {
             "sprites" => {
@@ -596,6 +610,9 @@ impl DocumentScene {
                 {
                     self.driver.sprites.insert(element.key, spec);
                 }
+            }
+            "grass" => {
+                self.driver.grass.read(element, r, self.driver.picture.scene.detail.limits.grass, &mut self.driver.glyphs);
             }
             "particles" => {
                 let spec = Record::new(r.values, r.get("particles").unwrap_or(Value::Null));
@@ -671,7 +688,12 @@ impl DocumentScene {
                     {
                         self.driver.materials.insert(element.key, program);
                     }
-                } else if matches!(kind, "glyphs" | "water" | "gloss") {
+                } else if kind == "glyphs" {
+                    self.driver.lettering.insert(element.key, glyphs::material(mat, &mut self.driver.glyphs));
+                } else if kind == "gloss" {
+                    self.driver.picture.gloss.insert(element.key, gloss::Material::read(mat));
+                    self.driver.picture.changed_gloss.push(element.key);
+                } else if kind == "water" {
                     return Err(DocumentError::Unsupported(kind.to_owned()));
                 }
                 let has_record = matches!(r.get("material"), Some(Value::Record(_)));
@@ -848,6 +870,7 @@ impl DocumentScene {
         }
         d.wind = wind.map(|v| v.clamp(-100., 100.));
         d.paused = r.boolean("paused", false);
+        self.hover_paused = r.boolean("hoverPaused", false);
         d.ticking = r.boolean("ticks", true);
         d.shadows = r.boolean("shadows", true);
         d.shadow_strength = r.float("shadowStrength", 0.65).clamp(0., 1.);
@@ -880,6 +903,10 @@ impl DocumentScene {
             poses,
         )
     }
+    pub fn mount(&mut self, session_id: u64) {
+        if let Some(stamp) = &mut self.stamp { stamp.0 = session_id; }
+    }
+
     pub fn frame_session(
         &mut self,
         session: &Session<'_>,
@@ -905,6 +932,7 @@ impl DocumentScene {
         physics: &mut impl Physics,
         poses: &mut impl ModelPoses,
     ) -> Result<Frame<'_>, DocumentError> {
+        self.driver.scene.bodies().contacts = session.has_handler("collide3d");
         let required = match self.trust {
             Trust::App => loom_runtime::model::Trust::App,
             Trust::User => loom_runtime::model::Trust::User,
@@ -927,6 +955,7 @@ impl DocumentScene {
                 .driver
                 .frame_layout(layout, elapsed, size, &[], physics, poses));
         }
+        self.driver.grass.reclaim(&mut self.driver.picture.scene.detail);
         self.updates.clear();
         self.emitters.clear();
         let mut changes = Vec::new();
@@ -997,7 +1026,8 @@ impl DocumentScene {
         }
         if full {
             self.grid_sources.reset();
-            self.updates.clear();
+            self.driver.grass.reclaim(&mut self.driver.picture.scene.detail);
+        self.updates.clear();
             self.emitters.clear();
             self.next.clear();
             let cap = self.trust.limits().nodes;
@@ -1068,7 +1098,10 @@ impl DocumentScene {
             self.driver.deformables.retain(&next);
             self.driver.ascii_nodes.retain(|k, _| next.contains_key(k));
             self.driver.materials.retain(|k, _| next.contains_key(k));
+            self.driver.picture.gloss.retain(|k, _| next.contains_key(k));
             self.driver.sprites.retain(|k, _| next.contains_key(k));
+            self.driver.grass.retain(|k| next.contains_key(&k));
+            self.driver.lettering.retain(|k, _| next.contains_key(k));
             self.driver.clouds.retain(|k, _| next.contains_key(k));
             let expired: Vec<u64> = self
                 .mesh_slots

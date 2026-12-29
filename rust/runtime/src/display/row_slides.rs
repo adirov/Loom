@@ -99,6 +99,7 @@ impl PageLayout {
             let Some(e) = self.live(id) else { continue };
             let row = self.entrances.slides.entry(e).or_default();
             if self.entrances.hosted { row.retarget(slide); } else { row.add(slide); }
+            self.entrances.invalidate_loop(e);
             self.repaint(e);
             moves = true;
         }

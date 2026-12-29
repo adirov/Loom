@@ -70,6 +70,10 @@ pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
         let node = &next.nodes[at].1;
         let Some(before) = old.before(next, at) else { continue };
         if node.children.is_empty() {
+            if matches!(node.style.kind, 4..=8) {
+                let by = moved(&before.style, &node.style);
+                next.nodes[at].1.style.inner = [before.style.inner[0] - by[0], before.style.inner[1] - by[1]];
+            }
             continue;
         }
         let own = moved(&before.style, &node.style);
@@ -81,7 +85,13 @@ pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
             for child in &node.children {
                 let Some(&new) = index.get(child) else { continue };
                 let Some(old) = old.before(next, new) else { continue };
-                let by = moved(&old.style, &next.nodes[new].1.style);
+                let child = &next.nodes[new].1.style;
+                let mut by = moved(&old.style, child);
+                if child.kind == 6 {
+                    for axis in 0..2 {
+                        by[axis] += child.shift[axis] - (old.style.shift[axis] - before.style.inner[axis]);
+                    }
+                }
                 total += 1;
                 if let Some(known) = deltas.iter_mut().find(|known| near(known.0, by)) {
                     known.1 += 1;
@@ -99,7 +109,9 @@ pub(super) fn follow(old: &Tree, next: &mut Tree, index: &mut Map<u64, usize>) {
         let children = std::mem::take(&mut next.nodes[at].1.children);
         for child in &children {
             if let Some(&new) = index.get(child) {
-                next.nodes[new].1.style.shift = inner;
+                let shift = &mut next.nodes[new].1.style.shift;
+                shift[0] += inner[0];
+                shift[1] += inner[1];
             }
         }
         let node = &mut next.nodes[at].1;

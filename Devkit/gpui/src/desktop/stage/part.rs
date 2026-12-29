@@ -13,6 +13,62 @@ use std::{
 pub(super) enum Draw {
     Host(extern "C" fn(u32, f64) -> f64),
     Arc(Arc),
+    #[cfg(feature = "desktop")]
+    Scene(SceneStep),
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Clone)]
+pub(super) struct SceneStep {
+    handle: u64,
+    index: usize,
+    time: f64,
+    draw: crate::desktop::media::Draw,
+}
+
+#[cfg(feature = "desktop")]
+impl SceneStep {
+    fn next(&self, elapsed: f64) -> Option<(crate::desktop::media::Draw, f64)> {
+        let (texture, wait) = crate::desktop::window::step_scene(self.handle, self.index, self.time + elapsed)?;
+        let data = crate::desktop::media::still(texture)?;
+        Some((crate::desktop::media::Draw { data, ..self.draw.clone() }, wait))
+    }
+}
+
+#[cfg(feature = "desktop")]
+impl Stage {
+    pub(super) fn put_scene(&mut self, start: usize, handle: u64, index: usize, texture: u32, time: f64, wait: f64) {
+        if !self.can_play() || !crate::desktop::window::plays_scenes() { return; }
+        let Some(data) = crate::desktop::media::still(texture) else { return };
+        let Some((at, draw, clip)) = self.frame.items.iter().enumerate().skip(start).find_map(|(at, item)| {
+            if let Shape::Image(d) = &item.shape && std::sync::Arc::ptr_eq(&d.data, &data) && !item.clip.is_empty()
+                && !self.parts.drawn.iter().any(|part| part.items.contains(&at)) {
+                Some((at, d.clone(), item.clip))
+            } else { None }
+        }) else { return };
+        let step = SceneStep { handle, index, time, draw };
+        let position = self.parts.drawn.partition_point(|part| part.items.start < at);
+        self.add_part(Draw::Scene(step), clip, at..at + 1, wait);
+        self.parts.drawn[position..].rotate_right(1);
+    }
+}
+
+#[cfg(all(feature = "capture", feature = "desktop"))]
+pub(crate) fn scene_count(handle: u64) -> usize {
+    stage(|stage| stage.parts.drawn.iter().filter(|part| matches!(&part.draw, Draw::Scene(s) if s.handle == handle)).count())
+}
+
+#[cfg(all(feature = "capture", feature = "desktop"))]
+pub(crate) fn scene_tick(handle: u64, index: usize, elapsed: f64) -> Option<f64> {
+    let (step, at) = stage(|s| s.parts.drawn.iter().filter_map(|p| match &p.draw {
+        Draw::Scene(step) if step.handle == handle => Some((step.clone(), p.items.start)),
+        _ => None,
+    }).nth(index))?;
+    let (draw, wait) = step.next(elapsed)?;
+    stage(|s| {
+        s.frame.items.get_mut(at)?.shape = Shape::Image(draw);
+        Some(wait)
+    })
 }
 
 #[derive(Clone)]
@@ -124,6 +180,15 @@ impl Part {
         self.wait = match &self.draw {
             Draw::Host(draw) => draw(self.number, time - staged_at()),
             Draw::Arc(arc) => arc.play(time),
+            #[cfg(feature = "desktop")]
+            Draw::Scene(step) => {
+                if let Some((draw, wait)) = step.next(time - staged_at()) {
+                    super::image(draw);
+                    wait
+                } else {
+                    -1.
+                }
+            }
         };
         let (frame, holds) = stage(|s| {
             s.parts.open = None;

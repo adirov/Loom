@@ -285,6 +285,12 @@ impl super::Scene {
         sims.pending_tick.take()
     }
 
+    pub(crate) fn physics_drives_clock(&self, ticking: bool) -> bool {
+        self.simulations.lock().is_ok_and(|sims| {
+            sims.worlds.values().any(|sim| !sim.config.paused && (ticking || sim.config.time_scale > 0.))
+        })
+    }
+
     pub fn physics_paused(&self) -> bool {
         self.simulations.lock().is_ok_and(|sims| {
             sims.primary.and_then(|id| sims.worlds.get(&id)).is_some_and(|sim| sim.config.paused)
@@ -317,6 +323,10 @@ impl super::Scene {
         self.simulations.lock().is_ok_and(|sims| sims.worlds.values().any(|s| s.shattered.contains_key(&id)))
     }
 
+    pub fn body_camera(&self, id: InstanceId) -> Option<[f64; 3]> {
+        self.simulations.lock().ok()?.worlds.get(&id)?.camera
+    }
+
     pub fn body_pose(&self, id: InstanceId) -> Option<[f64; 4]> {
         self.simulations.lock().ok()?.worlds.values().find_map(|sim| {
             if let Some(member) = sim.members.get(&id) {
@@ -338,6 +348,7 @@ impl super::Scene {
 
 struct Simulation {
     config: Config,
+    camera: Option<[f64; 3]>,
     size: [f64; 2],
     names: LayerNames,
     world: World,
@@ -422,6 +433,7 @@ impl Simulations {
         if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
             **sim = Simulation::new(config, size, trust, time);
         }
+        sim.camera = None;
         sim.drawn = true;
         sim.heard = self.host.hearing(self.heard);
         if let Some((due, elapsed)) = sim.wind(time) {
@@ -433,6 +445,10 @@ impl Simulations {
         } else if sim.started && !sim.config.paused {
             sim.show();
         }
+    }
+
+    pub(super) fn set_camera(&mut self, id: InstanceId, camera: [f64; 3]) {
+        if let Some(sim) = self.worlds.get_mut(&id) { sim.camera = Some(camera); }
     }
 
     pub(super) fn follow_scroll(&mut self, id: InstanceId, tree: &crate::layout::tree::Tree, mut at: u32) {
@@ -660,6 +676,7 @@ impl Simulation {
             }
         }
         Self {
+            camera: None,
             names: LayerNames::declared(&config.layers),
             size,
             world,

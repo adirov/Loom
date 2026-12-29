@@ -272,3 +272,22 @@ fn implicit_scroll_fails_when_only_an_unchosen_view_can_scroll() {
         "{summary}"
     );
 }
+
+#[test]
+fn a_deep_page_fits_the_stack_of_an_unoptimized_build() {
+    let dir = temp_dir("deep-page");
+    let page = dir.join("page.loom");
+    let levels = 70;
+    let (open, close) = ("VStack { ".repeat(levels), " }".repeat(levels));
+    fs::write(&page, format!("{open}Text(\"a\").id(\"deep\"){close}\n")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+        .arg("tree")
+        .arg(&page)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{:?}", output.status);
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(shown.lines().count(), levels + 1);
+    assert!(shown.lines().last().unwrap().contains("text #deep"));
+}

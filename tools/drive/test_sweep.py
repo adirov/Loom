@@ -23,6 +23,29 @@ class SweepTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sweep.documents(root, None, args)
 
+    def test_telegram_survey_discovers_both_package_source_layouts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            short = root / "packages/PrivateCallScreen/Sources/Loom"
+            nested = root / "packages/SettingsUI/Sources/SettingsUI/Loom"
+            for path in (short, nested, short / "extra"):
+                path.mkdir(parents=True, exist_ok=True)
+            for file in (short / "call.peer.loom", short / "call.peer.test.loom", short / "call.peer.mock.loom",
+                         nested / "settings.root.loom", short / "extra/ignored.loom"):
+                file.touch()
+            self.prepare_git(root)
+            (short / "call.peer.mock.loom").write_text('scenario "incoming" {}', encoding="utf-8")
+            for names, changed, expected in (
+                (None, None, ["call.peer", "settings.root"]),
+                ("settings.root,call.peer", None, ["settings.root", "call.peer"]),
+                (None, "HEAD", ["call.peer"]),
+            ):
+                with self.subTest(names=names, changed=changed):
+                    args = argparse.Namespace(list=names, changed=changed)
+                    self.assertEqual([name for name, _ in sweep.documents(root, True, args)], expected)
+            self.assertEqual(sweep.documents(root, None, argparse.Namespace(list=None, changed="HEAD")),
+                             [("packages/PrivateCallScreen/Sources/Loom/call.peer.loom", short / "call.peer.loom")])
+
     def test_changed_telegram_theme_selects_all_host_screens(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

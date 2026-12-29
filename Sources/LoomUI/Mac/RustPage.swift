@@ -143,16 +143,20 @@ private extension LoomMacDisplay {
 }
 
 private final class ArrivingPicture {
+    private enum State { case pending, ready, absent, failed }
+    private var state = State.pending
     let key: LoomSourceImageKey, request = LoomImageRequestSlot<CGImage?>()
     private(set) weak var source: LoomImageSource?, shown: CGImage?
     init(_ key: LoomSourceImageKey, from source: LoomImageSource, on layer: CALayer, showing previous: CGImage?, shade: @escaping (CGImage) -> CGImage?) {
-        (self.key, self.source, shown) = (key, source, previous)
-        layer.contents = previous
+        (self.key, self.source, shown, layer.contents) = (key, source, previous, previous)
         request.load({ update in
-            LoomImageLoad.withLoading(nil, showing: previous) { source.loadImage(key.name, size: CGSize(width: key.width, height: key.height), scale: key.scale, update: update) }
+            let pending = LoomImageLoad.withLoading(nil, showing: previous) { source.loadImage(key.name, size: CGSize(width: key.width, height: key.height), scale: key.scale, update: update) }
+            if pending == nil, state == .pending { update(nil, false) }
+            return pending
         }) { [weak self, weak layer, weak previous] image, animated in
             guard let self, let layer else { return }
             let next = image === previous ? image : image.flatMap(shade)
+            self.state = image == nil ? .absent : next == nil ? .failed : .ready
             guard next !== self.shown else { return }
             LoomLayerTransaction.still { layer.contents = next; self.shown = next }
             if layer.superlayer != nil { LoomFrameCommit.shaderContentsChanged?() }
@@ -286,7 +290,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return returned
     }
     func mediaTarget(_ element: Element) -> Value? {
-        element.style.id.isEmpty ? address(element).map(Value.list) : .string(element.style.id)
+        if let ordinal = lentRows.values.first(where: { $0.row === element })?.ordinal { return .list([.int(Int(element.node)), .int(ordinal)]) }
+        return element.style.id.isEmpty ? address(element).map(Value.list) : .string(element.style.id)
     }
     func visitMedia(in target: Value?, _ visit: (Element) -> Void) {
         guard !media.mounts.isEmpty || !fieldLayers.isEmpty, let target, var reply = observe([.string("mediaInside"), target]) else { return }
@@ -347,6 +352,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         for slot in media.mounts.values {
             guard let control = view.nativeControl(for: slot.element) else { continue }
             if control.followsAncestorOpacity { view.followStaticOpacity(control, slot.element, nil, level: slot.level) }
+            else if let opacity = slot.pathOpacity { view.followedOpacity.apply(Float(opacity), to: control.view) }
+            else { view.followedOpacity.reset(control.view) }
             guard let pose = slot.pose, control.followsAncestorMotion || control.followsAncestorTransforms else { continue }
             let key = ObjectIdentifier(control.view)
             view.applyNativePose(pose, to: control)
@@ -624,19 +631,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 if !grey, let hit = page?.tints.get(tint, owner: original) { return hit }
                 let image = ImageLayer.tinted(original, tint, grey: grey); if !grey, let image { page?.tints.set(tint, image, owner: original) }; return image
             }
-            if page == nil || !source.hasReadyImage(name, size: size, scale: scale, options: LoomImageOptions()) {
-                guard page == nil || (LoomSwiftTrial.enabled && s.width != nil && s.height != nil) else { return nil }
-                return LoomMacPaintGrown(scale, ImageLayer.ordinaryGravity(mode), clips) { layer, kept in
-                    let old = kept as? ArrivingPicture, key = LoomSourceImageKey(name: name, width: size.width, height: size.height, scale: scale, options: nil, tint: tint.map(ImageLayer.colorKey), gray: linear, greyTint: grey)
-                    if old?.source === source, old?.key == key { return old }
-                    old?.request.cancel()
-                    let compatible = old?.source === source && old?.key.gray == linear && old?.key.greyTint == grey && old?.key.tint == key.tint
-                    return ArrivingPicture(key, from: source, on: layer, showing: compatible ? old?.shown : nil, shade: shade)
-                }
+            guard page == nil || LoomSwiftTrial.enabled && s.width != nil && s.height != nil || source.hasReadyImage(name, size: size, scale: scale, options: LoomImageOptions()) else { return nil }
+            return LoomMacPaintGrown(scale, ImageLayer.ordinaryGravity(mode), clips) { layer, kept in
+                let old = kept as? ArrivingPicture, key = LoomSourceImageKey(name: name, width: size.width, height: size.height, scale: scale, options: nil, tint: tint.map(ImageLayer.colorKey), gray: linear, greyTint: grey)
+                if old?.source === source, old?.key == key { return old }
+                old?.request.cancel()
+                let compatible = old?.source === source && old?.key.gray == linear && old?.key.greyTint == grey && old?.key.tint == key.tint
+                return ArrivingPicture(key, from: source, on: layer, showing: compatible ? old?.shown : nil, shade: shade)
             }
-            var image: CGImage?
-            if let req = source.loadImage(name, size: size, scale: scale, update: { img, _ in image = img }) { req.cancel(); return nil }
-            return LoomMacPaintImage(image.flatMap(shade), scale, ImageLayer.ordinaryGravity(mode), clips, ImageLayer.fullCenter, false)
         }
         let symbolFallback = LoomSymbolStyle.fallback(img.symbol, name: s.image), name = symbolFallback ?? s.image
         guard theme.symbolsOnly || LoomImageNames.watched.isEmpty || LoomImageNames.watched[name] == nil else { return nil }
@@ -1232,9 +1234,14 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         guard let window = view.window, view.runtime.document.hasFlightTargets, let session = view.runtime.pageSession else { return false }
         var caught = false
         for record in LoomFlights.pending where record.window === window {
-            let targets = record.deliver(to: session, since: LoomTraceClock.uptime(), visible: view.projectedRect(fromView: view.visibleRect),
+            let result = record.deliver(to: session, since: LoomTraceClock.uptime(), visible: view.projectedRect(fromView: view.visibleRect),
                                          rect: { view.projectedRect(fromView: view.convert($0, from: nil)) }, point: { view.projectedPoint(fromView: view.convert($0, from: nil)) })
-            guard !targets.isEmpty, let overlay = LoomFlights.overlay(in: window) else { continue }
+            guard let result else { continue }
+            if case .pending = result { continue }
+            guard case let .landed(targets) = result, let overlay = LoomFlights.overlay(in: window) else {
+                LoomFlights.drop(record, animated: result.isExpired)
+                continue
+            }
             LoomFlights.take(record)?.removeFromSuperlayer()
             for (id, hold) in targets { LoomFlightLanding(record, in: view, overlay: overlay, identity: id, hold: hold) }
             caught = true
@@ -1362,7 +1369,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         if step == 2 { surface = nil; sync(.scroll); flushPendingSync() }
         return step != 0
     }
-    private struct LentRow { weak var row: Element? }
+    private struct LentRow { weak var row: Element?; var ordinal: Int? }
     private lazy var retiredSpoken = NSHashTable<Element>(options: [.weakMemory, .objectPointerPersonality])
     private var lentRows: [UInt64: LentRow] = [:], heldRows: [UInt64: Element] = [:], recentRows: [Element] = [], sweepAt = 32
     func target(of input: LoomPageInput, at p: CGPoint) -> Element? {
@@ -1395,7 +1402,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         } else { return nil }
         if direction & 8 != 0 { _ = row.adoptRustScroll(content: strip.size, size: frame.size, offset: strip.origin) }
         if lentRows.count >= sweepAt { lentRows = lentRows.filter { $0.value.row != nil }; sweepAt = max(32, lentRows.count * 2) }
-        lentRows[identity] = LentRow(row: row)
+        lentRows[identity] = LentRow(row: row, ordinal: Int(ordinal))
         recentRows = (recentRows.filter { $0 !== row } + [row]).suffix(3)
         return row
     }

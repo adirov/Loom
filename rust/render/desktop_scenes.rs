@@ -60,7 +60,7 @@ pub(super) struct DesktopScenes {
     elements: ElementTextures,
     assets: Vec<HeldAsset>,
     programs: Vec<Program>,
-    frames: ScenePictures,
+    pub(super) frames: ScenePictures,
     textures: Vec<(DecodedPicture, Arc<[u8]>)>,
     shader_blocks: Vec<ShapedText>,
     uploaded: bool,
@@ -91,6 +91,26 @@ impl DesktopScenes {
         self.generation
     }
 
+    pub(super) fn parts(&self, snapshot: &Snapshot<'_, '_>, mut add: impl FnMut(usize, u32, f64)) {
+        for (index, (texture, _)) in self.textures.iter().enumerate() {
+            if let Some(delay) = self.frames.independent(snapshot, index) && let Ok(id) = texture.handle() {
+                add(index, id, delay);
+            }
+        }
+    }
+
+    pub(super) fn step(&mut self, snapshot: &Snapshot<'_, '_>, index: usize, now: f64) -> Option<(u32, f64)> {
+        let wait = self.frames.step(snapshot, index, now)?;
+        let image = self.frames.images().get(index)?;
+        let (texture, shown) = self.textures.get_mut(index)?;
+        if !Arc::ptr_eq(shown, &image.pixels) {
+            texture.replace(image.width as u32, image.height as u32, &image.pixels).ok()?;
+            *shown = image.pixels.clone();
+            self.generation = self.generation.wrapping_add(1);
+        }
+        Some((texture.handle().ok()?, wait))
+    }
+
     pub fn refining(&self) -> bool {
         self.frames.refining()
     }
@@ -110,6 +130,8 @@ impl DesktopScenes {
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
+        #[cfg(feature = "capture")]
+        { self.frames.draw_seconds = crate::desktop::window::SCENE_DRAW_SECONDS.get(); }
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
         self.frames.direct_glyph_atlas = true;
@@ -120,6 +142,7 @@ impl DesktopScenes {
         let stands_in = pictures.stands_in.clone();
         let accent = packed(snapshot.layout.theme.token("accent"), 1.);
         let pictures = std::cell::RefCell::new(pictures);
+        let mut awaiting = false;
         let updated =
             self.frames
                 .prepare_with_sprites(
@@ -132,7 +155,7 @@ impl DesktopScenes {
                     |name| {
                         pictures
                             .borrow_mut()
-                            .sprite(name)
+                            .sprite(name, &mut awaiting)
                             .and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
                     },
                     |asked| {
@@ -149,6 +172,7 @@ impl DesktopScenes {
                         }
                     },
                 )?;
+        if awaiting { self.frames.await_sprite(); }
         if self.textures.first().is_some_and(|(texture, _)| texture.handle().is_err()) {
             self.textures.clear();
             self.uploaded = false;

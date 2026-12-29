@@ -17,7 +17,7 @@ final class LocalizedFormatStyleTests: XCTestCase {
 
     private func eval(_ expression: String, env: LoomEnvironment) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: env)
+        let runtime = LoomTestPage(document: doc, environment: env)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }

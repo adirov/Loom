@@ -91,9 +91,15 @@ impl Traversal<'_> {
         let Some(drag) = self.row_drag.as_deref() else { return };
         let Some(shown) = drag.shown() else { return };
         if row == shown.row {
-            let mut canvas = RowCanvas { origin: scope.origin, ink: scope.ink, turn: Affine::moved(0., 0.), opacity: 1. };
+            let mut canvas = RowCanvas { origin: scope.origin, ink: scope.ink, turn: Affine::moved(0., 0.), viewport: None, opacity: 1. };
             for &group in &into.open {
-                match into.commands[group as usize].step {
+                let command = into.commands[group as usize];
+                match command.step {
+                    Step::Group { effect: Effect::Viewport(shell) | Effect::Clip(shell), .. }
+                        if matches!(self.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll) =>
+                    {
+                        canvas.viewport = Some((command.element, shell, canvas.turn));
+                    }
                     Step::Group { effect: Effect::Transform(turn), .. } => canvas.turn = turn.then(canvas.turn),
                     Step::Group { effect: Effect::Opacity(opacity), .. } => canvas.opacity *= opacity,
                     _ => {}
@@ -123,7 +129,7 @@ impl Traversal<'_> {
 
     pub(super) fn show_dragged_row(&mut self, scope: &Scope<'_>, into: &mut Scene) {
         let Some(row) = self.row_drag.as_deref() else { return };
-        let Some((&drag, RowCanvas { origin, ink, turn, opacity })) = row.shown().zip(row.canvas) else { return };
+        let Some((&drag, RowCanvas { origin, ink, turn, viewport, opacity })) = row.shown().zip(row.canvas) else { return };
         let turn = Affine::moved(drag.at.x - drag.slot.x, drag.at.y - drag.slot.y).then(turn);
         let shift = Shift { t: turn, is_uneven: false };
         let slot = moved(drag.slot, origin);
@@ -137,7 +143,16 @@ impl Traversal<'_> {
         if opacity != 1. {
             pen.open(Effect::Opacity(opacity));
         }
-        pen.open(Effect::Transform(turn));
+        let mut local = turn;
+        if let Some((scroll, shell, outer)) = viewport && let Some(back) = outer.inverse() {
+            let mut parent = Pen { element: scroll, instance: self.instance_of(scroll), unseen: false, into: pen.into };
+            if outer != Affine::moved(0., 0.) {
+                parent.open(Effect::Transform(outer));
+                local = turn.then(back);
+            }
+            parent.open(Effect::Viewport(shell));
+        }
+        pen.open(Effect::Transform(local));
         pen.open(square(slot));
         if let Some(card) = card {
             let frame = moved(card.frame, [origin[0] + drag.corners.x, origin[1] + drag.corners.y]);

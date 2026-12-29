@@ -52,7 +52,7 @@ final class ColorsSVGShadersTests: XCTestCase {
     func testABorderWithAColourAndNoWidthIsOnePointWide() throws {
         func width(_ modifiers: String) throws -> CGFloat {
             let document = try LoomCompiler.compile("Rect()\(modifiers).frame(width: 40, height: 40)", trust: .app)
-            return LoomRuntime(document: document, trust: .app).root.style.borderWidth
+            return LoomTestPage(document: document, trust: .app).root.style.borderWidth
         }
         XCTAssertEqual(try width(".border()"), 1)
         XCTAssertEqual(try width(".border(.red)"), 1)

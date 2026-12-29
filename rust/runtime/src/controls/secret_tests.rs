@@ -56,6 +56,20 @@ fn every_kind_of_edit_becomes_length() {
     }
 }
 #[test]
+fn a_shorter_text_and_a_deletion_are_told_as_deletions() {
+    for (before, after, is_deleting, kind, length) in [
+        ("", "river", false, "type", 5),
+        ("river", "rivers", false, "type", 6),
+        ("river", "rive", true, "delete", 4),
+        ("river", "x", false, "delete", 1),
+        ("e\u{301}", "e", true, "delete", 1),
+        ("e\u{301}", "e", false, "type", 1),
+        ("👩‍👧", "ab", false, "type", 2),
+    ] {
+        assert_eq!(Report::typed(before, after, is_deleting), Report { kind, length }, "{before} {after}")
+    }
+}
+#[test]
 fn unattached_field_holds_nothing() {
     let f = Field::<Host>::default();
     f.set("1234");

@@ -16,6 +16,7 @@ pub(super) struct Live {
     pub size: [f32; 2],
     pub moved: bool,
     pub lively: bool,
+    pub raster_motion: bool,
     pub more: bool,
     pub host_ticks: bool,
     pub pending: Option<f64>,
@@ -45,6 +46,10 @@ impl SceneHost for World {
         self.0.lock().ok()?.document.driver.sound_position(identity)
     }
 
+    fn take_events(&self) -> Vec<loom_runtime::host::SceneEvent> {
+        self.0.lock().map(|mut world| world.document.take_events()).unwrap_or_default()
+    }
+
     fn take_host_tick(&self) -> Option<f64> {
         let mut world = self.0.lock().ok()?;
         world.host_ticks = true;
@@ -53,10 +58,19 @@ impl SceneHost for World {
 
     fn pointer(&self, point: [f64; 2], phase: u32) -> Option<(String, [f64; 3])> {
         let mut world = self.0.lock().ok()?;
+        if phase == 3 && world.document.hover_paused { return None; }
         let local = [point[0] - world.origin[0], point[1] - world.origin[1]];
         let inside = (0..2).all(|i| (0.0..f64::from(world.size[i])).contains(&local[i]));
+        let grab_only = phase == 9;
+        let phase = if grab_only { 0 } else { phase };
+        if (phase != 0 || inside) && phase != 3 && world.document.grab(local, phase) {
+            world.press = None;
+            world.moved = true;
+            return (phase < 2).then_some((String::new(), [0.; 3]));
+        }
         match phase {
             0 => {
+                if grab_only { return None; }
                 world.press = inside.then_some(local);
                 inside.then_some((String::new(), [0.; 3]))
             }
@@ -72,6 +86,7 @@ impl SceneHost for World {
                 world.hover.clone_from(&hit.0);
                 Some(hit)
             }
+            8 => { world.press = None; None }
             _ => None,
         }
     }
@@ -161,7 +176,7 @@ impl SceneHost for World {
             .frame(dt, size, &[], &mut NoPhysics, &mut Rest);
         let (tick, lively) = (frame.tick, frame.lively);
         world.moved |= world.lively || lively;
-        world.lively = lively;
+        world.lively = lively || world.raster_motion;
         if world.host_ticks && let Some(dt) = tick {
             world.pending = Some((world.pending.unwrap_or(0.) + dt).min(0.25));
         }

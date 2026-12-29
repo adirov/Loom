@@ -25,7 +25,7 @@ final class TextBlockTests: XCTestCase {
     func testABlockCoversARightToLeftLine() throws {
         let spans = "[[\"text\": \"שלום עולם\", \"background\": \"accent\", \"block\": true]]"
         let view = try rendered("ZStack { Text(spans: \(spans)).font(size: 13).id(\"t\") }", width: 300, height: 100)
-        let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.element(id: "t").flatMap(view.textBox))
         let rects = box.backgroundFigures().flatMap { entry -> [CGRect] in
             if case .block(let rects) = entry.figure { return rects }
             return []

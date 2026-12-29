@@ -88,6 +88,20 @@ fn text<'a>(values: Values<'a>, value: Value) -> Option<&'a str> {
     values.string(id).ok()
 }
 
+pub(super) fn physics_paused(snapshot: &Snapshot<'_, '_>) -> bool {
+    if snapshot.display.drawing().is_some_and(|scene| scene.physics_paused()) {
+        return true;
+    }
+    let session = snapshot.session;
+    let values = session.values();
+    let config = session.instances().iter().find_map(|instance| {
+        let value = property(instance.properties.slice(session.properties())?, 152);
+        (value != Value::Null).then_some(value)
+    });
+    config.and_then(|v| field(values, v, "paused"))
+        .is_some_and(|v| values.truth(v) == Ok(true))
+}
+
 fn point(snapshot: &Snapshot<'_, '_>, index: usize, offset: bool) -> Option<[f64; 3]> {
     let e = snapshot.layout.element(index)?;
     let [x, y] = snapshot.layout.element_origin(e);
@@ -229,7 +243,7 @@ impl Audio {
         }
         w.floats(&origin)?;
         let paused = camera.is_some_and(|(_, paused)| paused)
-            || snapshot.display.drawing().is_some_and(|scene| scene.physics_paused());
+            || physics_paused(&snapshot);
         w.byte(paused.into())?;
         if let Some((axes, _)) = camera {
             for vector in axes {

@@ -2823,6 +2823,20 @@ impl PageLayout {
         lands
     }
 
+    pub(crate) fn land_all_motions(&mut self) -> bool {
+        let elements: Vec<_> = self.movers.motions.keys().copied().collect();
+        if elements.is_empty() {
+            return false;
+        }
+        for e in elements {
+            self.movers.land(e);
+            self.entrances.land(e);
+            self.layout.tree.forget_reach(e);
+            self.repaint(e);
+        }
+        true
+    }
+
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {
         self.movers.projected_elements.clear();
         self.movers.begin(size, &self.effects, &mut self.layout.tree);

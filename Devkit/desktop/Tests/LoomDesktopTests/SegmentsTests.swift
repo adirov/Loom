@@ -532,21 +532,13 @@ final class SegmentsTests: ScreenTestCase {
         XCTAssertEqual(try shown("One", ".glass(tint: .accent).color(.red)"), try shown("One", ".glass(tint: .accent)"))
     }
 
-    private func effects() -> () -> Void {
-        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.systemReducesTransparency
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        GlassSetting.systemReducesTransparency = false
-        return {
-            GlassSetting.requested = requested
-            GlassSetting.supported = supported
-            GlassSetting.systemReducesTransparency = reduced
-        }
+    private func effects() {
+        keepGlass()
+        (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
     }
 
     func testARotatedControlWithAPathKeepsItsPlate() throws {
-        let restore = effects()
-        defer { restore() }
+        effects()
         let source = #"ZStack { Segments(titles: ["One", "Two"], selected: 0).pathData("M0 0 L200 0 L200 40 Z").rotation(10) }"#
         let shown = try shot(source)
         GlassSetting.requested = .flat
@@ -554,8 +546,7 @@ final class SegmentsTests: ScreenTestCase {
     }
 
     func testAGlassControlIsACapsule() throws {
-        let restore = effects()
-        defer { restore() }
+        effects()
         let (screen, segments) = try open("ZStack { Segments(titles: [\"One\", \"Two\"], selected: 0).glass(appearance: \"dark\") }")
         XCTAssertEqual(try XCTUnwrap(GlassLook.of(segments, screen.type.palette, keyWindow: true, pressed: false)).radius, 999)
         XCTAssertEqual(segments.glassBackdrop.fields?["appearance"]?.text, "dark")
@@ -564,12 +555,7 @@ final class SegmentsTests: ScreenTestCase {
     }
 
     func testVariableBlurUsesTheTintOnlyWithGlass() throws {
-        let requested = GlassSetting.requested, supported = GlassSetting.supported, reduced = GlassSetting.systemReducesTransparency
-        defer {
-            GlassSetting.requested = requested
-            GlassSetting.supported = supported
-            GlassSetting.systemReducesTransparency = reduced
-        }
+        keepGlass()
         GlassSetting.requested = .flat
         let control = #"Segments(titles: ["One", "Two"], selected: 0)"#
         let blur = #".backdrop(material: "variableBlur", fade: "top")"#
@@ -581,9 +567,7 @@ final class SegmentsTests: ScreenTestCase {
         XCTAssertEqual(segments.glassBackdrop, .null)
         XCTAssertEqual(try draw(tinted), try draw(blur))
         XCTAssertEqual(try draw(tinted + ".rotation(10)"), try draw(".rotation(10)"))
-        GlassSetting.requested = .gpui
-        GlassSetting.supported = { true }
-        GlassSetting.systemReducesTransparency = false
+        effects()
         XCTAssertTrue(LoomSegmentsGeometry.isTinted(segments.segmentBackdrop))
         XCTAssertEqual(segments.glassBackdrop.fields?["material"]?.text, "glass")
         GlassSetting.systemReducesTransparency = true

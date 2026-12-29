@@ -2,8 +2,6 @@
 mod chart_steps;
 #[path = "code_fills.rs"]
 mod code_fills;
-#[path = "host_layers.rs"]
-mod host_layers;
 #[path = "pie_labels.rs"]
 mod pie_labels;
 pub use pie_labels::PieTotal;
@@ -26,6 +24,7 @@ use loom_runtime::{display::{Step, ThumbGlass, ThumbLook}, model::Value};
 
 #[derive(Default)]
 pub struct StepFills {
+    pub(crate) previous: Option<(Box<StepFills>, f64)>,
     chart_overlay: usize,
     commands: Vec<Command>,
     quads: Vec<Quad>,

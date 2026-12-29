@@ -53,8 +53,6 @@ struct LoomHostedDocument<Host: LoomHitWalkHost> {
 
     func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
 
-    func opacity(of element: Element, atRest: CGFloat) -> CGFloat { scrollPath(of: element)?.change.opacity ?? atRest }
-
     private func scrollPath(of element: Element) -> (change: LoomScrollPath.Change, corner: CGPoint)? {
         guard let pageOffset, let path = LoomScrollPath(element), let change = path.change(at: pageOffset) else { return nil }
         let frame = Self.layerFrame(of: element), corner = path.corner(of: frame.size)

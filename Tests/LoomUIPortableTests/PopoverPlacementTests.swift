@@ -42,38 +42,36 @@ final class PopoverPlacementTests: XCTestCase {
     }
 
     func testOnlyThePartInsideEveryClippingParentCounts() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let view = LoomView(document: try LoomCompiler.compile("""
         state targetHidden = false
         state scrollHidden = false
-        ZStack {
+        state clipWidth = 50
+        ZStack(alignment: .topLeading) {
             ScrollView {
                 Group {
-                    if true { ZStack { Rect().hidden(targetHidden).id("target") }.clip().id("clip") }
+                    if true {
+                        ZStack(alignment: .topLeading) {
+                            Rect().frame(width: 60, height: 60).offset(x: 10, y: 10).hidden(targetHidden).id("target")
+                        }.frame(width: clipWidth, height: 90).clip().offset(x: -20)
+                    }
                 }
-            }.hidden(scrollHidden).id("scroll")
-        }.id("root")
-        """))
-        _ = runtime.flush()
-        func find(_ id: String, in element: Element) -> Element? {
-            element.style.id == id ? element : element.children.lazy.compactMap { find(id, in: $0) }.first
-        }
-        let target = try XCTUnwrap(find("target", in: runtime.root))
-        var frames = ["target": CGRect(x: 10, y: 10, width: 60, height: 60), "clip": CGRect(x: 0, y: 0, width: 50, height: 90),
-                      "scroll": CGRect(x: 20, y: 0, width: 90, height: 40), "root": CGRect(x: 0, y: 0, width: 30, height: 30)]
-        func anchor(_ visible: CGRect = CGRect(x: 0, y: 0, width: 200, height: 200)) -> CGRect? {
-            PopoverPlacement.visibleAnchor(target, in: visible) { frames[$0.style.id] ?? .zero }
+            }.frame(width: 90, height: 40).offset(x: 20).hidden(scrollHidden)
+        }.fillWidth().fillHeight()
+        """), trust: .app)
+        func anchor(_ width: Int = 200, _ height: Int = 200) -> CGRect? {
+            view.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            view.updateNow()
+            return view.visiblePopoverAnchor("target")
         }
         XCTAssertEqual(anchor(), CGRect(x: 20, y: 10, width: 30, height: 30))
-        XCTAssertEqual(anchor(CGRect(x: 0, y: 0, width: 25, height: 15)), CGRect(x: 20, y: 10, width: 5, height: 5))
-        frames["clip"] = CGRect(x: 0, y: 0, width: 20, height: 90)
+        XCTAssertEqual(anchor(25, 15), CGRect(x: 20, y: 10, width: 5, height: 5))
+        view.set("clipWidth", .int(20))
         XCTAssertNil(anchor())
-        frames["clip"] = CGRect(x: 0, y: 0, width: 50, height: 90)
+        view.set("clipWidth", .int(50))
         for state in ["targetHidden", "scrollHidden"] {
-            runtime.set(state, .bool(true))
-            _ = runtime.flush()
+            view.set(state, .bool(true))
             XCTAssertNil(anchor(), state)
-            runtime.set(state, .bool(false))
-            _ = runtime.flush()
+            view.set(state, .bool(false))
             XCTAssertNotNil(anchor(), state)
         }
     }

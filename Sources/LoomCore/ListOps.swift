@@ -127,14 +127,6 @@ enum ListKeyExtractor: Hashable {
         }
     }
 
-    static func from(node: Node, exprs: [Expr]) -> ListKeyExtractor {
-        switch node.prop(.key) {
-        case let .constant(v)?: return .constant(v)
-        case let .expr(x)?: return classify(x, base: Int(node.locals), exprs: exprs)
-        default: return .identity
-        }
-    }
-
     static func pure(node: Node, exprs: [Expr]) -> ListKeyExtractor? {
         guard case let .expr(x)? = node.prop(.key), exprs.indices.contains(Int(x)) else { return nil }
         let extractor = classify(x, base: Int(node.locals), exprs: exprs)

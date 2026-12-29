@@ -34,10 +34,6 @@ final class SwipeActionsTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
 
-    func row(_ view: LoomView, _ i: Int) -> CALayer? {
-        view.runtime.lazyForEaches.first?.lazyRows?[i]?.children.first?.renderObject as? CALayer
-    }
-
     func testCompilesToRevealProps() throws {
         let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
         let props = doc.nodes.flatMap { $0.props.map(\.key) }
@@ -49,15 +45,18 @@ final class SwipeActionsTests: XCTestCase {
     func testDragOffsetsFollowMotionAndSettleIsKeyframed() throws {
         let (view, window, _) = try make()
         defer { window.close() }
-        let layer = try XCTUnwrap(row(view, 1))
         XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 62 + 30), direction: -1))
         let s = try XCTUnwrap(view.revealSession)
+        let layer = try XCTUnwrap(s.row)
+        XCTAssertEqual(layer.bounds.minY, 62)
         XCTAssertEqual(s.options.map(\.id), ["pin", "delete", "archive"])
         view.updateReveal(translation: -60, velocity: 0)
         XCTAssertEqual(layer.transform.m41, -60, accuracy: 0.001)
         XCTAssertEqual(s.container.bounds.width, 60, accuracy: 0.001)
-        XCTAssertTrue(s.container.superlayer === layer)
-        XCTAssertEqual(layer.convert(s.container.position, to: layer.superlayer).x, 340, accuracy: 0.001)
+        let parent = try XCTUnwrap(layer.superlayer)
+        XCTAssertTrue(s.container.superlayer === parent)
+        XCTAssertGreaterThan(try XCTUnwrap(parent.sublayers?.firstIndex(of: s.container)), try XCTUnwrap(parent.sublayers?.firstIndex(of: layer)))
+        XCTAssertEqual(s.container.position.x, 340, accuracy: 0.001)
         XCTAssertNil(layer.animation(forKey: "loom.reveal.transform"))
         view.updateReveal(translation: -150, velocity: 0)
         view.endReveal(translation: -150, velocity: 0)
@@ -135,12 +134,15 @@ final class SwipeActionsTests: XCTestCase {
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "media.1"))
         let native = try XCTUnwrap(view.nativeView(for: element))
-        let rowLayer = try XCTUnwrap(row(view, 1))
         let baselineX = native.frame.minX
 
         XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 92), direction: -1))
         let session = try XCTUnwrap(view.revealSession)
-        XCTAssertTrue(session.surface?.superlayer === rowLayer)
+        let rowLayer = try XCTUnwrap(session.row)
+        XCTAssertEqual(rowLayer.bounds.minY, 62)
+        let surface = try XCTUnwrap(session.surface), parent = try XCTUnwrap(rowLayer.superlayer)
+        XCTAssertTrue(surface.superlayer === parent)
+        XCTAssertLessThan(try XCTUnwrap(parent.sublayers?.firstIndex(of: surface)), try XCTUnwrap(parent.sublayers?.firstIndex(of: rowLayer)))
         XCTAssertEqual(session.size.width, rowLayer.bounds.width - 1)
 
         view.updateReveal(translation: -41, velocity: 0)
@@ -179,14 +181,14 @@ final class SwipeActionsTests: XCTestCase {
         """
         let (view, window, _) = try make(source: source)
         defer { window.close() }
-        let rowLayer = try XCTUnwrap(row(view, 1))
-        XCTAssertTrue(rowLayer is FlatLayer)
-        XCTAssertFalse(rowLayer.masksToBounds)
-        let parent = try XCTUnwrap(rowLayer.superlayer)
-
         XCTAssertTrue(view.beginReveal(at: CGPoint(x: 200, y: 92), direction: -1))
         let session = try XCTUnwrap(view.revealSession)
-        XCTAssertTrue(session.container.superlayer === rowLayer)
+        let rowLayer = try XCTUnwrap(session.row), parent = try XCTUnwrap(rowLayer.superlayer)
+        XCTAssertEqual(rowLayer.bounds.minY, 62)
+        XCTAssertEqual(rowLayer.sublayers?.count, 1)
+        XCTAssertNotNil(rowLayer.sublayers?.first?.sublayers?.first?.contents)
+        XCTAssertFalse(rowLayer.masksToBounds)
+        XCTAssertTrue(session.container.superlayer === parent)
         view.updateReveal(translation: -41, velocity: 0)
         let surface = try XCTUnwrap(session.surface)
         XCTAssertTrue(surface.superlayer === parent)

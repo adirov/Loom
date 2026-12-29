@@ -279,7 +279,7 @@ final class SVGTests: XCTestCase {
         let decoded = try Document(data: data)
         XCTAssertEqual(decoded.vectors, doc.vectors)
         XCTAssertEqual(decoded.vectors[0].digest, doc.vectors[0].digest)
-        let runtime = LoomRuntime(document: decoded)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: decoded, trust: .untrusted))
         XCTAssertTrue(runtime.root.style.vector === decoded.vectors[0])
     }
 
@@ -634,7 +634,7 @@ final class SVGTests: XCTestCase {
             func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
-        let runtime = LoomRuntime(document: try Document(data: doc.encoded()))
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: Document(data: doc.encoded()), trust: .untrusted))
         let engine = LoomHostLayout(measurer: Measurer())
         engine.placePage(runtime, in: CGSize(width: 300, height: 300))
         XCTAssertEqual(runtime.root.children[0].frame.size, CGSize(width: 40, height: 20))

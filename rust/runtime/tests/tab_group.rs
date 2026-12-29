@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::{
+    access::AccessHost,
     binary::DecodeProfile,
     controls::{
         Point,
@@ -15,10 +16,13 @@ use loom_runtime::{
         page::{PageLayout, TextHost, TextItem},
     },
     model::{Frame, SlotId, Trust, Value},
+    page::{Page, Surface},
     session::{Event, Input, Session},
 };
 
 struct Host;
+
+impl AccessHost for Host {}
 
 impl TextHost for Host {
     fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
@@ -656,4 +660,40 @@ fn a_pressed_lens_rises_over_a_row_without_glass_and_rests_as_a_plain_pill() {
         },
         1e-6,
     );
+}
+
+#[test]
+fn a_page_moves_its_tabs_by_the_lens_and_motion_settings_of_the_app() {
+    let bytes = document();
+    let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let group = document.slots.iter().position(|slot| document.constants.string(slot.name) == Some("group")).unwrap();
+    let group = SlotId(group as u32);
+    let fields = [("selected", Input::Int(2)), ("reorder", Input::Bool(false)), ("hidden", Input::Bool(false))];
+    let slide = 24. + 196. * loom_motion::slide_curve(0.4).progress(0.1);
+    let text = Theme::standard(false).token("text");
+    let moved = |flat, reduces_motion, differs| {
+        let mut surface = Surface { viewport: SIZE, reduces_motion, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+        page.set_flat_tabs(flat);
+        page.set_tab_motion(differs);
+        page.step(&[], &[], surface, &mut Host).unwrap();
+        surface.now = 1.;
+        page.step(&[Event::Set(group, Input::Record(&fields))], &[], surface, &mut Host).unwrap();
+        surface.now = 1.1;
+        let shown = page.step(&[], &[], surface, &mut Host).unwrap();
+        let commands = &shown.display.drawing().unwrap().commands;
+        let pill = commands.iter().find_map(|command| match command.step {
+            Step::Fill { shell, color } if color[..3] == text[..3] && color[3] <= PILL => Some(shell.frame.x),
+            _ => None,
+        });
+        pill.unwrap()
+    };
+    assert!((moved(true, false, false) - slide).abs() < 1e-6);
+    let lens = moved(false, false, false);
+    assert!(lens > slot(0).x + 1. && lens < slot(2).x - 1. && (lens - slide).abs() > 1.);
+    for flat in [false, true] {
+        assert_eq!(moved(flat, false, true), slot(2).x);
+        assert_eq!(moved(flat, true, false), slot(2).x);
+        assert_eq!(moved(flat, true, true), moved(flat, false, false));
+    }
 }

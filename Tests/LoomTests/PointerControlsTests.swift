@@ -3,16 +3,14 @@ import LoomCore
 import XCTest
 
 final class PointerControlsTests: XCTestCase {
-    private func runtime(_ views: String) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+    private func runtime(_ views: String) throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile("""
         state v = 0.5
         state name = ""
         ZStack {
             \(views)
         }
         """), trust: .app)
-        _ = runtime.flush()
-        return runtime
     }
 
     func testWhichViewsTakeThePointerAndTheWheelFromTheViewBelow() throws {

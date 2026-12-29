@@ -29,8 +29,6 @@ pub(crate) use text_path::TextPaths;
 mod found;
 pub use found::FoundMark;
 pub(crate) use found::FoundMarks;
-mod host_layers;
-pub use host_layers::{HostLayer, HostPicture};
 mod uncover;
 pub(crate) use uncover::{Hidden, UncoveredTexts};
 mod text_roll;
@@ -118,7 +116,7 @@ mod segment_icons;
 pub use segment_icons::SegmentIcon;
 mod tab_group;
 mod thumb_lens;
-pub use tab_group::TabLook;
+pub use tab_group::{TabInk, TabLook, TabParts, TabPress};
 pub(crate) use thumb_lens::ThumbLens;
 pub use thumb_lens::{SwitchLook, ThumbGlass, ThumbLook};
 pub(crate) use tab_group::Tabs;
@@ -168,7 +166,7 @@ pub use shader::{
     effect_reach,
 };
 pub use space::GradientSpace;
-pub(crate) use space::GradientSpaces;
+pub(crate) use space::{GradientSpaces, Source as GradientSource};
 pub use theme::{Ink, Rgba, Theme};
 pub use timing::MotionLimits;
 pub use wallpaper::{HostWallpaper, Pattern, Pixels};

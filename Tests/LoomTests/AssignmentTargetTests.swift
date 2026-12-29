@@ -3,11 +3,11 @@ import XCTest
 @testable import LoomCore
 
 final class AssignmentTargetTests: XCTestCase {
-    private func run(_ source: String, trust: LoomTrust = .app, handler: String = "go", libraries: LoomLibraries? = nil) throws -> LoomRuntime {
+    private func run(_ source: String, trust: LoomTrust = .app, handler: String = "go", libraries: LoomLibraries? = nil) throws -> LoomTestPage {
         let document = try LoomCompiler.compile(source, libraries: libraries, trust: trust)
         let bytes = document.encoded()
         XCTAssertEqual(try Document(data: bytes).encoded(), bytes)
-        let runtime = LoomRuntime(document: try Document(data: bytes), libraries: libraries, trust: trust)
+        let runtime = LoomTestPage(document: try Document(data: bytes), libraries: libraries, trust: trust)
         XCTAssertTrue(runtime.handle(handler))
         return runtime
     }
@@ -324,7 +324,7 @@ final class AssignmentTargetTests: XCTestCase {
 
     func testSwipeDragValuesCanBeStoredInSlotsOfTheSameName() throws {
         for tick in ["", "for i in [1] { ticks += i }\n    "] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("""
             state progress = 0
             state phase = ""
             state ticks = 0

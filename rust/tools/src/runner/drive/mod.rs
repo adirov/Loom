@@ -21,8 +21,9 @@ use crate::{
 pub use command::survey::command as survey;
 pub use inspector::command as inspect;
 pub use command::{Request, command, run};
-use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries, parse_double};
+use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries};
 use loom_runtime::model::Frame;
+use loom_runtime::number::parse_double;
 pub use query::{command as query, tool as query_tool};
 pub use record::command as record;
 pub use report::Finding;
@@ -161,9 +162,7 @@ fn chosen<T>(
     run: impl FnOnce(&mut Screen<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let value = |name: &str| parsed.values.get(name).copied();
-    let width = value("--width")
-        .map(|width| parse_double(width).ok_or("--width takes a number"))
-        .transpose()?;
+    let width = parsed.number("--width")?;
     chosen_at(file, env, width, value("--scenario").unwrap_or("default"), run).map_err(String::from)
 }
 

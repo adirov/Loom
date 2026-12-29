@@ -3,12 +3,12 @@ import XCTest
 @testable import LoomCore
 
 final class GameHotPathTests: XCTestCase {
-    func render(_ source: String, trust: LoomTrust = .app) throws -> (Document, LoomRuntime) {
+    func render(_ source: String, trust: LoomTrust = .app) throws -> (Document, LoomTestPage) {
         let doc = try LoomCompiler.compile(source)
         let back = try Document(data: doc.encoded())
         XCTAssertEqual(back, doc)
-        let rt = LoomRuntime(document: back, trust: trust)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: back, trust: trust)
+        rt.flush()
         return (back, rt)
     }
 
@@ -25,7 +25,6 @@ final class GameHotPathTests: XCTestCase {
             XCTAssertFalse(e.code.contains { if case .apply = $0 { return true }; if case .makeList = $0 { return true }; return false })
         }
         rt.set("a", .list([.int(0), .int(0), .int(1)]))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["-1|0"])
     }
 
@@ -66,7 +65,6 @@ final class GameHotPathTests: XCTestCase {
         VStack { Text("\\(map(ents, e => e.x))|\\(log)") }
         """)
         XCTAssertTrue(rt.handle("go"))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["[2, 100, 6]|[9, 3, 4]"])
     }
 
@@ -80,11 +78,11 @@ final class GameHotPathTests: XCTestCase {
         """
         let (_, app) = try render(source)
         XCTAssertTrue(app.handle("step"))
-        _ = app.flush()
+        app.flush()
         XCTAssertEqual(texts(app.root), ["132"])
         let (_, user) = try render(source, trust: .user)
         _ = user.handle("step")
-        _ = user.flush()
+        user.flush()
         XCTAssertEqual(texts(user.root), ["0"])
     }
 
@@ -104,7 +102,6 @@ final class GameHotPathTests: XCTestCase {
         """)
         XCTAssertEqual(texts(rt.root).first, "5|1|true|false")
         XCTAssertTrue(rt.handle("step"))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root).last, "true")
     }
 }

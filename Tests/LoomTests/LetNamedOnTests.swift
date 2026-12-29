@@ -4,8 +4,7 @@ import LoomCore
 
 final class LetNamedOnTests: XCTestCase {
     func text(_ source: String) throws -> String {
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile(source))
         var text = rt.root.style.id == "t" ? rt.root.style.text : "?"
         rt.root.forEachDescendant { e in if e.style.id == "t" { text = e.style.text } }
         return text

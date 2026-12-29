@@ -35,6 +35,10 @@ public struct LoomElementInspector {
     }
 
     public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, redactor: LoomRedactor? = nil, item: inout [String: Any]) {
+        inspect(e, ancestors: sequence(first: e, next: \.parent).dropFirst(), frame: frame, path: path, question: question, redactor: redactor, item: &item)
+    }
+
+    func inspect(_ e: Element, ancestors: some Sequence<Element>, frame: CGRect, path: String, question: String?, redactor: LoomRedactor?, item: inout [String: Any]) {
         let s = e.style.snapshot
         let q = question?.lowercased() ?? ""
         let color = q.contains("color") || q.contains("colour")
@@ -57,14 +61,13 @@ public struct LoomElementInspector {
         var visible = frame.intersection(bounds)
         var clipped = [String]()
         if !bounds.contains(frame) { clipped.append("viewport") }
-        var hidden = s.hidden || s.opacity <= 0
-        var parent = e.parent
+        var hidden = LoomElementReach.isHidden(e)
         var containers = [[String: Any]]()
         func insets(_ i: Insets) -> [Double] { [i.top, i.leading, i.bottom, i.trailing].map { Double($0) } }
-        while let p = parent {
+        for p in ancestors {
             let ps = p.style.snapshot
-            hidden = hidden || ps.hidden || ps.opacity <= 0
-            if ps.clip || p.kind == .scroll || p.kind == .list {
+            hidden = hidden || LoomElementReach.isHidden(p)
+            if LoomElementReach.clips(p) {
                 let clip = drawnFrameInRoot(p)
                 if !clip.contains(frame) { clipped.append(name(p)) }
                 visible = visible.intersection(clip)
@@ -77,7 +80,6 @@ public struct LoomElementInspector {
                 if ps.width != nil || ps.height != nil { container["frame"] = [axis(ps.width, ps.maxWidth), axis(ps.height, ps.maxHeight)] }
                 containers.append(container)
             }
-            parent = p.parent
         }
         if !bounds.intersects(frame) { item["offscreen"] = true }
         item["visible"] = !hidden && !visible.isEmpty

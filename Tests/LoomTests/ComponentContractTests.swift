@@ -173,7 +173,7 @@ final class ComponentContractTests: XCTestCase {
     }
 
     func testOnChangeOfAtACallStaysOnTheRootAroundAField() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state query = ""
         state page = 0
         state open = false
@@ -183,14 +183,14 @@ final class ComponentContractTests: XCTestCase {
         """))
         XCTAssertEqual(runtime.root.style.id, "finder")
         runtime.set("page", .int(1))
-        _ = runtime.flush()
+        runtime.flush()
         runtime.set("open", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         var ids: [String] = []
         runtime.root.forEachDescendant { if $0.kind == .textField { ids.append($0.style.id) } }
         XCTAssertEqual(ids, ["input"])
         runtime.set("page", .int(2))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(runtime.value(of: "seen"), .list([.int(1), .int(2)]))
     }
 

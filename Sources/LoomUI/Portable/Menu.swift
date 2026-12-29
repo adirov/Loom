@@ -70,7 +70,7 @@ public final class LoomMenuPresenter {
         func contains(_ screenPoint: CGPoint) -> Bool { surface.contains(screenPoint) }
         func target(_ row: Int, holding receipt: Value? = nil) -> (rect: CGRect, receipt: Value)? {
             if receipt != .bool(true), let page = content.presentedPage, (try? page.scope(presented: true)) == nil { content.updateNow() }
-            return content.popoverTarget("menu.\(row)", holding: receipt)
+            return try? content.popoverTarget("menu.\(row)", holding: receipt)
         }
     }
 
@@ -116,7 +116,6 @@ public final class LoomMenuPresenter {
     private weak var parentWindow: LoomHostWindow?
     private weak var parentView: LoomHost?
     private var monitor: LoomEventMonitor?, openingPress: LoomOpeningPress?
-    private var tick: Timer?
     private var interacted = false, keyboardRevision = 0
     private var keyboard: LoomMenuKeyboard
     private var queryTimer: Timer?, entriesRevision = 0, hoverCloseTimer: Timer?
@@ -172,7 +171,7 @@ public final class LoomMenuPresenter {
         }
     }
 
-    private func consumeKeepOpen() -> Bool { LoomMenuPresenter.keepOpen.consume(for: self) }
+    private var hasSourceWindow: Bool { parentWindow != nil && parentView?.owningWindow === parentWindow }
     public static func topPanelFrame(menu rect: CGRect, size: CGSize, extra: CGFloat, alignsToOuterFrame: Bool = false) -> CGRect {
         LoomMenuPlacement.topPanelFrame(menu: rect, size: size, extra: extra, alignsToOuterFrame: alignsToOuterFrame)
     }
@@ -209,6 +208,7 @@ public final class LoomMenuPresenter {
         else { level.content.postLayoutChange() }
         if let topPanel { presentTopPanel(topPanel, menu: rect, over: level, cursor: cursor) }
         if let firstRow { select(level, firstRow, animated: false) }
+        guard hasSourceWindow else { close(); return }
         install()
         onShow?()
     }
@@ -325,18 +325,11 @@ public final class LoomMenuPresenter {
 
     private func install() {
         guard monitor == nil else { return }
-        monitor = LoomMenuMonitor(over: parentWindow, crossings: blocksParentInput, owns: { [weak self] window in
+        monitor = LoomMenuMonitor(over: parentWindow, source: parentView, crossings: blocksParentInput, owns: { [weak self] window in
             self?.windows.contains { $0 === window } == true
-        }, handle: { [weak self] event in
-            guard let self, !self.isClosed else { return event }
-            return self.handle(event)
-        }, closeAll: { [weak self] in self?.closeAll() }, close: { [weak self] in self?.close() })
-        let tick = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.parentView?.owningWindow == nil { self.close() }
-        }
-        RunLoop.main.add(tick, forMode: .common)
-        self.tick = tick
+        }, handle: { [weak self] event in self?.isClosed == false ? self?.handle(event) : event },
+        sourceMoved: { [weak self] in if self?.hasSourceWindow == false { self?.close() } },
+        closeAll: { [weak self] in self?.closeAll() }, close: { [weak self] in self?.close() })
     }
 
     func handle(_ event: LoomInputEvent) -> LoomInputEvent? {
@@ -362,7 +355,7 @@ public final class LoomMenuPresenter {
             inExpandedTopPanel: hasExpandedTopPanel && eventWindow === expandedWindow,
             isTopPanel: kind == .leftMouseUp && routedEvent.map { host?.isTopPanel($0, view: topPanel?.view) == true } == true
         )
-        switch LoomMenuEventPolicy.route(kind, context: context, interacted: &interacted, consumeKeepOpen: consumeKeepOpen) {
+        switch LoomMenuEventPolicy.route(kind, context: context, interacted: &interacted, consumeKeepOpen: { Self.keepOpen.consume(for: self) }) {
         case .passThrough: return routedEvent
         case .swallow: return nil
         case let .handleKeyDown(swallowIfUnhandled): return handleKeyDown(event) || swallowIfUnhandled ? nil : event
@@ -448,7 +441,7 @@ public final class LoomMenuPresenter {
 
     func activate(_ level: Level, row: Int, byMouse: Bool, shortcut: Bool = false) {
         guard loom_menu_ready(isClosed, true, row, row, level.entries.count) else { return }
-        guard levels.contains(where: { $0 === level }), parentWindow != nil, parentView?.owningWindow === parentWindow else { close(); return }
+        guard levels.contains(where: { $0 === level }), hasSourceWindow else { close(); return }
         let entry = level.entries[row]
         switch LoomMenuSubtree.activation(entry, byMouse: byMouse) {
         case .ignore: return
@@ -485,6 +478,7 @@ public final class LoomMenuPresenter {
             guard let self, let level, self.levels.contains(where: { $0 === level }),
                   loom_menu_ready(self.isClosed, true, row, level.hoverArmed ?? -1, level.entries.count) else { return }
             level.hoverTimer = nil
+            guard self.hasSourceWindow else { self.close(); return }
             self.onHover?(self.path(level, row: row), level.entries[row])
         }
     }
@@ -600,7 +594,7 @@ public final class LoomMenuPresenter {
         let current = levels.dropFirst(index + 1).first?.parentRow, plan = loom_menu_child(isClosed, index, levels.count, current ?? -1, row, level.entries.count)
         guard plan != 0 else { return }
         if plan == 2 { dismiss(from: index + 1) }
-        guard let screen = level.window.menuScreen ?? parentWindow?.menuScreen ?? .main, let target = level.target(row) else { close(); return }
+        guard hasSourceWindow, let screen = level.window.menuScreen ?? parentWindow?.menuScreen ?? .main, let target = level.target(row) else { close(); return }
         let entry = level.entries[row]
         let source = loom_menu_child_source(entry.submenu.isEmpty, entry.loadSubmenu != nil, level.loading?.row ?? -1, row)
         if source != 1 {
@@ -611,7 +605,7 @@ public final class LoomMenuPresenter {
                 let entries = LoomMenuEntry.purify(entries)
                 guard let self, let level, !self.isClosed, self.levels.contains(where: { $0 === level }),
                       pending.accept(entries, in: level.entries, loading: &level.loading) else { return }
-                guard level.target(row, holding: target.receipt) != nil else { self.close(); return }
+                guard self.hasSourceWindow, level.target(row, holding: target.receipt) != nil else { self.close(); return }
                 level.entries[row].submenu = entries; level.entries[row].loadSubmenu = nil
                 guard let focus = pending.focus(keyboardRevision: self.keyboardRevision,
                                                 hovered: self.row(in: level, at: LoomMenuScreen.pointer), selected: level.selected) else { return }
@@ -669,7 +663,6 @@ public final class LoomMenuPresenter {
 
     private func teardown() {
         openingPress = nil; monitor?.cancel(); monitor = nil
-        tick?.invalidate(); tick = nil
         queryTimer?.invalidate(); queryTimer = nil
         hoverCloseTimer?.invalidate(); hoverCloseTimer = nil
     }

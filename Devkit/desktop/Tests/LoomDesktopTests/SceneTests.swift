@@ -1,5 +1,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -84,22 +85,21 @@ final class SceneTests: SceneTestCase {
     }
 
     func testTheHostMovesScenesWithoutTheScreen() throws {
-        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
         func half(_ motion: String) -> String { scene("Mesh(.box).material(.unlit(\"#ff0000\"))\(motion)", ", background: \"#000000\"") + ".frame(width: 100, height: 200)" }
         let scenes = "HStack(spacing: 0) { \(half(".move([1, 0, 0]).spin([0, 90, 45])")); \(half(".spin([0, 0, 90])")) }"
         for (look, count) in [("", 2), (".offset(y: 90)", 2), (".blur(3)", 0), (".mask { Rect().fill(\"#ffffff\").cornerRadius(40) }", 0)] {
             let pictures = try [false, true].map { isWhole in
-                RenderWindows.parts = [:]
-                let screen = try make("ZStack { \(scenes)\(look) }.frame(width: 198, height: 198).clip()")
+                let screen = try open("ZStack { \(scenes)\(look) }.frame(width: 198, height: 198).clip()")
                 return try paintedData(size) { scale in
                     GlassHost.capturing = isWhole
-                    for time in [0, 0.02] { screen.frame(self.size, scale: scale, time: time) }
-                    let steps = RenderWindows.parts.values.flatMap(\.values), turn = screen.painter.turn
+                    screen.frame(self.size, scale: scale, time: 0.02)
+                    guard let handle = screen.hostedPage?.handle else { return XCTFail() }
+                    let steps = 0..<loom_host_scene_count(handle), turn = screen.frameNumber
                     XCTAssertEqual(steps.count, isWhole ? 0 : count, look)
                     for time in [0.05, 0.1, 0.15] {
-                        if steps.isEmpty { screen.frame(self.size, scale: scale, time: time) } else { steps.forEach { XCTAssertEqual($0(time - 0.02), 1.0 / 60) } }
+                        if steps.isEmpty { screen.frame(self.size, scale: scale, time: time) } else { steps.forEach { XCTAssertEqual(loom_host_scene_tick(handle, $0, time - 0.02), 1.0 / 60) } }
                     }
-                    XCTAssertEqual(screen.painter.turn == turn, !steps.isEmpty, look)
+                    XCTAssertEqual(screen.frameNumber == turn, !steps.isEmpty, look)
                 }
             }
             XCTAssertEqual(pictures[0], pictures[1], look)
@@ -107,14 +107,14 @@ final class SceneTests: SceneTestCase {
     }
 
     func testTheHostStopsWithTheScene() throws {
-        hold(RenderWindows.parts, [:]) { RenderWindows.parts = $0 }
         let screen = try open("state x = 0.0\nZStack { \(scene("Mesh(.box).position([x, 0, 0]).animation(0.2)") + whole) }.frame(width: 198, height: 198).clip()")
         screen.runtime.set("x", .double(1))
+        screen.frame(size, scale: 1, time: 1)
         _ = try paintedData(size) { scale in
-            for time in [1, 1.02] { screen.frame(self.size, scale: scale, time: time) }
-            let step = RenderWindows.parts.values.first?.values.first
-            XCTAssertEqual(step?(0.05), 1.0 / 60)
-            XCTAssertNil((2...9).map { step?(Double($0) * 0.05) }.last!)
+            screen.frame(self.size, scale: scale, time: 1.02)
+            guard let handle = screen.hostedPage?.handle, loom_host_scene_count(handle) == 1 else { return XCTFail() }
+            XCTAssertEqual(loom_host_scene_tick(handle, 0, 0.05), 1.0 / 60)
+            XCTAssertEqual((2...9).map { loom_host_scene_tick(handle, 0, Double($0) * 0.05) }.last, .infinity)
         }
     }
 
@@ -181,7 +181,7 @@ final class SceneTests: SceneTestCase {
         let steps = Array(repeating: ["--wait", "0.0167"], count: 24).flatMap { $0 }
         let fast = try shot(falling, steps)
         XCTAssertNotEqual(fast, try shot(falling))
-        Scenes.drawTime = { _ in 400 }
+        loom_host_scene_draw_ms(400)
         XCTAssertEqual(try shot(falling, steps), fast)
     }
 
@@ -205,7 +205,7 @@ final class SceneTests: SceneTestCase {
 
     func testASceneThatIsSlowToDrawTicksLessOften() throws {
         func ticks(_ drawMs: Double) throws -> Int? {
-            Scenes.drawTime = { _ in drawMs }
+            loom_host_scene_draw_ms(drawMs)
             let screen = try make("""
             state ticks = 0
             on tick(dt) { ticks += 1 }
@@ -219,12 +219,6 @@ final class SceneTests: SceneTestCase {
         XCTAssertEqual(try ticks(2_000), 0)
     }
 
-    private func click(_ screen: Screen, _ from: CGPoint, to: CGPoint? = nil) {
-        screen.down(from, button: 0, clicks: 1, modifiers: 0)
-        if let to { screen.move(to, held: true) }
-        screen.up(to ?? from, button: 0, clicks: 1, modifiers: 0)
-    }
-
     func testATapNamesTheNodeUnderThePointer() throws {
         let nodes = "Mesh(.box).id(\"left\").position([-1, 0, 0]); Mesh(.box).id(\"right\").position([1, 0, 0])"
         let screen = try open("""
@@ -234,11 +228,11 @@ final class SceneTests: SceneTestCase {
             Rect().fill("#ffffff").frame(width: 200, height: 20).onTap { emit("cover") }
         }.frame(width: 200, height: 200)
         """)
-        click(screen, CGPoint(x: 50, y: 80))
-        click(screen, CGPoint(x: 150, y: 80))
-        click(screen, CGPoint(x: 150, y: 80), to: CGPoint(x: 153, y: 80))
-        click(screen, CGPoint(x: 150, y: 80), to: CGPoint(x: 160, y: 80))
-        click(screen, CGPoint(x: 150, y: 100))
+        screen.click(CGPoint(x: 50, y: 80))
+        screen.click(CGPoint(x: 150, y: 80))
+        screen.click(CGPoint(x: 150, y: 80), to: CGPoint(x: 153, y: 80), moving: true)
+        screen.click(CGPoint(x: 150, y: 80), to: CGPoint(x: 160, y: 80), moving: true)
+        screen.click(CGPoint(x: 150, y: 100))
         XCTAssertEqual(events, ["tap left 0.5", "tap right 0.5", "tap right 0.5", "cover"])
     }
 
@@ -339,7 +333,7 @@ final class SceneTests: SceneTestCase {
             \(scene("Mesh(.box)")).frame(width: 200, height: 200).onTap { emit("scene") }.onDoubleTap { emit("twice") }
         }.frame(width: 200, height: 200).onTap { emit("above") }
         """)
-        click(screen, CGPoint(x: 100, y: 100))
+        screen.click(CGPoint(x: 100, y: 100))
         screen.click(CGPoint(x: 100, y: 100), clicks: 2)
         XCTAssertEqual(events, ["tap3d", "tap3d"])
     }
@@ -350,7 +344,7 @@ final class SceneTests: SceneTestCase {
         on tap3d(id, x, y, z) { emit("tap3d") }
         \(scene("Mesh(.box)")).frame(width: 200, height: 200).onDrag { dragged = true }.onTap { emit("scene") }
         """)
-        click(screen, CGPoint(x: 50, y: 100), to: CGPoint(x: 150, y: 100))
+        screen.click(CGPoint(x: 50, y: 100), to: CGPoint(x: 150, y: 100), moving: true)
         XCTAssertEqual(screen.runtime.value(of: "dragged"), .bool(true))
         XCTAssertEqual(events, [])
     }
@@ -367,7 +361,7 @@ final class SceneTests: SceneTestCase {
 
     func testATapOnTheSceneItselfStillRuns() throws {
         let screen = try open(scene("Mesh(.box)") + ".frame(width: 200, height: 200).onTap { emit(\"tapped\") }")
-        click(screen, CGPoint(x: 100, y: 100))
+        screen.click(CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, ["tapped"])
     }
 

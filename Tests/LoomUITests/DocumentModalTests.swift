@@ -154,6 +154,9 @@ final class DocumentModalTests: XCTestCase {
             XCTAssertTrue(content.actions.isEmpty)
             XCTAssertTrue(window.contentView?.hitTest(content.view.convert(CGPoint(x: page.midX, y: page.midY), to: nil)) === content.view)
         }
+        let host = modal.rootView.containerHost
+        host.element = nil
+        XCTAssertTrue(host.hitTest(CGPoint(x: host.frame.midX, y: host.frame.midY)) === host)
     }
 
     func testAPageThatGrowsItsModalFillsItAtOnce() throws {

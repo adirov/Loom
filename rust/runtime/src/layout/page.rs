@@ -250,6 +250,10 @@ pub struct TextPrep {
 }
 
 pub trait TextHost {
+    fn opening_scene(&mut self, _session: &Session<'_>, _instance: usize, _frame: Frame) -> Option<std::sync::Arc<dyn crate::host::SceneHost>> {
+        None
+    }
+
     fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _width: Option<f64>, _placed: bool) -> Option<Size> {
         None
     }
@@ -352,6 +356,7 @@ pub struct PageLayout {
     pub(crate) keeps_rows: bool,
     pub reduces_transparency: bool,
     pub nests_glass: bool,
+    pub overflows_viewport: bool,
     pub(crate) button_feedback: crate::page::ButtonFeedback,
     pub fields: FieldHost,
     pub(crate) hosted_fields: std::collections::HashSet<u32>,
@@ -420,7 +425,6 @@ pub struct PageLayout {
     marked: Option<(InstanceId, MarkedText)>,
     pub(crate) found_marks: crate::display::FoundMarks,
     pub(crate) raised_in_scrolls: Vec<(InstanceId, usize)>,
-    pub(crate) host_layers: Map<InstanceId, Vec<crate::display::HostLayer>>,
     pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) partings: crate::display::Partings,
@@ -554,6 +558,7 @@ impl Default for PageLayout {
             keeps_rows: false,
             reduces_transparency: false,
             nests_glass: false,
+            overflows_viewport: false,
             button_feedback: Default::default(),
             fields: FieldHost::PLAIN,
             hosted_fields: Default::default(),
@@ -620,7 +625,6 @@ impl Default for PageLayout {
             marked: None,
             found_marks: Default::default(),
             raised_in_scrolls: Default::default(),
-            host_layers: Default::default(),
             watched: Default::default(),
             entrances: Default::default(),
             partings: Default::default(),
@@ -1407,40 +1411,50 @@ impl PageLayout {
         }
     }
 
-    fn collect_inset_scrolls(&self, root: u32, lists: &mut Vec<u32>) {
-        let Some(e) = self.find_scroll(root, true) else { return };
+    fn collect_inset_scrolls(&self, root: u32, lists: &mut Vec<u32>) -> bool {
+        let Some(e) = self.find_scroll(root, true) else { return false };
         let tree = &self.layout.tree;
         if tree.is_pager(e) {
             for &page in tree.children(e) {
                 self.collect_inset_scrolls(page, lists);
             }
+            true
         } else {
             lists.push(e);
+            false
         }
     }
 
-    fn apply_host_insets(&mut self, session: &Session<'_>) {
+    fn apply_host_insets(&mut self, session: &Session<'_>) -> bool {
         if self.root == NIL || self.host_insets.is_none() && self.inset_scrolls.is_empty() {
-            return;
+            return false;
         }
         let mut lists = std::mem::take(&mut self.inset_scrolls);
         lists.clear();
-        self.collect_inset_scrolls(self.root, &mut lists);
+        let pager = self.collect_inset_scrolls(self.root, &mut lists);
         lists.retain(|&e| {
             let index = self.bound[e as usize].instance as usize;
             let props = session.instances().get(index).and_then(|i| i.properties.slice(session.properties()));
             !props.unwrap_or_default().iter().any(|p| p.key == CONTENT_INSETS)
         });
+        self.inset_scrolls = lists;
+        if !pager { self.fit_host_insets(false); }
+        pager
+    }
+
+    fn fit_host_insets(&mut self, pager: bool) -> bool {
         let [top, bottom] = self.host_insets.unwrap_or_default();
-        let tree = &mut self.layout.tree;
-        for &e in &lists {
-            let scroll = tree.own_scroll(e);
+        let mut changed = false;
+        for &e in &self.inset_scrolls {
+            let top = if pager && self.frame_in_page(e).y >= 1. { 0. } else { top };
+            let scroll = self.layout.tree.own_scroll(e);
             if [scroll.inset_top, scroll.inset_bottom] != [top, bottom] {
                 [scroll.inset_top, scroll.inset_bottom] = [top, bottom];
-                tree.invalidate(e);
+                self.layout.tree.invalidate(e);
+                changed = true;
             }
         }
-        self.inset_scrolls = lists;
+        changed
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
@@ -1451,18 +1465,20 @@ impl PageLayout {
     }
 
     pub fn set_gradient_space(&mut self, name: &str, space: Option<GradientSpace>) {
-        let known = self.spaces.get(name);
-        if known != space.as_ref() {
-            match space {
-                Some(space) => self.spaces.insert(name.into(), space),
-                None => self.spaces.remove(name),
-            };
-            self.worn += 1;
+        use crate::display::GradientSource::Ramp;
+        match space {
+            Some(space) => {
+                if matches!(self.spaces.get(name), Some(Ramp(old)) if old == &space) { return }
+                self.spaces.insert(name.into(), Ramp(space));
+            }
+            None if self.spaces.remove(name).is_none() => return,
+            None => {}
         }
+        self.worn += 1;
     }
 
     pub fn move_gradient_space(&mut self, name: &str, offset: f64) {
-        if let Some(space) = self.spaces.get_mut(name)
+        if let Some(crate::display::GradientSource::Ramp(space)) = self.spaces.get_mut(name)
             && space.offset != offset
         {
             space.offset = offset;
@@ -2829,7 +2845,7 @@ impl PageLayout {
         if self.root == NIL {
             return Err(Error::InvalidReference);
         }
-        self.apply_host_insets(session);
+        let pager = self.apply_host_insets(session);
         if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
             self.chart_widths = crate::display::chart_loading::measure(host);
         }
@@ -2908,18 +2924,25 @@ impl PageLayout {
                 host.prepare_texts(&self.scratch.prep, session);
             }
         }
-        let mut measure = PageMeasurer {
-            frames_only: self.frames_only,
-            segment_widths: Some(&mut self.segment_widths),
-            session,
-            bound: &self.bound,
-            host_texts: &self.host_texts,
-            host_text_layouts: &self.host_text_layouts,
-            host,
-            failure: None,
+        let mut place = |page: &mut Self| {
+            let mut measure = PageMeasurer {
+                frames_only: page.frames_only,
+                segment_widths: Some(&mut page.segment_widths),
+                session,
+                bound: &page.bound,
+                host_texts: &page.host_texts,
+                host_text_layouts: &page.host_text_layouts,
+                host,
+                failure: None,
+            };
+            page.layout.layout(&mut measure, page.root, viewport);
+            measure.failure
         };
-        self.layout.layout(&mut measure, self.root, viewport);
-        match measure.failure {
+        let mut failure = place(self);
+        if failure.is_none() && pager && self.fit_host_insets(true) {
+            failure = place(self);
+        }
+        match failure {
             Some(error) => Err(error),
             None => {
                 if !self.charts.is_empty() {
@@ -3118,7 +3141,15 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind != Kind::Segments { return None; }
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
-        if self.frames_only { return titles.measure(tree.style(e), max_width, |label, size| self.host.segment_width(label, size)); }
+        if self.frames_only {
+            let mut index = 0;
+            return titles.measure(tree.style(e), max_width, |label, size| {
+                let width = self.host.segment_width(label, size)?;
+                let item = titles.item(index, Size { width, height: 0. });
+                index += 1;
+                Some(item.width)
+            });
+        }
         let widths = self.segment_widths.as_mut()?.entry(e).or_default();
         widths.clear();
         for (index, label) in titles.labels.iter().enumerate() {

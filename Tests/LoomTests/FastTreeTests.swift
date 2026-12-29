@@ -23,11 +23,11 @@ final class FastTreeTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
+        let rt = LoomTestPage(document: doc)
         for p in 1...12 {
             rt.set("phase", .int(p))
-            _ = rt.flush()
-            let fresh = LoomRuntime(document: doc, initialState: ["phase": .int(p)])
+            rt.flush()
+            let fresh = LoomTestPage(document: doc, initialState: ["phase": .int(p)])
             var a: [String] = [], b: [String] = []
             rt.root.forEachDescendant { if $0.kind == .text { a.append($0.style.text) } }
             fresh.root.forEachDescendant { if $0.kind == .text { b.append($0.style.text) } }
@@ -64,8 +64,8 @@ final class FastTreeTests: XCTestCase {
         }
         for trust in [LoomTrust.app, LoomTrust.untrusted] {
             var state: [String: Value] = ["rows": rows("A"), "first": .int(0), "second": .int(0)]
-            let runtime = LoomRuntime(document: document, initialState: state, trust: trust)
-            _ = runtime.flush()
+            let runtime = LoomTestPage(document: document, initialState: state, trust: trust)
+            runtime.flush()
             let changes: [[String: Value]] = [
                 ["first": .int(1)], ["first": .int(2)], ["second": .int(5)], ["second": .int(6)], ["first": .int(3), "second": .int(7)],
                 ["first": .int(4)], ["rows": rows("B")], ["second": .int(8), "rows": rows("C")], ["first": .int(5)], ["second": .int(9)],
@@ -76,8 +76,8 @@ final class FastTreeTests: XCTestCase {
                     state[name] = value
                     runtime.set(name, value)
                 }
-                _ = runtime.flush()
-                let fresh = LoomRuntime(document: document, initialState: state, trust: trust)
+                runtime.flush()
+                let fresh = LoomTestPage(document: document, initialState: state, trust: trust)
                 var shown: [Style] = [], expected: [Style] = []
                 runtime.root.forEachDescendant { if $0.kind == .text { shown.append($0.storedStyle) } }
                 fresh.root.forEachDescendant { if $0.kind == .text { expected.append($0.storedStyle) } }
@@ -88,14 +88,14 @@ final class FastTreeTests: XCTestCase {
     }
 
     func testAppExpressionsKeepTheirStepBudgetAfterWarmUp() throws {
-        let rt = try loomRuntime("""
+        let rt = try testPage("""
         state kind = "none"
         on scan(text) {
             kind = regexMatches(text, "[0-9]+ (USD|EUR|GBP)$") ? "price" : regexMatches(text, "[a-z]+@[a-z]+[.]com$") ? "mail" : "text"
         }
         VStack { Text(kind) }
         """, trust: .app)
-        _ = rt.flush()
+        rt.flush()
         let message = Value.string(String(repeating: "Lorem ipsum dolor sit amet. ", count: 90) + "write to someone@example.com")
         for round in 0..<400 {
             rt.handle("scan", [message])

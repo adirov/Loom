@@ -161,8 +161,11 @@ final class PortableModalPopoverMorphTests: HeldMotionTestCase {
         XCTAssertFalse(modal.isPresented)
         source.isHidden = false
         let detached = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 80, height: 40), animated: false))
+        let held = try source.requiredPopoverLocation("target")
         source.removeFromSuperview()
         XCTAssertFalse(detached.isPresented)
+        root.addSubview(source)
+        XCTAssertNil(held())
     }
 
     func testPopoverStaysAtItsAnchorAcrossSingleStepWindowResizes() throws {

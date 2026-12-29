@@ -133,6 +133,7 @@ void loom_image_close(uint32_t id) { }
 bool loom_image_read(uint32_t id, LoomMaskBuffer bgra) { return 0; }
 bool loom_image_visible(uint32_t id) { return 0; }
 uint32_t loom_image_from(LoomPixels bgra, uint32_t width) { return 0; }
+LoomPageImage loom_host_page_borrowed_picture(uint32_t id, double scale, bool is_template, bool hosted, bool lent, uint32_t leaving, double leaving_scale, double arrival) { return loom_page_image_miss(LoomPictureFailed); }
 LoomPageImage loom_proof_catalog_picture(const char *name, bool dark) { return (LoomPageImage){0}; }
 LoomImageSamples *loom_samples_open(void) { return NULL; }
 void loom_samples_close(LoomImageSamples *cache) {}

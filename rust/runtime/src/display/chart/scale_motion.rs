@@ -140,8 +140,57 @@ struct Track {
     waiting: bool,
 }
 
+use crate::{controls::charts::PieZoom, layout::{legend::Legend, shapes}};
+use loom_motion::{Preset, TimingCurve};
+
+#[derive(Clone)]
+struct Face {
+    zoom: Option<PieZoom>,
+    placeholder: Option<Legend>,
+}
+
+struct Transition {
+    current: Face,
+    leaving: Option<Face>,
+    opening: bool,
+    start: Option<f64>,
+    progress: f64,
+    animated: bool,
+}
+
+impl Transition {
+    fn update(&mut self, face: Face, animated: bool) {
+        let reveal = self.current.placeholder.is_some() && face.placeholder.is_none();
+        let zoom = self.current.zoom.is_some() != face.zoom.is_some();
+        let previous = std::mem::replace(&mut self.current, face);
+        self.animated = animated;
+        if !animated || self.current.placeholder.is_some() {
+            self.leaving = None;
+        } else if zoom || reveal {
+            self.opening = zoom && !reveal;
+            self.leaving = Some(previous);
+            self.start = None;
+            self.progress = 0.;
+        }
+    }
+
+    fn advance(&mut self, stage: Stage) -> bool {
+        if self.leaving.is_none() { return false; }
+        if std::mem::take(&mut self.opening) && !stage.reduces_motion { return true; }
+        let time = stage.time - *self.start.get_or_insert(stage.time);
+        if stage.reduces_motion || !self.animated || !time.is_finite() || time >= 0.22 {
+            self.leaving = None;
+        } else {
+            self.progress = TimingCurve::new(Preset::EaseOut.control_points()).value(time.max(0.) / 0.22);
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StepScales {
+    transitions: Map<u32, Transition>,
+    pub(crate) reduces_motion: bool,
     tracks: Map<u32, Track>,
     pub moving: bool,
 }
@@ -149,10 +198,35 @@ pub(crate) struct StepScales {
 impl StepScales {
     pub(crate) fn forget(&mut self, element: u32) {
         self.tracks.remove(&element);
+        self.transitions.remove(&element);
     }
+
+    pub(crate) fn leaving_placeholder(&self, element: u32) -> Option<(&Legend, f64)> {
+        let transition = self.transitions.get(&element)?;
+        Some((transition.leaving.as_ref()?.placeholder.as_ref()?, transition.progress))
+    }
+
+    pub(super) fn previous(&self, element: u32) -> Option<(Option<&PieZoom>, f64)> {
+        let transition = self.transitions.get(&element)?;
+        let face = transition.leaving.as_ref()?;
+        face.placeholder.is_none().then_some((face.zoom.as_ref(), transition.progress))
+    }
+
+    pub(super) fn loading(&self, element: u32) -> bool {
+        self.transitions.get(&element).is_some_and(|t| t.current.placeholder.is_some())
+    }
+
     pub(crate) fn update(&mut self, element: u32, values: Values<'_>, props: &[EvaluatedProperty], charts: &Charts) {
         let axes = ChartSource::read(values, props).and_then(|mut s| {
             s.choose(charts, element);
+            let (legend, loading) = shapes::placeholder(values, s.options)?;
+            let animated = s.option_value("animated")?.map(|v| values.truth(v)).transpose()?.unwrap_or(true);
+            let current = Face { zoom: charts.pie_zoom(element).cloned(), placeholder: legend.filter(|_| loading.is_some()) };
+            if let Some(t) = self.transitions.get_mut(&element) {
+                t.update(current, animated && s.error_message()?.is_none());
+            } else {
+                self.transitions.insert(element, Transition { current, leaving: None, opening: false, start: None, progress: 0., animated });
+            }
             s.target()
         });
         if let Ok(Some(axes)) = axes {
@@ -165,7 +239,7 @@ impl StepScales {
                 self.tracks.insert(element, Track { view: ChartMotion::new(&axes), axes, last: None, moving: false, waiting: false });
             }
         } else {
-            self.forget(element)
+            self.tracks.remove(&element);
         }
     }
 
@@ -175,9 +249,10 @@ impl StepScales {
 
     pub(crate) fn moving(&self, element: u32) -> bool {
         self.tracks.get(&element).is_some_and(|track| track.moving)
+            || self.transitions.get(&element).is_some_and(|t| t.leaving.is_some())
     }
 
-    pub(super) fn view(&self, element: u32) -> Option<&ChartMotion> {
+    pub(crate) fn view(&self, element: u32) -> Option<&ChartMotion> {
         Some(&self.tracks.get(&element)?.view)
     }
 
@@ -188,6 +263,11 @@ impl StepScales {
     pub(crate) fn tick(&mut self, tree: &Tree, stage: Stage, charts: &Charts) -> bool {
         let mut changed = false;
         self.moving = false;
+        self.reduces_motion = stage.reduces_motion;
+        for transition in self.transitions.values_mut() {
+            changed |= transition.advance(stage);
+            self.moving |= transition.leaving.is_some();
+        }
         for (&element, track) in &mut self.tracks {
             let axes = &track.axes;
             track.view.tooltip.take();

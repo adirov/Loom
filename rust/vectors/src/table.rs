@@ -1,5 +1,4 @@
 use crate::vector::{Kept, Limits, Picture};
-use std::borrow::Cow;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::OnceLock;
 
@@ -60,16 +59,16 @@ pub fn encode(entries: &[Entry]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub struct Table {
-    bytes: Vec<u8>,
-    places: Vec<Place>,
+pub struct TableIndex {
+    starts: Vec<u32>,
     index: Index,
-    limits: Limits,
 }
 
-struct Place {
-    start: u32,
-    kept: OnceLock<Option<Box<Kept>>>,
+pub struct Table {
+    bytes: Vec<u8>,
+    index: TableIndex,
+    kept: Vec<OnceLock<Option<Box<Kept>>>>,
+    limits: Limits,
 }
 
 struct Index {
@@ -115,8 +114,8 @@ fn split(bytes: &[u8]) -> Option<(&[u8], u8, &[u8])> {
     Some((name, *scaling, rest.get(..u32::from_le_bytes(*length) as usize).unwrap_or(&[])))
 }
 
-impl Table {
-    pub fn open(bytes: Vec<u8>, limits: Limits) -> Result<Self, String> {
+impl TableIndex {
+    pub fn open(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > MAX_BYTES {
             return Err(format!("table is larger than {MAX_BYTES} bytes"));
         }
@@ -130,7 +129,7 @@ impl Table {
         if count > MAX_ENTRIES {
             return Err("too many vectors".into());
         }
-        let mut places: Vec<Place> = Vec::with_capacity(count);
+        let mut starts: Vec<u32> = Vec::with_capacity(count);
         let mut index = Index { slots: vec![0; (count * 2).next_power_of_two()], seed: RandomState::new().hash_one(0) };
         let mut at = 8;
         for _ in 0..count {
@@ -145,66 +144,123 @@ impl Table {
             if picture.is_empty() {
                 return Err(format!("truncated vector {name}"));
             }
-            let Err((slot, mark)) =
-                index.find(name.as_bytes(), |place| name_at(&bytes, places[place].start) == name.as_bytes())
-            else {
+            let Err((slot, mark)) = index.find(name.as_bytes(), |place| {
+                name_at_checked(bytes, starts[place]).is_some_and(|stored| stored == name.as_bytes())
+            }) else {
                 return Err(format!("duplicate vector name {name}"));
             };
-            places.push(Place { start: at as u32, kept: OnceLock::new() });
-            index.slots[slot] = mark | places.len() as u32;
+            starts.push(at as u32);
+            index.slots[slot] = mark | starts.len() as u32;
             at += size;
         }
         if at != bytes.len() {
             return Err("trailing bytes".into());
         }
-        Ok(Self { bytes, places, index, limits })
+        Ok(Self { starts, index })
     }
 
     pub fn len(&self) -> usize {
-        self.places.len()
+        self.starts.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.starts.is_empty()
     }
 
-    pub fn names(&self) -> Vec<&str> {
-        let name = |place: &Place| std::str::from_utf8(name_at(&self.bytes, place.start)).unwrap_or_default();
-        let mut names: Vec<_> = self.places.iter().map(name).collect();
+    pub fn names<'a>(&self, bytes: &'a [u8]) -> Vec<&'a str> {
+        let mut names: Vec<_> = self
+            .starts
+            .iter()
+            .filter_map(|&start| name_at_checked(bytes, start).and_then(|name| std::str::from_utf8(name).ok()))
+            .collect();
         names.sort_unstable();
         names
     }
 
-    fn find(&self, name: &str) -> Option<usize> {
-        let plain = if name.is_ascii() { Cow::Borrowed(name) } else { name.replace('\u{212a}', "K").into() };
-        let name = plain.as_bytes();
-        self.index.find(name, |place| name_at(&self.bytes, self.places[place].start) == name).ok()
+    pub fn find(&self, bytes: &[u8], name: &str) -> Option<usize> {
+        self.find_bytes(bytes, name.as_bytes())
     }
 
-    fn entry(&self, place: usize) -> Option<(&[u8], u8, &[u8])> {
-        split(&self.bytes[self.places[place].start as usize..])
+    pub fn find_bytes(&self, bytes: &[u8], name: &[u8]) -> Option<usize> {
+        let owned;
+        let name = if name.is_ascii() {
+            name
+        } else {
+            let text = std::str::from_utf8(name).ok()?;
+            owned = text.replace('\u{212a}', "K");
+            owned.as_bytes()
+        };
+        self.index
+            .find(name, |place| {
+                self.starts
+                    .get(place)
+                    .and_then(|&start| name_at_checked(bytes, start))
+                    .is_some_and(|stored| stored == name)
+            })
+            .ok()
+    }
+
+    pub fn contains(&self, bytes: &[u8], name: &str) -> bool {
+        self.find(bytes, name).is_some()
+    }
+
+    pub fn entry<'a>(&self, bytes: &'a [u8], place: usize) -> Option<(&'a [u8], u8, &'a [u8])> {
+        let start = *self.starts.get(place)? as usize;
+        bytes.get(start..).and_then(split)
+    }
+
+    pub fn entry_span(&self, bytes: &[u8], place: usize) -> Option<(u8, u32, u32)> {
+        let start = *self.starts.get(place)? as usize;
+        let (name, scaling, picture) = bytes.get(start..).and_then(split)?;
+        let body_start = start.checked_add(6)?.checked_add(name.len())?;
+        let body_end = body_start.checked_add(picture.len())?;
+        if body_end > bytes.len() || picture.is_empty() {
+            return None;
+        }
+        Some((scaling, u32::try_from(body_start).ok()?, u32::try_from(picture.len()).ok()?))
+    }
+}
+
+impl Table {
+    pub fn open(bytes: Vec<u8>, limits: Limits) -> Result<Self, String> {
+        let index = TableIndex::open(&bytes)?;
+        let mut kept = Vec::with_capacity(index.len());
+        kept.resize_with(index.len(), OnceLock::new);
+        Ok(Self { bytes, index, kept, limits })
+    }
+
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        self.index.names(&self.bytes)
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.find(name).is_some()
+        self.index.contains(&self.bytes, name)
     }
 
     pub fn scaling(&self, name: &str) -> Option<Scaling> {
-        let (_, scaling, _) = self.entry(self.find(name)?)?;
+        let (_, scaling, _) = self.index.entry(&self.bytes, self.index.find(&self.bytes, name)?)?;
         Some(if scaling == Scaling::Raster as u8 { Scaling::Raster } else { Scaling::Vector })
     }
 
     pub fn picture_bytes(&self, name: &str) -> Option<&[u8]> {
-        self.entry(self.find(name)?).map(|(.., picture)| picture)
+        self.index.entry(&self.bytes, self.index.find(&self.bytes, name)?).map(|(.., picture)| picture)
     }
 
     pub fn picture(&self, name: &str) -> Option<Picture<'_>> {
-        let place = self.find(name)?;
+        let place = self.index.find(&self.bytes, name)?;
         let read = || {
-            let (.., bytes) = self.entry(place)?;
+            let (.., bytes) = self.index.entry(&self.bytes, place)?;
             Picture::decode(bytes, &self.limits).ok().map(|picture| Kept::new(picture, &self.bytes).into())
         };
-        self.places[place].kept.get_or_init(read).as_ref().map(|kept| kept.picture(&self.bytes))
+        self.kept[place].get_or_init(read).as_ref().map(|kept| kept.picture(&self.bytes))
     }
 }
 
@@ -212,9 +268,11 @@ fn plain_name(name: &[u8]) -> &[u8] {
     name.strip_prefix(b"\xef\xbb\xbf").unwrap_or(name)
 }
 
-fn name_at(bytes: &[u8], start: u32) -> &[u8] {
+fn name_at_checked(bytes: &[u8], start: u32) -> Option<&[u8]> {
     let start = start as usize;
-    plain_name(&bytes[start + 1..start + 1 + usize::from(bytes[start])])
+    let length = usize::from(*bytes.get(start)?);
+    let end = start.checked_add(1)?.checked_add(length)?;
+    Some(plain_name(bytes.get(start + 1..end)?))
 }
 
 fn is_space(byte: u8) -> bool {

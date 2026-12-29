@@ -16,6 +16,11 @@ public extension LoomFlightHost {
     }
 }
 
+package protocol LoomPageFlightHost: LoomFlightHost { func cancelPending(_ id: String, animated: Bool) }
+extension LoomPageFlightHost {
+    package func launch(_ launch: LoomFlightLaunch) -> Bool { self.launch(launch, known: [], concealsElement: nil) }
+}
+
 public enum LoomFlights {
     public static let ghostPrefix = LoomFlightRecord.ghostPrefix
     public static let didChangeNotification = Notification.Name("LoomFlightsDidChange")
@@ -41,22 +46,12 @@ public enum LoomFlights {
     }
 
     static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow, concealsElement: Element?, keepingLandings: Bool = false) -> Bool {
-        if !keepingLandings || isPending(launch.id, in: window) { cancel(launch.id, in: window, animated: false) }
+        guard let host = host(window) else { return false }
+        if keepingLandings, let page = host as? LoomPageFlightHost { page.cancelPending(launch.id, animated: false) }
+        else if !keepingLandings || host.isPending(launch.id) { host.cancel(launch.id, animated: false) }
         guard !reduceMotion(), launch.isVisible else { return false }
-        return host(window)?.launch(launch, known: knownTargets(of: launch.id, in: window), concealsElement: concealsElement) == true
-    }
-
-    static func knownTargets(of id: String, in window: LoomHostWindow) -> [LoomFlightWeakElement] {
-        guard let root = (window as? LoomPlatformWindow)?.contentView else { return [] }
-        var known: [LoomFlightWeakElement] = []
-        var stack: [LoomHost] = [root]
-        while let host = stack.popLast() {
-            if let view = host as? LoomView, view.runtime.document.hasFlightTargets, let element = view.runtime.root {
-                known += LoomFlightWeakElement.targets(of: id, in: element)
-            }
-            stack.append(contentsOf: host.childHosts)
-        }
-        return known
+        let known = host is LoomPageFlightHost ? [] : LoomView.flightViews(in: window).flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.pageSession, root: $0.runtime.root) }
+        return host.launch(launch, known: known, concealsElement: concealsElement)
     }
 }
 

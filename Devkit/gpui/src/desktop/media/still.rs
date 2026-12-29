@@ -57,20 +57,12 @@ pub fn loom_image_read(id: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
 }
 
 pub(crate) fn image_rgba(id: u32) -> Option<(usize, usize, Vec<u8>)> {
-    STORE.with_borrow(|s| {
-        let media = s.items.get(id.wrapping_sub(1) as usize)?;
-        let pixels = media.pixels.as_ref()?;
-        let (w, h) = (pixels.width as usize, pixels.height as usize);
-        let bytes = pixels.bytes();
-        if w == 0 || h == 0 || bytes.len() != w.checked_mul(h)?.checked_mul(4)? {
-            return None;
-        }
-        let mut rgba = Vec::with_capacity(bytes.len());
-        for pixel in bytes.as_chunks::<4>().0 {
-            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
-        }
-        Some((w, h, rgba))
-    })
+    let size @ [w, h] = super::runtime_samples::dimensions(id);
+    let mut pixels = super::runtime_samples::copy(id, size)?;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some((w, h, pixels))
 }
 
 #[ffi_export]

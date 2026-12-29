@@ -12,7 +12,7 @@ public enum LoomLiveResizeEvent {
 }
 
 extension LoomView {
-    func notifyWindowAttachment() { onWindowChange?(.attachment(window)) }
+    func notifyWindowAttachment() { windowAttachment &+= 1; onWindowChange?(.attachment(window)) }
 
     func notifyWindowBackingChange() {
         if let window { onWindowChange?(.backingProperties(window)) }

@@ -5,10 +5,10 @@ import XCTest
 
 final class PagerTravelTests: XCTestCase {
     private func pager(page: Int, width: CGFloat = 220, rightToLeft: Bool = false, pages: Int = 3) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         state page = \(page)
         Pager(selection: $page) { for i in range(\(pages)) key i { Rect() } }.padding(h: 10)
-        """))
+        """), trust: .untrusted))
         let engine = LoomHostLayout(measurer: ZeroMeasurer())
         engine.rightToLeft = rightToLeft
         let pager = try XCTUnwrap(runtime.root)

@@ -234,6 +234,10 @@ impl PageLayout {
         path.change(self.page_offset?, self.layout.tree.n(e).has(bit::MIRRORED))
     }
 
+    pub fn mounted_scroll_path(&self, e: u32) -> Option<(f64, Option<f64>)> {
+        self.scroll_shift(e).map(|path| (path.scale, path.opacity))
+    }
+
     pub fn scroll_path_transform(&self, e: u32) -> Option<(Frame, [f64; 2], f64, bool)> {
         let root = Some(self.root()).filter(|&root| root != NIL && self.effects.has_scroll_paths())?;
         let path = self.effects.get(&e)?.scroll_path()?;

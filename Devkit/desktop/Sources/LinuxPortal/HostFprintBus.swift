@@ -21,18 +21,32 @@ final class HostFprintBus: FprintBus {
         self.send = send
     }
 
+    static var current: HostFprintBus? { lock.withLock { connected } }
+
     static func connect() -> HostFprintBus? {
+        connect {
+            loom_fprint_connect { kind, id, code, text in
+                HostFprintBus.current?.receive(kind, id: id, code: code, text: String(cString: text))
+            }
+        }
+    }
+
+    static func connect(open: () -> Bool) -> HostFprintBus? {
         lock.withLock {
             if let connected { return connected }
             let bus = HostFprintBus()
             connected = bus
-            guard loom_fprint_connect({ kind, id, code, text in
-                HostFprintBus.connected?.receive(kind, id: id, code: code, text: String(cString: text))
-            }) else {
+            guard open() else {
                 connected = nil
                 return nil
             }
             return bus
+        }
+    }
+
+    static func clearConnection(_ bus: HostFprintBus) {
+        lock.withLock {
+            if connected === bus { connected = nil }
         }
     }
 

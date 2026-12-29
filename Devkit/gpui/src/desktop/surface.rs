@@ -87,6 +87,8 @@ pub fn recycle() {
     LOST.set(false);
     HOLD.set(false);
     if !cfg!(feature = "capture") || std::env::var_os("LOOM_CAPTURE_RETAIN_RESOURCES").is_none() {
+        #[cfg(feature = "desktop")]
+        window::retire_pages();
         text::reset();
         media::reset();
     }

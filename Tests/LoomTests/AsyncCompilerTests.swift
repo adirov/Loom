@@ -68,7 +68,7 @@ final class AsyncCompilerTests: XCTestCase {
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: doc)
+        let runtime = LoomTestPage(document: doc)
         XCTAssertTrue(runtime.handle("change"))
         XCTAssertEqual(runtime.value(of: "people"), .record(["ann": .record(["name": "Anna"])]))
         XCTAssertEqual(runtime.value(of: "scores"), .record(["ann": 3]))
@@ -179,9 +179,8 @@ final class AsyncCompilerTests: XCTestCase {
             ("title = caption(ready && await load(\"Loaded\"))", "[Loaded]"),
             ("title = (folder ?? await load(make(\"Loaded\"))).name", "Loaded"),
         ] {
-            let runtime = LoomRuntime(document: try document(statement))
+            let runtime = LoomTestPage(document: try document(statement))
             XCTAssertTrue(runtime.handle("go"), statement)
-            _ = runtime.flush()
             XCTAssertEqual(runtime.root.style.text, expected, statement)
         }
         XCTAssertThrowsError(try document("title = caption(cached ?? make(await load(\"Loaded\")))")) { error in
@@ -501,7 +500,7 @@ final class AsyncCompilerTests: XCTestCase {
         let data = compiled.encoded()
         XCTAssertEqual(data[4], 7)
         let decoded = try Document(data: data)
-        let runtime = LoomRuntime(document: decoded)
+        let runtime = LoomTestPage(document: decoded)
         XCTAssertTrue(runtime.handle("go"))
         XCTAssertEqual(runtime.value(of: "result"), .int(42))
     }
@@ -514,7 +513,7 @@ final class AsyncCompilerTests: XCTestCase {
         on go() { \(calls) }
         Text("ok")
         """)
-        let runtime = LoomRuntime(document: try Document(data: doc.encoded()))
+        let runtime = LoomTestPage(document: try Document(data: doc.encoded()))
         XCTAssertTrue(runtime.handle("go"))
         XCTAssertEqual(runtime.value(of: "total"), .int(33))
         assertCompileFails("""
@@ -812,9 +811,8 @@ final class AsyncCompilerTests: XCTestCase {
             ("pick(ready ? .all : .unread, await load())", "unread!"),
             ("list([.all, .unread], await load())", "all,unread!"),
         ] {
-            let runtime = LoomRuntime(document: try document(call))
+            let runtime = LoomTestPage(document: try document(call))
             XCTAssertTrue(runtime.handle("go"), call)
-            _ = runtime.flush()
             XCTAssertEqual(runtime.root.style.text, expected, call)
         }
         for (call, message) in [

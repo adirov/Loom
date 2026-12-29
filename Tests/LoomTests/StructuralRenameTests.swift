@@ -15,7 +15,7 @@ final class StructuralRenameTests: XCTestCase {
     func testRenameStateKeepsOptionalMemberInView() throws {
         let child = #"Text(item?.title ?? "Missing")"#
         let edited = try rename(child)
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(edited))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(edited))
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["Homepage", "Settings"])
         XCTAssertTrue(edited.contains("Text(heading)"))
     }
@@ -24,7 +24,7 @@ final class StructuralRenameTests: XCTestCase {
         let child = #"Text("Selected: \("\(item?.title)")")"#
         let edited = try rename(child)
         XCTAssertTrue(edited.contains(child))
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(edited))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(edited))
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["Homepage", "Selected: Settings"])
         XCTAssertThrowsError(try rename(#"Text("Selected: \("\(title)")")"#))
     }

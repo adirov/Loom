@@ -217,7 +217,7 @@ final class RenderBugTests: XCTestCase {
     }
 
     func index(_ view: LoomView, _ id: String) throws -> Int {
-        let l = try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer, id)
+        let l = try XCTUnwrap(view.attachmentLayers(id: id).first, id)
         return try XCTUnwrap(l.superlayer?.sublayers?.firstIndex { $0 === l }, id)
     }
 

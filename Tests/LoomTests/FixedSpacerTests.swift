@@ -4,7 +4,7 @@ import XCTest
 
 final class FixedSpacerTests: XCTestCase {
     private func spacers(_ source: String, in size: CGSize) throws -> [CGFloat] {
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source))
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
         _ = rt.flush()
         LoomHostLayout(measurer: FixedMeasurer()).placePage(rt, in: size)
         var out: [CGFloat] = []
@@ -24,7 +24,7 @@ final class FixedSpacerTests: XCTestCase {
     }
 
     func testHorizontalFixedSpacer() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("HStack(spacing: 0) { Text(\"ab\"); Spacer().frame(width: 12); Text(\"cd\"); Spacer() }"))
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("HStack(spacing: 0) { Text(\"ab\"); Spacer().frame(width: 12); Text(\"cd\"); Spacer() }"), trust: .untrusted))
         _ = rt.flush()
         LoomHostLayout(measurer: FixedMeasurer()).placePage(rt, in: CGSize(width: 200, height: 40))
         let t = rt.root.layoutChildren

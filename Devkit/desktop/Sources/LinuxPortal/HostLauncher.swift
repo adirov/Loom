@@ -13,7 +13,7 @@ enum HostLauncher {
         return badge
     }
 
-    static func applicationID(_ desktopFile: String = desktopFile()) -> String { String(desktopFile.dropLast(".desktop".count)) }
+    static func applicationID(_ desktopFile: String = desktopFile()) -> String { desktopFile.hasSuffix(".desktop") ? String(desktopFile.dropLast(".desktop".count)) : desktopFile }
 
     static func desktopFile(environment: [String: String] = ProcessInfo.processInfo.environment, process: Int32 = ProcessInfo.processInfo.processIdentifier) -> String {
         if let id = environment["FLATPAK_ID"], !id.isEmpty { return id + ".desktop" }

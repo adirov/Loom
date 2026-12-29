@@ -825,7 +825,7 @@ impl Actions {
                 },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::LeaveHovered => Event::LeaveHovered,
-                Call::Run { instance, property, arguments } if direct && matches!(*property, 35 | 36 | 68 | 234) => Event::UserActivation {
+                Call::Run { instance, property, arguments } if direct && matches!(*property, 35 | 36 | 68 | 200 | 234) => Event::UserActivation {
                     instance: *instance,
                     property: *property,
                     arguments: &self.arguments[arguments.clone()],

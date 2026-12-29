@@ -18,9 +18,13 @@ use crate::{
     session::Session,
     values::Result,
 };
-use loom_glass::{Rect, lens_motion::LensSprings, rect_ops};
+use loom_glass::{Rect, lens_motion::LensSprings, press::{Press, PressState}, rect_ops};
+use loom_motion::element_transition::Pose;
+use std::ops::Range;
 
 const PICKUP_RADIUS: f64 = 28.;
+const INK_REACH: f64 = 16.;
+const GLASS_FRAME: f64 = 1. / 120.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabLook {
@@ -33,9 +37,56 @@ pub struct TabLook {
     pub opacity: f64,
     pub dark: bool,
     pub whole: bool,
+    pub row: Frame,
+    pub on_glass: bool,
+    pub picked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabInk {
+    pub color: super::Rgba,
+    pub is_selected: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TabParts {
+    pub items: Vec<(u32, Frame)>,
+    pub icons: Vec<u32>,
+    pub inks: Option<[super::Rgba; 2]>,
+    pub press: Option<TabPress>,
+    pub whole: bool,
+    pub(super) marker: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabPress {
+    pub element: u32,
+    pub stretch: [f64; 2],
+    pub radius: f64,
+    pub glow: Option<PressState>,
+}
+
+impl TabParts {
+    pub(super) fn clear(&mut self) {
+        self.items.clear();
+        self.icons.clear();
+        self.inks = None;
+        self.press = None;
+        self.whole = false;
+        self.marker = 0..0;
+    }
 }
 
 impl TabLook {
+    pub fn reach(&self) -> Frame {
+        Frame {
+            x: self.row.x - INK_REACH,
+            y: self.row.y - INK_REACH,
+            width: self.row.width + 2. * INK_REACH,
+            height: self.row.height + 2. * INK_REACH,
+        }
+    }
+
     pub fn is_raised(&self) -> bool {
         self.optics > 0.001
     }
@@ -49,6 +100,7 @@ pub(super) struct Shown {
     pub lift: f64,
 }
 
+#[derive(Clone)]
 pub(super) struct Slide {
     springs: LensSprings,
     goal: Option<(Frame, f64)>,
@@ -113,6 +165,9 @@ struct TabGroup {
     group: u32,
     container: u32,
     items: Vec<u32>,
+    icons: Vec<u32>,
+    inks: Option<[String; 2]>,
+    colors: Option<[super::Rgba; 2]>,
     ids: Vec<String>,
     keys: Vec<u64>,
     size: [f64; 2],
@@ -128,6 +183,9 @@ struct TabGroup {
     lens: Option<Slide>,
     picked_lens: Option<Slide>,
     stretch: Track<[f64; 4]>,
+    stretch_end: f64,
+    glow: Option<Press>,
+    on_glass: bool,
     reduced: bool,
     now: f64,
     is_stale: bool,
@@ -139,7 +197,30 @@ fn sides(frame: Frame) -> [f64; 4] {
     [frame.x, frame.y, frame.width, frame.height]
 }
 
+const FLEX_PRESS: loom_glass::spring::Spring = loom_glass::spring::Spring::FLEX_PRESS;
 const UNPRESSED: [f64; 4] = [1., 1., 0., 0.];
+
+fn bar_glow(height: f64) -> Press {
+    let p = ((height - 44.) / 116.).clamp(0., 1.);
+    let mut glow = Press::new(1., 0.3 - 0.1 * p, 1. - p, FLEX_PRESS, FLEX_PRESS);
+    glow.glow_base_size = 1.5 * height;
+    glow.glow_is_white = true;
+    glow.drag_glow_distance = 50.;
+    glow
+}
+
+fn glow_moves(glow: &Press, time: f64) -> bool {
+    let now = glow.state(time);
+    [0.02, 0.05, 0.11].into_iter().any(|offset| {
+        let later = glow.state(time + offset);
+        let center = [later.glow_center.x - now.glow_center.x, later.glow_center.y - now.glow_center.y];
+        (later.scale - now.scale).abs() > 1e-4
+            || (later.glow_opacity - now.glow_opacity).abs() > 1e-3
+            || (later.big_glow_opacity - now.big_glow_opacity).abs() > 1e-3
+            || (later.glow_size - now.glow_size).abs() > 0.05
+            || center[0].hypot(center[1]) > 0.05
+    })
+}
 
 impl TabGroup {
     fn new(name: &str, elastic: bool) -> Self {
@@ -151,6 +232,9 @@ impl TabGroup {
             group: NIL,
             container: NIL,
             items: Vec::new(),
+            icons: Vec::new(),
+            inks: None,
+            colors: None,
             ids: Vec::new(),
             keys: Vec::new(),
             size: [0.; 2],
@@ -166,6 +250,9 @@ impl TabGroup {
             lens: None,
             picked_lens: None,
             stretch: Track::new(UNPRESSED),
+            stretch_end: 0.,
+            glow: None,
+            on_glass: false,
             reduced: false,
             now: 0.,
             is_stale: true,
@@ -195,6 +282,8 @@ impl TabGroup {
                 .push(self.elements.id(session.values(), item)?.into());
             self.keys.push(page.identity(e).0);
         }
+        self.icons.clear();
+        self.icons.extend(self.elements.icons.iter().filter_map(|&icon| page.element(icon as usize)));
         Ok(())
     }
 
@@ -207,13 +296,14 @@ impl TabGroup {
         page: &PageLayout,
         stage: Option<Stage>,
         grid: Grid,
-        has_lens: bool,
+        has_glass: bool,
     ) -> bool {
+        let has_lens = has_glass && !page.tabs.flat;
         let time = stage.map_or(0., |stage| stage.time);
         if !self.bar.needs_resume() {
             self.now = time;
         }
-        let reduced = stage.is_none_or(|stage| stage.reduces_motion);
+        let reduced = stage.is_none_or(|stage| stage.reduces_motion != page.tabs.turns_motion);
         if self.bar.state.reordering().is_none() && self.picked_plate.value(self.now) == 0. {
             self.bar.drop_pickup();
         }
@@ -224,6 +314,7 @@ impl TabGroup {
             return false;
         }
         let node = page.layout.tree.n(self.group);
+        self.on_glass = has_glass && page.tab_glass(self.group).is_some();
         let [left, top] = page.element_origin(self.group);
         let [x, y] = page.element_origin(self.container);
         self.size = [node.frame.width, node.frame.height];
@@ -286,6 +377,9 @@ impl TabGroup {
     fn settle(&mut self) -> bool {
         let now = self.now;
         let mut moves = self.place.settle(now) | self.pill.settle(now) | self.plate.settle(now);
+        if self.stretch.runs() && now >= self.stretch_end {
+            self.stretch = Track::new(*self.stretch.target());
+        }
         moves |= self.stretch.settle(now) | self.picked_plate.settle(now);
         self.moves.retain(|_, track| {
             let runs = track.settle(now);
@@ -298,7 +392,24 @@ impl TabGroup {
         {
             moves |= lens.follow(now);
         }
+        moves |= self.glow.as_ref().is_some_and(|glow| glow_moves(glow, now));
+        self.glow.take_if(|glow| !glow.is_pressed() && !glow.state(now).active);
         moves
+    }
+
+    fn glow(&mut self, point: Option<Point>, now: f64) {
+        let Some(point) = point.map(|p| loom_glass::Point::new(p.x, p.y)) else {
+            if let Some(glow) = &mut self.glow {
+                glow.end_press(glow.pointer(), now);
+            }
+            return;
+        };
+        if let Some(glow) = self.glow.as_mut().filter(|glow| glow.is_pressed()) {
+            return glow.drag(point, now);
+        }
+        if self.on_glass {
+            self.glow.insert(bar_glow(self.size[1])).press(point, now);
+        }
     }
 
     fn send(&mut self, event: Event, now: f64) {
@@ -379,14 +490,22 @@ impl TabGroup {
                         stretch.translation.x,
                         stretch.translation.y,
                     ];
-                    match spring.map(Spring::curve) {
-                        Some(curve) => {
-                            _ = self
-                                .stretch
-                                .aim(target, Paces::of(Some(curve), now), false, now)
-                        }
-                        None => self.stretch = Track::new(target),
+                    let Some(curve) = spring.map(Spring::curve) else {
+                        self.stretch = Track::new(target);
+                        continue;
+                    };
+                    if *self.stretch.target() == target {
+                        continue;
                     }
+                    let from = self.stretch.value(now);
+                    let distance = |i: usize| (from[i] - target[i]).abs() * self.size[i] + (from[i + 2] - target[i + 2]).abs();
+                    let way = distance(0).max(distance(1));
+                    let mut length = curve.duration;
+                    while length > 0. && way * (1. - curve.progress(length - GLASS_FRAME)).abs() <= 0.05 {
+                        length -= GLASS_FRAME;
+                    }
+                    self.stretch_end = now + length;
+                    self.stretch = Track::departing(from, target, curve, now);
                 }
                 Move::Carry(frame) => {
                     let follows_tabs = self.follows_tabs();
@@ -408,7 +527,8 @@ impl TabGroup {
                 Move::Drop => self.picked_lens = None,
                 Move::Report(report) => self.reports.push(report),
                 Move::Grab(grabs) => self.grabs = grabs,
-                Move::Hold(_) | Move::Glow(_) | Move::Lift(_) => {}
+                Move::Glow(point) => self.glow(point, now),
+                Move::Hold(_) | Move::Lift(_) => {}
             }
         }
     }
@@ -425,6 +545,7 @@ pub(crate) struct Tabs {
     read: Option<(u64, [u64; 3])>,
     group: Option<Box<TabGroup>>,
     pub(crate) flat: bool,
+    pub(crate) turns_motion: bool,
     awaiting_reply: bool,
 }
 
@@ -503,6 +624,22 @@ impl PageLayout {
         Some([self.layout.tree.n(e).frame.x + offset, scale])
     }
 
+    pub fn tab_stretch(&self) -> Option<[f64; 4]> {
+        let tabs = self.tabs.group.as_ref()?;
+        Some(tabs.stretch.value(tabs.now))
+    }
+
+    pub fn tab_pose_for_item(&self, e: u32) -> Option<[f64; 2]> {
+        self.tabs.group.as_ref()?.shown(e, self)
+    }
+
+    pub fn tab_lens(&self, time: f64) -> Option<([f64; 8], bool)> {
+        let tabs = self.tabs.group.as_ref()?;
+        let (shown, moves) = tabs.lens.clone()?.look(time);
+        let f = shown.frame;
+        Some(([f.x, f.y, f.width, f.height, shown.size[0], shown.size[1], shown.optics, shown.lift], moves))
+    }
+
     pub fn tab_marker(&self) -> Option<[f64; 13]> {
         let tabs = self.tabs.group.as_ref().filter(|tabs| !tabs.items.is_empty())?;
         let now = tabs.now;
@@ -546,6 +683,9 @@ impl PageLayout {
             )),
         };
         tabs.overlap = fields.input("tabGroupOverlap")?.double().unwrap_or(0.);
+        tabs.inks = text("tabGroupInk")?
+            .zip(text("tabGroupSelectedInk")?)
+            .map(|(neutral, selected)| [neutral.into(), selected.into()]);
         let state = session.state_named(text("tabGroupState")?.unwrap_or("tabGroup"));
         tabs.settings = Settings::read(fields.values, state.unwrap_or(Value::Null))?;
         tabs.read(session, self)?;
@@ -553,11 +693,23 @@ impl PageLayout {
         Ok(())
     }
 
-    pub(super) fn follow_tabs(&mut self, stage: Option<Stage>, grid: Grid, has_lens: bool) -> bool {
+    pub(super) fn follow_tabs(&mut self, stage: Option<Stage>, grid: Grid, has_glass: bool) -> bool {
+        if self.tabs.awaiting_reply {
+            if let Some(tabs) = &mut self.tabs.group {
+                tabs.settle();
+            }
+            return true;
+        }
         let Some(mut tabs) = self.tabs.group.take() else {
             return false;
         };
-        let moves = self.tabs.awaiting_reply || tabs.follow(self, stage, grid, has_lens && !self.tabs.flat);
+        tabs.colors = tabs.inks.as_ref().map(|names| {
+            names.each_ref().map(|name| {
+                let ink = self.theme.ink(name, false);
+                self.theme.color(ink, name)
+            })
+        });
+        let moves = tabs.follow(self, stage, grid, has_glass);
         self.tabs.group = Some(tabs);
         moves
     }
@@ -574,6 +726,24 @@ impl PageLayout {
         };
         let tab = self.turned(e, turn, frame);
         Some(pose.map_or(tab, |pose| pose.then(tab)))
+    }
+
+    pub(super) fn drawn_tab(&self, e: u32, entered: Option<Pose>) -> Option<Pose> {
+        let tabs = self.tabs.group.as_ref();
+        let shown = tabs.and_then(|tabs| tabs.shown(e, self));
+        let Some([offset, scale]) = shown.filter(|shown| *shown != [0., 1.] && shown[1] > 0.) else {
+            return entered;
+        };
+        let mut pose = entered.unwrap_or(Pose {
+            opacity: 1.,
+            scale: 1.,
+            offset: Default::default(),
+            blur_own: 0.,
+            blur_radius: 0.,
+        });
+        pose.scale *= scale;
+        pose.offset.x += offset;
+        Some(pose)
     }
 
     pub(super) fn tab_press(&self, e: u32, frame: Frame, pose: Option<Affine>) -> Option<Affine> {
@@ -593,15 +763,21 @@ impl PageLayout {
 
     pub(super) fn mark_inside(&self, e: u32, origin: [f64; 2], into: &mut Scene) {
         if self.tabs.marks_inside(e) {
-            self.put_tab_marker(e, origin, into);
+            self.mark_tabs(e, origin, into);
         }
     }
 
     pub(super) fn mark_below(&self, e: u32, [x, y]: [f64; 2], into: &mut Scene) {
         if self.tabs.marks_below(e) {
             let frame = self.layout.tree.n(e).frame;
-            self.put_tab_marker(e, [x + frame.x, y + frame.y], into);
+            self.mark_tabs(e, [x + frame.x, y + frame.y], into);
         }
+    }
+
+    fn mark_tabs(&self, e: u32, origin: [f64; 2], into: &mut Scene) {
+        let first = into.commands.len();
+        self.put_tab_marker(e, origin, into);
+        into.tab_parts.marker = first..into.commands.len();
     }
 
     fn put_tab_marker(&self, e: u32, [x, y]: [f64; 2], into: &mut Scene) {
@@ -626,8 +802,13 @@ impl PageLayout {
             ..frame
         };
         let opacity = tabs.pill.value(now);
-        if let Some(shown) = tabs.lens.as_ref().and_then(|lens| lens.shown) {
-            return self.put_tab_lens(tabs, shown, opacity, [x, y], pen);
+        let shown = tabs.lens.as_ref().and_then(|lens| lens.shown);
+        if shown.is_some() {
+            self.note_tab_parts(tabs, [x, y], pen.scene());
+        }
+        pen.scene().tab_parts.press = self.pressed_bar(tabs);
+        if let Some(shown) = shown {
+            return self.put_tab_lens(tabs, shown, opacity, [x, y], false, pen);
         }
         let [left, top, width, height] = tabs.place.value(now);
         let frame = placed(Frame {
@@ -662,7 +843,44 @@ impl PageLayout {
         };
         let [left, top] = self.element_origin(tabs.container);
         let [right, down] = self.element_origin(self.layout.tree.n(item).parent);
-        self.put_tab_lens(tabs, shown, 1., [x + left - right, y + top - down], pen);
+        self.put_tab_lens(tabs, shown, 1., [x + left - right, y + top - down], true, pen);
+    }
+
+    fn note_tab_parts(&self, tabs: &TabGroup, [x, y]: [f64; 2], into: &mut Scene) {
+        let [left, top] = self.element_origin(tabs.container);
+        let parts = &mut into.tab_parts;
+        parts.clear();
+        parts.whole = !tabs.follows_tabs();
+        parts.items.extend(tabs.items.iter().map(|&item| {
+            let [own, above] = self.element_origin(item);
+            let [offset, _] = tabs.shown(item, self).unwrap_or([0., 1.]);
+            let frame = Frame {
+                x: x + own - left + offset,
+                y: y + above - top,
+                ..self.layout.tree.n(item).frame
+            };
+            (item, frame)
+        }));
+        parts.icons.extend(&tabs.icons);
+        parts.inks = tabs.colors.filter(|_| *tabs.pill.target() > 0.);
+    }
+
+    fn pressed_bar(&self, tabs: &TabGroup) -> Option<TabPress> {
+        let [x, y, right, down] = tabs.stretch.value(tabs.now);
+        let glow = tabs.glow.as_ref().map(|glow| glow.state(tabs.now));
+        self.tab_glass(tabs.group)
+            .filter(|_| tabs.on_glass && (glow.is_some() || [x, y, right, down] != UNPRESSED))
+            .map(|glass| TabPress {
+                element: tabs.group,
+                stretch: [x, y],
+                radius: glass.radius.unwrap_or(16.),
+                glow,
+            })
+    }
+
+    fn tab_glass(&self, group: u32) -> Option<super::GlassStyle> {
+        let glass = self.effects.get(&group).and_then(|effects| effects.glass());
+        glass.filter(|glass| glass.lens)
     }
 
     fn put_tab_lens(
@@ -671,13 +889,10 @@ impl PageLayout {
         shown: Shown,
         opacity: f64,
         [x, y]: [f64; 2],
+        picked: bool,
         pen: &mut Pen<'_>,
     ) {
-        let glass = self
-            .effects
-            .get(&tabs.group)
-            .and_then(|effects| effects.glass())
-            .filter(|glass| glass.lens);
+        let glass = self.tab_glass(tabs.group);
         let frame = Frame {
             x: shown.frame.x + x,
             y: shown.frame.y + y,
@@ -698,11 +913,23 @@ impl PageLayout {
             opacity,
             dark: glass.map_or(self.theme.dark, |glass| glass.dark),
             whole: !tabs.follows_tabs(),
+            row: Frame {
+                x,
+                y,
+                ..self.layout.tree.n(tabs.container).frame
+            },
+            on_glass: glass.is_some(),
+            picked,
         };
+        let has_scene = !look.whole && (look.on_glass || look.is_raised());
         let is_put = self.put_tab_pill(shell(frame, f64::INFINITY), opacity, pen);
-        if is_put
-            && (look.whole && opacity == 1. || !look.whole && (glass.is_some() || look.is_raised()))
-        {
+        if is_put && look.whole && opacity == 1. || has_scene {
+            if !is_put {
+                pen.put(Step::Fill {
+                    shell: shell(frame, f64::INFINITY),
+                    color: self.solid("text", 0.),
+                });
+            }
             pen.scene().tabs.push(look);
         }
     }

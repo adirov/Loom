@@ -28,7 +28,7 @@ python3 rust/terrain-particles/bench.py "$output/after/swift-bench" --against "$
 
 For a tree with the terrain bridge, the benchmark driver comes from that tree so its thread limits match the linked implementation. For a pre-switch Swift tree, the current driver uses the original Swift calls. The comparison driver always comes from the current tree. Saving a verified reference requires a file system that supports hard links. Cargo needs the workspace dependencies cached for offline builds.
 
-Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the comparison without compiling Swift. Regenerate the reference when the Swift code, test cases, platform or math library changes. Both drivers must use the same domain selection. The comparison checks the order, lengths and bits of the fields. It has no floating-point tolerance.
+Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the comparison without compiling Swift. Regenerate the reference when the Swift code, test cases, platform or math library changes. Both drivers must use the same domain selection. The comparison checks the expected field count of each selected domain and the order, lengths and bits of the fields. Update the expected counts if the comparison fixtures intentionally change. It has no floating-point tolerance.
 
 ### Differences on the Mac
 

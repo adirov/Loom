@@ -67,6 +67,13 @@ impl Members {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct LoopKey {
+    size: u64,
+    active: bool,
+    sliding: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Entrances {
     realized: Members,
@@ -88,6 +95,7 @@ pub(crate) struct Entrances {
     names: Option<Map<u32, Box<str>>>,
     pub(super) slides: Map<u32, super::row_slides::Slide>,
     pub(crate) skips_next: bool,
+    cached_loops: std::cell::RefCell<Map<u32, (LoopKey, super::Loop)>>,
 }
 
 impl Entrances {
@@ -170,6 +178,7 @@ impl Entrances {
         self.gained.remove(e);
         if !self.active.is_empty() {
             self.active.remove(&e);
+            self.cached_loops.get_mut().remove(&e);
         }
         if !self.pending.is_empty() {
             self.pending.remove(&e);
@@ -179,16 +188,19 @@ impl Entrances {
         }
         if !self.slides.is_empty() {
             self.slides.remove(&e);
+            self.cached_loops.get_mut().remove(&e);
         }
     }
 
     pub(super) fn land(&mut self, e: u32) {
         self.pending.remove(&e);
         self.active.remove(&e);
+        self.cached_loops.get_mut().remove(&e);
     }
 
     pub(crate) fn arrived(&mut self, e: u32) {
         self.active.remove(&e);
+        self.cached_loops.get_mut().remove(&e);
     }
 
     #[inline(always)]
@@ -226,9 +238,23 @@ impl Entrances {
         }
     }
 
+    pub(super) fn invalidate_loop(&mut self, e: u32) {
+        self.cached_loops.get_mut().remove(&e);
+    }
+
     pub(super) fn playback(&self, e: u32, size: f64) -> Option<super::Loop> {
         let span = self.interval(e)?;
-        let mut tracks = super::finite::Tracks { entrance: true, ..Default::default() };
+        let key = LoopKey {
+            size: size.to_bits(),
+            active: self.active.contains_key(&e),
+            sliding: self.slides.contains_key(&e),
+        };
+        if let Some((cached_key, cached_loop)) = self.cached_loops.borrow().get(&e)
+            && *cached_key == key
+        {
+            return Some(cached_loop.clone());
+        }
+        let mut tracks = super::finite::Tracks { rows: Vec::with_capacity(24), end: 0., entrance: true };
         if let Some(moving) = self.active.get(&e)
             && moving.has_constant_offset() && !self.slides.contains_key(&e)
         {
@@ -241,7 +267,9 @@ impl Entrances {
                 [pose.opacity, pose.scale, pose.offset.x, pose.offset.y]
             }));
         }
-        Some(tracks.play(super::LoopPart::Turn))
+        let played = tracks.play(super::LoopPart::Turn);
+        self.cached_loops.borrow_mut().insert(e, (key, played.clone()));
+        Some(played)
     }
 
     pub(crate) fn projected(&self) -> impl Iterator<Item = (u32, Pose)> + '_ {
@@ -342,6 +370,7 @@ impl PageLayout {
                 blur_limit: self.limits.blur,
             };
             self.entrances.active.insert(e, Moving::entering(Side::read("fade", crate::number::parse_double), context, time));
+            self.entrances.cached_loops.get_mut().remove(&e);
             self.repaint(e);
         }
     }
@@ -369,6 +398,7 @@ impl PageLayout {
             self.entrances.realized.clear();
             self.entrances.gained.clear();
             self.entrances.active.clear();
+            self.entrances.cached_loops.get_mut().clear();
             self.clear_row_moves();
             if let Some(stage) = stage {
                 self.row_moves.start_ghosts(stage.time);
@@ -379,6 +409,8 @@ impl PageLayout {
         let Some(stage) = stage else { return };
         self.entrances.time = stage.time;
         self.entrances.active.retain(|_, moving| moving.moves(stage.time));
+        let (active, slides, cached) = (&self.entrances.active, &self.entrances.slides, self.entrances.cached_loops.get_mut());
+        cached.retain(|e, _| active.contains_key(e) || slides.contains_key(e));
         let mut rows = Map::default();
         for (e, text) in std::mem::take(&mut self.entrances.pending) {
             let tree = &self.layout.tree;
@@ -422,6 +454,7 @@ impl PageLayout {
             let moving = Moving::entering(Side::read(&text, crate::number::parse_double), context, stage.time);
             if moving.moves(stage.time) {
                 self.entrances.active.insert(e, moving);
+                self.entrances.cached_loops.get_mut().remove(&e);
                 self.repaint(e);
             }
         }
@@ -663,12 +696,25 @@ fn entrance_tracks_match_sampling_all_four_channels() {
         let mut moving = Moving::entering(Side::read(name, crate::number::parse_double), context, 2.);
         moving.carry(Point { x, y: 0. }, Point::default(), Point::default(), Point::default());
         entrances.active.insert(0, moving);
+        entrances.invalidate_loop(0);
         compare(&entrances);
     }
     entrances.slides.entry(0).or_default().add(super::RowSlide {
         offset: Some([0., 20.]), fades: true, height: None, start: 2.1, curve: Curve::named("linear", 0.3, 0.),
     });
+    entrances.invalidate_loop(0);
     compare(&entrances);
+    let slide = entrances.slides.remove(&0).unwrap();
+    compare(&entrances);
+    entrances.slides.insert(0, slide);
+    entrances.invalidate_loop(0);
+    compare(&entrances);
+    entrances.active.remove(&0);
+    let remaining = entrances.playback(0, 180.).unwrap();
+    entrances.invalidate_loop(0);
+    assert_eq!(remaining, entrances.playback(0, 180.).unwrap());
+    entrances.hosted = false;
+    assert!(entrances.playback(0, 180.).is_none());
 }
 
 #[test]

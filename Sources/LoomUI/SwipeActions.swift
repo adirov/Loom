@@ -171,10 +171,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
     var timerFire: CFTimeInterval = .infinity
     var idlePending = false
     var idleDeadline: CFTimeInterval = 0
-    private struct NativePlacement {
-        weak var view: LoomHost?
-        var x: CGFloat
-    }
+    private struct NativePlacement { weak var view: LoomHost?; var x: CGFloat }
     private var nativePlacements: [NativePlacement] = []
     private static let nativeAnimationKey = "loom.reveal.nativePosition"
 
@@ -853,7 +850,7 @@ extension LoomView {
             }
             for child in element.children { collect(child) }
         }
-        collect(element)
+        if let page = rustPage, page.isLive { page.visitMedia(in: page.mediaTarget(element), collect) } else { collect(element) }
         return views
     }
 }

@@ -441,19 +441,6 @@ public struct LoomRecord: Hashable, Sequence {
         }
     }
 
-    mutating func takeList(at index: Int) -> [Value]? {
-        guard index >= 0, index < values.count else { return nil }
-        var value = Value.null
-        swap(&value, &values[index])
-        if case let .list(list) = value { return list }
-        values[index] = value
-        return nil
-    }
-
-    mutating func putValue(_ value: Value, at index: Int) {
-        values[index] = value
-    }
-
     public var dictionary: [String: Value] {
         var d: [String: Value] = [:]
         d.reserveCapacity(values.count)

@@ -630,7 +630,9 @@ fn open_live<'a>(
         now: 0.0,
         reduces_motion: false,
         reduces_transparency: false,
+        flat_glass: false,
         nests_glass: false,
+        overflows_viewport: false,
         button_feedback: Default::default(),
         inactive: false,
         app_active: false,
@@ -646,6 +648,7 @@ fn open_live<'a>(
         accessibility: true,
         rests: false,
         renders_frames: false,
+        capturing: false,
         layout_only: false,
     };
     let mut host = CellsHost;

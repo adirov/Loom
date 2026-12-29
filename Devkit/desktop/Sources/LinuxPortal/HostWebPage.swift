@@ -72,6 +72,11 @@ public final class HostWebPage: LinuxWebPage {
     private var scale = 1.0
     private var heldButton: UInt32?
     private var fillsScreen = false
+    private var optionToken: UInt64 = 0
+    private var denyPaste: (() -> Void)?
+    private var offering = false
+    private var ending = false
+    private let pasteText: () -> String
     private let releaseFocus: (UInt32) -> Void
     private let releaseHold: (UInt32) -> Void
     private lazy var keys = HostPageKeys { [weak self] in self?.pane?.pageOffersKey($0, modifiers: $1) ?? false }
@@ -81,10 +86,12 @@ public final class HostWebPage: LinuxWebPage {
         scrolls: Bool = true,
         pane: HostWebPane?,
         client: LinuxWebPageClient,
+        pasteText: @escaping () -> String = { Platform.current.pasteboard.string(forType: .string) ?? "" },
         releaseFocus: @escaping (UInt32) -> Void = { loom_webkit_focus($0, nil) },
         releaseHold: @escaping (UInt32) -> Void = { loom_webkit_hold($0, false) }
     ) {
         (self.scrolls, self.pane, self.client) = (scrolls, pane, client)
+        self.pasteText = pasteText
         (self.releaseFocus, self.releaseHold) = (releaseFocus, releaseHold)
         id = HostWebEngine.shared.open(self, options)
         pane?.page = self
@@ -128,7 +135,10 @@ public final class HostWebPage: LinuxWebPage {
         case "options": offer(values)
         case "paste":
             let answer: (Any) -> Void = reply(values) { $0 }
-            show([HostWebOption(["title": pane?.pasteTitle ?? ""])], over: nil) { answer($0 == nil ? false : Platform.current.pasteboard.string(forType: .string) ?? "") }
+            show([HostWebOption(["title": pane?.pasteTitle ?? ""])], over: nil, deny: { answer(false) }) { [pasteText] index in
+                guard index == 0 else { return answer(false) }
+                answer(pasteText())
+            }
         case "copied": if let text = values["text"] as? String, LinuxPlatform.copyThroughPasteboard()?(text) != true { loom_host_copy(text) }
         case "answer": answer(values)
         case "fullscreen": fillsScreen = values["value"] as? Bool ?? false
@@ -142,19 +152,45 @@ public final class HostWebPage: LinuxWebPage {
 
     private func offer(_ values: [String: Any]) {
         let options = (values["entries"] as? [[String: Any]] ?? []).map(HostWebOption.init)
-        guard !options.isEmpty else { pane?.withdrawOptions(); return }
+        guard !options.isEmpty else { dismissOptions(); return }
         func side(_ name: String) -> Double { ((values[name] as? NSNumber)?.doubleValue ?? 0) / scale }
         show(options, over: values["width"].map { _ in CGRect(x: side("x"), y: side("y"), width: side("width"), height: side("height")) }) { [weak self] index in
-            self?.send("choose", index.map { ["index": $0, "text": options[$0].command == "paste" ? Platform.current.pasteboard.string(forType: .string) ?? "" : ""] } ?? [:])
+            let valid = index.flatMap { options.indices.contains($0) ? $0 : nil }
+            self?.send("choose", valid.map { ["index": $0, "text": options[$0].command == "paste" ? Platform.current.pasteboard.string(forType: .string) ?? "" : ""] } ?? [:])
         }
     }
 
-    private func show(_ options: [HostWebOption], over area: CGRect?, chosen: @escaping (Int?) -> Void) {
-        guard let pane else { return chosen(nil) }
+    private func invalidateOptions() {
+        optionToken &+= 1
+        let deny = denyPaste
+        denyPaste = nil
+        deny?()
+    }
+
+    private func dismissOptions() {
+        invalidateOptions()
+        if offering {
+            offering = false
+            releaseHold(id)
+        }
+        pane?.withdrawOptions()
+    }
+
+    private func show(_ options: [HostWebOption], over area: CGRect?, deny: (() -> Void)? = nil, chosen: @escaping (Int?) -> Void) {
+        guard id != 0, !ending, let pane else { return chosen(nil) }
+        invalidateOptions()
+        let token = optionToken
+        denyPaste = deny
         pane.withdrawOptions()
+        guard optionToken == token else { return }
+        offering = true
         loom_webkit_hold(id, true)
-        pane.offer(options, over: area) { [id] index in
-            loom_webkit_hold(id, false)
+        pane.offer(options, over: area) { [weak self, id, releaseHold] index in
+            guard let self, self.optionToken == token else { return }
+            self.optionToken &+= 1
+            self.denyPaste = nil
+            self.offering = false
+            releaseHold(id)
             chosen(index)
         }
     }
@@ -196,6 +232,7 @@ public final class HostWebPage: LinuxWebPage {
     public func unfocus() {
         loom_webkit_focus(id, nil)
         composed = ""
+        heldButton = nil
         send("focus", ["value": false])
     }
 
@@ -213,18 +250,26 @@ public final class HostWebPage: LinuxWebPage {
     }
 
     func end() {
+        guard !ending else { return }
+        ending = true
+        invalidateOptions()
+        offering = false
         if id != 0 {
             releaseFocus(id)
             releaseHold(id)
         }
         (field, composed, fillsScreen) = (nil, "", false)
         pane?.withdrawOptions()
+        ending = false
         failAnswers()
         client?.receive(.crashed)
     }
 
     public func close() {
-        guard id != 0 else { return }
+        guard id != 0, !ending else { return }
+        ending = true
+        invalidateOptions()
+        offering = false
         client = nil
         pane?.withdrawOptions()
         HostWebEngine.shared.close(id)
@@ -242,13 +287,13 @@ public final class HostWebPage: LinuxWebPage {
     public func load(_ url: URL, prefersCache: Bool) { load(PlatformWebRequest(url, prefersCache: prefersCache)) }
 
     public func load(_ request: PlatformWebRequest) {
-        pane?.withdrawOptions()
+        dismissOptions()
         if !send("load", ["url": request.url.absoluteString, "cached": request.prefersCache, "referrer": request.referrer ?? ""]) { HostMainQueue.async { [weak self] in self?.client?.receive(.crashed) } }
     }
 
-    public func reload() { pane?.withdrawOptions(); send("reload") }
+    public func reload() { dismissOptions(); send("reload") }
     public func stop() { send("stop") }
-    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { pane?.withdrawOptions(); send("go", ["item": item.number]) } }
+    public func go(to item: PlatformWebHistoryItem) { if let item = item as? HostWebHistoryItem { dismissOptions(); send("go", ["item": item.number]) } }
     public func run(_ script: String, completion: @escaping (Any?) -> Void) { ask("run", ["script": script]) { completion((try? $0.get()) ?? nil) } }
 
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {

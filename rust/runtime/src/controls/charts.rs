@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     display::{ChartSource, ChartStage},
-    hashing::Map,
+    hashing::{Map, Set},
     identity::InstanceId,
     layout::{
         box_model::Size,
@@ -190,6 +190,7 @@ struct Shake {
 pub(crate) struct Charts {
     chosen: Map<u32, Chosen>,
     chips: Map<u32, Vec<Frame>>,
+    previews: Set<u32>,
     buttons: Map<u32, Option<f64>>,
     held: Option<Held>,
     hovered: Option<(u32, Point)>,
@@ -201,6 +202,8 @@ impl Charts {
     pub(crate) fn update(&mut self, element: u32, kind: Element, values: Values<'_>, props: &[EvaluatedProperty]) {
         if kind == Element::ChartLegend {
             self.chips.entry(element).or_default();
+        } else if kind == Element::ChartPreview {
+            self.previews.insert(element);
         } else if kind == Element::Chart {
             self.buttons.entry(element).or_default();
         }
@@ -215,6 +218,7 @@ impl Charts {
     pub(crate) fn forget(&mut self, element: u32) {
         self.chosen.remove(&element);
         self.chips.remove(&element);
+        self.previews.remove(&element);
         self.buttons.remove(&element);
         self.shakes.remove(&element);
         if self.hovered.is_some_and(|(e, _)| e == element) {
@@ -242,16 +246,11 @@ impl Charts {
                 legend::chips(letters, width, |index, shown| title_width(host, &names[index], letters[index], shown));
             chips.extend(found.into_iter().map(|chip| chip.frame));
         }
-        let pie_elements: Vec<u32> = self
-            .chosen
-            .iter()
-            .filter_map(|(&e, c)| c.pie_zoom.is_some().then_some(e))
-            .collect();
         for (&element, button) in &mut self.buttons {
-            let shows_pie = pie_elements.contains(&element);
             let label = read(element).and_then(|source| {
-                Ok(if source.settings()?.header {
-                    source.zoom_label_with_pie(shows_pie)?
+                let settings = source.settings()?;
+                Ok(if settings.header {
+                    source.zoom_label_with_pie(settings.zoom_to_pie)?
                 } else {
                     None
                 })
@@ -261,7 +260,7 @@ impl Charts {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.chips.is_empty() && self.buttons.is_empty() && self.held.is_none() && self.hovered.is_none()
+        self.chips.is_empty() && self.previews.is_empty() && self.buttons.is_empty() && self.held.is_none() && self.hovered.is_none()
     }
 
     pub(crate) fn waits(&self) -> bool {
@@ -679,6 +678,19 @@ impl PageLayout {
         Ok(source.ids()?.into_iter().nth(index))
     }
 
+    fn chart_pointer(&self, element: u32, point: Point) -> Point {
+        if let Some((hovered, previous)) = self.charts.hovered
+            && hovered == element
+            && let Some(tooltip) = self.step_scales.view(element).and_then(|motion| motion.tooltip.get())
+        {
+            let [x, y] = self.element_origin(element);
+            if contains(*tooltip, Point { x: point.x + x, y: point.y + y }) {
+                return previous;
+            }
+        }
+        point
+    }
+
     fn click_chart(&mut self, session: &Session<'_>, instance: u32, local: Point) -> Result<Option<(Change, bool)>> {
         let element = self.element(instance as usize).ok_or(Error::InvalidReference)?;
         let (source, _) = self.chart_source(session, element)?;
@@ -690,7 +702,7 @@ impl PageLayout {
             return Ok(None);
         }
         let shows_pie = self.charts.pie_zoom(element).is_some();
-        if let Some(Some(label)) = self.charts.buttons.get(&element) {
+        if (shows_pie || settings.zoomed) && let Some(Some(label)) = self.charts.buttons.get(&element) {
             let button = Frame { x: 6., y: 1., width: label + 20. + 12., height: 26. + 12. };
             if contains(button, local) {
                 if shows_pie {
@@ -705,6 +717,7 @@ impl PageLayout {
         }
         let frame = self.layout.tree.n(element).frame;
         let plot = source.plot_frame(Frame { x: 0., y: 0., ..frame }, settings.header);
+        let local = self.chart_pointer(element, local);
         let near = Frame { x: plot.x - 8., width: plot.width + 16., ..plot };
         if !contains(near, local) {
             return Ok(None);
@@ -777,7 +790,7 @@ pub(super) fn route(
         let next = hit.and_then(|hit| {
             let control = scene.targets[hit.instance as usize].control;
             (control.kind == Kind::Chart && !control.disabled && !control.busy)
-                .then(|| page.element(hit.instance as usize).map(|element| (element, hit.point)))
+                .then(|| page.element(hit.instance as usize).map(|element| (element, page.chart_pointer(element, hit.point))))
                 .flatten()
         });
         if page.charts.hovered != next {

@@ -8,12 +8,12 @@ import XCTest
 
 final class SceneDriver3DTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         var ticks: [Double] = []
 
         init(_ source: String, ticks: Bool = false, resolver: ((String) -> Model3DAsset?)? = nil) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
             var report: (Double) -> Void = { _ in }
             driver = SceneDriver3D(trust: .app, tick: ticks ? { report($0) } : nil)
             if let resolver { driver.scene.modelResolver = { name, _ in resolver(name) } }

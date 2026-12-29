@@ -16,7 +16,7 @@ pub(crate) use actions::{holds, is_movable, list_and_row, moving, perform, turn,
 pub use actions::{OfferedAction, offered_actions, visit_actions};
 pub use allowed::{Allowed, allowed};
 pub use code_cells::{CodeCell, CodeCells, code_cells};
-pub(crate) use fields::is_secret;
+pub(crate) use fields::{has_secret_name, is_secret};
 pub use fields::{SpokenField, spoken_field};
 pub use links::{TextLink, text_links};
 pub(crate) use links::answers_pointer;
@@ -89,6 +89,10 @@ pub trait AccessHost {
     }
 
     fn reads_sensitive(&self) -> bool {
+        false
+    }
+
+    fn hides_text(&self) -> bool {
         false
     }
 
@@ -561,7 +565,12 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                             _ => None,
                         };
                         let options = self.value(e, key::CHART_OPTIONS)?;
-                        charts::plot(values, options, &self.string(e, key::CHART_TYPE)?, count)?
+                        let kind = if self.page.charts.pie_zoom(e).is_some() {
+                            "pie".to_owned()
+                        } else {
+                            self.string(e, key::CHART_TYPE)?
+                        };
+                        charts::plot(values, options, &kind, count)?
                     }
                 };
                 if unnamed {

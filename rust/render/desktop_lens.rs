@@ -2,6 +2,10 @@ use super::super::exit_groups::Lens;
 use super::{Affine, Batch, Canvas, Frame, GlassStyle, Painter, Step, stage};
 use crate::desktop::{glass, window};
 
+fn without_noise(scale: f64) -> f64 {
+    if (scale - 1.).abs() < 1e-6 { 1. } else { scale }
+}
+
 impl Painter<'_> {
     pub(super) fn glass_is_active(&self) -> bool {
         self.scene.window_active().unwrap_or_else(window::is_key_window)
@@ -35,14 +39,22 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> bool {
-        let least = canvas.t.a.min(canvas.t.d);
+        let element = self.scene.commands[range.start].element;
+        let press = self.scene.tab_parts.press.filter(|press| press.element == element);
+        let [across, down] = press.map_or([1.; 2], |press| press.stretch);
+        let least = (canvas.t.a / across).min(canvas.t.d / down);
         let even = Canvas { t: Affine { a: least, d: least, ..canvas.t }, ..canvas };
         let Some(zoom) = self.lens_zoom(batch, even).filter(|_| style.lens) else {
             return false;
         };
-        let Some((lens, screen)) = self.single_lens(canvas.t, canvas.alpha, zoom, range, style) else {
+        let Some((mut lens, screen)) = self.single_lens(canvas.t, canvas.alpha, zoom, range, style) else {
             return false;
         };
+        if let Some(press) = press {
+            lens.radius *= (across * down).sqrt();
+            lens.stretch = [lens.stretch[0] / across, lens.stretch[1] / down].map(without_noise);
+            lens.press = press.glow;
+        }
         let head = glass::LensHead {
             flags: glass::lens_flags(
                 lens.style.dark,
@@ -65,8 +77,13 @@ impl Painter<'_> {
             stretch: lens.stretch.map(f64::to_bits),
         }];
         let paths = [lens.path.as_deref()];
-        let Some(resolved) = glass::resolve_lens(head, &boxes, &paths, || lens.program(1.)) else {
-            return false;
+        let kept = if lens.press.is_none() {
+            let Some(resolved) = glass::resolve_lens(head, &boxes, &paths, || lens.program(1.)) else {
+                return false;
+            };
+            Some(resolved)
+        } else {
+            None
         };
         let clips = style.clip && lens.path.is_none();
         if clips {
@@ -79,17 +96,25 @@ impl Painter<'_> {
         }
         let capture = batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty();
         let start = capture.then(|| stage(|s| s.frame.items.len()));
-        let effect = resolved.effect.clone();
-        super::host::glass(resolved);
+        let is_drawn = match kept {
+            Some(resolved) => {
+                super::host::glass(resolved);
+                true
+            }
+            None => lens.program(1.).is_some_and(|bytes| glass::loom_glass(bytes.as_slice().into())),
+        };
         if let Some(index) = start
-            && stage(|s| s.frame.items.len()) > index
+            && let Some(effect) = stage(|s| s.frame.items[index..].iter().find_map(|item| match &item.shape {
+                super::host::Shape::Glass(glass) => Some(glass.effect.clone()),
+                _ => None,
+            }))
         {
             batch.lenses.push((effect, std::rc::Rc::new(lens)));
         }
         if clips {
             super::host::loom_clip_pop();
         }
-        true
+        is_drawn
     }
 
     pub(super) fn single_lens(
@@ -136,7 +161,7 @@ impl Painter<'_> {
             tint,
             frame,
             radius,
-            stretch: [unzoomed.a, unzoomed.d].map(|n| if (n - 1.).abs() < 1e-6 { 1. } else { n }),
+            stretch: [unzoomed.a, unzoomed.d].map(without_noise),
             viewport,
             scale,
             zoom,
@@ -144,6 +169,7 @@ impl Painter<'_> {
             alpha,
             path: path.cloned(),
             union: None,
+            press: None,
         };
         Some((lens, screen))
     }
@@ -390,6 +416,44 @@ pub(super) mod tests {
             },
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_pressed_tab_bar_grows_its_corners_and_other_pressed_glass_stretches() {
+        use loom_render::drawing::TabPress;
+        let _guard = exclusive();
+        glass::reset();
+        let frame = Frame { x: 40., y: 31., width: 176., height: 66. };
+        let drawn = |frame: Frame, radius: f64, t: Affine, stretch: Option<[f64; 2]>| {
+            with_page(include_str!("../runtime/tests/fixtures/tab-group.txt"), 256., 128., |doc| {
+                let snapshot = doc.snapshot().ok()?;
+                let mut scene = Scene::default();
+                scene.commands.push(SceneCommand {
+                    element: 0, instance: 0,
+                    step: Step::Fill { shell: Shell { frame, radii: [radius; 4], smooth: false }, color: [1.; 4] },
+                });
+                scene.glass.push((TableRange { start: 0, count: 1 }, plain_glass(Some(radius))));
+                scene.tab_parts.press = stretch.map(|stretch| TabPress { element: 0, stretch, radius, glow: None });
+                let mut local = host::Stage::default();
+                host::swap(&mut local);
+                host::begin(host::rect(0., 0., 256., 128.), 1.);
+                let mut batch = Batch::new(DisplayList::default(), true);
+                let result = page(&mut batch, RuntimeFrame { display: snapshot.display, resources: &Empty }, &scene, t, 1.);
+                let built = host::end();
+                host::swap(&mut local);
+                result.ok()?;
+                built.items().iter().find_map(|item| glass_uniforms(&item.shape))
+            })
+        };
+        let press = [1.02, 0.97];
+        let t = Affine { a: press[0], d: press[1], ..Affine::IDENTITY };
+        let grown = drawn(t.bounds(frame), 16. * (press[0] * press[1]).sqrt(), Affine::IDENTITY, None).unwrap();
+        assert_eq!(drawn(frame, 16., t, Some(press)).unwrap(), grown);
+        let stretched = drawn(frame, 16., t, None).unwrap();
+        assert_ne!(stretched, grown);
+        let both = Affine { d: t.d * 1.03, ..t };
+        assert!(drawn(frame, 16., both, Some(press)).is_some());
+        glass::reset();
     }
 
     #[cfg(feature = "capture")]

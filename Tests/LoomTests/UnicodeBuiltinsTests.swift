@@ -5,7 +5,7 @@ import XCTest
 
 final class UnicodeBuiltinsTests: XCTestCase {
     private func run(_ expression: String, _ inputs: [String]) throws -> [Value] {
-        let runtime = try loomRuntime("state inputs = []\nstate out = []\non run { out = map(inputs, v => \(expression)) }\nText(\"\")", state: ["inputs": .list(inputs.map(Value.string))])
+        let runtime = try testPage("state inputs = []\nstate out = []\non run { out = map(inputs, v => \(expression)) }\nText(\"\")", state: ["inputs": .list(inputs.map(Value.string))])
         _ = runtime.handle("run")
         return runtime.value(of: "out")?.asList ?? []
     }
@@ -78,19 +78,19 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertNil(VM.call(.emojiWithSkinTone, [.string("ab"), .string(String(repeating: "a", count: VM.stringLimit - 1))], nil).asString)
         XCTAssertEqual(VM.call(.emojiWithSkinTone, [.string("ab"), .string(String(repeating: "a", count: VM.stringLimit - 2))], nil).asString?.utf8.count, VM.stringLimit)
         XCTAssertEqual(VM.call(.emojiWithSkinTone, [.string("a\u{200D}b\u{200D}c"), .string("xy")], nil).asString, "axy\u{200D}bxy\u{200D}c")
-        let runtime = try loomRuntime("state out = 0\non run { out = emojiWithSkinTone(padStart(\"\", 64, fromCodepoints([8205])), padStart(\"\", 1000000, \"a\")) ?? \"nil\" }\nText(\"\")")
+        let runtime = try testPage("state out = 0\non run { out = emojiWithSkinTone(padStart(\"\", 64, fromCodepoints([8205])), padStart(\"\", 1000000, \"a\")) ?? \"nil\" }\nText(\"\")")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .string("nil"))
     }
 
     func testStringLiteralsKeepCombiningScalarsAfterTheOpeningQuote() throws {
-        let runtime = try loomRuntime("state tones = [\"🏻\", \"🏽🏿\", \"\u{301}x\", \"\u{FE0F}\"]\nstate word = \"caf\u{65}\u{301}\"\nText(\"\u{FE0F}\" + \"🏽\")")
+        let runtime = try testPage("state tones = [\"🏻\", \"🏽🏿\", \"\u{301}x\", \"\u{FE0F}\"]\nstate word = \"caf\u{65}\u{301}\"\nText(\"\u{FE0F}\" + \"🏽\")")
         XCTAssertEqual(runtime.value(of: "tones"), .list([.string("🏻"), .string("🏽🏿"), .string("\u{301}x"), .string("\u{FE0F}")]))
         XCTAssertEqual(runtime.value(of: "word"), .string("caf\u{65}\u{301}"))
         XCTAssertEqual(runtime.root.style.text, "\u{FE0F}🏽")
         let long = String(repeating: "x", count: 600)
         let compact = try LoomCompiler.compile("state tone = \"🏽\"\nstate pad = \"\(long)\"\nText(tone)")
-        XCTAssertEqual(LoomRuntime(document: compact).value(of: "tone"), .string("🏽"))
+        XCTAssertEqual(LoomTestPage(document: compact).value(of: "tone"), .string("🏽"))
     }
 
     func testBuiltinsRejectWrongArity() {
@@ -104,7 +104,7 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertEqual(LoomTextMeasure.glyphCount("ab"), 2)
         XCTAssertNil(LoomTextMeasure.glyphCount(String(repeating: "a", count: 5000)))
         XCTAssertEqual(LoomLibraries.standard.callPure("text.glyphCount", [.string("👨‍👩‍👧")]), .int(1))
-        let runtime = try loomRuntime("import text\nstate inputs = []\nstate out = []\non run { out = map(inputs, v => text.glyphCount(emojiWithSkinTone(v, fromCodepoints([127995]))) == 1) }\nText(\"\")", state: ["inputs": .list(["👍", "✌", "❤", "🧑‍🤝‍🧑", "a"].map(Value.string))], libraries: LoomLibraries.standard)
+        let runtime = try testPage("import text\nstate inputs = []\nstate out = []\non run { out = map(inputs, v => text.glyphCount(emojiWithSkinTone(v, fromCodepoints([127995]))) == 1) }\nText(\"\")", state: ["inputs": .list(["👍", "✌", "❤", "🧑‍🤝‍🧑", "a"].map(Value.string))], libraries: LoomLibraries.standard)
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .list([.bool(true), .bool(true), .bool(false), .bool(false), .bool(false)]))
     }
@@ -126,7 +126,7 @@ final class UnicodeBuiltinsTests: XCTestCase {
         XCTAssertFalse(LoomTextMeasure.rightToLeft(""))
         XCTAssertFalse(LoomTextMeasure.rightToLeft(String(repeating: "ש", count: 5000)))
         XCTAssertEqual(LoomLibraries.standard.callPure("text.rightToLeft", [.string("عرض المزيد")]), .bool(true))
-        let runtime = try loomRuntime("import text\nstate inputs = []\nstate out = []\non run { out = map(inputs, v => text.rightToLeft(v) ? 0 : 10) }\nText(\"\")", state: ["inputs": .list(["Show more", "عرض المزيد"].map(Value.string))], libraries: LoomLibraries.standard)
+        let runtime = try testPage("import text\nstate inputs = []\nstate out = []\non run { out = map(inputs, v => text.rightToLeft(v) ? 0 : 10) }\nText(\"\")", state: ["inputs": .list(["Show more", "عرض المزيد"].map(Value.string))], libraries: LoomLibraries.standard)
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .list([.int(10), .int(0)]))
     }

@@ -143,14 +143,14 @@ final class SharedPreludeTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Sum()", prelude: prelude))
         for (added, expected) in [("func added(n) = base(n) * 2", "12 6"), ("func added(n) = n\nfunc base(n) = n + 3", "14 2")] {
             let document = try LoomCompiler.compile("Sum()", prelude: try prelude.appending(added))
-            XCTAssertEqual(LoomRuntime(document: document).root.style.text, expected)
+            XCTAssertEqual(LoomTestPage(document: document).root.style.text, expected)
         }
     }
 
     func testADocumentThatDeclaresAComponentOfThePreludeKeepsTheOthers() throws {
         let prelude = "type Entry { name: string }\ncomponent Name(entry: Entry) { Text(entry.name) }\ncomponent Card(entry: Entry) { VStack { Name(entry: entry) } }"
         func texts(_ source: String, _ prelude: String) throws -> [String] {
-            LoomRuntime(document: try LoomCompiler.compile(source, prelude: prelude)).root.children.map(\.style.text)
+            LoomTestPage(document: try LoomCompiler.compile(source, prelude: prelude)).root.children.map(\.style.text)
         }
         XCTAssertEqual(try texts("Card(entry: [\"name\": \"a\"])", prelude), ["a"])
         XCTAssertEqual(try texts("component Name(entry: Entry) { Text(\"own\") }\nCard(entry: [\"name\": \"a\"])", prelude), ["own"])
@@ -162,7 +162,7 @@ final class SharedPreludeTests: XCTestCase {
     func testAFamilyReplacesAValueOfTheCore() throws {
         func text(_ core: String, _ family: String) throws -> String {
             let bundle = LoomPreludeBundle(core: core, families: [.init(name: "more", text: family + "\ncomponent More() { Text(\"\\(size) \\(half)\") }")])
-            return LoomRuntime(document: try LoomCompiler.compile("More()", prelude: bundle.text)).root.style.text
+            return LoomTestPage(document: try LoomCompiler.compile("More()", prelude: bundle.text)).root.style.text
         }
         XCTAssertEqual(try text("let size = 8\nlet half = size / 2", "let other = 1"), "8 4")
         XCTAssertEqual(try text("let size = 8\nlet half = size / 2", "let size = 6"), "6 3")
@@ -176,7 +176,7 @@ final class SharedPreludeTests: XCTestCase {
         for prelude in [tag, family.text] {
             XCTAssertThrowsError(try LoomCompiler.compile("Tag(entry: [\"name\": \"a\"])", prelude: prelude)) { XCTAssertEqual(($0 as? CompileError)?.message, "unknown type Entry") }
             let document = try LoomCompiler.compile("type Entry { name: string }\nTag(entry: [\"name\": \"a\"])", prelude: prelude)
-            XCTAssertEqual(LoomRuntime(document: document).root.style.text, "a")
+            XCTAssertEqual(LoomTestPage(document: document).root.style.text, "a")
         }
     }
 

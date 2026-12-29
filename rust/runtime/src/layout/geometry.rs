@@ -347,7 +347,7 @@ impl PageLayout {
                 events.push(Event::ActivateWith { instance, property: ON_CHANGE, arguments });
             }
         }
-        session.step(&events)?;
+        session.step_measured(&events)?;
         self.note(session);
         Ok(())
     }

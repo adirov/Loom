@@ -34,7 +34,7 @@ final class TransitionTests: XCTestCase {
     }
 
     func testNoneOnAParentWithoutALayerStopsAnEntranceWithoutAName() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             ZStack { Text("a") Text("b").transition("pop") }
             ZStack { Text("c") }.background("#ff0000")

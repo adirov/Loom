@@ -4,9 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SceneGrassTests: XCTestCase {
+final class SceneGrassTests: DesktopTextTestCase {
     func testGlyphGrassDrawsAroundAHoleAndOnlyRunsWhileSwaying() throws {
-        prepareDesktopText()
         let source = """
         state holes = [[0, 0, 3.5]]
         state breeze = 0
@@ -18,7 +17,7 @@ final class SceneGrassTests: XCTestCase {
         }.frame(width: 240, height: 180)
         """
         let size = CGSize(width: 240, height: 180)
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source, size: size)
         screen.frame(size, scale: 2, time: 0)
         let scenes = try XCTUnwrap(screen.scenes)
         func green(at y: Int, radius: Int) throws -> Int {
@@ -27,15 +26,12 @@ final class SceneGrassTests: XCTestCase {
                 XCTFail("Expected a 480 × 360 RGBA frame")
                 return 0
             }
-            var count = 0
-            for row in (y - radius)..<(y + radius) {
-                for x in (240 - radius)..<(240 + radius) {
-                    let i = (row * frame.width + x) * 4
-                    let green = Int(frame.pixels[i + 1])
-                    if green > 60 && green > Int(frame.pixels[i]) + 40 { count += 1 }
+            return ((y - radius)..<(y + radius)).reduce(0) { total, row in
+                total + ((240 - radius)..<(240 + radius)).count { x in
+                    let i = (row * frame.width + x) * 4, green = Int(frame.pixels[i + 1])
+                    return green > 60 && green > Int(frame.pixels[i]) + 40
                 }
             }
-            return count
         }
         XCTAssertGreaterThan(try green(at: 81, radius: 20), 120)
         XCTAssertLessThan(try green(at: 190, radius: 12), 10)

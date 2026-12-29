@@ -1812,7 +1812,7 @@ fn a_page_names_the_particles_that_rust_cannot_draw() {
         ("birthRate: 30, renderMode: \"additive\"", false),
         ("birthRate: 30, engine: \"spritekit\"", false),
         ("birthRate: 30, image: \"fire.sks\"", true),
-        ("birthRate: 30, image: \"star\", spin: 90", true),
+        ("birthRate: 30, image: \"star\", spin: 90", false),
         ("birthRate: 30).mask(\"shimmer\"", false),
         ("birthRate: 30, renderMode: \"additive\").mask(\"shimmer\"", false),
     ] {
@@ -1821,6 +1821,9 @@ fn a_page_names_the_particles_that_rust_cannot_draw() {
         let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
         let snapshot = page.snapshot().unwrap();
         let scene = snapshot.display.drawing().unwrap();
+        if particles.contains("spin:") {
+            assert!(scene.commands.iter().any(|c| matches!(c.step, Step::Spark { art: Some(_), .. })));
+        }
         if particles.contains("additive") {
             assert!(scene.commands.iter().any(|c| matches!(c.step,
                 Step::Group { effect: Effect::Mix(Mixing::Mode { index: 17, linear: false }), .. })));
@@ -2920,6 +2923,32 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_scrolling_picture_is_requested_as_soon_as_its_edge_enters_the_clip() {
+    use loom_runtime::page::{Page, Scroll, Surface};
+    use loom_render::{geometry::Affine, page_images::PageImages};
+    let bytes = compiled(r#"
+ScrollView {
+    VStack(spacing: 0) {
+        for i in range(100) key i { Image("photo \(i)").frame(width: 16, height: 16).frame(height: 40) }
+    }
+}.frame(width: 100, height: 200)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 200. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    page.set_scene_only(true);
+    let mut images = PageImages::default();
+    for (distance, visible) in [(0., 0..5), (100., 2..8), (20., 3..8), (-20., 2..8)] {
+        let shown = page.step(&[], &[Scroll { instance: 0, distance }], surface, &mut Room).unwrap();
+        let mut requests = Vec::new();
+        images.prepare(&shown, Affine::IDENTITY, |request| {
+            requests.push(request.name.to_string());
+            Ok(None)
+        }).unwrap();
+        assert_eq!(requests, visible.map(|i| format!("photo {i}")).collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn moving_rows_can_reuse_ordinary_pictures_but_not_viewport_pictures() {
     use loom_runtime::display::{Grid, Op, Scene, Stage, Step};
     for mode in ["fill", "viewport 0 0 180 420"] {
@@ -3806,7 +3835,7 @@ VStack {
 
 #[test]
 fn the_marker_of_a_glass_tab_bar_becomes_a_highlight_and_a_lens_while_it_is_raised() {
-    use loom_render::{geometry::Affine, scene_lens::tab_programs};
+    use loom_render::{geometry::Affine, scene_lens::{TabLayer, TabPrograms}};
     use loom_runtime::display::{Scene, Step, TabLook};
     let page_of = |items: &str| drawing_document(&format!(r#"
 meta tabGroup = "tabs"
@@ -3834,26 +3863,30 @@ ZStack(alignment: .topLeading) {{
         look
     };
     let viewport = Frame { x: 0., y: 0., width: size.width, height: size.height };
-    let draw = |look: &TabLook, scale| tab_programs(look, Affine::IDENTITY, viewport, scale, 1.);
+    let programs = |look: &TabLook, scale| TabPrograms::new(look, Affine::IDENTITY, viewport, scale, 1.);
+    let draw = |look: &TabLook, layer| programs(look, 2.).unwrap().layer(layer).unwrap();
     let inside = look("tabs.items");
     assert!(!inside.whole);
-    let rest = draw(&inside, 2.).unwrap();
-    assert_eq!(rest.len(), 1);
-    let raised = draw(&TabLook { optics: 1., lift: 1., ..inside }, 2.).unwrap();
-    assert_eq!(raised.len(), 2);
-    assert!(raised.iter().all(|program| *program != rest[0]));
-    let faded = draw(&TabLook { opacity: 0.5, ..inside }, 2.).unwrap();
+    let rest = draw(&inside, TabLayer::Highlight);
+    let up = TabLook { optics: 1., lift: 1., ..inside };
+    let layers = [TabLayer::Backdrop, TabLayer::Glass, TabLayer::Bend(0), TabLayer::Bend(1), TabLayer::Edge, TabLayer::Picked];
+    let raised = layers.map(|layer| draw(&up, layer));
+    for (index, program) in raised.iter().enumerate() {
+        assert_ne!(*program, rest);
+        assert!(!raised[..index].contains(program));
+    }
+    let faded = draw(&TabLook { opacity: 0.5, ..inside }, TabLayer::Highlight);
     assert_ne!(faded, rest);
-    assert_ne!(draw(&TabLook { dark: false, ..inside }, 2.).unwrap(), rest);
+    assert_ne!(draw(&TabLook { dark: false, ..inside }, TabLayer::Highlight), rest);
+    assert!(programs(&inside, 2.).unwrap().whole().is_none());
     let whole = look("row");
     assert!(whole.whole);
-    let lens = draw(&whole, 2.).unwrap();
-    assert_eq!(lens.len(), 1);
+    let lens = programs(&whole, 2.).unwrap().whole().unwrap();
     assert_ne!(lens, rest);
     for scale in [0., f64::INFINITY] {
-        assert!(draw(&inside, scale).is_none());
+        assert!(programs(&inside, scale).is_none());
     }
-    assert!(draw(&TabLook { frame: Frame { width: 0.5, ..inside.frame }, ..inside }, 2.).is_none());
+    assert!(programs(&TabLook { frame: Frame { width: 0.5, ..inside.frame }, ..inside }, 2.).is_none());
 }
 
 #[test]
@@ -4351,6 +4384,40 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) {
     let image = pictures.images().first().expect("scene image");
     let center = (image.height / 2 * image.width + image.width / 2) * 4;
     assert!(image.pixels[center] > 200 && image.pixels[center + 3] > 200);
+}
+
+#[test]
+fn glossy_mesh_binds_a_named_texture_only_in_a_trusted_scene() {
+    use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(r##"
+Scene3D(camera: .ortho(size: 2, position: [0, 0, 10], target: [0, 0, 0]), background: "#336699", linear: true) {
+    Light(.ambient, intensity: 1)
+    Mesh(.plane).size([4, 1, 2]).rotation([90, 0, 0]).material(.gloss("#ffffff", texture: ["asset": "two", "filter": "nearest"]))
+}.frame(width: 64, height: 32)
+"##);
+    let surface = Surface { viewport: Size { width: 64., height: 32. }, ..Surface::default() };
+    for trust in [Trust::App, Trust::User] {
+        let page = Page::open_bytes(&bytes, trust, &[], &[], surface, &mut Room).unwrap();
+        let snap = page.snapshot().unwrap();
+        let mut pictures = ScenePictures::default();
+        let mut asked = Vec::new();
+        pictures.prepare_with_sprites(&snap, 1., true, |_, _| Ok(None), |name| {
+            asked.push(name.to_owned());
+            PanelTexture::sprite(2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255]).ok()
+        }, |_| Ok(None)).unwrap();
+        let image = pictures.images().first().unwrap();
+        if trust == Trust::App {
+            assert_eq!(asked, ["two"]);
+            for row in image.pixels.chunks_exact(64 * 4) {
+                assert_eq!(&row[..32 * 4], [0, 0, 0, 255].repeat(32));
+                assert_eq!(&row[32 * 4..], [255; 32 * 4]);
+            }
+        } else {
+            assert!(asked.is_empty());
+            assert!(image.pixels.chunks_exact(4).all(|pixel| pixel == [51, 102, 153, 255]));
+        }
+    }
 }
 
 #[test]
@@ -11342,12 +11409,17 @@ ChartLegend(
         .unwrap();
     assert!(page.snapshot().unwrap().moves_on);
 
-    page.step_inputs(&[], &[], Surface { now: 1.045, ..base }, &mut Room, tap)
+    page.step_inputs(&[], &[], Surface { now: 1.2, ..base }, &mut Room, tap)
+        .unwrap();
+    assert_eq!(chip_x(&page), resting_x);
+    assert!(page.snapshot().unwrap().moves_on);
+
+    page.step_inputs(&[], &[], Surface { now: 1.245, ..base }, &mut Room, tap)
         .unwrap();
     assert!((chip_x(&page) - resting_x).abs() > 2.);
     assert!(page.snapshot().unwrap().moves_on);
 
-    page.step_inputs(&[], &[], Surface { now: 1.35, ..base }, &mut Room, tap)
+    page.step_inputs(&[], &[], Surface { now: 1.55, ..base }, &mut Room, tap)
         .unwrap();
     assert!((chip_x(&page) - resting_x).abs() < 1e-6);
     assert!(!page.snapshot().unwrap().moves_on);

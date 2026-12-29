@@ -367,7 +367,7 @@ impl LibraryHost for Library {
 }
 
 fn uses_locale_fields(opcode: u8) -> bool {
-    matches!(opcode, 55 | 57 | 60 | 66 | 81..=84 | 87 | 102 | 103)
+    matches!(opcode, 55..=60 | 66 | 67 | 81..=87 | 102 | 103)
 }
 
 fn locale_fields(

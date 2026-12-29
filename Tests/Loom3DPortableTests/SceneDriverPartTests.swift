@@ -59,7 +59,7 @@ final class SceneDriverPartTests: XCTestCase {
             Model("parts.glb")\(modifiers)
         }.frame(width: 100, height: 100)
         """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = LoomTestPage(document: doc, trust: .app)
         let container = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: .app)
         driver.scene.modelResolver = { _, _ in asset }

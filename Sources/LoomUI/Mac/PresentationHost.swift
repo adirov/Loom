@@ -205,8 +205,6 @@ extension LoomView {
         set { renderer.presentations = newValue }
     }
 
-    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool { rustPage?.presents(host) == true }
-
     func showPresentationRoutes() {
         renderer.presentationRoutesChanged = true
         LoomLayer.geometryGeneration &+= 1

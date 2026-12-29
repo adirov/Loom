@@ -31,10 +31,7 @@ final class ListDiffTests: XCTestCase {
         return (view, window)
     }
 
-    func lazyList(_ view: LoomView) -> Element? {
-        view.rustPage?.flushPendingSync()
-        return view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true ? view.runtime.lazyForEaches.first : nil
-    }
+    func lazyList(_ view: LoomView) -> Element? { adoptPlacedRows(view) ? view.runtime.lazyForEaches.first : nil }
 
     func check(_ view: LoomView, _ rows: [Row], spacing: CGFloat, _ context: String, file: StaticString = #filePath, line: UInt = #line) {
         guard let fe = lazyList(view) else { return XCTFail("no lazy list", file: file, line: line) }

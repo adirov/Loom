@@ -91,34 +91,89 @@ extension HostSounds: LinuxCursorHost {
     func setCursorVisible(_ visible: Bool) {}
 }
 
-private final class HostSound: LinuxSoundPlayback {
-    private let data: Data
-    private let repeats: Int32
-    private var id: UInt32 = 0
-    var volume: Float = 1 {
-        didSet { loom_sound_volume(id, volume) }
+final class HostSound: LinuxSoundPlayback {
+    struct Calls {
+        var open: (Float) -> UInt32 = loom_sound_open
+        var start: (UInt32, [UInt8], Int32) -> Void = { id, bytes, repeats in
+            loom_start_bytes(id, bytes, bytes.count, repeats)
+        }
+        var setVolume: (UInt32, Float) -> Void = loom_sound_volume
+        var stop: (UInt32) -> Void = loom_sound_stop
+        var plainWave: (Data) -> [UInt8]? = HostSounds.plainWave
+        var dispatch: (@escaping @Sendable () -> Void) -> Void = { work in
+            DispatchQueue.global(qos: .userInitiated).async(execute: work)
+        }
     }
 
-    init(_ data: Data, repeats: Int32 = 0) {
+    private let data: Data
+    private let repeats: Int32
+    private let calls: Calls
+    private let lock = NSLock()
+    private var id: UInt32 = 0
+    private var generation: UInt64 = 0
+    private var level: Float = 1
+    var volume: Float {
+        get { lock.withLock { level } }
+        set {
+            let current = lock.withLock {
+                level = newValue
+                return id
+            }
+            if current != 0 {
+                calls.setVolume(current, newValue)
+            }
+        }
+    }
+
+    init(_ data: Data, repeats: Int32 = 0, calls: Calls = Calls()) {
         self.data = data
         self.repeats = repeats
+        self.calls = calls
     }
 
     func play() -> Bool {
-        stop()
-        id = loom_sound_open(volume)
-        guard id != 0 else { return false }
-        DispatchQueue.global(qos: .userInitiated).async { [data, id, repeats] in
-            let bytes = HostSounds.plainWave(data) ?? [UInt8](data)
-            loom_start_bytes(id, bytes, bytes.count, repeats)
+        let (previous, volume, turn) = lock.withLock {
+            let current = id
+            id = 0
+            generation &+= 1
+            return (current, level, generation)
+        }
+        if previous != 0 {
+            calls.stop(previous)
+        }
+        let opened = calls.open(volume)
+        guard opened != 0 else { return false }
+        let state = lock.withLock { () -> (installed: Bool, volume: Float) in
+            guard generation == turn else { return (false, volume) }
+            id = opened
+            return (true, level)
+        }
+        guard state.installed else {
+            calls.stop(opened)
+            return false
+        }
+        if state.volume.bitPattern != volume.bitPattern {
+            calls.setVolume(opened, state.volume)
+        }
+        calls.dispatch { [self, data, opened, repeats] in
+            guard lock.withLock({ self.id == opened }) else { return }
+            let bytes = calls.plainWave(data) ?? [UInt8](data)
+            guard lock.withLock({ self.id == opened }) else { return }
+            calls.start(opened, bytes, repeats)
         }
         return true
     }
 
     @discardableResult
     func stop() -> Bool {
-        defer { id = 0 }
-        loom_sound_stop(id)
-        return id != 0
+        let stopped = lock.withLock {
+            let current = id
+            id = 0
+            generation &+= 1
+            return current
+        }
+        guard stopped != 0 else { return false }
+        calls.stop(stopped)
+        return true
     }
 }

@@ -10,7 +10,7 @@ final class FlatJSONEncodingTests: XCTestCase {
         on run(items) { payload = jsonEncode(items) }
         Text("x")
         """#
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         XCTAssertTrue(runtime.handle("run", [.list(items)]))
         return runtime.value(of: "payload")
     }

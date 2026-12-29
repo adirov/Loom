@@ -5568,6 +5568,52 @@ fn a_field_with_several_lines_scrolls_to_its_caret() {
 }
 
 #[test]
+fn a_row_ends_before_every_line_break() {
+    use super::super::desktop_field::{clusters, laid_rows, words};
+    use loom_render::{
+        page_text::{
+            field::TextEdit,
+            field_display::FieldUpdate,
+            input_keys::System,
+            typing::{Segmented, Typed, Typing},
+        },
+        runtime::{PageEvent, PageInput, SlotId, StateInput, TimedInput},
+    };
+    let bytes = field_with_lines();
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut capture = Capture::open(100., 60., 1.).unwrap();
+    let mut wrong = vec![];
+    for mark in ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {
+        let text = format!("one{mark}two");
+        let mut measure = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 100., height: 60. }, now: 1., ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let identity = page.snapshot().unwrap().session.instances()[0].identity;
+        let mut edit = TextEdit::new(&text, 0, true);
+        edit.select(0, 0);
+        let inputs = [PageInput::Focus(Some(0)), PageInput::Field(FieldUpdate { identity, edit: &edit, key_window: true })]
+            .map(|event| TimedInput { time: 1., event });
+        let state = [PageEvent::Set(SlotId(0), StateInput::Text(&text))];
+        let (snapshot, _) = page.step_inputs(&state, &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let mut native = NativePage::default();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let rows = laid_rows(snapshot.layout);
+        let units: Vec<_> = rows.rows.iter().map(|row| row.units.clone()).collect();
+        let mut field = Typing::new(identity, &text, true, 0, System::Linux);
+        field.editor.edit.select(0, 0);
+        let end = Typed::Key { code: 119, letter: None, flags: 0 };
+        field.apply(&Segmented { clusters, words }, &rows, System::Linux, end).unwrap();
+        let caret = field.editor.edit.caret();
+        if units != [0..3, 4..7] || caret != 3 {
+            wrong.push((mark, units, caret));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
 fn words_written_without_spaces_are_cut_as_in_swift() {
     use super::super::desktop_field::words;
     for (text, cuts) in [

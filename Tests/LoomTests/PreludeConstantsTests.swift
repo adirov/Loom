@@ -26,11 +26,11 @@ final class PreludeConstantsTests: XCTestCase {
 
     func testDocumentNamesWinOverPreludeConstants() throws {
         let state = try LoomCompiler.compile("let pageInset = 5\nText(pageInset)", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: state).root.style.text, "5")
+        XCTAssertEqual(LoomTestPage(document: state).root.style.text, "5")
         let local = try LoomCompiler.compile("VStack { let pageInset = 3\nText(pageInset) }", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: local).root.children.first?.style.text, "3")
+        XCTAssertEqual(LoomTestPage(document: local).root.children.first?.style.text, "3")
         let parameter = try LoomCompiler.compile("component Label(pageInset) { Text(pageInset) }\nLabel(pageInset: 7)", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: parameter).root.style.text, "7")
+        XCTAssertEqual(LoomTestPage(document: parameter).root.style.text, "7")
     }
 
     func testPreludeComponentsKeepTheirConstantsWhenTheDocumentReusesTheName() throws {
@@ -41,7 +41,7 @@ final class PreludeConstantsTests: XCTestCase {
 
     func testPreludeConstantsReachDocumentsAndModules() throws {
         let document = try LoomCompiler.compile("Text(doubleInset)", prelude: prelude)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "40")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "40")
         let source = #"""
         import parts from "./parts.loom"
         Text(parts.inset())
@@ -49,11 +49,11 @@ final class PreludeConstantsTests: XCTestCase {
         let viaModule = try LoomCompiler.compile(source, prelude: prelude, modules: { path, _ in
             LoomModuleSource(id: path, text: "func inset() = pageInset + 1")
         })
-        XCTAssertEqual(LoomRuntime(document: viaModule).root.style.text, "21")
+        XCTAssertEqual(LoomTestPage(document: viaModule).root.style.text, "21")
         let shadowed = try LoomCompiler.compile(source, prelude: prelude, modules: { path, _ in
             LoomModuleSource(id: path, text: "let pageInset = 2\nfunc inset() = pageInset + 1")
         })
-        XCTAssertEqual(LoomRuntime(document: shadowed).root.style.text, "3")
+        XCTAssertEqual(LoomTestPage(document: shadowed).root.style.text, "3")
     }
 
     func testModuleDataPreservesFunctionCodeAndLambdaSites() throws {
@@ -73,7 +73,7 @@ final class PreludeConstantsTests: XCTestCase {
         }
         let literal = try compile(#""!""#)
         let computed = try compile(#"trim(" ! ")"#)
-        XCTAssertEqual(LoomRuntime(document: literal).root.style.text, "A!,B!")
+        XCTAssertEqual(LoomTestPage(document: literal).root.style.text, "A!,B!")
         XCTAssertEqual(literal.encoded(), computed.encoded())
         let symbols = try XCTUnwrap(literal.symbols)
         XCTAssertTrue(symbols.exprs.values.contains { $0.kind == .lambda })
@@ -92,7 +92,7 @@ final class PreludeConstantsTests: XCTestCase {
         let document = try LoomCompiler.compile(source, modules: { path, _ in
             LoomModuleSource(id: path, text: cards)
         })
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Inbox")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "Inbox")
         let symbols = try XCTUnwrap(document.symbols)
         let index = try XCTUnwrap(symbols.exprs.first { $0.value.name == "caption" }?.key)
         let code = document.exprs[Int(index)].code

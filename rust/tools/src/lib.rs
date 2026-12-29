@@ -38,6 +38,8 @@ pub mod overrides;
 pub mod preview;
 #[allow(unsafe_code)]
 mod process_clock;
+#[cfg(windows)]
+pub use process_clock::windows_system_directory;
 pub mod profile;
 pub mod protocol;
 pub mod runner;

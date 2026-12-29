@@ -550,7 +550,7 @@ final class HostImageTests: LayerWindowTestCase {
         return (try capture(), Array(asks.dropFirst()))
     }
 
-    private func draw() { frame(Float(size.width), Float(size.height), 1, LoomHostClock.now) }
+    private func draw() { loom_host_stage_frame(Float(size.width), Float(size.height), 1, LoomHostClock.now, frame) }
 
     private func handle(_ view: LoomView, _ name: String) throws -> UInt32 {
         guard case let .bitmap(id, _)? = (view.surface as? Screen)?.images.art(name) else { throw Failure("\(name) has no picture") }
@@ -938,7 +938,7 @@ final class HostImageTests: LayerWindowTestCase {
             let image = try XCTUnwrap(view.snapshotImage(scale: 1))
             return Array(image.pixels[(24 * image.bytesPerRow + 14 * 4)...].prefix(4))
         }
-        frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+        loom_host_stage_frame(Float(size.width), Float(size.height), 1, LoomHostClock.now, frame)
         XCTAssertEqual(try ink(), [0, 0, 0, 0])
         album.arrive(red, as: "late")
         XCTAssertEqual(try ink(), [20, 30, 220, 255])
@@ -1058,7 +1058,7 @@ final class HostImageTests: LayerWindowTestCase {
         let row = "HStack(spacing: 0) { Image(\"peer:1\").contentMode(\"center\").frame(width: 48, height: 40) Spacer() }.id(\"row\\(i)\")"
         let view = try show(.light, peers, in: window, source: "ScrollView { List(spacing: 0) { for i in range(9) key i { \(row) } } }.fillWidth().fillHeight()")
         func draw(_ scale: Float) {
-            for _ in 0..<3 { frame(Float(size.width), Float(size.height), scale, LoomHostClock.now) }
+            for _ in 0..<3 { loom_host_stage_frame(Float(size.width), Float(size.height), scale, LoomHostClock.now, frame) }
         }
         func ink(_ x: Int, _ y: Int) throws -> [UInt8] {
             let screen = try XCTUnwrap(view.surface as? Screen)

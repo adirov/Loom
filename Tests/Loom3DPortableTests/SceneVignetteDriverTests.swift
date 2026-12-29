@@ -6,13 +6,13 @@ import XCTest
 
 final class SceneVignetteDriverTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver = SceneDriver3D(trust: .app)
 
         init(asciiAsArgument: Bool = false) throws {
             let asciiArgument = asciiAsArgument ? ", ascii: asciiMode" : ""
             let asciiModifier = asciiAsArgument ? "" : ".ascii(asciiMode)"
-            runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            runtime = LoomTestPage(document: try LoomCompiler.compile("""
             state shade = 0.0
             state linearMode = false
             state asciiMode = false
@@ -24,7 +24,6 @@ final class SceneVignetteDriverTests: XCTestCase {
         }
 
         func sync() {
-            _ = runtime.flush()
             var container = runtime.root.kind == .scene3D ? runtime.root : nil
             runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
             guard let container else { XCTFail("missing real scene"); return }
@@ -175,7 +174,7 @@ final class SceneVignetteDriverTests: XCTestCase {
     }
 
     func testVignetteMultipliesCompositedEmitterSprites() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state shade = 0.0
         Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#ffffff", shadows: false, vignette: shade, paused: true) {
             Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6).position([1.5, 1.5, 0])

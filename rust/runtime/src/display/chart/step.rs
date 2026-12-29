@@ -8,6 +8,7 @@ use loom_charts::{
 };
 
 pub struct Sector {
+    pub slice: loom_charts::PieSlice,
     pub angle: f64,
     pub series: usize,
     pub path: loom_vectors::path::Path,
@@ -38,7 +39,7 @@ impl Sector {
             let center = [x + distance * angle.cos(), y + distance * angle.sin()];
             (format!("{}%", slice.percent), size, center)
         });
-        Some(Self { series: slice.series, angle, path, label })
+        Some(Self { slice, series: slice.series, angle, path, label })
     }
 }
 

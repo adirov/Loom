@@ -19,15 +19,15 @@ final class SpanMeasureTests: XCTestCase {
         .record(["text": .string(String(repeating: " with a spoiler and a gift", count: 8)), "weight": .string("bold")]),
     ]
 
-    private func runtime(_ environment: LoomEnvironment) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile(source), environment: environment, libraries: .standard, trust: .app)
+    private func runtime(_ environment: LoomEnvironment) throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile(source), environment: environment, libraries: .standard, trust: .app)
     }
 
     private func environment(_ theme: LoomTheme = .light) -> LoomEnvironment {
         LoomUIContext(theme: theme, localize: { $0 }).makeEnvironment()
     }
 
-    private func answer(_ event: String, _ spans: [Value], font: Value = .int(13), width: Int, in runtime: LoomRuntime) throws -> [Double] {
+    private func answer(_ event: String, _ spans: [Value], font: Value = .int(13), width: Int, in runtime: LoomStateSession) throws -> [Double] {
         XCTAssertTrue(runtime.handle(event, [.list(spans), font, .int(width)]))
         guard case let .list(items) = try XCTUnwrap(runtime.value(of: "measured")) else {
             XCTFail("\(event) has no answer")

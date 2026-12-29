@@ -212,7 +212,7 @@ public final class LoomHostPictures {
     public func picture(scale: CGFloat, at time: Double = LoomHostClock.now) -> LoomPixelImage? {
         onItsThread()
         let size = window.root.frame.size
-        frame(Float(size.width), Float(size.height), Float(scale), time)
+        loom_host_stage_frame(Float(size.width), Float(size.height), Float(scale), time, frame)
         return window.root.subviews.lazy.compactMap { $0 as? LoomView }.first?.snapshotImage(scale: scale)
     }
 

@@ -1,7 +1,8 @@
 use crate::Frame;
+pub use loom_glass::press::PressState;
 use loom_glass::{
     Number, Recipe, Rect, Scene, Size, Style,
-    builder::{Builder, Frame as ProgramFrame, Glass},
+    builder::{Builder, Frame as ProgramFrame, Glass, Press},
     plan::Plan,
 };
 use loom_runtime::display::{GlassStyle, Rgba};
@@ -27,6 +28,23 @@ pub fn program_with_path(
     tint: Option<Rgba>,
     frame: Frame,
     radius: f64,
+    stretch: [f64; 2],
+    viewport: Frame,
+    scale: f64,
+    zoom: f64,
+    active: bool,
+    opacity: f64,
+    path: Option<&str>,
+) -> Option<Vec<u8>> {
+    pressed_program(style, tint, frame, radius, stretch, viewport, scale, zoom, active, opacity, path, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pressed_program(
+    style: GlassStyle,
+    tint: Option<Rgba>,
+    frame: Frame,
+    radius: f64,
     [across, down]: [f64; 2],
     viewport: Frame,
     scale: f64,
@@ -34,6 +52,7 @@ pub fn program_with_path(
     active: bool,
     opacity: f64,
     path: Option<&str>,
+    press: Option<PressState>,
 ) -> Option<Vec<u8>> {
     let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
     if !(0.0..=1.0).contains(&opacity)
@@ -111,6 +130,7 @@ pub fn program_with_path(
         glass.shape = crate::path_lens::shape(path, &glass.plan, style.dark, scene.scale)?;
     }
     glass.opacity = (opacity < 1.).then_some(opacity);
+    glass.press.extend(press.map(|state| light(state, rect, radius, style.dark)));
     if !builder.glass(&glass, None) {
         return None;
     }
@@ -129,6 +149,18 @@ fn shade(scene: &mut Scene, style: GlassStyle) {
     }
 }
 
+fn light(state: PressState, frame: Rect, radius: f64, dark: bool) -> Press {
+    Press {
+        state,
+        frame,
+        radius,
+        dark,
+        highlight: None,
+        origin: None,
+        stretch: None,
+    }
+}
+
 #[path = "group_lens.rs"]
 mod group_lens;
 pub use group_lens::{Panel, group_program};
@@ -139,4 +171,4 @@ pub use segmented_lens::{Coverage, has_segment_size, segment_program};
 
 #[path = "tab_lens.rs"]
 mod tab_lens;
-pub use tab_lens::{tab_programs, thumb_program};
+pub use tab_lens::{TabLayer, TabPrograms, tab_ink_program, tab_magnification, tab_programs, tab_shade, thumb_program};

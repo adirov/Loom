@@ -4,7 +4,7 @@ import XCTest
 
 final class ElementInteractivityTests: XCTestCase {
     private func isInteractive(_ view: String) throws -> Bool {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state v = 0.5
         state on = false
         state pick = 0
@@ -14,7 +14,6 @@ final class ElementInteractivityTests: XCTestCase {
         state lines = [["id": "a", "name": "A", "values": [1.0, 2.0]]]
         VStack { \(view) }
         """), trust: .app)
-        _ = runtime.flush()
         return try XCTUnwrap(runtime.root.children.first).isInteractive
     }
 

@@ -952,6 +952,8 @@ impl Effects {
     }
 
     #[inline(always)]
+    pub(crate) fn has_camera(&self) -> bool { self.camera().is_some() }
+
     pub(crate) fn has_body(&self) -> bool { self.body().is_some() || self.soft().is_some() }
 
     pub(super) fn body(&self) -> Option<&physics::Body> {

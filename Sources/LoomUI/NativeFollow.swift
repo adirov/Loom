@@ -81,7 +81,7 @@ extension LoomView {
     func followStaticOpacity(_ control: LoomNativeControl, _ e: Element, _ container: LoomMediaScrollContainer?, level: Float? = nil) {
         let view = control.view
         if view.layer == nil { view.wantsLayer = true }
-        guard runtime.hasOpacity else {
+        guard runtime.hasOpacity || runtime.document.hasScrollPaths else {
             followedOpacity.reset(view)
             return
         }

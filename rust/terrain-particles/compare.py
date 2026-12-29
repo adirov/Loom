@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import BinaryIO
 
 HERE = Path(__file__).resolve().parent
-DOMAINS = ("smoke", "terrain", "primitives", "particles", "rules", "rig")
+EXPECTED_FIELD_COUNTS = {
+    "smoke": 20,
+    "terrain": 1639,
+    "primitives": 881,
+    "particles": 1096,
+    "rules": 2051,
+    "rig": 1107,
+}
+DOMAINS = tuple(EXPECTED_FIELD_COUNTS)
 SWIFT_MODULES = (
     "Loom3D",
     "Loom3DPhysics",
@@ -253,6 +261,7 @@ def compare(swift: BinaryIO, rust: BinaryIO, expected: tuple[str, ...]) -> tuple
             raise ValueError(f"{label}: invalid protocol version")
     seen: set[str] = set()
     domains: list[str] = []
+    field_counts = dict.fromkeys(expected, 0)
     total = 0
     while True:
         left = read_field(swift, "Swift")
@@ -274,6 +283,7 @@ def compare(swift: BinaryIO, rust: BinaryIO, expected: tuple[str, ...]) -> tuple
         if not domains or domain != domains[-1]:
             domains.append(domain)
         seen.add(name)
+        field_counts[domain] += 1
         total += count
         for offset in range(0, count, CHUNK_WORDS):
             size = min(count - offset, CHUNK_WORDS) * WORD.size
@@ -290,6 +300,10 @@ def compare(swift: BinaryIO, rust: BinaryIO, expected: tuple[str, ...]) -> tuple
                         )
     if tuple(domains) != expected:
         raise ValueError(f"Expected domain order {', '.join(expected)}, found {', '.join(domains)}")
+    for domain in expected:
+        required = EXPECTED_FIELD_COUNTS[domain]
+        if field_counts[domain] != required:
+            raise ValueError(f"{domain}: expected {required} fields, found {field_counts[domain]}")
     return len(seen), total
 
 

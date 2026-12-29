@@ -4,9 +4,9 @@ import LoomCore
 import XCTest
 
 final class SliderControlTests: XCTestCase {
-    private func compile(_ body: String) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(body))
-        _ = runtime.flush()
+    private func compile(_ body: String) throws -> LoomTestPage {
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(body))
+        runtime.flush()
         return runtime
     }
 
@@ -189,20 +189,20 @@ final class SliderControlTests: XCTestCase {
         XCTAssertTrue(switched[1].element === b && switched[1].value == 0.75)
 
         runtime.set("offB", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         let disabledHover = state.moveHover(to: nil, value: nil)
         XCTAssertEqual(disabledHover.count, 1)
         XCTAssertTrue(disabledHover[0].element === b && disabledHover[0].value == nil)
         XCTAssertFalse(state.hasHover)
 
         runtime.set("offB", .bool(false))
-        _ = runtime.flush()
+        runtime.flush()
         _ = state.moveHover(to: a, value: 0.4)
         if case .finish = state.finish(element: a, isBusy: { _ in false }, isAttached: { _ in true }) {} else { XCTFail("expected finish") }
 
         _ = state.start(a, rowKey: .int(1))
         runtime.set("offA", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         if case let .endOnly(target, action) = state.finish(element: nil, isBusy: { _ in false }, isAttached: { _ in true }, sameRow: { _, key in key == .int(1) }) {
             XCTAssertTrue(target === a)
             XCTAssertEqual(action, actionA)
@@ -212,7 +212,7 @@ final class SliderControlTests: XCTestCase {
         XCTAssertFalse(state.hasHover)
 
         runtime.set("offA", .bool(false))
-        _ = runtime.flush()
+        runtime.flush()
         _ = state.start(a, rowKey: .int(1))
         if case .endOnly = state.finish(element: a, isBusy: { _ in true }, isAttached: { _ in true }) {} else { XCTFail("expected endOnly when busy") }
 
@@ -229,7 +229,7 @@ final class SliderControlTests: XCTestCase {
 
         _ = state.start(a)
         runtime.set("offA", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertNil(state.cancel())
     }
 
@@ -269,7 +269,7 @@ final class SliderControlTests: XCTestCase {
         XCTAssertEqual(drag.release(toggle: bound, in: disabledButton, value: false, isBusy: false, isAttached: true, isBelow: true), .ignore)
 
         runtime.set("locked", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(LoomToggleDrag.write(to: bound, side: true), .tap)
         XCTAssertEqual(drag.release(toggle: bound, in: row, value: false, isBusy: false, isAttached: true, isBelow: true), .turn(true))
         XCTAssertEqual(drag.release(toggle: bound, in: bound, value: false, isBusy: false, isAttached: true, isBelow: true), .ignore)

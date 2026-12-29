@@ -24,6 +24,7 @@ use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 pub struct HostPicture {
     pub id: u32,
     pub miss: u8,
+    pub registered: bool,
     pub width: f64,
     pub height: f64,
     pub ticket: u64,
@@ -70,12 +71,86 @@ impl HostPicture {
     }
 }
 
+#[ffi_export]
+pub fn loom_host_page_borrowed_picture(id: u32, scale: f64, template: bool, hosted: bool, lent: bool,
+                                      leaving: u32, leaving_scale: f64, arrival: f64) -> HostPicture {
+    super::STORE.with_borrow(|store| {
+        let size = |handle: u32, scale: f64| {
+            let media = store.items.get(handle.checked_sub(1)? as usize)?;
+            if media.failed || !scale.is_finite() || scale <= 0. { return None; }
+            if media.size == (0, 0) && media.handle == 0 && media.ticket == 0 { return None; }
+            Some((f64::from(media.size.0) / scale, f64::from(media.size.1) / scale))
+        };
+        let Some((width, height)) = size(id, scale) else { return HostPicture { miss: 2, ..Default::default() }; };
+        if width == 0. || height == 0. { return HostPicture::default(); }
+        let mut picture = HostPicture { id, width, height, template, is_hosted: hosted, is_lent: lent, ..Default::default() };
+        if let Some((w, h)) = size(leaving, leaving_scale) && w > 0. && h > 0. {
+            (picture.leaving, picture.leaving_width, picture.leaving_height, picture.arrival) = (leaving, w, h, arrival);
+        }
+        picture
+    })
+}
+
 #[cfg(feature = "capture")]
 #[path = "hosted_frames.rs"]
 mod hosted_frames;
 
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct RegisteredAsset { pub version: u64, pub handle: u32 }
+
+type AssetVersion = extern "C" fn(char_p::Raw) -> RegisteredAsset;
+thread_local! {
+    static ASSET_VERSION: Cell<Option<AssetVersion>> = const { Cell::new(None) };
+    static ASSET_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+#[ffi_export]
+pub fn loom_host_page_image_versions(source: Option<AssetVersion>) {
+    ASSET_VERSION.set(source);
+    loom_host_page_registered_image_changed();
+}
+
+#[ffi_export]
+pub fn loom_host_page_registered_image_changed() {
+    ASSET_EPOCH.set(ASSET_EPOCH.get().wrapping_add(1));
+}
+
+#[derive(Clone, Copy)]
+struct Registration {
+    epoch: u64,
+    asset: RegisteredAsset,
+    decoding: bool,
+}
+
+impl Registration {
+    fn read(name: char_p::Ref<'_>, image: HostPicture) -> Option<Self> {
+        let asset = ASSET_VERSION.get()?(name.into());
+        if asset.version == 0 { return None; }
+        let decoding = image.state() == PictureState::Pending && asset.handle != 0;
+        if decoding && super::loom_image_state(asset.handle) != 0 { return None; }
+        Some(Self { epoch: ASSET_EPOCH.get(), asset, decoding })
+    }
+
+    fn current(mut self, name: char_p::Ref<'_>) -> Option<Self> {
+        if self.epoch != ASSET_EPOCH.get() {
+            if ASSET_VERSION.get()?(name.into()) != self.asset { return None; }
+            self.epoch = ASSET_EPOCH.get();
+        }
+        (!self.decoding || super::loom_image_state(self.asset.handle) == 0).then_some(self)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CheckedPicture {
+    image: HostPicture,
+    registration: Option<Registration>,
+    epoch: u64,
+}
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct Asked {
@@ -111,6 +186,7 @@ impl Drop for ChildImages {
 #[ffi_export]
 pub fn loom_host_page_image_source(source: Option<Resolve>) {
     RESOLVE.set(source);
+    loom_host_page_registered_image_changed();
 }
 
 thread_local! { static MEDIA: Cell<Option<Resolve>> = const { Cell::new(None) }; }
@@ -179,30 +255,59 @@ struct HostRequest {
     scale: f64,
     current: u32,
     answer: HostPicture,
-    checked: Cell<Option<HostPicture>>,
+    checked: Cell<Option<u64>>,
+    registration: Cell<Option<Registration>>,
     stamp: u32,
     used: Cell<u64>,
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64, answer: Option<HostPicture>) -> Option<Self> {
+    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64, checked: Option<CheckedPicture>) -> Option<Self> {
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), checked: Cell::new(None), stamp: 0, used: Cell::new(frame) };
-        request.answer = answer.unwrap_or_else(|| request.ask());
+        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(frame) };
+        let checked = checked.and_then(|mut seen| {
+            if let Some(version) = seen.registration {
+                seen.registration = Some(version.current(request.name.as_ref())?);
+            } else if seen.epoch != ASSET_EPOCH.get() { return None; }
+            Some(seen)
+        }).unwrap_or_else(|| request.query());
+        request.answer = checked.image;
+        request.registration.set(checked.registration);
         request.stamp = super::loom_image_stamp(request.answer.id);
         Some(request)
     }
 
     fn holds(&self, answer: HostPicture) -> bool {
-        answer == self.answer && super::loom_image_stamp(answer.id) == self.stamp
+        answer == self.answer && (answer.id == 0 || super::loom_image_stamp(answer.id) == self.stamp)
     }
 
-    fn ask(&self) -> HostPicture {
+    fn current_registration(&self) -> Option<Registration> {
+        let previous = self.registration.get()?;
+        let version = previous.current(self.name.as_ref())?;
+        if version.epoch != previous.epoch { self.registration.set(Some(version)); }
+        Some(version)
+    }
+
+    fn registered(&self) -> Option<CheckedPicture> {
+        let version = self.current_registration()?;
+        Some(CheckedPicture { image: self.answer, registration: Some(version), epoch: version.epoch })
+    }
+
+    fn poll(&self) -> CheckedPicture {
+        self.registered().unwrap_or_else(|| self.query())
+    }
+
+    fn query(&self) -> CheckedPicture {
         let [width, height] = self.size;
-        RESOLVE.get().map(|resolve| {
+        let epoch = ASSET_EPOCH.get();
+        let image = RESOLVE.get().map(|resolve| {
             resolve(self.name.as_ref().into(), self.mode.as_ref().into(), width, height, self.scale, self.current)
-        }).unwrap_or_default()
+        }).unwrap_or_default();
+        let registration = if image.registered && image.ticket == 0 && ASSET_EPOCH.get() == epoch {
+            Registration::read(self.name.as_ref(), image)
+        } else { None };
+        CheckedPicture { image, registration, epoch }
     }
 }
 
@@ -242,7 +347,7 @@ pub struct NamedPictures {
     revision: Option<Revision>,
     pending_gray: Vec<u32>,
     asked: HashMap<Asked, Rc<HostRequest>>,
-    checked_slots: HashMap<Asked, HostPicture>,
+    checked_answers: HashMap<Asked, CheckedPicture>,
     asked_slots: bool,
     fades: HashMap<u32, LeavingPicture>,
     is_asked: bool,
@@ -257,11 +362,14 @@ fn is_live(session: u64) -> bool {
 }
 
 impl NamedPictures {
-    fn finish_requests(&mut self) {
-        if std::mem::take(&mut self.asked_slots) {
-            for (key, request) in self.asked.extract_if(|key, _| key.slot) {
-                if let Some(answer) = request.checked.take() {
-                    self.checked_slots.insert(key, answer);
+    fn finish_requests(&mut self, all: bool) {
+        if std::mem::take(&mut self.asked_slots) || all {
+            self.checked_answers.clear();
+            for (key, request) in self.asked.extract_if(|key, _| all || key.slot) {
+                if let Some(answer) = request.checked.take().map(|epoch| CheckedPicture {
+                    image: request.answer, registration: request.registration.get(), epoch,
+                }).or_else(|| request.registered()) {
+                    self.checked_answers.insert(key, answer);
                 }
             }
         }
@@ -269,12 +377,12 @@ impl NamedPictures {
 
     pub fn attachments_changed(&mut self) {
         self.begin_slots();
-        self.checked_slots.clear();
+        self.checked_answers.retain(|_, answer| answer.registration.is_some());
         self.arrivals += 1;
     }
 
     pub fn begin_slots(&mut self) {
-        self.finish_requests();
+        self.finish_requests(false);
         for image in self.slot_images.drain(..) {
             still::loom_image_close_derived(image);
         }
@@ -310,10 +418,13 @@ impl NamedPictures {
     /// Asks the app and remembers the answer, so that `has_arrived` sees another one.
     fn request(&mut self, name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool) -> Option<Rc<HostRequest>> {
         let key = Asked { name: name.to_owned(), mode: mode.to_owned(), size: size.map(f64::to_bits), scale: scale.to_bits(), current, slot };
-        if slot && let Some(known) = self.asked.get(&key) && known.answer.ticket == 0 {
+        if let Some(known) = self.asked.get(&key) && known.answer.ticket == 0
+            && (slot || self.is_asked && known.checked.get() == Some(ASSET_EPOCH.get()))
+        {
+            known.used.set(self.frame);
             return Some(known.clone());
         }
-        let checked = if slot { self.checked_slots.remove(&key) } else { None };
+        let checked = self.checked_answers.remove(&key).or_else(|| self.asked.get(&key)?.registered());
         let request = HostRequest::answered(name, mode, size, scale, current, self.frame, checked)?;
         if self.proof_appearance.is_some() {
             return Some(Rc::new(request));
@@ -321,6 +432,7 @@ impl NamedPictures {
         self.asked_slots |= slot;
         if let Some(known) = self.asked.get(&key) && known.holds(request.answer) {
             known.used.set(self.frame);
+            known.registration.set(request.registration.get());
             return Some(known.clone());
         }
         let request = Rc::new(request);
@@ -333,7 +445,7 @@ impl NamedPictures {
     }
 
     pub fn has_arrived(&mut self) -> bool {
-        self.checked_slots.clear();
+        self.checked_answers.retain(|_, answer| answer.registration.is_some());
         if !self.pending_gray.is_empty()
             && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
         {
@@ -347,21 +459,38 @@ impl NamedPictures {
             return false;
         }
         let frame = self.frame;
-        for request in self.asked.values() { request.checked.set(None); }
-        self.is_asked = !self.asked.iter().filter(|(_, request)| request.used.get() == frame && request.answer.ticket == 0).any(|(key, request)| {
-            let answer = request.ask();
-            if let Some(image) = ticket(answer) {
-                still::loom_image_close_derived(image);
-            } else if key.slot {
-                request.checked.set(Some(answer));
+        let mut requests = self.asked.iter();
+        let mut arrival = None;
+        self.is_asked = true;
+        for (key, request) in requests.by_ref() {
+            if request.used.get() != frame || request.answer.ticket != 0 {
+                request.checked.set(None);
+                continue;
             }
-            !request.holds(answer)
-        });
-        if self.is_asked {
-            return false;
+            if let Some(version) = request.current_registration()
+                && (request.answer.id == 0 || super::loom_image_stamp(request.answer.id) == request.stamp)
+            {
+                request.checked.set(Some(version.epoch));
+                continue;
+            }
+            let polled = request.query();
+            if !request.holds(polled.image) {
+                request.checked.set(None);
+                if let Some(image) = ticket(polled.image) {
+                    still::loom_image_close_derived(image);
+                } else {
+                    arrival = Some((key.clone(), polled));
+                }
+                self.is_asked = false;
+                break;
+            }
+            request.checked.set(Some(polled.epoch));
+            request.registration.set(polled.registration);
         }
-        self.finish_requests();
-        self.asked.clear();
+        if self.is_asked { return false; }
+        for (_, request) in requests { request.checked.set(None); }
+        self.finish_requests(true);
+        if let Some((key, answer)) = arrival { self.checked_answers.insert(key, answer); }
         self.fades.clear();
         self.revision = None;
         self.arrivals += 1;
@@ -422,7 +551,7 @@ impl NamedPictures {
             Origin::Other => return None,
             Origin::Host(request) => {
                 if !self.is_asked {
-                    let answer = request.ask();
+                    let answer = request.poll().image;
                     if !request.holds(answer) {
                         self.owned.extend(ticket(answer));
                         return None;
@@ -469,9 +598,13 @@ impl NamedPictures {
 
     pub fn prepare_scrolled(&mut self, rows: &mut PageImages, page: &Snapshot<'_, '_>, kept: &[KeptRange]) -> Result<(), Error> {
         let revision = Revision::from(page);
+        if self.revision.is_some_and(|old| old.session != revision.session || old.resources != revision.resources) {
+            loom_host_page_registered_image_changed();
+        }
         if self.revision != Some(revision) {
             let last = self.frame;
-            self.close_symbols(|frame| frame == last);
+            let scrolling = !kept.is_empty() && self.symbols.len() < SYMBOL_LIMIT;
+            self.close_symbols(|frame| frame == last || scrolling && last.saturating_sub(frame) <= 2);
             self.release_pictures();
             std::mem::swap(&mut self.holds, &mut self.last_holds);
             self.holds.clear();
@@ -574,8 +707,19 @@ impl NamedPictures {
         self.plain(name).map(|image| Size { width: image.width, height: image.height })
     }
 
-    pub(crate) fn sprite(&mut self, name: &str) -> Option<(usize, usize, Vec<u8>)> {
-        still::image_rgba(self.plain(name)?.id)
+    pub(crate) fn sprite(&mut self, name: &str, awaiting: &mut bool) -> Option<(usize, usize, Vec<u8>)> {
+        let image = self.resolve_plain(name)?;
+        if image.id == 0 {
+            *awaiting |= image.state() == PictureState::Pending;
+            return None;
+        }
+        let [w, h] = super::runtime_samples::dimensions(image.id);
+        if !loom_render::scene_pictures::FillPicture::fits(w, h) {
+            return None;
+        }
+        let pixels = still::image_rgba(image.id);
+        *awaiting |= pixels.is_none() && super::awaits_pixels(image.id);
+        pixels
     }
 
     pub(crate) fn texture(&mut self, name: &str, [width, height]: [f64; 2], scale: f64, accent: u32) -> Option<(u32, u32)> {
@@ -596,6 +740,11 @@ impl NamedPictures {
     }
 
     fn plain(&mut self, name: &str) -> Option<HostPicture> {
+        let image = self.resolve_plain(name)?;
+        (image.id != 0).then_some(image)
+    }
+
+    fn resolve_plain(&mut self, name: &str) -> Option<HostPicture> {
         let mut image = HostPicture::default();
         if let Some(resolve) = RESOLVE.get() {
             let named = char_p::Box::try_from(name.to_owned()).ok()?;
@@ -611,7 +760,7 @@ impl NamedPictures {
         if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
             image = self.proof(name, dark);
         }
-        (image.id != 0).then_some(image)
+        Some(image)
     }
 
     fn proof(&mut self, name: &str, dark: bool) -> HostPicture {
@@ -1124,6 +1273,146 @@ mod tests {
         SHOWN.set(old);
         RESOLVE.set(previous);
         assert_eq!(arrivals, (false, true));
+    }
+
+    #[test]
+    fn a_borrowed_picture_distinguishes_pending_pixels_from_a_retired_handle() {
+        use crate::desktop::media::hosted::{loom_image_close, loom_image_create, loom_image_push};
+        let _guard = super::super::tests::exclusive();
+        let (id, old) = (loom_image_create(), loom_image_create());
+        let answer = |scale| loom_host_page_borrowed_picture(id, scale, true, true, false, old, 1., 0.4);
+        assert_eq!(answer(2.).state(), PictureState::Pending);
+        assert_eq!(answer(0.).state(), PictureState::Failed);
+        assert!(loom_image_push(id, 4, 2, Some([255u8; 32].as_slice().into())));
+        let ready = answer(2.);
+        assert_eq!((ready.state(), ready.width, ready.height, ready.leaving), (PictureState::Ready, 2., 1., 0));
+        assert!(ready.template && ready.is_hosted && !ready.is_lent);
+        assert!(loom_image_push(old, 2, 2, Some([128u8; 16].as_slice().into())));
+        let fade = answer(2.);
+        assert_eq!((fade.leaving, fade.leaving_width, fade.leaving_height, fade.arrival), (old, 2., 2., 0.4));
+        loom_image_close(old);
+        assert_eq!(answer(2.).leaving, 0);
+        loom_image_close(id);
+        assert_eq!(answer(2.).state(), PictureState::Failed);
+    }
+
+    #[test]
+    fn a_registered_sticker_retries_when_its_decoder_finishes() {
+        let _guard = super::super::tests::exclusive();
+        thread_local! {
+            static HANDLE: Cell<u32> = const { Cell::new(0) };
+            static CALLS: Cell<u32> = const { Cell::new(0) };
+        }
+        extern "C" fn asset(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: 2, handle: HANDLE.get() } }
+        extern "C" fn decode(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+            CALLS.set(CALLS.get() + 1);
+            let mut image = loom_host_page_borrowed_picture(HANDLE.get(), 1., false, true, false, 0, 1., 0.);
+            image.registered = true;
+            image
+        }
+        let handle = super::super::STORE.with_borrow_mut(|store| store.place(super::super::Media { ticket: 99, ..Default::default() })) + 1;
+        HANDLE.set(handle);
+        CALLS.set(0);
+        let old_asset = ASSET_VERSION.replace(Some(asset));
+        let old_resolver = RESOLVE.replace(Some(decode));
+        let mut page = NamedPictures::default();
+        page.session = loom_image_session();
+        let slot = |page: &mut NamedPictures| {
+            page.begin_slots();
+            page.slot("lottie:data:delayed:loop", "fit", 64., 64., 1., 0., 0)
+        };
+        for _ in 0..6 {
+            assert!(!page.has_arrived());
+            assert_eq!(slot(&mut page).state(), PictureState::Pending);
+        }
+        assert_eq!(CALLS.get(), 1);
+        super::super::STORE.with_borrow_mut(|store| store.items[(handle - 1) as usize].failed = true);
+        assert!(page.has_arrived());
+        assert_eq!(slot(&mut page).state(), PictureState::Failed);
+        assert!(!page.has_arrived());
+        assert_eq!(CALLS.get(), 2);
+        RESOLVE.set(old_resolver);
+        ASSET_VERSION.set(old_asset);
+        super::super::STORE.with_borrow_mut(|store| store.release(handle - 1));
+    }
+
+    #[test]
+    fn a_registered_sticker_waits_for_its_asset_before_asking_again() {
+        let _guard = super::super::tests::exclusive();
+        thread_local! {
+            static COUNT: Cell<usize> = const { Cell::new(0) };
+            static VERSION: Cell<u64> = const { Cell::new(1) };
+        }
+        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+            COUNT.set(COUNT.get() + 1);
+            match VERSION.get() {
+                1 => HostPicture { registered: true, ..Default::default() },
+                2 | 22 => HostPicture { registered: true, miss: 2, ..Default::default() },
+                id => HostPicture { id: id as u32, width, height, registered: true, ..Default::default() },
+            }
+        }
+        extern "C" fn version(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: VERSION.get(), handle: 0 } }
+        let previous_version = ASSET_VERSION.replace(Some(version));
+        let previous = RESOLVE.replace(Some(waiting));
+        let mut pictures = NamedPictures::default();
+        pictures.session = loom_image_session();
+        let slot = |pictures: &mut NamedPictures, side| {
+            pictures.begin_slots();
+            pictures.slot("lottie:data:gift:loop", "fit", side, side, 2., 0., 0xff)
+        };
+        COUNT.set(0);
+        VERSION.set(1);
+        for _ in 0..8 {
+            loom_host_page_registered_image_changed();
+            pictures.attachments_changed();
+            assert!(!pictures.has_arrived());
+            assert_eq!(slot(&mut pictures, 40.).state(), PictureState::Pending);
+        }
+        let pending = COUNT.take();
+        VERSION.set(2);
+        loom_host_page_registered_image_changed();
+        assert!(pictures.has_arrived());
+        assert_eq!(slot(&mut pictures, 40.).state(), PictureState::Failed);
+        for _ in 0..4 {
+            assert!(!pictures.has_arrived());
+            slot(&mut pictures, 40.);
+        }
+        let failed = COUNT.take();
+        VERSION.set(22);
+        loom_host_page_registered_image_changed();
+        assert!(!pictures.has_arrived());
+        assert!(!pictures.has_arrived());
+        assert_eq!(COUNT.take(), 1);
+        assert_eq!(slot(&mut pictures, 56.).state(), PictureState::Failed);
+        let resized = COUNT.take();
+        VERSION.set(3);
+        loom_host_page_registered_image_changed();
+        assert!(pictures.has_arrived());
+        VERSION.set(4);
+        loom_host_page_registered_image_changed();
+        let fresh = slot(&mut pictures, 56.);
+        let resolved = COUNT.take();
+        for _ in 0..8 {
+            loom_host_page_registered_image_changed();
+            assert!(!pictures.has_arrived());
+            assert_eq!(slot(&mut pictures, 56.).id, fresh.id);
+        }
+        assert_eq!((resolved, COUNT.take()), (2, 0));
+
+        let mut plain = NamedPictures::default();
+        let picture = |page: &mut NamedPictures| page.request("lottie:data:gift:loop", "fit", [56.; 2], 2., 0xff, false).unwrap().answer;
+        VERSION.set(1);
+        assert_eq!(picture(&mut plain).state(), PictureState::Pending);
+        VERSION.set(5);
+        loom_host_page_registered_image_changed();
+        assert!(plain.has_arrived());
+        assert_eq!(picture(&mut plain).id, 5);
+        assert!(!plain.has_arrived());
+        assert_eq!(COUNT.take(), 2);
+        ASSET_VERSION.set(previous_version);
+        RESOLVE.set(previous);
+        assert_eq!((pending, failed, resized), (1, 1, 1));
+        assert_eq!((fresh.id, fresh.width, fresh.height), (4, 56., 56.));
     }
 
     #[test]

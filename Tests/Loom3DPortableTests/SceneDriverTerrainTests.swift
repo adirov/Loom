@@ -5,15 +5,16 @@ import XCTest
 
 final class SceneDriverTerrainTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let document: Document
+        lazy var runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
         var drivers: [SceneDriver3D] = []
         var redraws = 0
-        lazy var libraries = SceneDriver3D.installingPhysics(in: .standard, for: runtime.document, scenes: { [weak self] in
+        lazy var libraries = SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [weak self] in
             self?.drivers ?? []
         }, redraw: { [weak self] in self?.redraws += 1 })
 
         init(_ body: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            document = try LoomCompiler.compile("""
             import g3d
             on tap3d(id, x, y, z) { g3d.sculpt(id, x, z, 3, 2) }
             on key(code) {
@@ -21,16 +22,13 @@ final class SceneDriverTerrainTests: XCTestCase {
                 emit("physics", g3d.raycast(1, 5, 0, 1, -5, 0), g3d.time(), g3d.fixedTime())
             }
             \(body)
-            """), trust: .app)
-            runtime.libraries = libraries
+            """)
             sync()
         }
 
         func sync() {
-            _ = runtime.flush()
             var nodes: [Element] = []
-            if runtime.root.kind == .scene3D { nodes.append(runtime.root) }
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { nodes.append($0) } }
+            runtime.sceneRoot.forEachInSubtree { if $0.kind == .scene3D { nodes.append($0) } }
             for (i, node) in nodes.enumerated() {
                 if drivers.count == i { drivers.append(SceneDriver3D(trust: .app)) }
                 node.frame = CGRect(x: 0, y: 0, width: 120, height: 80)

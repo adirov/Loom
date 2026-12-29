@@ -48,9 +48,12 @@ final class LocalReadSummaries {
 
     init(_ exprs: [Expr]) { self.exprs = exprs }
 
-    func picked(_ index: Int, from locals: [Value]) -> [Value] {
-        guard !locals.isEmpty, let picks = picks(index) else { return locals }
-        func pick(_ local: Int) -> LocalPick? { local < picks.count ? picks[local] : nil }
+    func picked<L: RandomAccessCollection>(_ index: Int, from locals: L) -> [Value] where L.Element == Value {
+        guard !locals.isEmpty, let picks = picks(index) else { return Array(locals) }
+        func pick(_ i: L.Index) -> LocalPick? {
+            let local = locals.distance(from: locals.startIndex, to: i)
+            return local < picks.count ? picks[local] : nil
+        }
         let changed = locals.indices.contains { local in
             if let pick = pick(local) { return pick.changes(locals[local]) }
             switch locals[local] {
@@ -58,7 +61,7 @@ final class LocalReadSummaries {
             default: return true
             }
         }
-        guard changed else { return locals }
+        guard changed else { return Array(locals) }
         return locals.indices.map { pick($0)?.narrowed(locals[$0]) ?? .null }
     }
 

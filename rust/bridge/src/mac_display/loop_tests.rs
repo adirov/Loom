@@ -124,6 +124,30 @@ fn a_new_list_row_hands_its_loop_to_the_compositor_while_scrolling() {
 }
 
 #[test]
+fn a_display_callback_can_send_another_loop_while_reading_the_first() {
+    extern "C" fn nested(handle: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, bytes: *const u8, length: usize, _: *const u64, _: usize) -> bool {
+        extern "C" fn distinct(outer: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, inner: *const u8, len: usize, _: *const u64, _: usize) -> bool {
+            len > 0 && outer != inner as usize
+        }
+        std::panic::catch_unwind(|| {
+            let state = crate::find::<Mutex<Presenter>>(handle as u64).unwrap();
+            let state = state.lock().unwrap();
+            let (_, node) = state.previous.nodes.iter().find(|(_, node)| node.looped.is_some()).unwrap();
+            length > 0 && super::send(distinct, bytes as usize, 2, 0, node)
+        }).unwrap_or(false)
+    }
+
+    let page = motion_tests::hosted(motion_tests::page(TWO));
+    let id = open().id;
+    later(page, crate::with_page_snapshot(page, |s| s.seconds).unwrap() + 0.5);
+    assert_eq!(present(id, page, 2., 0, accept), Some(1));
+    let state = crate::find::<Mutex<Presenter>>(id).unwrap();
+    let node = state.lock().unwrap().previous.nodes.iter().find(|(_, node)| node.looped.is_some()).unwrap().1.clone();
+    assert!(super::send(nested, id as usize, 2, 0, &node));
+    assert!(crate::free(id) && crate::free(page));
+}
+
+#[test]
 fn endless_keyframes_are_sent_once_and_the_page_rests() {
     let page = motion_tests::hosted(motion_tests::page(TWO));
     let id = open();

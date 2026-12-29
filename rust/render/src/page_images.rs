@@ -1,7 +1,7 @@
 #[path = "scrubber.rs"]
 mod scrubber;
 use crate::{
-    geometry::Affine,
+    geometry::{Affine, Edges},
     list::{DisplayList, Error, MAX_COMMANDS, Picture, Revision},
     page_paint::{First, ImageRequest, PagePaint, visible_ops},
     placement::ImageDrawing,
@@ -19,6 +19,44 @@ pub struct ImageAsset {
     pub time: f64,
     pub grows: f32,
     pub viewport: Option<Affine>,
+}
+
+impl ImageAsset {
+    pub fn particle_size(&self, layout: Option<&crate::runtime::PageLayout>, element: u32, side: f64) -> Size {
+        if layout.is_some_and(|p| p.sprite_particles(element)) {
+            Size { width: side, height: side }
+        } else {
+            self.size
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ParticleTurns {
+    pictures: std::collections::HashSet<(u32, Option<u32>, u64)>,
+    pixels: f64,
+}
+
+impl ParticleTurns {
+    pub fn allows(&mut self, resources: &dyn crate::runtime::Bindings, child: &loom_runtime::display::Command, magnitude: f64, backing: f64) -> bool {
+        let loom_runtime::display::Step::Spark { art: Some(art), scale, tint, .. } = child.step else { return true };
+        if resources.layout().is_some_and(|p| p.sprite_particles(child.element)) {
+            return true;
+        }
+        let Some(image) = resources.particle_art(art) else { return false };
+        let detail = magnitude * scale.max(1. / 16.).log2().ceil().exp2();
+        let key = (image.handle, tint.map(|[r, g, b, _]| crate::runtime::packed([r, g, b, 1.], 1.)).or(image.tint), detail.to_bits());
+        if self.pictures.contains(&key) {
+            return true;
+        }
+        let total = self.pixels + image.size.width * image.size.height * (detail * backing).powi(2);
+        if !(0.0..=1_048_576.).contains(&total) {
+            return false;
+        }
+        self.pictures.insert(key);
+        self.pixels = total;
+        true
+    }
 }
 
 /// The picture that an app replaces with a fade, and how far the new one has come.
@@ -365,6 +403,17 @@ impl PageImages {
                 return Ok(());
             }
             let before = kept.before(command);
+            let clip = if command == u32::MAX && parent == Affine::IDENTITY {
+                crate::Frame { width: snapshot.viewport.width, height: snapshot.viewport.height, ..Default::default() }
+            } else { layer.clip };
+            if clip != layer.frame
+                && !Edges::frame(clip).intersect(Edges::frame(layer.frame)).positive()
+                && layer_pose(snapshot.layout, layer) == Default::default()
+            {
+                if before.is_some() { self.fresh.push(command); }
+                self.instances.push((layer.instance, None));
+                return Ok(());
+            }
             if let Some(before) = before
                 && let Ok(at) = self.last_plain.binary_search_by_key(&before, |plain| plain.command)
                 && snapshot.layout.image_fade(layer.element).is_none()

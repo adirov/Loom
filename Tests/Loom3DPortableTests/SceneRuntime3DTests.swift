@@ -48,29 +48,27 @@ final class SceneRuntime3DTests: XCTestCase {
     }
 
     func testSpatialPausedReflectsLiveContainerScene3DRecord() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state paused = false
         Scene3D(paused: paused) { Mesh(.box).id("box") }
         """), trust: .app)
-        _ = runtime.flush()
         let container = try XCTUnwrap(runtime.root)
         container.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
         let driver = SceneDriver3D(trust: .app)
         driver.sync(container)
         XCTAssertFalse(driver.spatialPaused)
         runtime.set("paused", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertTrue(driver.spatialPaused)
     }
 
     func testDispatchPhysicsEventsHandlesSettleReentrancySafely() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Scene3D(shadows: false) {
             Mesh(.plane).size([10, 1, 10]).body3d(.static).id("floor")
             Mesh(.sphere).position([0, 1.5, 0]).body3d(.dynamic).id("ball")
         }
         """), trust: .app)
-        _ = runtime.flush()
         let container = try XCTUnwrap(runtime.root)
         container.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
 
@@ -94,14 +92,13 @@ final class SceneRuntime3DTests: XCTestCase {
         XCTAssertFalse(core.physicsAwake)
     }
 
-    private func dropped(_ handlers: Set<String> = []) throws -> (core: SceneRuntime3D, physics: ScenePhysics, runtime: LoomRuntime) {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+    private func dropped(_ handlers: Set<String> = []) throws -> (core: SceneRuntime3D, physics: ScenePhysics, runtime: LoomTestPage) {
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Scene3D(shadows: false) {
             Mesh(.plane).size([10, 1, 10]).body3d(.static).id("floor")
             Mesh(.sphere).position([0, 1.5, 0]).body3d(.dynamic).id("ball")
         }
         """), trust: .app)
-        _ = runtime.flush()
         let core = SceneRuntime3D()
         core.handlers = handlers
         _ = core.scene.sync(try XCTUnwrap(runtime.root))
@@ -150,12 +147,11 @@ final class SceneRuntime3DTests: XCTestCase {
         Scene3D(tickBudget: 1.5) { Mesh(.box).id("box") }
         """)
         let driver = SceneDriver3D(trust: .app, handlers: ["check"]) { _, _ in }
-        let runtime = LoomRuntime(
+        let runtime = LoomTestPage(
             document: document,
             libraries: SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [driver] }, redraw: {}),
             trust: .app
         )
-        _ = runtime.flush()
         let root = try XCTUnwrap(runtime.root)
         root.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
         driver.sync(root)
@@ -170,10 +166,8 @@ final class SceneRuntime3DTests: XCTestCase {
         let second = SceneRuntime3D()
         let doc1 = try LoomCompiler.compile("Scene3D { Mesh(.box).id(\"alpha\") }")
         let doc2 = try LoomCompiler.compile("Scene3D { Mesh(.box).id(\"beta\") }")
-        let rt1 = LoomRuntime(document: doc1, trust: .app)
-        let rt2 = LoomRuntime(document: doc2, trust: .app)
-        _ = rt1.flush()
-        _ = rt2.flush()
+        let rt1 = LoomTestPage(document: doc1, trust: .app)
+        let rt2 = LoomTestPage(document: doc2, trust: .app)
         let root1 = try XCTUnwrap(rt1.root)
         let root2 = try XCTUnwrap(rt2.root)
         _ = first.scene.sync(root1)
@@ -197,20 +191,18 @@ final class SceneRuntime3DTests: XCTestCase {
             for i in [0, 1, 2, 3, 4] key i { Scene3D(shadows: false) { Mesh(.box).id("s\\(i)") } }
         }
         """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: doc, trust: .app)
         let root = try XCTUnwrap(runtime.root)
         let initial = SceneRuntime3D.containers(in: root)
         XCTAssertEqual(initial.count, SceneRuntime3D.maxScenes)
         runtime.set("before", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         let kept = SceneRuntime3D.containers(in: root, keeping: initial[0])
         XCTAssertEqual(kept.count, SceneRuntime3D.maxScenes)
         XCTAssertTrue(kept[0] === initial[0])
         XCTAssertEqual(SceneRuntime3D.containers(in: root, keeping: initial[0], limit: 1).count, 1)
 
-        let bareRuntime = LoomRuntime(document: try LoomCompiler.compile("Scene3D { Rect() }"), trust: .app)
-        _ = bareRuntime.flush()
+        let bareRuntime = LoomTestPage(document: try LoomCompiler.compile("Scene3D { Rect() }"), trust: .app)
         XCTAssertTrue(SceneRuntime3D.containers(in: try XCTUnwrap(bareRuntime.root)).isEmpty)
         let panelDoc = try LoomCompiler.compile("Scene3D(shadows: false) { Panel3D(.texture, width: 2) { Rect() } }")
         XCTAssertTrue(SceneRuntime3D.holdsPanels(panelDoc))
@@ -228,8 +220,7 @@ final class SceneRuntime3DTests: XCTestCase {
             Panel3D(.texture, width: 1) { Button("B") {} }
         }.hoverPaused(paused)
         """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: doc, trust: .app)
         let container = try XCTUnwrap(runtime.root)
         container.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
         let core = SceneRuntime3D()

@@ -61,7 +61,7 @@ extension LoomHostLayout {
     }
 
     @discardableResult
-    public func placePage(_ runtime: LoomRuntime, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil) -> Bool {
+    public func placePage(_ runtime: LoomRuntime, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
         guard let page = page(runtime) else { return false }
         defer { page.measuring = nil }
         var surface: [Value] = [.double(size.width), .double(size.height), .double(page.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(mediaGeneration)]
@@ -107,7 +107,7 @@ extension LoomHostLayout {
         let hints: [Value] = runtime.rowHeightHint == nil ? [] : runtime.lazyForEaches.map {
             .list([.int(Int($0.node)), .list($0.rowHeightList.map { .double(Double($0)) })])
         }
-        let options: Value = .list([.bool(holdsHiddenPages), .bool(visibleResizeOnly), .bool(visibleReflowOnly), .double(resizeMargin), .int(leastPassLimit), .int(measuresPerView), .bool(fractionalFrames), .list(hints)])
+        let options: Value = .list([.bool(holdsHiddenPages), .bool(visibleResizeOnly), .bool(visibleReflowOnly), .double(resizeMargin), .int(leastPassLimit), .int(measuresPerView), .bool(fractionalFrames), .list(hints), curve.map { .list($0.event) } ?? .null])
         lastPage = page
         guard page.accept([.string("place"), .list(surface), options, .list(prior), .list(kept), .bool(later), .int(step), margin.map { .double(Double($0)) } ?? .null], reply: { r in
             guard let measures = r.count(), let places = r.count(), let arrangements = r.count(), let moves = r.count(), let walks = r.count() else { return }

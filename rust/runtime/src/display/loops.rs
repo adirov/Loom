@@ -169,18 +169,24 @@ impl Loop {
     }
 
     pub fn rows(&self, part: LoopPart) -> Vec<[f64; 7]> {
+        let mut rows = Vec::new();
+        self.append_rows(part, &mut rows);
+        rows
+    }
+
+    pub fn append_rows(&self, part: LoopPart, rows: &mut Vec<[f64; 7]>) {
+        let base = rows.len();
         let (playing, mirrored) = match &*self.movement {
             Movement::Finite(own, tracks) if *own == part => {
-                let mut rows = tracks.rows.clone();
+                rows.extend_from_slice(&tracks.rows);
                 if self.lag != 0. {
-                    for row in rows.iter_mut().filter(|row| row[0] == 7.) { row[3] += self.lag; }
+                    for row in rows[base..].iter_mut().filter(|row| row[0] == 7.) { row[3] += self.lag; }
                 }
-                return rows;
+                return;
             }
-            Movement::Finite(..) => return Vec::new(),
+            Movement::Finite(..) => return,
             Movement::Keys { playing, is_mirrored } => (playing, *is_mirrored),
         };
-        let mut rows = Vec::new();
         if part == LoopPart::Matrix && let Some((frames, segments)) = playing.source.matrix_frames() {
             let [start, duration, reverses, repeats] = playing.timing();
             rows.push([7., 22., 0., start + self.lag, duration, reverses, repeats]);
@@ -203,8 +209,8 @@ impl Loop {
                 }
             }
             push(1., frames[frames.len() - 1]);
-            rows[0][2] = ((rows.len() - 1) / 4) as f64;
-            return rows;
+            rows[base][2] = ((rows.len() - base - 1) / 4) as f64;
+            return;
         }
         for (channel, values, segments) in playing.source.tracks() {
             let Some(code) = part.code(channel) else { continue };
@@ -220,6 +226,5 @@ impl Loop {
                 [8.0, key, value * by, a, b, c, d]
             }));
         }
-        rows
     }
 }

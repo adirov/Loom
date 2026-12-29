@@ -470,8 +470,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         let source = "HStack { Text(\"\").secretText(\"phrase.0\").id(\"word\") }"
         let (window, view, stage) = try makeStage(source, size: CGSize(width: 200, height: 40), title: "Secret")
         func width() throws -> CGFloat {
-            view.updateIfPending()
-            stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            stage.draw(in: window.root.frame.size)
             return try XCTUnwrap(view.element(id: "word")).frame.width
         }
         let empty = try width()
@@ -504,8 +503,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             let type = try XCTUnwrap(view.surface as? Screen).type
             view.setSecretText("abandon", for: "phrase.0")
             type.recorded = []
-            view.updateIfPending()
-            stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            stage.draw(in: window.root.frame.size)
             let drawn = type.recorded?.map(\.id) ?? []
             type.recorded = nil
             XCTAssertTrue(drawn.contains { loom_text_ascent($0) > 0 })
@@ -3555,13 +3553,13 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testParticlesGoOnInAHostAndOverHostedViews() throws {
         for look in ["", ".aboveNatives()"] {
-            let (view, _, part) = try presented(inside: "Rect().frame(width: 10, height: 10)\(look).particles(style: \"spoiler\")"), painter = try XCTUnwrap(view.surface as? Screen).painter
+            let (view, _, part) = try presented(inside: "Rect().frame(width: 10, height: 10)\(look).particles(style: \"spoiler\")"), screen = try XCTUnwrap(view.surface as? Screen)
             func goesOn(_ place: String) throws {
                 draw()
-                let overlay = try XCTUnwrap(painter.particleOverlays.values.first, look + place)
+                let overlay = try XCTUnwrap(screen.hostedPage?.particleLayer, look + place)
                 for _ in 0..<3 {
                     draw(after: 0.1)
-                    XCTAssertTrue(painter.particleOverlays.values.first === overlay, look + place)
+                    XCTAssertEqual(screen.hostedPage?.particleLayer, overlay, look + place)
                 }
             }
             try goesOn("document")
@@ -4829,6 +4827,40 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(layer.isHidden)
     }
 
+    func testRapidTextLaunchesKeepTheFirstRowUntilItsOwnHandback() throws {
+        let view = try shownView("""
+        state rows = []
+        state hits = []
+        VStack { for k in rows key k { Rect().fill(.accent).frame(width: 36, height: 36).flightTarget("send", hold: 0.5).onFlight { hits.append(k) } } }
+        """, CGRect(x: 0, y: 0, width: 200, height: 200))
+        let window = try XCTUnwrap(view.window), screen = try XCTUnwrap(view.surface as? Screen)
+        let start = max(screen.clock.now, stage.screen.clock.now) + 1
+        for clock in [screen.clock, stage.screen.clock] { clock.uptime = { 0 } }
+        stage.draw(in: size, at: start)
+        let first = SimpleLayer(), second = SimpleLayer()
+        func send(_ layer: SimpleLayer) -> Bool {
+            LoomFlights.launch(LoomFlightLaunch(id: "send", frame: CGRect(x: 0, y: 108, width: 80, height: 36), conceals: layer), in: window, keepingLandings: true)
+        }
+        XCTAssertTrue(send(first))
+        view.set("rows", [1])
+        stage.draw(in: size, at: start + 0.05)
+        XCTAssertTrue(LoomFlights.isLanding("send", in: window))
+        XCTAssertTrue(send(second))
+        XCTAssertTrue(first.isHidden)
+        view.set("rows", [1, 2])
+        stage.draw(in: size, at: start + 0.2)
+        XCTAssertTrue(first.isHidden && second.isHidden)
+        XCTAssertTrue(screen.drawsRustPage)
+        XCTAssertEqual(screen.top.flights?.airborne(in: screen).count, 2)
+        stage.draw(in: size, at: start + 0.56)
+        XCTAssertTrue(!first.isHidden && second.isHidden)
+        XCTAssertEqual(screen.top.flights?.airborne(in: screen).count, 1)
+        stage.draw(in: size, at: start + 0.71)
+        XCTAssertFalse(second.isHidden || LoomFlights.isActive("send", in: window))
+        XCTAssertEqual(view.value(of: "hits")?.asList, [1, 2])
+        XCTAssertTrue(screen.top.flights?.isIdle ?? true)
+    }
+
     func testOverlappingConcealedFlightsKeepTheirLayerHiddenUntilTheLastEnds() throws {
         let view = try shownView("Rect().frame(width: 40, height: 40)", CGRect(x: 0, y: 0, width: 100, height: 100))
         let window = try XCTUnwrap(view.window), layer = SimpleLayer()
@@ -5949,10 +5981,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(view.focusedFieldId, "name")
         XCTAssertFalse(window.focusTarget === view)
         XCTAssertFalse(view.isComposingText)
-        let surface = try XCTUnwrap(view.surface as? Screen), session = UInt64(try XCTUnwrap(surface.painter.field).session)
-        XCTAssertTrue(surface.imeSetComposingText("に", cursor: 1, session: session))
+        let surface = try XCTUnwrap(view.surface as? Screen), session = try XCTUnwrap(surface.editorSession)
+        surface.edit(1, session: session, range: nil, text: "に", selected: 1..<1)
+        XCTAssertEqual(surface.editorSession, session)
         XCTAssertTrue(view.isComposingText)
-        XCTAssertTrue(surface.imeCommitText("日", cursor: 1, session: session))
+        surface.edit(0, session: session, range: nil, text: "日", selected: nil)
+        XCTAssertEqual(view.runtime.value(of: "name"), .string("日"))
         XCTAssertFalse(view.isComposingText)
         try click("spot", in: view)
         XCTAssertNil(view.focusedFieldId)
@@ -7408,7 +7442,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         fieldScreen.click(CGPoint(x: 40, y: 20))
         stageFrames(size, 2, step: 0.5)
         XCTAssertFalse(window.isComposing)
-        let fieldSession = try XCTUnwrap(fieldScreen.painter.field?.session)
+        let fieldSession = try XCTUnwrap(fieldScreen.editorSession)
         fieldScreen.edit(1, session: fieldSession, range: nil, text: "に", selected: 1..<1)
         XCTAssertTrue(stage.isComposingText)
         XCTAssertTrue(window.isComposing)

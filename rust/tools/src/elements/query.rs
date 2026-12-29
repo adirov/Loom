@@ -3,7 +3,8 @@ use crate::{
     Record, Value,
     protocol::{Fields, printed},
 };
-use loom_compiler::{double_description, parse_double};
+use loom_compiler::double_description;
+use loom_runtime::number::parse_double;
 use loom_strings::{canonical, equal, splits_between};
 use std::{borrow::Cow, collections::HashMap};
 

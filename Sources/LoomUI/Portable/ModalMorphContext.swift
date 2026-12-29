@@ -80,3 +80,7 @@ public enum LoomModalMorphContext {
 extension LoomHost {
     package var ownsMorphs: Bool { self is LoomAttributedText || self is LoomPresentationHost }
 }
+
+extension LoomHost {
+    package var attachedBounds: CGRect? { owningWindow == nil ? nil : bounds }
+}

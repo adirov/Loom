@@ -43,7 +43,7 @@ final class MultiLoopListIdentityTests: XCTestCase {
         let document = try LoomCompiler.compile("state rows = []\n" + body, trust: .app)
         let first: Value = ["id": 1, "rank": .int(ranks[0])]
         let second: Value = ["id": 2, "rank": .int(ranks[1])]
-        let runtime = LoomRuntime(document: document, initialState: ["rows": .list([first, second])], trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, initialState: ["rows": .list([first, second])], trust: .app))
         let engine = LoomHostLayout(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 240)
 

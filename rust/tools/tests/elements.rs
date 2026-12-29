@@ -45,6 +45,15 @@ fn raw_and_wrapped_trees_with_tolerances_and_validation() {
     )
     .unwrap();
     assert!(tolerant.field("changes").as_list().unwrap().is_empty());
+    assert_eq!(
+        diff(
+            "before",
+            "after",
+            &["--points", "0x1p-1", "--color", "2", "--json"]
+        )
+        .unwrap(),
+        tolerant
+    );
     let plain = diff("before", "changed", &[]).unwrap();
     let changes = plain.as_list().unwrap();
     assert_eq!(changes.len(), 1);
@@ -54,7 +63,7 @@ fn raw_and_wrapped_trees_with_tolerances_and_validation() {
             && changes[0].contains("resized")
             && changes[0].contains("recolored")
     );
-    for n in ["nan", "inf", "-1", "abc"] {
+    for n in ["nan", "inf", "-1", "abc", "-0x1p-1", "0x1p1024"] {
         assert!(
             diff("before", "after", &["--points", n])
                 .unwrap_err()

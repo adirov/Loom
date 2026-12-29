@@ -5,7 +5,7 @@ use loom_render::{
     drawing::Ink,
     list::{Picture, TextLine},
     page_text::{
-        TextOutput,
+        LINE_BREAKS, TextOutput,
         caret_places::{CaretPlaces, FieldText},
         field::TextEdit,
         field_display::{FieldInks, FieldPaint},
@@ -104,7 +104,7 @@ impl Laid {
         let continued = lines.get(1).is_some_and(|next| next.start == lines[0].end)
             && !shown
                 .get(..lines[0].end)
-                .is_some_and(|before| before.ends_with(['\n', '\r', '\u{2028}', '\u{2029}']));
+                .is_some_and(|before| before.ends_with(LINE_BREAKS));
         let right_to_left = letters.first().is_some_and(|letter| letter.rtl);
         let places = CaretPlaces::new(&letters, right_to_left, continued);
         (
@@ -173,7 +173,7 @@ fn lay(shown: &str, prefix: usize, row: TextLine, bytes: Range<usize>) -> (Range
     let end = shown.len();
     let start = bytes.start.clamp(prefix, end);
     let line = shown.get(start..bytes.end.clamp(start, end)).unwrap_or_default();
-    let line = line.trim_end_matches(['\n', '\r', '\u{2028}', '\u{2029}']);
+    let line = line.trim_end_matches(LINE_BREAKS);
     let last = start + line.len();
     let units = shown.get(prefix..start).map_or(0, |before| before.encode_utf16().count());
     let unit = |byte: usize| units + line[..byte - start].encode_utf16().count();

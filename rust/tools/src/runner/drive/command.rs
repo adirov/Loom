@@ -233,7 +233,7 @@ fn run_at_scale(
             if missing.is_truthy() {
                 lines.push(format!("Missing mock data {}", json(&missing)))
             }
-            let initial = super::validation::all(session.screen, &session.rows);
+            let mut findings = super::validation::all(session.screen, &session.rows);
             let mut records = Vec::new();
             let key = if request.steps.is_empty() {
                 for item in session.controls.iter().filter(|c| c.shown()) {
@@ -248,6 +248,7 @@ fn run_at_scale(
                 }
                 "elements"
             } else {
+                let mut seen: HashSet<_> = findings.drain(..).collect();
                 for (index, step) in request.steps.iter().enumerate() {
                     let n = index + 1;
                     let before = session
@@ -260,6 +261,11 @@ fn run_at_scale(
                     let action = session
                         .act(step)
                         .map_err(|e| format!("step {n} {} failed, {e}", json(step)))?;
+                    findings.extend(
+                        super::validation::all(session.screen, &session.rows)
+                            .into_iter()
+                            .filter(|finding| seen.insert(finding.clone())),
+                    );
                     let (removed, shown) = difference(&before, &session.controls);
                     let removed = list_string(removed.iter().map(|s| quote(s)));
                     let effects = list_string(session.effects.drain(..));
@@ -282,14 +288,6 @@ fn run_at_scale(
                     }
                 }
                 "steps"
-            };
-            let findings = if request.steps.is_empty() {
-                initial
-            } else {
-                super::validation::all(session.screen, &session.rows)
-                    .into_iter()
-                    .filter(|f| !initial.contains(f))
-                    .collect()
             };
             if !findings.is_empty() {
                 let mut counts = Record::empty();

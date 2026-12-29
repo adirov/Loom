@@ -79,10 +79,3 @@ extension LoomModalMorph {
         )
     }
 }
-
-extension LoomHost {
-    var attachedBounds: CGRect? {
-        guard let view = appKitView, view.window != nil else { return nil }
-        return view.bounds
-    }
-}

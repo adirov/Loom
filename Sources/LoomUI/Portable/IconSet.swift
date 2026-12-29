@@ -25,7 +25,6 @@ public final class LoomIconSet: LoomIconCatalog {
     }
 
     public func image(named name: String) -> LoomImage? {
-        guard table.contains(name) else { return nil }
         lock.lock()
         defer { lock.unlock() }
         if let hit = images[name] { return hit }

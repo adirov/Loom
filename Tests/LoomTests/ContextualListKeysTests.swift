@@ -4,7 +4,7 @@ import XCTest
 
 final class ContextualListKeysTests: XCTestCase {
     func testHostPatchFindsAKeyAfterItsStateDependencyChanges() throws {
-        let runtime = try loomRuntime("""
+        let runtime = try testPage("""
         state scope = "draft/"
         state rows = [["id": "one", "label": "First"], ["id": "two", "label": "Second"]]
         ScrollView {
@@ -16,9 +16,9 @@ final class ContextualListKeysTests: XCTestCase {
         }
         """, trust: .app)
         XCTAssertTrue(runtime.applyListOps("rows", [.patch(key: .string("draft/one"), fields: ["label": .string("Reviewed")])]))
-        _ = runtime.flush()
+        runtime.flush()
         runtime.set("scope", .string("published/"))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertFalse(runtime.applyListOps("rows", [.patch(key: .string("draft/two"), fields: ["label": .string("Wrong")])]))
         XCTAssertTrue(runtime.applyListOps("rows", [.patch(key: .string("published/two"), fields: ["label": .string("Published")])]))
         XCTAssertEqual(runtime.value(of: "rows")?.asList, [
@@ -36,14 +36,14 @@ final class ContextualListKeysTests: XCTestCase {
         }
         """)
         for _ in 0..<32 {
-            let runtime = LoomRuntime(document: document, trust: .app)
+            let runtime = LoomTestPage(document: document, trust: .app)
             XCTAssertTrue(runtime.applyListOps("rows", [.remove(key: 1)]))
             XCTAssertEqual(runtime.value(of: "rows"), .list([["id": 2, "name": "Bo"]]))
         }
     }
 
     func testBatchUsesTheCurrentScopeAndBoundsKeyLookups() throws {
-        let runtime = try loomRuntime("""
+        let runtime = try testPage("""
         state scope = "draft/"
         state rows = []
         ScrollView {
@@ -56,24 +56,24 @@ final class ContextualListKeysTests: XCTestCase {
         """, trust: .app)
         let rows: [Value] = (0..<128).map { ["id": .string(String($0)), "label": "Pending"] }
         runtime.set("rows", .list(rows))
-        _ = runtime.flush()
+        runtime.flush()
         for scope in ["draft/", "review/"] {
             runtime.set("scope", .string(scope))
             let ops: [LoomListOp] = (96..<128).map {
                 .patch(key: .string(scope + String($0)), fields: ["label": .string(scope)])
             }
-            let start = runtime.stats.evaluations
+            let start = Int(runtime.evaluations)
             XCTAssertTrue(runtime.applyListOps("rows", ops))
-            XCTAssertLessThan(runtime.stats.evaluations - start, 4 * rows.count)
+            runtime.flush()
+            XCTAssertLessThan(Int(runtime.evaluations) - start, 4 * rows.count)
             var expected = rows
             for i in 96..<128 { expected[i] = ["id": .string(String(i)), "label": .string(scope)] }
             XCTAssertEqual(runtime.value(of: "rows"), .list(expected))
-            _ = runtime.flush()
         }
     }
 
     func testBatchFollowsRenamedKeysAndHonorsHintsAmongDuplicates() throws {
-        let runtime = try loomRuntime("""
+        let runtime = try testPage("""
         state scope = "draft/"
         state rows = [["id": "a"], ["id": "b"], ["id": "b"]]
         ScrollView {
@@ -100,7 +100,7 @@ final class ContextualListKeysTests: XCTestCase {
     }
 
     func testHostPatchFindsTheCurrentPositionAfterEarlierMove() throws {
-        let runtime = try loomRuntime("""
+        let runtime = try testPage("""
         state rows = [["id": "one", "label": "First"], ["id": "two", "label": "Second"]]
         ScrollView {
             List {

@@ -4,14 +4,14 @@ use crate::{
     controls::{
         characters::Characters,
         input_keys::System,
-        typing::{Found, Outcome, Rows, Typed},
+        typing::{Found, InputTarget, Outcome, Rows, Typed},
     },
     layout::{page::TextHost, tree::Kind},
     values::{Error, Result},
 };
 
 impl Page<'_> {
-    fn named_input(&mut self, name: &str) -> Result<Option<u32>> {
+    fn find_target(&mut self, input: InputTarget<'_>) -> Result<Option<u32>> {
         self.sync_controls()?;
         let targets = self.interaction.as_ref().ok_or(Error::PageFault)?.view.targets();
         let instances = self.session.instances();
@@ -22,6 +22,11 @@ impl Page<'_> {
             if self.layout.is_left_out(e, true) {
                 continue;
             }
+            let name = match input {
+                InputTarget::Mounted(id) if self.layout.identity(e) == id => return Ok(Some(index as u32)),
+                InputTarget::Mounted(_) => continue,
+                InputTarget::Name(name) => name,
+            };
             let parent = |id: &u32| instances.get(*id as usize).and_then(|node| node.parent);
             for id in std::iter::successors(Some(index as u32), parent) {
                 let Some(e) = self.layout.element(id as usize) else { continue };
@@ -36,7 +41,7 @@ impl Page<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn find_input(
         &mut self,
-        name: &str,
+        input: InputTarget<'_>,
         found: Found,
         rules: &impl Characters,
         rows: &Rows,
@@ -44,7 +49,7 @@ impl Page<'_> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Outcome<'static>> {
-        let Some(mut instance) = self.named_input(name)? else { return Ok(Outcome::default()) };
+        let Some(mut instance) = self.find_target(input)? else { return Ok(Outcome::default()) };
         if found == Found::EmptyCell && !self.has_empty_cell(instance)? {
             return Ok(Outcome::default());
         }
@@ -53,7 +58,7 @@ impl Page<'_> {
         if is_new {
             if self.field_edit().is_some_and(|edit| edit.marked().is_some()) {
                 stored = self.type_in(Typed::Unmark, rules, rows, system, surface, host)?.stored;
-                let Some(again) = self.named_input(name)? else { return Ok(Outcome { stored, ..Outcome::default() }) };
+                let Some(again) = self.find_target(input)? else { return Ok(Outcome { stored, ..Outcome::default() }) };
                 instance = again;
             }
             self.move_focus(Some(instance), surface, host)?;

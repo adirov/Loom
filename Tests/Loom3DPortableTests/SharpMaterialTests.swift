@@ -6,7 +6,7 @@ import XCTest
 
 final class SharpMaterialTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         private let scene: Element
 
@@ -26,7 +26,7 @@ final class SharpMaterialTests: XCTestCase {
             }.frame(width: 100, height: 100)
             """
             let document = try LoomCompiler.compile(source, trust: trust)
-            runtime = LoomRuntime(document: document, trust: trust)
+            runtime = LoomTestPage(document: document, trust: trust)
             scene = try runtime.scene3D(100)
             driver = SceneDriver3D(trust: trust, materials: SceneDriver3D.materials(in: document), handlers: Set(document.handlers.map(\.name))) { _, _ in }
             driver.sync(scene)
@@ -41,8 +41,8 @@ final class SharpMaterialTests: XCTestCase {
 
         func change(_ side: Double) {
             runtime.set("side", .double(side))
-            _ = runtime.flush()
-            driver.sync(scene)
+            _ = runtime.sceneRoot
+            driver.sync(scene, viewport: CGSize(width: 100, height: 100))
         }
 
         func red(_ x: Int, _ y: Int) -> Int { Int(driver.pixels[(y * 100 + x) * 4]) }

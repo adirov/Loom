@@ -267,7 +267,7 @@ final class StructuralAnimationTests: XCTestCase {
     }
 
     private func layer(_ view: LoomView, _ id: String) throws -> CALayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer)
+        try XCTUnwrap(view.attachmentLayers(id: id).first)
     }
 
     func testRowsBelowAnInsertionSlideLikeTableView() throws {

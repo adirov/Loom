@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class MediaClockTests: ScreenTestCase {
@@ -29,7 +29,8 @@ final class MediaClockTests: ScreenTestCase {
     private func x(_ screen: Screen, at time: Double) throws -> Double {
         uptime = 5000 + time
         screen.frame(size, scale: 1, time: time)
-        return screen.painter.shown(try XCTUnwrap(screen.element(withId: "box"))).look.turn.x
+        var reply = screen.hostedPage?.observe([.string("movingOffset"), .string("box")])
+        return try XCTUnwrap(reply?.double())
     }
 
     func testKeyframesPlayFromTheCallAfterAnIdlePeriod() throws {
@@ -74,8 +75,7 @@ final class MediaClockTests: ScreenTestCase {
     }
 
     func testAScriptedMockKeepsItsValue() throws {
-        let folder = try temporaryFolder()
-        let file = folder.appendingPathComponent("clock.loom"), mock = folder.appendingPathComponent("clock.mock.json")
+        let folder = try temporaryFolder(), file = folder.appendingPathComponent("clock.loom"), mock = folder.appendingPathComponent("clock.mock.json")
         try Data("import time\nstate at = 0.0\nText(\"\\(at)\").onAppear { at = time.media() }".utf8).write(to: file)
         for (script, expected) in [("{\"libraries\": {\"time.media\": 42}}", 42.0), ("{}", nil)] as [(String, Double?)] {
             try Data(script.utf8).write(to: mock)

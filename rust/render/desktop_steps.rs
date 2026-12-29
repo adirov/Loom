@@ -241,9 +241,16 @@ pub(super) fn prepare(
                 command.instance,
                 StepFills::chart_error(frame, label, secondary),
             ));
-        } else if let Some(chart) = StepFills::step_chart(&source, snapshot, frame, |text, size, weight| {
+        } else if let Some(mut chart) = StepFills::step_chart(&source, snapshot, frame, |text, size, weight| {
             line(text, size, weight, Some(frame.width), StepFont::System)
         })? {
+            if let Some((old, progress)) = source.previous(snapshot.layout, command.element)
+                && let Some(prior) = StepFills::step_chart(&old, snapshot, frame, |text, size, weight| {
+                    line(text, size, weight, Some(frame.width), StepFont::System)
+                })?
+            {
+                chart.transition(prior, progress);
+            }
             steps.push((command.instance, chart));
         }
     }

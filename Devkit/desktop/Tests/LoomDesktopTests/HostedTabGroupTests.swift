@@ -70,20 +70,17 @@ final class HostedTabGroupTests: LayerWindowTestCase {
 
     private func show(after pause: Double) {
         time += pause
-        frame(Float(size.width), Float(size.height), 1, time)
+        loom_host_stage_frame(Float(size.width), Float(size.height), 1, time, frame)
     }
 
     private func press(_ p: CGPoint, button: UInt32 = 0) { mouse(1, Float(p.x), Float(p.y), button, 1, 0) }
     private func drag(_ p: CGPoint) { mouse(0, Float(p.x), Float(p.y), 1, 0, 0) }
     private func release(_ p: CGPoint, button: UInt32 = 0) { mouse(2, Float(p.x), Float(p.y), button, 1, 0) }
 
-    private func marker(_ hosted: Hosted) throws -> CGRect { try XCTUnwrap(hosted.screen.painter.tabs).marker(at: hosted.screen.clock.now).frame }
+    private func marker(_ hosted: Hosted) throws -> CGRect { try XCTUnwrap(hosted.screen.hostedPage?.tabMarker()).frame }
     private func item(_ index: Int, _ shift: Int = 0) -> CGPoint { CGPoint(x: 20 + 4 + 98 * index + 49 + shift, y: 34) }
 
-    private func takeEvents() -> [String] {
-        defer { events = [] }
-        return events
-    }
+    private func takeEvents() -> [String] { defer { events = [] }; return events }
 
     func testThePointerTellsTheAppWhatItChose() throws {
         let hosted = try open()
@@ -154,8 +151,7 @@ final class HostedTabGroupTests: LayerWindowTestCase {
     }
 
     func testTheLensNeedsTheAnswerOfTheAppAndGlassThatWorks() throws {
-        let glass = (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency)
-        defer { (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = glass }
+        keepGlass()
         (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
         var answer = false
         LoomTabGroup.lensEnabled = { answer }

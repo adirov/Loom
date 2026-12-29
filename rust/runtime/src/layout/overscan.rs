@@ -18,6 +18,7 @@ pub(crate) struct Overscan {
     offset: f64,
     top: f64,
     budget: f64,
+    travel: f64,
 }
 
 impl Overscan {
@@ -38,18 +39,29 @@ impl PageLayout {
         if node.kind != Kind::Scroll || distance == 0. {
             return;
         }
-        let limit = if self.lists.iter().any(|&rows| self.is_inside(rows, scroll) && !self.is_left_out(rows, true)) {
+        let list = self.lists.iter().any(|&rows| self.is_inside(rows, scroll) && !self.is_left_out(rows, true));
+        let limit = if list {
             list_ahead(distance.abs(), elapsed)
         } else {
             AHEAD
         };
         let ahead = limit.min(node.frame.height * PART_OF_VIEW);
-        let behind = BEHIND.min(ahead);
+        let height = node.frame.height;
+        let travel = if distance.abs() > BEHIND && height > 0. {
+            let slack = self.overscan.filter(|old| old.scroll == scroll)
+                .map_or(0., |old| old.sides()[usize::from(distance < 0.)].min(LIST_MOST));
+            let limit = loom_motion::NavigationPlan::continuous_distance(height);
+            let extent = if distance.abs() <= limit + LIST_MOST {
+                (distance.abs() + slack).min(limit)
+            } else { height };
+            extent.copysign(distance)
+        } else { 0. };
+        let behind = BEHIND.min(ahead).max(travel.abs());
         let offset = self.layout.tree.offset(scroll).y;
         let budget = ahead + behind;
         if let Some(old) = &mut self.overscan
             && old.scroll == scroll
-            && old.budget == budget
+            && old.budget == budget && old.travel == travel
             && (offset - old.offset).abs() < behind * 0.5
         {
             let above = offset - old.top;
@@ -59,7 +71,11 @@ impl PageLayout {
             }
         }
         let top = offset - if distance > 0. { behind } else { ahead };
-        self.overscan = Some(Overscan { scroll, offset, top, budget });
+        self.overscan = Some(Overscan { scroll, offset, top, budget, travel });
+    }
+
+    pub(super) fn scroll_travel(&self, scroll: Option<u32>) -> f64 {
+        self.overscan.filter(|over| Some(over.scroll) == scroll).map_or(0., |over| over.travel)
     }
 
     pub(super) fn scrolled_sides(&self) -> Option<(u32, [f64; 2])> {
@@ -152,7 +168,7 @@ impl PageLayout {
     pub(super) fn pin_groups(&self, scroll: u32) -> impl Iterator<Item = (crate::identity::InstanceId, f64, &super::rows::Rows)> {
         self.lists.iter().filter_map(move |&list| {
             if !self.is_inside(list, scroll) || self.is_left_out(list, true) { return None; }
-            let seen = self.window(list, Size::default())?;
+            let seen = self.list_window(list, Size::default(), true)?;
             let rows = self.layout.tree.rows(list);
             (seen.scroll == Some(scroll) && !seen.across && seen.length.is_finite() && rows.heights.len() == rows.offsets.len())
                 .then(|| (self.identity(list), super::window::position(&self.layout.tree, scroll) - seen.top, rows))

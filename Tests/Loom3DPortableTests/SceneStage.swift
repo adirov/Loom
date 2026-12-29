@@ -6,7 +6,7 @@ import LoomSIMD
 import XCTest
 
 final class SceneStage {
-    let runtime: LoomRuntime
+    let runtime: LoomTestPage
     let scene = Scene3DModel()
     let game = Scene3DGame()
     private(set) var physics: ScenePhysics?
@@ -14,7 +14,7 @@ final class SceneStage {
 
     init(_ source: String, trust: LoomTrust = .app) throws {
         self.trust = trust
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: trust)
         scene.trust = trust
         scene.limits = .forTrust(trust)
         try sync()
@@ -37,8 +37,7 @@ final class SceneStage {
     }
 
     func sync() throws {
-        _ = runtime.flush()
-        _ = scene.sync(try XCTUnwrap(container(runtime.root)))
+        _ = scene.sync(try XCTUnwrap(container(runtime.sceneRoot)))
         syncPhysics()
     }
 
@@ -162,11 +161,29 @@ func asciiEdges(_ input: AsciiInput3D) -> [UInt8] {
     return (0..<width * height).map(edge)
 }
 
-extension LoomRuntime {
+extension LoomTestPage {
+    var sceneRoot: Element {
+        let tree = root!
+        tree.forEachDescendant { $0.touched = true }
+        return tree
+    }
+
     func scene3D(_ width: CGFloat, _ height: CGFloat? = nil) throws -> Element {
+        try sceneRoot.scene3D(width, height)
+    }
+}
+
+extension LoomRuntime {
+    func scene3D(_ width: CGFloat) throws -> Element {
         _ = flush()
-        var found = root.kind == .scene3D ? root : nil
-        root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
+        return try root.scene3D(width, nil)
+    }
+}
+
+private extension Element {
+    func scene3D(_ width: CGFloat, _ height: CGFloat?) throws -> Element {
+        var found: Element?
+        forEachInSubtree { if $0.kind == .scene3D { found = $0 } }
         let scene = try XCTUnwrap(found)
         scene.frame = CGRect(x: 0, y: 0, width: width, height: height ?? width)
         return scene

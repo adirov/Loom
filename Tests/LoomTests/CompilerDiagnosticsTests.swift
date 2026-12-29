@@ -67,7 +67,7 @@ final class CompilerDiagnosticsTests: XCTestCase {
             XCTAssertEqual(error.line, 3)
             XCTAssertEqual(error.column, column)
         }
-        let runtime = try loomRuntime("""
+        let runtime = try testPage("""
         state count = 0
         func calculate(value) { value + 3 }
         on calculate(value) { count = calculate(value) }
@@ -163,10 +163,9 @@ final class CompilerDiagnosticsTests: XCTestCase {
         let libraries = LoomLibraries([library])
         libraries.implement("probe.identity") { $0.first ?? .null }
         let document = try LoomCompiler.compile(source, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
         XCTAssertEqual(runtime.root.style.text, "2 2 1")
         XCTAssertTrue(runtime.handle("select", [.int(4)]))
-        _ = runtime.flush()
         XCTAssertEqual(runtime.root.style.text, "8 8 4")
     }
 
@@ -241,8 +240,8 @@ final class CompilerDiagnosticsTests: XCTestCase {
             Text("\\(total)").id("total")
         }
         """)
-        let runtime = LoomRuntime(document: document, initialState: [:], trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: document, initialState: [:], trust: .app)
+        runtime.flush()
         var texts: [String] = []
         runtime.root?.forEachDescendant { if $0.style.id == "total" { texts.append($0.style.text) } }
         XCTAssertEqual(texts, ["20000"])
@@ -328,7 +327,7 @@ final class CompilerDiagnosticsTests: XCTestCase {
             Pair("X", suffix: "!", "Y")
         }
         """)
-        XCTAssertEqual(LoomRuntime(document: doc).root.children.map(\.style.text), ["L/R/LR", "A/B/C", "X/Y/!"])
+        XCTAssertEqual(LoomTestPage(document: doc).root.children.map(\.style.text), ["L/R/LR", "A/B/C", "X/Y/!"])
         for (call, message) in [
             ("Pair(left: 1, left: 2)", "duplicate argument left"),
             ("Pair(bad: 1, bad: 2)", "unknown parameter bad for Pair"),
@@ -357,7 +356,7 @@ final class CompilerDiagnosticsTests: XCTestCase {
             Button("tap") {}
         }
         """)
-        let root = try XCTUnwrap(LoomRuntime(document: doc).root)
+        let root = try XCTUnwrap(LoomTestPage(document: doc).root)
         XCTAssertEqual(root.children.map { $0.children.map(\.style.text) }, [
             ["first", "suffix"], ["before", "middle", "suffix", "after"], [], ["tap"]
         ])
@@ -687,17 +686,16 @@ final class CompilerDiagnosticsTests: XCTestCase {
         ]
         for (view, initial, updated) in cases {
             let document = try LoomCompiler.compile("state name = \"A\"\n" + view)
-            let runtime = LoomRuntime(document: try Document(data: document.encoded()))
+            let runtime = LoomTestPage(document: try Document(data: document.encoded()))
             XCTAssertEqual(runtime.root.style.text, initial, view)
             runtime.set("name", "B")
-            runtime.flush()
             XCTAssertEqual(runtime.root.style.text, updated, view)
         }
     }
 
     func testInterpolationParsesParenthesesInStringsAndComments() throws {
         let control = #"Text("Control \(1 + (2 * 3))")"#
-        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile(control)).root.style.text, "Control 7")
+        XCTAssertEqual(LoomTestPage(document: try LoomCompiler.compile(control)).root.style.text, "Control 7")
         let cases = [
             (#"Text("Status: \(str(")")) / \(str("("))")"#, "Status: ) / ("),
             (#"Text("Status: \(str("say \"(ready\""))")"#, "Status: say \"(ready\""),
@@ -708,7 +706,7 @@ final class CompilerDiagnosticsTests: XCTestCase {
         for (source, expected) in cases {
             do {
                 let document = try LoomCompiler.compile(source)
-                XCTAssertEqual(LoomRuntime(document: document).root.style.text, expected, source)
+                XCTAssertEqual(LoomTestPage(document: document).root.style.text, expected, source)
             } catch {
                 XCTFail("\(source) failed with \(error)")
             }
@@ -740,13 +738,13 @@ final class CompilerDiagnosticsTests: XCTestCase {
             "VStack {\n    let n = null\n    Text(caption(n))\n}",
         ] {
             let document = try LoomCompiler.compile(caption + source)
-            XCTAssertEqual(LoomRuntime(document: document).root.children.map(\.style.text), ["none"], source)
+            XCTAssertEqual(LoomTestPage(document: document).root.children.map(\.style.text), ["none"], source)
         }
     }
 
     func testAVarThatStartsAsNilCanHoldATypedValueLater() throws {
         for loop in ["if found { name = \"Ada\" }", "for item in [\"Bo\", \"Ada\"] { name = item }"] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("""
             state title: string = ""
             state found = true
             on go() {

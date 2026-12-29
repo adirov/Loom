@@ -249,6 +249,8 @@ pub enum Exits {
 pub struct ExitGroups {
     pub(in crate::display) is_hosted: bool,
     pub(in crate::display) cleanup: Option<f64>,
+    pub marker: Range<usize>,
+    pub(in crate::display) picked: Option<usize>,
     pub unseen: Vec<usize>,
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
@@ -1138,6 +1140,7 @@ impl ExitGroups {
                 };
                 let container = match command.step {
                     Step::Group { effect: Effect::Clip(_), .. } => Some((start + 1..at, false)),
+                    _ if self.marker.contains(&start) => None,
                     _ => commands.get(start..at).and_then(dressed).and_then(|look| {
                         if look.is_turned {
                             let turn = turns.binary_search_by_key(&start, |&(at, _)| at).ok()?;
@@ -1177,7 +1180,7 @@ impl ExitGroups {
                     let parent = page.layout.tree.host(element).unwrap_or(NIL);
                     self.places.push(Place { scope: first, parent, host: host.map(|(e, _)| e), start, run: self.starts.len() - 1..self.starts.len(), element, id });
                 }
-                if !tracks {
+                if !tracks || self.picked == Some(start) {
                     continue;
                 }
                 let mut owner = self.memory.owner(page, command.element, stop);
@@ -1632,7 +1635,7 @@ impl ExitGroups {
             matched: Vec::new(),
             slides: 0..0,
             waves: Vec::new(),
-            entered: page.entrances.pose(element).filter(|pose| page.entrances.interval(element).is_none() && pose.opacity > 0. && pose.scale > 0.),
+            entered: page.drawn_tab(element, page.entrances.pose(element).filter(|pose| page.entrances.interval(element).is_none() && pose.opacity > 0. && pose.scale > 0.)),
             id: departure.element.0,
             start: range.start,
             end: range.end,

@@ -20,7 +20,8 @@ extension Screen {
         guard let fieldID = answer.integer(8) else { return }
         let identity = Value.list([page, fieldID, lease].map { .int(Int(truncatingIfNeeded: $0)) })
         (Self.typesEntry, Self.typesCode) = (size == 44, size == 48)
-        let session = identity == Self.rustField.identity ? Self.rustField.shown.session : Self.rustField.shown.session - 1
+        let changed = identity != Self.rustField.identity, session = Self.rustField.shown.session - (changed ? 1 : 0)
+        defer { if changed && Self.rustField.identity == identity { top.releaseKeys(); hostFocus?(rustFieldElement) } }
         if size == 12 || Self.typesEntry || Self.typesCode {
             let frame = answer.rect().map(placement.bounds) ?? .zero, caret = Self.typesCode ? UInt32(answer.count() ?? 0) : 0
             Self.rustField = (identity, RenderedField(session: session, isSecret: true, anchor: caret, caret: caret, frame: frame))
@@ -54,11 +55,11 @@ extension Screen {
     var asksRust: Bool { drawsRustPage && Self.rustKeys && hostedPage != nil && painter.field == nil && painter.timeEntry == nil && hostFocusTarget == nil }
 
     @discardableResult
-    private func findRustField(_ id: String, _ found: Int) -> Bool {
+    func findRustField(_ target: Value, _ found: Int) -> Bool {
         let last = Self.rustTypist
         takeRustKeys(except: self)
         Self.rustTypingScreen = self
-        guard sendRust([[.int(16), .string(id), .int(found)]]) else { if last !== self { Self.rustTypingScreen = nil }; return false }
+        guard sendRust([[.int(16), target, .int(found)]]) else { if last !== self { Self.rustTypingScreen = nil }; return false }
         sendRust([[.int(19)]])
         return true
     }
@@ -67,7 +68,7 @@ extension Screen {
         if leavesRust { leaveRust() }
         if let wanted = wantedFocus, asksRust, hasKeyboard() {
             wantedFocus = nil
-            if let id = wanted.id { findRustField(id, wanted.selectAll ? 1 : 0) } else if !holdsKeyboard, meta("typeFocus")?.asString.map({ findRustField($0, 0) }) != true { findRustField("", 0) }
+            if let id = wanted.id { findRustField(.string(id), wanted.selectAll ? 1 : 0) } else if !holdsKeyboard, meta("typeFocus")?.asString.map({ findRustField(.string($0), 0) }) != true { findRustField(.string(""), 0) }
         }
         guard !wantedShakes.isEmpty, let page = hostedPage?.handle else { return }
         let wanted = wantedShakes
@@ -77,7 +78,7 @@ extension Screen {
             switch item.whole ? LoomShakeMotion.wholePlan(id: item.id, in: runtime.root, silent: item.silent) : LoomShakeMotion.plan(id: item.id, in: runtime.root, silent: item.silent) {
             case .none: continue
             case .beep: Self.beep()
-            case .codeFieldEmptyCell: findRustField(item.id, 2)
+            case .codeFieldEmptyCell: findRustField(.string(item.id), 2)
             case let .element(_, beep), let .whole(_, beep):
                 shakeInRust(item.id, whole: item.whole, page)
                 if beep { Self.beep() }
@@ -88,7 +89,7 @@ extension Screen {
             case let .input(found, silent):
                 shakeInRust(item.id, whole: false, page)
                 guard !silent else { continue }
-                if let id = Self.rustField.identity?.asList?[1].asInt, hostedPage?.handles([found]).first?.id == id { findRustField(item.id, 1) }
+                if let id = Self.rustField.identity?.asList?[1].asInt, hostedPage?.handles([found]).first?.id == id { findRustField(.string(item.id), 1) }
                 Self.beep()
             }
         }
@@ -150,15 +151,18 @@ extension Screen {
     }
 
     private static func leaveRustField() {
+        let prior = rustTypingScreen
         rustTypingScreen = nil
         guard rustField.identity != nil else { return }
+        prior?.hostFocus?(nil)
         rustField = (nil, RenderedField(session: rustField.shown.session))
         RenderWindows.current.publish(RenderedField(session: 0))
     }
 
     func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?) {
         let composing = Self.rustTypist === self && Self.composesInRust
-        if !composing, !takesFocusedKey(name), window?() == true { return }
+        let held = Self.rustTypist === self && top.keepsKey(name, modifiers: modifiers, session: Self.rustField.shown.session, marked: composing)
+        if !held, !takesFocusedKey(name), window?() == true { return }
         let flags = [(1, 17), (2, 18), (4, 19), (16, 20)].reduce(UInt32(0)) { modifiers & $1.0 != 0 ? $0 | 1 << $1.1 : $0 }
         if name == "tab" {
             if Self.rustTypist === self, Self.typesCode, sendRust([[.int(11), .string(name), .null, .int(Int(flags))]]) { return }
@@ -169,8 +173,8 @@ extension Screen {
             return _ = sendRust([[.int(15)]], followsTab: true)
         }
         if Self.rustTypist === self, Self.rustField.identity != nil {
-            let before = rustSelection
-            sendRust([[.int(11), .string(name), name.count == 1 ? .string(name) : .null, .int(Int(flags))]])
+            let before = rustSelection, hostBusy = name == "enter" && hosting.map { $0.parent.isBusy($0.element) } == true
+            sendRust([[.int(11), .string(name), name.count == 1 ? .string(name) : .null, .int(Int(flags) | (hostBusy ? 1 << 31 : 0))]])
             return offerRustSelection(unless: before)
         }
         if !takesFocusedKey(name) { return page(name, back: modifiers & 1 != 0, repeats: modifiers & 32 != 0) }

@@ -8,12 +8,12 @@ final class SceneParticles3DTests: XCTestCase {
     private static let block: SceneGlyph3D = { _, width, height, _ in [UInt8](repeating: 255, count: width * height) }
 
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         var asked: [String] = []
 
         init(_ source: String, trust: LoomTrust = .app) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: trust)
             driver = SceneDriver3D(trust: trust)
             driver.glyphMask = { [unowned self] text, width, height, isBold in
                 asked.append(text)

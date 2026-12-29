@@ -62,7 +62,7 @@ final class FileModuleCacheTests: XCTestCase {
         func titles() throws -> [String] {
             try ["left", "right"].map { name in
                 let data = try Data(contentsOf: output.appendingPathComponent(name + ".loomb"))
-                return LoomRuntime(document: try Document(data: data)).root.style.text
+                return LoomTestPage(document: try Document(data: data)).root.style.text
             }
         }
         XCTAssertEqual(build().compiled, ["left.loom", "right.loom"])
@@ -171,7 +171,7 @@ final class FileModuleCacheTests: XCTestCase {
                 let record = try JSONDecoder().decode(Record.self, from: data)
                 XCTAssertEqual(record.inputs, Array(inputs.dropLast()))
                 let binary = try Data(contentsOf: output.appendingPathComponent(name + ".loomb"))
-                XCTAssertEqual(LoomRuntime(document: try Document(data: binary)).root.style.text, caption + caption)
+                XCTAssertEqual(LoomTestPage(document: try Document(data: binary)).root.style.text, caption + caption)
             }
         }
     }
@@ -237,7 +237,7 @@ final class FileModuleCacheTests: XCTestCase {
         }
         func title(_ id: String) throws -> [UInt8] {
             let bytes = try Data(contentsOf: output.appendingPathComponent(id + ".loomb"))
-            return Array(LoomRuntime(document: try Document(data: bytes)).root.style.text.utf8)
+            return Array(LoomTestPage(document: try Document(data: bytes)).root.style.text.utf8)
         }
         XCTAssertEqual(build().compiled, ["a.loom", "b.loom", "c.loom"])
         XCTAssertEqual(build().compiled, [])
@@ -280,7 +280,7 @@ final class FileModuleCacheTests: XCTestCase {
             let fresh = try LoomCompiler.compileWithSourceMap("Caption()", prelude: prelude)
             XCTAssertEqual(cached.document.encoded(), fresh.document.encoded())
             XCTAssertEqual(cached.sourceMap, fresh.sourceMap)
-            let runtime = LoomRuntime(document: cached.document)
+            let runtime = LoomTestPage(document: cached.document)
             XCTAssertEqual(Array(runtime.root.style.text.utf8), Array(caption.utf8))
         }
     }
@@ -323,7 +323,7 @@ final class FileModuleCacheTests: XCTestCase {
                 if element.style.id == "output" { return element }
                 return element.children.lazy.compactMap(output).first
             }
-            let runtime = LoomRuntime(document: warm.document)
+            let runtime = LoomTestPage(document: warm.document)
             let element = try XCTUnwrap(output(runtime.root))
             XCTAssertEqual(Array(element.style.text.utf8), Array(expected.utf8))
         }

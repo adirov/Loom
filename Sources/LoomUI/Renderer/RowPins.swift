@@ -78,7 +78,7 @@ final class RowPins {
     func update(_ screen: Screen, on page: RustHostedPage, again: () -> Bool) -> Bool {
         moved = false
         var window = state.window
-        if state.before == nil, moves.isEmpty, let (scroll, rows) = list, let old = seen, old.height == scroll.frame.height, old.rows == rows,
+        if state.before == nil, moves.isEmpty, let (scroll, rows, way) = list, way.isEmpty, let old = seen, old.height == scroll.frame.height, old.rows == rows,
            old.offset != scroll.scrollOffset.y, (!screen.runtime.hasHandler("rowPinRows") || window.moved(over: rows, at: scroll.scrollOffset.y, viewport: old.height) == nil),
            page.slidePins([.string("scrollPins"), .double(scroll.scrollOffset.y)], state) {
             let now = LoomRowPinScrollView(scroll: scroll, rows: rows)
@@ -109,11 +109,11 @@ final class RowPins {
         source?.wakeForReading()
         moves = moves.filter { state.placed[$0.key] != nil }
         let list = list
-        seen = list.map { LoomRowPinScrollView(scroll: $0.scroll, rows: $0.rows) }
-        guard let source, let (scroll, rows) = list else { return false }
+        seen = source?.runtime.pageSession?.dirty == true ? nil : list.map { LoomRowPinScrollView(scroll: $0.scroll, rows: $0.rows) }
+        guard let (scroll, rows, way) = list else { return false }
         guard state.before == nil || release != nil else { return noteScroll(LoomRowPinScrollView(scroll: scroll, rows: rows), screen) }
         let runtime = screen.runtime, time = screen.clock.advanced, offset = scroll.scrollOffset.y, viewport = scroll.frame.height
-        let way = source.scrollActions.way(of: scroll, from: time), end = way.last ?? offset
+        let end = way.last ?? offset
         if let changed = state.updateWindow(rows: rows, at: end, viewport: viewport, in: runtime) { return changed }
         let result = state.place(scroll: scroll, rows: rows, scale: screen.painter.scale, heldAlong: way.isEmpty ? [offset] : way, awayAt: end, allowHop: !screen.reducesMotion) { _, step in
             let id = ObjectIdentifier(step.element)
@@ -145,15 +145,15 @@ final class RowPins {
         return screen.runtime.handle("rowPinScroll", [.bool(true)])
     }
 
-    private var list: (scroll: Element, rows: LoomPinRows)? {
+    private var list: (scroll: Element, rows: LoomPinRows, way: [CGFloat])? {
         guard let source, let scroll = source.runtime.root.firstScrollDescendant else { return nil }
         #if LOOM_PORTABLE && !os(Android)
         if RustHostedPage.rustOnly || source.hostedPage != nil {
             guard let page = source.hostedPage, let place = page.places(source.runtime).first(where: { $0.element === scroll })?.place else { return nil }
-            return page.pinRows(place.instance).map { (scroll, $0) }
+            return page.pinRows(place.instance).map { (scroll, $0.0, $0.1) }
         }
         #endif
-        return state.rowCache.rows(of: scroll, in: source.runtime).map { (scroll, $0) }
+        return state.rowCache.rows(of: scroll, in: source.runtime).map { (scroll, $0, source.scrollActions.way(of: scroll, from: source.clock.advanced)) }
     }
 }
 

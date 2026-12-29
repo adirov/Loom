@@ -7,7 +7,6 @@ import XCTest
 
 final class TabLensTests: XCTestCase {
     private let size = CGSize(width: 440, height: 100)
-    private let saved = (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override)
     private var time = 0.0
 
     private static let bar = """
@@ -38,31 +37,39 @@ final class TabLensTests: XCTestCase {
     private static let plain = bar.replacingOccurrences(of: ".glass(radius: 24)", with: "")
     private static let inks = "meta tabGroupInk = \"text\"\nmeta tabGroupSelectedInk = \"accent\"\n"
     private static let elastic = "meta tabGroupElasticSelection = true\n"
+    private static let elasticBar = inks + elastic + bar
+    private static let rowless = elasticBar.replacingOccurrences(of: ".id(\"tabs.items\")", with: "")
+    private static let fading = elasticBar.replacingOccurrences(of: ".id(\"tabs.item.\" + tabs[i])", with: ".id(\"tabs.item.\" + tabs[i]).transition(\"|fade/500/linear\")")
+    static let leaving = fading.replacingOccurrences(of: "\"selected\": index]", with: "\"selected\": index]\n        tabs = [\"b\", \"c\", \"d\"]")
+    private static let three = fading.replacingOccurrences(of: ", \"d\"]", with: "]")
+    private static let leavingLast = three.replacingOccurrences(of: "\"selected\": index]", with: "\"selected\": 1]\n        tabs = [\"a\", \"b\"]")
+    private static let pickedLast = three.replacingOccurrences(of: "\"reorder\": false", with: "\"reorder\": true")
+        .replacingOccurrences(of: "str(to) + \";\" }", with: "str(to) + \";\"\n        tabs = [\"a\", \"c\"] }")
+    static let departures = [leaving, leavingLast, pickedLast]
+    static let comparisonBars = [bar, elasticBar, rowless, fading] + departures
 
     override func setUpWithError() throws {
         prepareDesktopText()
-        time = 0
-        TabGroup.lensEnabled = { true }
+        keepGlass()
+        GlassClock.override = nil
+        hold(TabGroup.lensEnabled, { true }) { TabGroup.lensEnabled = $0 }
         (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
-        GlassClock.override = { [unowned self] in time }
     }
 
-    override func tearDown() {
-        (TabGroup.lensEnabled, GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override) = saved
-    }
-
-    private func group(_ selected: Int, reorder: Bool = false) -> Value {
-        .record(LoomRecord(["selected": .int(selected), "reorder": .bool(reorder), "hidden": .bool(false)]))
-    }
+    private func group(_ selected: Int, reorder: Bool = false, hidden: Bool = false) -> Value { .record(["selected": .int(selected), "reorder": .bool(reorder), "hidden": .bool(hidden)]) }
 
     private func open(_ source: String = bar, _ state: Value? = nil, rightToLeft: Bool = false) throws -> Screen {
+        GlassClock.override = { [unowned self] in time }
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state.map { ["group": $0] } ?? [:], rightToLeft: rightToLeft)
         screen.clock.uptime = { 0 }
         screen.frame(size, scale: 2, time: time)
         return screen
     }
 
-    private func look(_ screen: Screen) throws -> TabLens.Look { try XCTUnwrap(screen.painter.tabs?.look(at: time)) }
+    private func look(_ screen: Screen) throws -> TabLens.Look {
+        var lens = try XCTUnwrap(screen.hostedPage?.observe([.string("tabLens"), .double(time)]))
+        return try TabLens.Look(frame: XCTUnwrap(lens.rect()), size: XCTUnwrap(lens.size()), optics: XCTUnwrap(lens.double()), lift: XCTUnwrap(lens.double()), moves: XCTUnwrap(lens.byte()) == 1)
+    }
 
     @discardableResult
     private func play(_ screen: Screen, _ seconds: Double, _ check: (TabLens.Look) -> Void = { _ in }) throws -> TabLens.Look {
@@ -76,6 +83,10 @@ final class TabLensTests: XCTestCase {
     }
 
     private func item(_ index: Int, _ shift: Int = 0) -> CGPoint { CGPoint(x: 20 + 4 + 98 * index + 49 + shift, y: 50) }
+    private func frame(_ screen: Screen, after pause: Double) {
+        time += pause
+        screen.frame(size, scale: 2, time: time)
+    }
     private func press(_ screen: Screen, _ p: CGPoint) { screen.down(p, button: 0, clicks: 1, modifiers: 0) }
     private func drag(_ screen: Screen, _ p: CGPoint) { screen.move(p, held: true) }
     private func release(_ screen: Screen, _ p: CGPoint) { screen.up(p, button: 0, clicks: 1, modifiers: 0) }
@@ -86,7 +97,7 @@ final class TabLensTests: XCTestCase {
         XCTAssertEqual(look.frame, slot(index), line: line)
         XCTAssertFalse(look.isRaised, line: line)
         XCTAssertFalse(look.moves, line: line)
-        XCTAssertNil(screen.painter.wake, "a bar at rest asks for no frames", line: line)
+        XCTAssertEqual(screen.hostedPage?.isMoving, false, "a bar at rest asks for no frames", line: line)
     }
 
     func testTheLensNeedsTheWishOfTheAppAndGlassThatWorks() throws {
@@ -109,14 +120,14 @@ final class TabLensTests: XCTestCase {
         try assertRests(screen, on: 1)
         press(screen, item(1))
         let early = try play(screen, 0.05)
-        XCTAssertNotNil(screen.painter.wake)
+        XCTAssertEqual(screen.hostedPage?.isMoving, true)
         XCTAssertGreaterThan(early.lift, 0)
         XCTAssertLessThan(early.lift, 1)
         XCTAssertGreaterThan(early.frame.width, slot(1).width)
         let lifted = try play(screen, 3)
         XCTAssertEqual(lifted.frame, slot(1).insetBy(dx: -8, dy: -8))
         XCTAssertEqual([lifted.optics, lifted.lift], [1, 1])
-        XCTAssertNil(screen.painter.wake, "a held lens that stands still asks for no frames")
+        XCTAssertEqual(screen.hostedPage?.isMoving, false, "a held lens that stands still asks for no frames")
         release(screen, item(1))
         let landing = try play(screen, 0.1)
         XCTAssertGreaterThan(landing.optics, landing.lift, "the glass stays longer than the size")
@@ -216,25 +227,25 @@ final class TabLensTests: XCTestCase {
     func testAnotherAnswerOfTheAppEndsThePressAndChangesTheMarker() throws {
         for wish in [true, false] {
             TabGroup.lensEnabled = { wish }
-            let screen = try open(Self.elastic + Self.bar), tabs = try XCTUnwrap(screen.painter.tabs)
+            let screen = try open(Self.elastic + Self.bar), tabs = try XCTUnwrap(screen.hostedPage)
             press(screen, item(2))
-            time += 0.5
-            screen.frame(size, scale: 2, time: time)
-            XCTAssertTrue(tabs.isHeld)
+            frame(screen, after: 0.5)
+            XCTAssertTrue(tabs.hasTab)
             TabGroup.lensEnabled = { !wish }
-            time += 0.5
-            screen.frame(size, scale: 2, time: time)
-            XCTAssertEqual(tabs.hasLens, !wish)
-            XCTAssertFalse(tabs.isHeld)
-            XCTAssertEqual(tabs.marker(at: time).frame, slot(1))
-            XCTAssertEqual(tabs.marker(at: time).plates.map(\.opacity), [0, 0])
-            XCTAssertNil(tabs.pose(of: try XCTUnwrap(screen.element(withId: "tabs.item.c")), at: time))
-            XCTAssertTrue(screen.painter.externalGlassPresses.isEmpty)
+            frame(screen, after: 0.5)
+            XCTAssertEqual(tabs.observe([.string("tabLens"), .double(time)])?.isAtEnd, wish)
+            XCTAssertFalse(tabs.hasTab)
+            let marker = try XCTUnwrap(tabs.tabMarker())
+            XCTAssertEqual(marker.frame, slot(1))
+            XCTAssertEqual(marker.plates.map(\.opacity), [0, 0])
+            XCTAssertEqual(tabs.observe([.string("tabPose"), .string("tabs.item.c")])?.isAtEnd, true)
+            var stretch = try XCTUnwrap(tabs.observe([.string("tabStretch")]))
+            XCTAssertEqual((0..<4).map { _ in stretch.double() }, [1, 1, 0, 0])
             release(screen, item(2))
             XCTAssertEqual(log(screen), "")
             TabGroup.lensEnabled = { wish }
             press(screen, item(2))
-            XCTAssertEqual(tabs.hasLens, wish, "a press asks again")
+            XCTAssertEqual(tabs.observe([.string("tabLens"), .double(time)])?.isAtEnd, !wish, "a press asks again")
         }
     }
 
@@ -251,20 +262,17 @@ final class TabLensTests: XCTestCase {
             }
             press(screen, item(0))
             XCTAssertEqual(stretch(), pulled(0))
-            time += 0.2
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 0.2)
             XCTAssertNotNil(painter.wake)
             drag(screen, item(0, -40))
             XCTAssertEqual(stretch(), pulled(hasLens ? 0 : -40), "a glass bar first lifts, then follows")
-            time += 0.6
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 0.6)
             drag(screen, item(0, -41))
             XCTAssertEqual(stretch(), pulled(-41))
             XCTAssertEqual(painter.swells[ObjectIdentifier(bar)]?.press.pressed, hasLens ? true : nil)
             release(screen, item(0, -41))
             XCTAssertEqual(stretch(), .identity)
-            time += 3
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 3)
             screen.frame(size, scale: 2, time: time)
             XCTAssertNil(stretch())
             XCTAssertNil(painter.swells[ObjectIdentifier(bar)])
@@ -282,8 +290,7 @@ final class TabLensTests: XCTestCase {
             func timing() -> LoomCurve? { screen.painter.externalGlassPresses[ObjectIdentifier(bar)]?.timing }
             press(screen, item(0))
             XCTAssertEqual(timing(), (hasLens ? LoomGlassPressSpringParameters.barLiftOn : .liftOn).curve)
-            time += 0.6
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 0.6)
             drag(screen, item(0, -40))
             XCTAssertEqual(timing(), hasLens ? LoomGlassPressSpringParameters.barLiftOn.curve : nil)
             release(screen, item(0, -40))
@@ -292,17 +299,17 @@ final class TabLensTests: XCTestCase {
     }
 
     func testASecondPressLiftsTheBarFromWhereItIs() throws {
-        let screen = try open(Self.elastic + Self.bar), bar = try XCTUnwrap(screen.element(withId: "tabs"))
-        func scale() -> Double { screen.painter.externalGlassPose(bar, size: bar.layerFrame.size)?.a ?? 1 }
+        let screen = try open(Self.elastic + Self.bar), tabs = try XCTUnwrap(screen.hostedPage)
+        func scale() throws -> Double { var read = tabs.observe([.string("tabStretch")]); return try XCTUnwrap(read?.double()) }
         press(screen, item(0))
         try play(screen, 0.3)
         release(screen, item(0))
         try play(screen, 0.05)
-        let shown = scale()
+        let shown = try scale()
         XCTAssertGreaterThan(shown, 1.01)
         press(screen, item(2))
         screen.frame(size, scale: 2, time: time)
-        XCTAssertEqual(scale(), shown, accuracy: 1e-9)
+        XCTAssertEqual(try scale(), shown, accuracy: 1e-9)
     }
 
     func testAnElasticBarStretchesWithoutGlassToo() throws {
@@ -310,8 +317,7 @@ final class TabLensTests: XCTestCase {
             TabGroup.lensEnabled = { hasLens }
             let screen = try open(Self.elastic + Self.plain), bar = try XCTUnwrap(screen.element(withId: "tabs"))
             press(screen, item(0))
-            time += 1
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 1)
             XCTAssertGreaterThan(try XCTUnwrap(screen.painter.externalGlassPose(bar, size: bar.layerFrame.size)).a, 1)
         }
     }
@@ -355,16 +361,14 @@ final class TabLensTests: XCTestCase {
 
     func testABarThatIsHiddenOrGoneLetsTheIconsOfItsTabsGo() throws {
         let source = Self.inks + Self.bar.replacingOccurrences(of: "state log = \"\"", with: "state log = \"\"\nstate gone = false").replacingOccurrences(of: ".id(\"tabs\")", with: ".id(gone ? \"\" : \"tabs\")")
-        let hidden = Value.record(LoomRecord(["selected": .int(1), "reorder": .bool(false), "hidden": .bool(true)]))
-        for (name, value) in [("group", hidden), ("gone", .bool(true))] {
+        for (name, value) in [("group", group(1, hidden: true)), ("gone", .bool(true))] {
             let screen = try open(source)
             weak var icon: Element?
             icon = try XCTUnwrap(screen.painter.tabs).icons.first
             XCTAssertNotNil(icon, name)
             screen.runtime.set(name, value)
             screen.runtime.set("tabs", .list([]))
-            time += 1
-            screen.frame(size, scale: 2, time: time)
+            frame(screen, after: 1)
             XCTAssertNil(icon, name)
         }
     }
@@ -381,11 +385,9 @@ final class TabLensTests: XCTestCase {
     }
 
     private func shot(_ source: String, dark: Bool = false, _ steps: [Options.Step] = []) throws -> TestPNG.Picture {
+        try XCTSkipUnless(loom_glass_supported())
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
-        let clock = GlassClock.override
-        GlassClock.override = nil
-        defer { GlassClock.override = clock }
+        if dark { screen.wear(try Palette(file: nil, name: "Night")) }
         return try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "2"], steps: steps)))
     }
 
@@ -400,7 +402,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testWithoutTheLensTheBarLooksAsWithoutGlass() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let steps: [[Options.Step]] = [[], pressing(1), pressing(1) + settled(.mouse(3, 200, 50))]
         for dark in [false, true] {
             for (index, steps) in steps.enumerated() {
@@ -417,7 +418,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testAGlassBarMarksTheSelectedTabAtRest() throws {
-        try XCTSkipUnless(loom_glass_supported())
         for dark in [false, true] {
             let rest = try shot(Self.bar, dark: dark), marked = rest.rgb(Int(2 * item(1, -35).x), 100), beside = rest.rgb(Int(2 * item(2, -35).x), 100)
             XCTAssertLessThan(marked.g, beside.g - 8, dark ? "dark" : "light")
@@ -425,14 +425,12 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTheLensOfABarThatStretchesStaysGlass() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let source = Self.elastic + Self.bar, held = try shot(source, pressing(1)), dragged = try shot(source, pressing(1) + settled(.mouse(3, item(1, 4).x, 50)))
         XCTAssertGreaterThan(width(held, around: item(1).x, isGreen), 54)
         XCTAssertEqual(Double(width(dragged, around: item(1).x, isGreen)), Double(width(held, around: item(1).x, isGreen)), accuracy: 3)
     }
 
     func testTheLensEnlargesTheIconBelowItAndKeepsItsColors() throws {
-        try XCTSkipUnless(loom_glass_supported())
         for source in [Self.bar, Self.plain] {
             let rest = try shot(source), pressed = try shot(source, pressing(1))
             XCTAssertEqual(width(rest, around: item(1).x, isGreen), 48)
@@ -442,7 +440,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testALiftedLensBendsWhatLiesBelowItAndHasAnOutlineAndAColoredRim() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let page = "Rect().fill(\"#ffffff\").frame(width: 440, height: 100)", stripe = "\nRect().fill(\"#000000\").frame(width: 6, height: 100).margin(leading: 220)"
         let source = Self.plain.replacingOccurrences(of: page, with: page + stripe).replacingOccurrences(of: "\"reorder\": false", with: "\"reorder\": true").replacingOccurrences(of: "#00c000", with: "#00c00080")
         let left = Int(2 * item(1, -57).x), right = Int(2 * item(1, 57).x)
@@ -456,7 +453,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTabsThatStandInTheGroupItselfLieAboveTheLens() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let source = Self.bar.replacingOccurrences(of: ".id(\"tabs.items\")", with: ""), rest = try shot(source), pressed = try shot(source, pressing(1))
         for picture in [rest, pressed] { XCTAssertEqual(width(picture, around: item(1).x, isGreen), 48) }
         let above = Int(2 * item(1).x) + (48 * pressed.width)
@@ -464,7 +460,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testInABarThatFadesTheMarkerIsFlat() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let source = Self.plain.replacingOccurrences(of: ".id(\"tabs\")", with: ".id(\"tabs\").opacity(0.5)").replacingOccurrences(of: "\"reorder\": false", with: "\"reorder\": true")
         for (name, steps) in [("the selected tab", pressing(1)), ("a picked tab", pressing(0) + settled(.mouse(3, item(1).x, 50)))] {
             let marked = try shot(source, steps)
@@ -477,7 +472,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testCopiesOfABarAreDrawnUnderTheLensToo() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let row = ".id(\"tabs.items\")", size = ".frame(width: 400, height: 48)"
         for (name, source, element) in [("a bar", Self.plain, ".id(\"tabs\")"), ("a bar without a row", Self.plain.replacingOccurrences(of: row, with: ""), ".id(\"tabs\")"), ("a row", Self.plain, row)] {
             for steps in element == row ? [[]] : [[], pressing(1)] {
@@ -488,7 +482,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTheLensColorsTheIconsWithTheInksOfTheDocument() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let source = Self.inks + Self.bar
         for dark in [false, true] {
             let isBlue = { (p: (r: Int, g: Int, b: Int)) in p.b > 170 && p.b > p.r + 60 }
@@ -529,7 +522,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTheInkSlidesWithItsTab() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let icon = "ZStack { Rect().fill(\"#00c000\")", mark = "Rect().fill(\"#ff00ff\").frame(width: 4, height: 24).margin(leading: 65, top: 8)\n"
         let source = Self.inks + Self.bar.replacingOccurrences(of: "on tabRepeat", with: "on drop() { withAnimation(20) { tabs = [\"b\", \"c\", \"d\"] } }\non tabRepeat").replacingOccurrences(of: icon, with: mark + icon)
         let end = { (picture: TestPNG.Picture) in
@@ -548,7 +540,6 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTheColorOfTheSelectedTabHasTheShapeOfTheBentIcon() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let steps = pressing(1) + settled(.mouse(3, item(1, 49).x, 50)), icons = try shot(Self.bar, steps), colored = try shot(Self.inks + Self.bar, steps)
         var missed = 0
         for x in Int(2 * item(1, -8).x) + 10 ..< Int(2 * item(1, 106).x) - 10 {
@@ -558,13 +549,11 @@ final class TabLensTests: XCTestCase {
     }
 
     func testTheLightUnderTheFingerInAnElasticBarFallsOnTheIconsBesideTheLens() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let calm = try shot(Self.inks + Self.bar, pressing(1)), lit = try shot(Self.elastic + Self.inks + Self.bar, pressing(1)), icon = Int(2 * item(2).x)
         XCTAssertGreaterThan(lit.rgb(icon, 100).g, calm.rgb(icon, 100).g + 8)
     }
 
     func testAPickedTabKeepsTheIconsInTheirOwnColors() throws {
-        try XCTSkipUnless(loom_glass_supported())
         let source = Self.inks + Self.bar.replacingOccurrences(of: "\"reorder\": false", with: "\"reorder\": true")
         let picked = try shot(source, pressing(0) + settled(.mouse(3, item(0, 40).x, 50)))
         for tab in [item(0, 40), item(1), item(2)] { XCTAssertGreaterThan(width(picked, around: tab.x, isGreen), 40) }

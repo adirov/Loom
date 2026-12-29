@@ -662,7 +662,16 @@ pub fn count() -> u32 {
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
         let generation = s.generation.wrapping_add(1);
+        let mut blocks = std::mem::take(&mut s.blocks);
+        #[cfg(feature = "desktop")]
+        blocks.retain(|id, _| s.retained.contains_key(id));
+        #[cfg(not(feature = "desktop"))]
+        blocks.clear();
+        blocks.shrink_to_fit();
         *s = State {
+            blocks,
+            #[cfg(feature = "desktop")]
+            retained: std::mem::take(&mut s.retained),
             system: s.system.take(),
             platform: s.platform.take(),
             features: std::mem::take(&mut s.features),

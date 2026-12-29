@@ -102,6 +102,11 @@ final class FlightTests: LoomUITestCase {
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window))
         XCTAssertTrue(LoomFlights.isLanding("send", in: content.window))
         XCTAssertNotNil(self.landing(row, in: list), "the target is lifted above the documents")
+        let replacement = LoomFlightLaunch(id: "send", frame: input.frame, timeout: 0.05)
+        let window = try XCTUnwrap(content.window)
+        XCTAssertTrue(LoomFlights.launch(replacement, in: window, keepingLandings: true))
+        XCTAssertTrue(LoomFlights.launch(replacement, in: window, keepingLandings: true))
+        XCTAssertNotNil(LoomFlights.ghost(named: ghost), "replacing a pending send must preserve the first receiver's overlay")
 
         awaitMain(after: 0.4)
         XCTAssertFalse(LoomFlights.isActive("send", in: content.window))
@@ -136,6 +141,17 @@ final class FlightTests: LoomUITestCase {
         XCTAssertEqual(LoomFlights.overlays[ObjectIdentifier(content.window!)]?.layer?.sublayers?.count, 1, "the snapshot waits at the source")
         awaitMain(after: 0.2)
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window))
+    }
+
+    func testRowArrivingAfterTheDeadlineCannotCatchBeforeTheTimeoutCallback() throws {
+        let content = makeWindow(), list = try view(history, frame: NSRect(x: 0, y: 100, width: 400, height: 300), in: content)
+        let input = try view(composer, frame: NSRect(x: 0, y: 0, width: 400, height: 60), in: content)
+        XCTAssertTrue(input.launchFlight("send", timeout: 0.05))
+        Thread.sleep(forTimeInterval: 0.08)
+        list.set("rows", [1, 2])
+        list.updateNow()
+        XCTAssertTrue(landings(list).isEmpty)
+        XCTAssertFalse(LoomFlights.isActive("send", in: content.window))
     }
 
     func testCancelAndReduceMotion() throws {

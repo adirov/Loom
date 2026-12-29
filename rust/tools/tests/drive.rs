@@ -48,6 +48,38 @@ fn drive_uses_the_nearest_desktop_strings_unless_overridden() {
 }
 
 #[test]
+fn drive_keeps_each_new_finding_once_in_step_order() {
+    let dir = support::Folder::new();
+    let file = dir.join("steps.loom");
+    fs::write(
+        &file,
+        r#"state n = 0
+VStack(spacing: 20) {
+    Button("Go") { n = n + 1 }.frame(width: 100, height: 50).id("go")
+    Button("X") { }.frame(width: 18, height: 16).id("initial")
+    if n == 1 { Button("Y") { }.frame(width: 18, height: 16).id("first") }
+    if n == 2 { Button("Z") { }.frame(width: 18, height: 16).id("second") }
+}"#,
+    )
+    .unwrap();
+    let steps = r#"[{"press":"go"},{"advance":0},{"press":"go"},{"press":"go"}]"#;
+    let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+        .arg("drive")
+        .arg(file)
+        .args(["--steps", steps, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let report = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+    let findings = report.field("findings").as_list().unwrap();
+    let elements: Vec<_> = findings
+        .iter()
+        .map(|f| f.string("element").unwrap())
+        .collect();
+    assert_eq!(elements, ["first", "second"]);
+}
+
+#[test]
 fn both_drivers_place_nested_rows_at_the_requested_scale() {
     let dir = support::Folder::new();
     let file = dir.join("rows.loom");
@@ -80,6 +112,7 @@ HStack(spacing: 0, alignment: .center) {
             (Some("0.5"), 9),
             (Some("1"), 9),
             (Some("1.25"), 8),
+            (Some("0x1.4"), 8),
             (Some("1.5"), 9),
             (Some("2"), 10),
             (Some("4"), 10),

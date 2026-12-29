@@ -271,3 +271,29 @@ fn shaders_fill_or_cover_their_element_and_count_their_own_time() {
     assert_eq!(fills("aurora"), Some(card + 3));
     assert_eq!((page.scene.shaders.len(), steps.len()), (3, card + 5));
 }
+
+#[test]
+fn hosted_card_samples_follow_the_space_and_survive_an_idle_frame() {
+    use std::sync::{Arc, Mutex};
+    let bytes = bytes();
+    let surface = |now| page::Surface { viewport: VIEWPORT, now, ..Default::default() };
+    let mut live = page::Page::open_owned(&bytes, Trust::App, &[], &[], surface(0.), &mut Cells).unwrap();
+    let points = Arc::new(Mutex::new(Vec::new()));
+    let sample = |points: Arc<Mutex<Vec<f64>>>| move |name: &str, ys: &[f64]| {
+        assert_eq!(name, "card");
+        points.lock().unwrap().extend_from_slice(ys);
+        Some(ys.iter().map(|y| [y / 1000.; 4]).collect())
+    };
+    live.set_gradient_spaces(1, vec![("card", 0., 1)], sample(points.clone()));
+    live.step(&[], &[], surface(1.), &mut Cells).unwrap();
+    let initial = std::mem::take(&mut *points.lock().unwrap());
+    assert_eq!(initial.len(), 4);
+    assert_eq!(initial[2] - initial[0], 50.);
+    live.step(&[], &[], surface(2.), &mut Cells).unwrap();
+    assert!(points.lock().unwrap().is_empty());
+    live.set_gradient_spaces(2, vec![("card", 40., 1)], sample(points.clone()));
+    live.step(&[], &[], surface(3.), &mut Cells).unwrap();
+    assert_eq!(*points.lock().unwrap(), initial.iter().map(|y| y + 40.).collect::<Vec<_>>());
+    live.set_gradient_spaces(2, Vec::new(), |_, _| panic!());
+    live.step(&[], &[], surface(4.), &mut Cells).unwrap();
+}

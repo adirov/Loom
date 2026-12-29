@@ -13,7 +13,7 @@ final class HoverHandlerTests: XCTestCase {
     """
 
     private final class Pointer {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let handler: LoomHoverHandler
         var events: [String] = []
         var searches = 0
@@ -22,11 +22,11 @@ final class HoverHandlerTests: XCTestCase {
         var onSearch: ((Pointer) -> Void)?
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
             handler = LoomHoverHandler()
         }
 
-        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id)) }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.element(id)) }
 
         func update(_ id: String?, _ x: CGFloat = 0, _ y: CGFloat = 0, _ cause: LoomHoverHandler.Cause = .move) throws {
             handler.update(try id.map { (try element($0), CGPoint(x: x, y: y)) }, cause: cause, leavingAt: { _ in leave }, perform: { _, e, arguments in

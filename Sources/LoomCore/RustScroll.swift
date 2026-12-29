@@ -61,7 +61,7 @@ package struct LoomRustPlace {
     }
 
     package func distance(deferred: Bool) -> CGFloat? {
-        guard let element, element.rendered else { return nil }
+        guard let element, element.rendered || element.scrollPosition != 0 else { return nil }
         if !deferred, shift == 0, let rows, let row, rows.offsetsLaidOut, let place = rows.verticalListPlace, place.scroll === element, row.index <= rows.rowOffsets.count {
             let top = row.index < rows.rowOffsets.count ? rows.rowOffsets[row.index] : rows.totalHeight
             return loom_slide_delta(element.scrollPosition, offset.x, offset.y, false, row.place, top, place.top)

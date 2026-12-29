@@ -44,6 +44,13 @@ final class LoomGradientSpaces<Layer: LoomGradientSpaceLayer> {
 
     var hasBindings: Bool { !bindings.isEmpty }
 
+    var count: Int { spaces.count }
+    var registrations: [(name: String, offset: CGFloat, generation: Int)] {
+        spaces.map { ($0.key, $0.value.offset, $0.value.generation) }
+    }
+
+    func color(in name: String) -> ((CGFloat) -> Layer.Color)? { spaces[name]?.color }
+
     func set(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> Layer.Color) {
         generation &+= 1
         spaces[name] = Space(offset: offset, color: color, generation: generation)

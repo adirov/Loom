@@ -8,7 +8,7 @@ use crate::{
         hit::{HitWalk, stops_click},
         reorder::{self, Drag, Fate, Mode, Phase},
     },
-    display::{Affine, Ink},
+    display::{Affine, Ink, Shell},
     identity::InstanceId,
     layout::{
         page::{PageLayout, TextHost},
@@ -81,6 +81,7 @@ pub(crate) struct RowCanvas {
     pub origin: [f64; 2],
     pub ink: Ink,
     pub turn: Affine,
+    pub viewport: Option<(u32, Shell, Affine)>,
     pub opacity: f64,
 }
 

@@ -156,6 +156,7 @@ pub struct ControlPage {
     projected: Vec<(usize, Frame, Option<u32>)>,
     nodes: Vec<HitNode>,
     poses: Vec<ProjectivePose>,
+    content_poses: Vec<super::hit::Affine>,
     revision: u64,
     targets: Vec<Target>,
     cursors: Vec<String>,
@@ -965,6 +966,7 @@ impl ControlPage {
     }
 
     pub(crate) fn sync_drawn(&mut self, session: &Session<'_>, page: &mut PageLayout, scene: Option<&crate::display::Scene>) -> Result<()> {
+        self.scale = page.layout.scale;
         let physics = scene.filter(|s| s.physics_worlds().is_some());
         self.restore_projected();
         page.follow_page();
@@ -994,6 +996,7 @@ impl ControlPage {
         self.by_element.resize(page.layout.tree.nodes.len(), NIL);
         self.nodes.clear();
         self.poses.clear();
+        self.content_poses.clear();
         self.paths.clear();
         self.own_poses.clear();
         self.focus.clear();
@@ -1149,6 +1152,15 @@ impl ControlPage {
             }
             let mut pose = page.pose(e);
             let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
+            if effects.is_some_and(|fx| fx.has_camera())
+                && let Some([x, y, zoom]) = physics.and_then(|scene| scene.body_camera(item.identity))
+                && zoom > 0.
+            {
+                node.content_pose = Some(self.content_poses.len() as u32);
+                self.content_poses.push(super::hit::Affine {
+                    a: 1. / zoom, b: 0., c: 0., d: 1. / zoom, tx: -x / zoom, ty: -y / zoom,
+                });
+            }
             if effects.is_some_and(|fx| fx.has_body()) && let Some(scene) = physics {
                 if let Some([x, y, cos, sin]) = scene.body_pose(item.identity) {
                     pose.offset = [x, y];
@@ -1691,7 +1703,7 @@ impl ControlPage {
                 offsets: &[],
                 grid_starts: &[],
                 row_edges: &[],
-                content_poses: &[],
+                content_poses: &self.content_poses,
             },
             targets: &mut self.targets,
             sliders: &mut self.sliders,
@@ -1733,7 +1745,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let mut walk = super::hit::HitWalk::default();
         walk.foreground_hit(&tree, root, point, |i| tree.nodes[i as usize].above_natives)
@@ -1797,7 +1809,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let targets = &self.targets;
         let cursors = &self.cursors;
@@ -1904,8 +1916,16 @@ impl ControlPage {
         self.slid_frame(instance, None)
     }
 
-    pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<crate::model::Frame> {
-        self.placed(instance, self.nodes.get(instance as usize)?.frame, slide, None, |node, frame| self.posed(node, frame))
+    pub fn slid_frame(&self, instance: u32, slide: Option<crate::page::Scroll>) -> Option<Frame> {
+        self.slid_part(instance, self.nodes.get(instance as usize)?.frame, slide)
+    }
+
+    pub(crate) fn inset_scroll_frame(&self, instance: u32, slide: Option<crate::page::Scroll>, top: f64, bottom: f64) -> Option<Frame> {
+        let mut frame = self.nodes.get(instance as usize)?.frame;
+        frame.y += top;
+        frame.height -= top + bottom;
+        if frame.height <= 0. { return None }
+        self.slid_part(instance, frame, slide)
     }
 
     pub(crate) fn unposed_frame(&self, instance: u32) -> Option<Frame> {
@@ -1927,7 +1947,11 @@ impl ControlPage {
     }
 
     fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
-        self.placed(instance, part, None, None, |node, frame| self.posed(node, frame))
+        self.slid_part(instance, part, None)
+    }
+
+    fn slid_part(&self, instance: u32, part: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
+        self.placed(instance, part, slide, None, |node, frame| self.posed(node, frame))
     }
 
     fn placed(
@@ -2190,7 +2214,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let targets = &self.targets;
         let hit = walk.first(&tree, 0, point, |hit| {
@@ -2434,7 +2458,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let targets = &self.targets;
         let hit = walk.first(&tree, 0, point, |hit| {
@@ -2619,7 +2643,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let targets = &self.targets;
         let hit = walk.first(&tree, 0, point, |hit| {
@@ -2783,7 +2807,7 @@ impl ControlPage {
             offsets: &[],
             grid_starts: &[],
             row_edges: &[],
-            content_poses: &[],
+            content_poses: &self.content_poses,
         };
         let targets = &self.targets;
         let hit = walk.first(&tree, 0, point, |hit| {

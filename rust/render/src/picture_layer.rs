@@ -82,6 +82,10 @@ impl PictureLayer {
         self.0.canvas().whole()
     }
 
+    pub fn used(&self) -> &Area {
+        self.0.canvas().used()
+    }
+
     pub fn image(&self) -> Option<loom_pixels::Image<'_>> {
         let area = self.area();
         let width = usize::try_from(area.columns.end - area.columns.start).ok()?;

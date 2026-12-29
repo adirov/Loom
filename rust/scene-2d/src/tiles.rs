@@ -303,6 +303,9 @@ impl Tiles {
     fn hit(&self, p: Point, layer: Option<&str>) -> Option<(usize, Cell)> {
         Some((layer_index(&self.map, layer)?, self.layout.tile(p)?))
     }
+    pub fn change(&self, index: usize) -> u64 {
+        self.slots.get(index).map_or(0, |slot| slot.change)
+    }
     pub fn tile(&self, p: Point, layer: Option<&str>) -> Option<u32> {
         let (i, [x, y]) = self.hit(p, layer)?;
         Some(self.map.layers[i].gid(x as i64, y as i64) & GID_MASK)

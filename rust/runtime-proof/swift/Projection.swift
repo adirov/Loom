@@ -36,12 +36,29 @@ func value(_ v: Value) -> String {
 }
 
 final class FixedMeasure: TextMeasurer {
+    #if !canImport(CoreText)
+    static let queries = ["text.measure", "text.size", "text.drawingSize"].map { name in
+        (name, { (args: [Value], _: LoomEnvironment?) -> Value in
+            guard let source = args.first, !source.isNull else { return .null }
+            let text = source.asString ?? LoomSpans.plainText(source), drawn = name == "text.drawingSize"
+            guard !text.isEmpty else { return LoomTextMeasure.sizeValue(0, 0, lines: drawn ? nil : 0) }
+            let width = drawn ? .greatestFiniteMagnitude : LoomTextMeasure.width(args.count > 2 ? args[2] : nil)
+            let limit = drawn ? nil : args.count > 3 ? args[3].asInt : nil
+            let size = cells(text, maxWidth: width, lineLimit: limit ?? 0)
+            return LoomTextMeasure.sizeValue(size.width, size.height, lines: drawn ? nil : Int(size.height) / 16)
+        })
+    }
+    #endif
+
     func measureText(_ e: Element, maxWidth: CGFloat) -> CGSize {
-        let text = e.style.spans.isNull ? e.style.text : LoomSpans.plainText(e.style.spans)
+        Self.cells(e.style.spans.isNull ? e.style.text : LoomSpans.plainText(e.style.spans), maxWidth: maxWidth, lineLimit: e.style.lineLimit)
+    }
+
+    static func cells(_ text: String, maxWidth: CGFloat, lineLimit: Int) -> CGSize {
         let columns = max(1, min(1_000_000, Int(min(8_000_000, max(0, maxWidth)) / 8)))
         let lengths = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.utf16.count }
         let rows = lengths.reduce(0) { $0 + max(1, ($1 + columns - 1) / columns) }
-        return CGSize(width: min(columns, lengths.max() ?? 0) * 8, height: min(rows, e.style.lineLimit > 0 ? e.style.lineLimit : rows) * 16)
+        return CGSize(width: min(columns, lengths.max() ?? 0) * 8, height: min(rows, lineLimit > 0 ? lineLimit : rows) * 16)
     }
     func imageSize(_ e: Element) -> CGSize { CGSize(width: 16, height: 16) }
 }
@@ -232,8 +249,8 @@ struct Snapshot {
             var parent = parent
             if let role = reader.role(of: e) {
                 let path = paths[ObjectIdentifier(e)]!, spoken = reader.spoken(e, role: role)
-                let waits = sequence(first: e, next: \.parent).contains { $0.style.busy }
-                let actions = waits ? [] : LoomNamedAction.offered(by: e).map { list(["i\($0.index)", string($0.name)]) }
+                let entry = e.kind == .keyEntry && !e.style.secure && e.style.secretField.isEmpty
+                let actions = e.isInBusySubtree ? nil : LoomNamedAction.offered(by: e).map { list(["i\($0.index)", string($0.name)]) }
                 let moves = e.reorderableRow.flatMap { loop, moved -> [ReorderMove.Action]? in
                     guard let index = loop.reorderIndex(of: moved), let range = loop.movableRange(around: index, reach: 1) else { return nil }
                     return ReorderMove.actions(from: index, in: range, horizontal: moved.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { runtime.environment?.localized($0) }
@@ -243,11 +260,11 @@ struct Snapshot {
                 case .chartLegend where !e.style.disabled: ChartAccessibility.seriesSteps(ChartData.parse(x: .null, series: e.style.series, includeValues: false).series)
                 default: []
                 }
-                let offered = waits ? [] : LoomAccessibilityActions(for: e, moves: moves ?? [], charts: charts).names.map(string)
+                let offered = actions == nil ? [] : LoomAccessibilityActions(for: e, moves: moves ?? [], charts: charts).names.map(string)
                 for (name, data) in [
                     ("parent", parent), ("role", string(String(describing: spoken.state ?? role))), ("label", string(spoken.label)),
-                    ("value", spoken.value.map(string) ?? "n"), ("number", spoken.number.map(bits) ?? "n"), ("on", spoken.isOn.map { value(.bool($0)) } ?? "n"),
-                    ("help", string(spoken.help)), ("enabled", value(.bool(!e.style.disabled))), ("actions", list(actions)), ("offered", list(offered)),
+                    ("value", entry ? string(e.style.text) : spoken.value.map(string) ?? "n"), ("number", spoken.number.map(bits) ?? "n"), ("on", spoken.isOn.map { value(.bool($0)) } ?? "n"),
+                    ("help", string(entry && !e.style.accessibilityValue.text.isEmpty ? e.style.accessibilityValue.text : spoken.help)), ("enabled", value(.bool(!e.style.disabled))), ("actions", list(actions ?? [])), ("offered", list(offered)),
                 ] { row(path, "access." + name, data) }
                 if !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) { return }
                 parent = path

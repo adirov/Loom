@@ -30,6 +30,7 @@ fn selectors_read_geometry_ancestry_style_and_state() {
         ("kind=text and width>0", &["title", "label"][..]),
         ("kind=text and truncated", &["title"]),
         ("ancestor=page and width<=60", &["0.1", "label"]),
+        ("x=0x0p1024 and width>0x1.4p6", &["page"]),
         ("parent=button", &["label"]),
         ("component=Header", &["title"]),
         ("overlaps=title", &["0.1"]),

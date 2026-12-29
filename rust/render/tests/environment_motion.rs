@@ -438,15 +438,6 @@ fn differences(
 }
 
 const KNOWN: &[&str] = &[
-    "scale step 4 600:double position: Swift x=8 Rust x=4",
-    "scale step 4 600:double next frame: Swift no Rust yes",
-    "scale step 4 600:double pixels: Swift 8xwwwwwwwwwwwwwwwwrrrrrrrrwwwwwwww Rust 8xwwwwwwwwrrrrrrrrwwwwwwwwwwwwwwww",
-    "scale step 5 850:frame position: Swift x=8 Rust x=6",
-    "scale step 5 850:frame next frame: Swift no Rust yes",
-    "scale step 5 850:frame pixels: Swift 8xwwwwwwwwwwwwwwwwrrrrrrrrwwwwwwww Rust 8xwwwwwwwwwwwwrrrrrrrrwwwwwwwwwwww",
-    "scale step 6 850:single position: Swift x=8 Rust x=6",
-    "scale step 6 850:single next frame: Swift no Rust yes",
-    "scale step 6 850:single pixels: Swift 4xwwwwwwwwrrrrwwww Rust 4xwwwwwwrrrrwwwwww",
     "direction step 3 600:rtl next frame: Swift no Rust yes",
     "direction step 4 850:frame next frame: Swift no Rust yes",
     "direction step 5 850:ltr position: Swift x=8 Rust x=4",

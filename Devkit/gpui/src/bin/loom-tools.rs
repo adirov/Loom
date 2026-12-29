@@ -18,6 +18,10 @@ use loom_tools::{
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    loom_tools::driver::with_deep_stack(run)
+}
+
+fn run() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     loom_tools::driver::run_with_captures(
         &args,

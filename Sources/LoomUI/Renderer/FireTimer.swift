@@ -4,17 +4,11 @@ import LoomCoreAnimation
 import LoomGeometry
 
 final class FireTimer {
-    private(set) var state = FireTimerState()
-    private(set) var inks: [Ink] = []
-    private(set) var overlay: LoomFireTimerSparksSimulation?
-    private var blend = FireTimerBlend([])
-    private var key: (UInt64, Int) = (.max, 0)
-    private var startupSparkTime: Double?
-    private var shotRandom = LoomParticleRandom(0)
+    private(set) var state = FireTimerState(), inks: [Ink] = [], overlay: LoomFireTimerSparksSimulation?
+    private var blend = FireTimerBlend([]), key: (UInt64, Int) = (.max, 0)
+    private var startupSparkTime: Double?, shotRandom = LoomParticleRandom(0)
 
-    static func of(_ e: Element) -> FireTimer {
-        e.drawn(by: FireTimer())
-    }
+    static func of(_ e: Element) -> FireTimer { e.drawn(by: FireTimer()) }
 
     func update(_ e: Element, _ palette: Palette, _ generation: Int, wall: Double) {
         let key = (UInt64(e.styleStamp), generation)

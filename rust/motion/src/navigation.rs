@@ -43,15 +43,20 @@ pub struct NavigationPlan {
 }
 
 impl NavigationPlan {
+    pub fn continuous_distance(viewport: f64) -> f64 {
+        viewport * 2.
+    }
+
     pub fn new(jump: Jump) -> Self {
         let Jump { presented, target, viewport, furthest, replacing, .. } = jump;
         let distance = (presented - target).abs();
         let origin = if replacing { presented } else { jump.old };
         let far = distance > viewport;
         let to_bottom = target >= furthest - TOLERANCE;
-        let settle_may_near = far && to_bottom && distance <= 2.0 * viewport;
+        let continuous = distance <= Self::continuous_distance(viewport);
+        let settle_may_near = far && to_bottom && continuous;
         let start = if presented < target { target - viewport } else { target + viewport };
-        let far_from = clamped(start, furthest);
+        let far_from = clamped(if far && continuous { presented } else { start }, furthest);
         Self {
             origin,
             far,
@@ -187,6 +192,8 @@ mod tests {
         assert!((far.trail_until - 10.4).abs() < 1e-9);
         assert_eq!(far.start(true), -300.0);
 
+        let across = NavigationPlan::new(jump(600., 600., 200.));
+        assert_eq!(across.start(true), -600.);
         let settle = NavigationPlan::new(Jump { now: 5.0, ..jump(650.0, 650.0, 1000.0) });
         assert!(settle.far && settle.settle_may_near && !settle.resets_residuals && settle.to_bottom);
         assert!(!settle.is_far_after_settling(650.0, 800.0, 200.0));

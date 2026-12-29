@@ -22,6 +22,12 @@ public final class LoomSurfaceGradientSpaces: LoomGradientSpaceStore {
     private var room = 32
     private var version = 0
 
+    package var revision: (version: Int, count: Int) { (version, spaces.count) }
+    package var registrations: [(name: String, offset: CGFloat, generation: Int)] {
+        spaces.registrations
+    }
+    package func color(in name: String) -> ((CGFloat) -> LoomColor)? { spaces.color(in: name) }
+
     public func colors(of element: Element, gradient: Value, top: CGFloat, height: CGFloat) -> [LoomColor]? {
         guard case let .record(g) = gradient, let name = g["space"]?.asString, !name.isEmpty else { return nil }
         let slot = slot(element), laid = Self.laid(element)

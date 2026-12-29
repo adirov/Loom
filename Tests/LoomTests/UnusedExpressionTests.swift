@@ -31,7 +31,7 @@ final class UnusedExpressionTests: XCTestCase {
         """
         let (whole, written) = try written(source)
         XCTAssertLessThan(written.exprs.count, whole.exprs.count)
-        XCTAssertEqual(texts(LoomRuntime(document: written, trust: .app)), texts(LoomRuntime(document: whole, trust: .app)))
+        XCTAssertEqual(texts(LoomTestPage(document: written, trust: .app).root), texts(LoomTestPage(document: whole, trust: .app).root))
     }
 
     func testEveryKindOfActionIsWrittenAsIfTheUnusedPartsWereNeverThere() throws {

@@ -5,7 +5,7 @@ import XCTest
 
 final class SceneDriverEmitterTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         var sprites: [String: SceneSprite3D] = [:]
 
@@ -18,7 +18,7 @@ final class SceneDriverEmitterTests: XCTestCase {
                 \(nodes)
             }.frame(width: 96, height: 96)
             """
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: trust)
             try sync()
         }
 

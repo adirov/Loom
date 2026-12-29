@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-@testable import Loom2D
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -12,6 +11,9 @@ final class GameTests: SteppedScreenTestCase {
 
     private static let art = """
     import p2d
+    state picked = 0
+    on tile(x, y, gid) { p2d.setTile(x, y, gid) }
+    on checkTile(x, y) { picked = p2d.tile(x, y) }
     pixels heroArt(palette: ["r": "#ff0000", "b": "#0000ff", "g": "#00ff00"], size: [4, 2], data: "rbgg rbgg")
     pixels tiles(palette: ["g": "#00ff00", "y": "#ffff00"], size: [4, 2], data: "ggyy ggyy")
     spritesheet hero(image: "heroArt", frame: 2, clips: ["idle": ["frames": [0], "fps": 0], "walk": ["frames": [0, 1], "fps": 10], "hop": ["frames": [1], "fps": 10, "loop": false], "turn": ["frames": [0, 1], "fps": 2, "loop": false]])
@@ -21,9 +23,7 @@ final class GameTests: SteppedScreenTestCase {
 
     private func open(_ source: String) throws -> Screen {
         GlassHost.capturing = false
-        let screen = try make(source)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        return try super.open(source)
     }
 
     private func shot(_ body: String, scale: Int = 1, _ steps: [String] = []) throws -> Data {
@@ -102,15 +102,12 @@ final class GameTests: SteppedScreenTestCase {
         XCTAssertEqual(screen.window(card).apply(CGPoint(x: 0, y: 0)), CGPoint(x: 80, y: 60))
         XCTAssertEqual(screen.window(card).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
         XCTAssertEqual(Painter.window(card, screen.painter.bodies).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
-        func press(_ p: CGPoint) {
-            screen.click(p)
-        }
-        press(CGPoint(x: 118, y: 98))
+        screen.click(CGPoint(x: 118, y: 98))
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
-        press(CGPoint(x: 125, y: 98))
-        press(CGPoint(x: 78, y: 98))
+        screen.click(CGPoint(x: 125, y: 98))
+        screen.click(CGPoint(x: 78, y: 98))
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
-        press(CGPoint(x: 10, y: 10))
+        screen.click(CGPoint(x: 10, y: 10))
         XCTAssertEqual(screen.runtime.value(of: "fixed"), .int(1))
         let start = screen.window(ball).apply(CGPoint(x: 10, y: 10))
         XCTAssertEqual(start.x, 20, accuracy: 0.001)
@@ -129,108 +126,104 @@ final class GameTests: SteppedScreenTestCase {
         state clip = "idle"
         VStack { if shown { \(world("Tilemap(\"level\", scale: 10); Sprite(\"hero\", clip: clip).offset(x: 60, y: 40)")) } }
         """)
-        let pictures = try XCTUnwrap(screen.gamePictures)
         run(screen, 0.2)
-        XCTAssertEqual(pictures.count, 2)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.count, 2)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.requests, 0)
         XCTAssertNil(screen.clock.next)
         set(screen, "clip", .string("walk"))
-        XCTAssertEqual(screen.clock.frames.count, 1)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.requests, 1)
         run(screen, 0.3)
-        XCTAssertEqual(pictures.count, 3)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.count, 3)
         set(screen, "clip", .string("idle"))
         run(screen, 0.1)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.requests, 0)
         set(screen, "shown", .bool(false))
-        XCTAssertEqual(pictures.count, 0)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.count, 0)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.requests, 0)
     }
 
     private func pixel(at x: UInt32, _ draw: @escaping () -> Void) throws -> Data {
-        try paintedData(size) { _ in
-            draw()
-            loom_host_cut(x, 0, 1, 1)
-        }
+        try paintedData(size) { _ in draw(); loom_host_cut(x, 0, 1, 1) }
     }
 
     func testNewEditsDoNotStarveADeferredTile() throws {
         let map = "tilemap wide(tileset: \"tiles\", tile: 1, columns: 4, legend: [\"#\": 0], data: \"\(String(repeating: "#", count: 112))\")\n"
         let screen = try open(Self.art + map + world("Tilemap(\"wide\")"))
-        let pictures = try XCTUnwrap(screen.gamePictures)
-        let physics = try XCTUnwrap(screen.physicsSimulation)
         func edit(_ count: Int, _ gid: Int) {
-            for chunk in 0..<count { physics.perform("p2d.setTile", [.int(16 * chunk), .int(0), .int(gid)]) }
+            for chunk in 0..<count { screen.runtime.handle("tile", [.int(16 * chunk), .int(0), .int(gid)]) }
             run(screen, 1.0 / 60)
         }
-        XCTAssertEqual(pictures.drawn, 7)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 7)
         edit(7, 3)
-        XCTAssertEqual(pictures.drawn, 13)
-        XCTAssertEqual(physics.query("p2d.tile", [.int(96), .int(0)]), .int(3))
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 13)
+        screen.runtime.handle("checkTile", [.int(96), .int(0)])
+        XCTAssertEqual(screen.runtime.value(of: "picked"), .int(3))
         var gid = 1
         let actual = try pixel(at: 96) {
-            let before = pictures.drawn
+            let before = screen.hostedPage?.gameStats?.drawn ?? -1
             edit(6, gid)
-            XCTAssertEqual(pictures.drawn - before, 6)
+            XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - before, 6)
             gid = gid == 1 ? 3 : 1
         }
         let expected = try pixel(at: 96) { Canvas().fill(CGRect(x: 96, y: 0, width: 1, height: 1), Ink(1, 1, 0)) }
         XCTAssertEqual(actual, expected)
         run(screen, 0.1)
         XCTAssertNil(screen.clock.next)
-        XCTAssertTrue(screen.clock.frames.isEmpty)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.requests, 0)
     }
 
     func testSplitTileRedrawsFollowTheVisibleParts() throws {
-        let screen = try open(Self.art + world("Tilemap(\"level\").id(\"map\")"))
-        let pictures = try XCTUnwrap(screen.gamePictures)
-        let physics = try XCTUnwrap(screen.physicsSimulation)
-        let map = try element(screen, "map")
-        var turn = screen.painter.turn
+        let screen = try open(Self.art + """
+        state zoom = 1
+        state left = 0
+        Physics(gravity: [0, 0], bounds: false) {
+            ZStack(align: .topLeading) { Tilemap("level").id("map") }
+                .frame(width: 32, height: 32).scale(x: zoom, y: 1).offset(x: 16 * (zoom - 1) - left)
+        }.frame(width: 8192, height: 32).clip()
+        """)
         func paint(_ scale: Double, from left: Double = 0) -> Bool {
-            turn += 1
-            var canvas = Canvas()
-            canvas.t = Affine.scale(scale, 1)
-            let visible = Area(left: left, top: 0, right: 8192, bottom: 32)
-            defer { pictures.finish(turn: turn) }
-            return pictures.paint(map, canvas, .zero, turn: turn, visible: visible)
+            screen.runtime.set("zoom", .double(scale))
+            screen.runtime.set("left", .double(left))
+            time += 1.0 / 60
+            screen.frame(CGSize(width: 8192, height: 32), scale: 1, time: time)
+            return screen.hostedPage?.gameStats?.pending == false
         }
-        let initial = pictures.drawn
+        let initial = try XCTUnwrap(screen.hostedPage?.gameStats?.drawn)
         XCTAssertTrue(paint(256))
-        XCTAssertEqual(pictures.drawn - initial, 8)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 8)
         for gid in [2, 1] {
-            physics.perform("p2d.setTile", [.int(0), .int(0), .int(gid)])
+            screen.runtime.handle("tile", [.int(0), .int(0), .int(gid)])
             XCTAssertFalse(paint(256))
         }
-        XCTAssertEqual(pictures.drawn - initial, 20)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 20)
         XCTAssertTrue(paint(256, from: 6145))
-        XCTAssertEqual(pictures.drawn - initial, 20)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 20)
         XCTAssertTrue(paint(128))
-        XCTAssertEqual(pictures.drawn - initial, 24)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 24)
         XCTAssertTrue(paint(256))
-        XCTAssertEqual(pictures.drawn - initial, 26)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 26)
         XCTAssertTrue(paint(256))
-        XCTAssertEqual(pictures.drawn - initial, 26)
+        XCTAssertEqual((screen.hostedPage?.gameStats?.drawn ?? -1) - initial, 26)
     }
 
     func testAPannedMapIsNotDrawnAgain() throws {
         let screen = try open(Self.art + "state x = 80\nstate zoom = 1\n" + world("Tilemap(\"level\", scale: 10.3).id(\"map\")", ", camera: .fixed(at: [x, 60], zoom: zoom)"))
-        let pictures = try XCTUnwrap(screen.gamePictures)
-        XCTAssertEqual(pictures.drawn, 1)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 1)
         for step in 1...40 { set(screen, "x", .double(80 - Double(step) * 0.37)) }
-        XCTAssertEqual(pictures.drawn, 1)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 1)
         for step in 1...20 { set(screen, "zoom", .double(1 + Double(step) * 0.01)) }
-        XCTAssertEqual(pictures.drawn, 1)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 1)
         run(screen, 0.1)
-        XCTAssertEqual(pictures.drawn, 2)
-        screen.physicsSimulation?.perform("p2d.setTile", [.int(5), .int(5), .int(2)])
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 2)
+        screen.runtime.handle("tile", [.int(5), .int(5), .int(2)])
         run(screen, 0.1)
-        XCTAssertEqual(pictures.drawn, 3)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.drawn, 3)
     }
 
     func testAPageWithoutAGameKeepsNoPictures() throws {
-        XCTAssertNil(try open("Text(\"plain\")").gamePictures)
+        XCTAssertNil(try open("Text(\"plain\")").hostedPage?.gameStats)
         let screen = try open("import p2d\nPhysics { Rect().frame(width: 10, height: 10).body(.dynamic) }")
         run(screen, 0.1)
-        XCTAssertEqual(screen.gamePictures?.count, 0)
+        XCTAssertEqual(screen.hostedPage?.gameStats?.count, 0)
     }
 }

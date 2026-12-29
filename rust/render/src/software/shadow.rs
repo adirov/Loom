@@ -2,14 +2,14 @@
 //! (moved by the offset, grown by the spread, with its corners) filled with
 //! the colour and blurred by a Gaussian whose sigma is the blur in points.
 
-use super::{PaintError, Painter, corners};
+use super::{PaintError, Painter, blur::Soft, corners};
 use crate::{
     Frame,
     geometry::{Affine, Edges},
-    list::{Error, Shadow},
+    list::Shadow,
     picture_layer::{CornerClip, PictureLayer},
 };
-use loom_pixels::{Area, Blur, Place, Round, blur, bytes, floats, polygon_coverage, round_coverage};
+use loom_pixels::{Area, Place, Round, polygon_coverage, round_coverage};
 
 impl Painter<'_> {
     pub(super) fn box_shadow(&self, image: &mut PictureLayer, shadow: Shadow, clip: Edges) -> Result<(), PaintError> {
@@ -89,34 +89,10 @@ impl Painter<'_> {
             }
         }
         if shadow.blur > 0. {
-            let area = layer.area().clone();
-            let (width, height) = (
-                (area.columns.end - area.columns.start) as usize,
-                (area.rows.end - area.rows.start) as usize,
-            );
-            let mut pixels = floats(layer.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
-            let look = Blur {
-                radius: shadow.blur,
-                radius_y: shadow.blur,
-                within: None,
-                extends_edges: false,
-                linear_light: false,
-                size: [width as f64 / self.scale, height as f64 / self.scale],
-                scale: self.scale,
-            };
-            if !blur(&mut pixels, width, height, &look) {
-                return Err(Error::Geometry.into());
-            }
-            let soft = bytes(&pixels);
-            let source = loom_pixels::Image::new(&soft, width, height, width * 4).ok_or(Error::Geometry)?;
-            let whole = Frame {
-                x: area.columns.start as f64,
-                y: area.rows.start as f64,
-                width: width as f64,
-                height: height as f64,
-            };
             let mut blurred = image.empty();
-            blurred.draw_pixels(source, whole, Affine::IDENTITY, true, None, None)?;
+            if let Some(soft) = Soft::new(&layer, shadow.blur, self.scale, false, |_| ())? {
+                blurred.draw_pixels(soft.image()?, soft.frame, Affine::IDENTITY, true, None, None)?;
+            }
             layer = blurred;
         }
         let area = layer.area().clone();

@@ -254,6 +254,12 @@ pub enum Found {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub enum InputTarget<'a> {
+    Name(&'a str),
+    Mounted(crate::identity::InstanceId),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum Typed<'a> {
     Key {
         code: u16,
@@ -275,7 +281,7 @@ pub enum Typed<'a> {
     Select([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
-    Find(&'a str, Found),
+    Find(InputTarget<'a>, Found),
     Drag(Press),
     Caret { offset: usize, clicks: i64 },
     Reach(usize),
@@ -333,6 +339,7 @@ pub struct Typing {
     pub identity: InstanceId,
     pub editor: FieldEditor,
     pub drag: FieldDrag,
+    pub(crate) secret: bool,
     held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
@@ -359,6 +366,7 @@ impl Typing {
             identity,
             editor: FieldEditor::new(text, multiline, limit, 1),
             drag: FieldDrag::default(),
+            secret: secure,
             held_text: None,
             synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
             editing,
@@ -399,6 +407,7 @@ impl Typing {
 
     pub(crate) fn tab_to(&mut self, identity: InstanceId, text: &str, multiline: bool, secure: bool) {
         self.editing.secure = secure;
+        self.secret = secure;
         if self.identity != identity {
             self.identity = identity;
             self.editor = FieldEditor::new(text, multiline, 0, 1);
@@ -416,7 +425,7 @@ impl Typing {
 
     pub fn hold_selection(&mut self, press: Press, offset: usize, rows: &Rows) -> bool {
         let edit = &self.editor.edit;
-        if press.clicks != 1 || press.extends || self.secure() || edit.marked().is_some() || edit.selection().is_empty() {
+        if press.clicks != 1 || press.extends || self.secret || edit.marked().is_some() || edit.selection().is_empty() {
             return false;
         }
         let Some((line, row)) = rows.rows.iter().enumerate().find(|(_, row)| (row.y..row.y + row.height).contains(&press.point.y)) else { return false };
@@ -454,11 +463,11 @@ impl Typing {
     pub(crate) fn take_drag(&mut self) -> Option<Box<TextDrag>> {
         self.drag.release();
         let HeldText::Moving(drag) = self.held_text.take()? else { return None };
-        (!self.secure() && drag.is_current(Some((self.identity, &self.editor.edit)))).then_some(drag)
+        (!self.secret && drag.is_current(Some((self.identity, &self.editor.edit)))).then_some(drag)
     }
 
     pub(crate) fn land(&mut self, drag: &mut TextDrag, rules: &impl Characters, point: Point, offset: usize, flags: u32) -> Result<bool, FieldError> {
-        if self.secure() { return Ok(false) }
+        if self.secret { return Ok(false) }
         drag.leave(point, flags);
         drag.aim(Landing { field: self.identity, spot: FieldSpot { offset, ..drag.pressed() } });
         if drag.landing().is_none() { return Ok(false) }
@@ -499,10 +508,10 @@ impl Typing {
         if !keeps_view {
             self.drag.show_caret();
         }
-        let secure = self.secure();
+        let (secure, secret) = (self.secure(), self.secret);
         let unit = |offset| if secure { self.editor.edit.utf16_for_character(rules, offset) } else { Ok(offset) };
         match input {
-            Typed::Marked { .. } | Typed::Replace { marked: Some(_), .. } if secure => {}
+            Typed::Marked { .. } | Typed::Replace { marked: Some(_), .. } if secret => {}
             Typed::Text(text) | Typed::Paste(text) => {
                 let pasted = matches!(input, Typed::Paste(_));
                 let edit = &mut self.editor.edit;
@@ -601,9 +610,10 @@ impl Typing {
                     }
                     Some("return") => {
                         edit.unmark(rules)?;
-                        out.returned = !edit.multiline;
                         if edit.multiline && flags & (SHIFT | OPTION) != 0 && flags & COMMAND == 0 {
                             edit.replace(rules, "\n", EditKind::Typing)?;
+                        } else {
+                            out.returned = true;
                         }
                         self.editing.reset_selection();
                         return Ok(out);
@@ -631,7 +641,7 @@ impl Typing {
                 }
                 if matches!(command, "copy:" | "cut:") {
                     edit.unmark(rules)?;
-                    if !secure && flags & COMMAND != 0 && !edit.selection().is_empty() {
+                    if !secret && flags & COMMAND != 0 && !edit.selection().is_empty() {
                         out.copied = Some(edit.selected().to_owned());
                         if command == "cut:" {
                             edit.replace(rules, "", EditKind::Other)?;
@@ -654,7 +664,7 @@ impl Typing {
                     geometry,
                     permissions: Permissions {
                         editable: true,
-                        exports: !secure,
+                        exports: !secret,
                         imports: true,
                     },
                     session: self.editor.session,
@@ -1117,6 +1127,37 @@ mod tests {
             assert!(!field.holds_text());
             assert_eq!(field.editor.edit.selected(), "alpha");
             assert_eq!(field.editor.edit.undo_depth(), 0);
+        }
+    }
+
+    #[test]
+    fn a_private_text_shown_in_clear_is_edited_by_its_letters_and_never_leaves_the_field() {
+        use super::{OPTION, Press};
+        for system in [System::Linux, System::Windows] {
+            let area = Frame { x: 0., y: 0., width: 130., height: 24. };
+            let rows = Rows { rows: vec![row(0..10, 0.)], area };
+            let press = Press { point: Point { x: 12., y: 10. }, clicks: 1, extends: false };
+            let point = Point { x: 99., y: 10. };
+            let command = |code, letter| Typed::Key { code, letter: Some(letter), flags: COMMAND };
+            let mut field = Typing::new(InstanceId(1), "alpha beta", false, 0, system);
+            field.apply(&AsciiCharacters, &rows, system, Typed::Select([0, 5])).unwrap();
+            assert!(field.hold_selection(press, 1, &rows) && field.lift_text(point));
+            field.secret = true;
+            field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(10), flags: 0 }).unwrap();
+            assert!(!field.hold_selection(press, 1, &rows));
+            for input in [command(8, "c"), command(7, "x"), Typed::Marked { text: "m", start: 1, end: 1 }, Typed::Replace { range: [0, 1], text: "m", marked: Some([1, 1]) }] {
+                let out = field.apply(&AsciiCharacters, &rows, system, input).unwrap();
+                assert_eq!((out.handled, out.copied), (true, None), "{input:?}");
+            }
+            assert_eq!((field.editor.edit.text(), field.editor.edit.selection(), field.editor.edit.marked()), ("alpha beta", 0..5, None));
+            for (secure, caret) in [(false, 6), (true, 0)] {
+                let mut field = Typing::field(InstanceId(1), "alpha beta", false, 0, system, secure);
+                field.secret = true;
+                field.apply(&AsciiCharacters, &rows, system, Typed::Key { code: 123, letter: None, flags: OPTION }).unwrap();
+                assert_eq!(field.editor.edit.caret(), caret);
+            }
+            field.secret = false;
+            assert_eq!(field.apply(&AsciiCharacters, &rows, system, command(8, "c")).unwrap().copied.as_deref(), Some("alpha"));
         }
     }
 }

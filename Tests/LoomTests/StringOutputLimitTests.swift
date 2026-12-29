@@ -3,8 +3,8 @@ import XCTest
 @testable import LoomCore
 
 final class StringOutputLimitTests: XCTestCase {
-    private func runtime() throws -> LoomRuntime {
-        return try loomRuntime("""
+    private func runtime() throws -> LoomTestPage {
+        return try testPage("""
         state output = nil
         on merge(items, separator) { output = join(items, separator) }
         on countItems(n, form) { output = plural(n, form) }

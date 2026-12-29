@@ -120,6 +120,7 @@ pub struct FrameStore<P = FramePixels> {
     request: u64,
     bytes: usize,
     turns: HashMap<u64, u64>,
+    refused: HashMap<(u64, u64), (String, u64)>,
     now: f64,
     is_active: bool,
     is_reduced: bool,
@@ -136,6 +137,7 @@ impl<P> Default for FrameStore<P> {
             request: 0,
             bytes: 0,
             turns: HashMap::new(),
+            refused: HashMap::new(),
             now: 0.,
             is_active: false,
             is_reduced: false,
@@ -148,7 +150,7 @@ pub fn frame_key(name: &str) -> Option<&str> {
     let key = parts.next().filter(|key| !key.is_empty())?;
     parts.next().filter(|mode| ["loop", "once", "still"].contains(mode))?;
     let is_option = |part: &str| {
-        ["tint", "paused"].contains(&part)
+        ["tint", "paused", "keep"].contains(&part)
             || part.split_once('=').is_some_and(|(name, _)| ["count", "end", "from", "to", "rate", "play", "at"].contains(&name))
     };
     parts.all(is_option).then_some(key)
@@ -193,7 +195,14 @@ impl<P> FrameStore<P> {
     pub fn show(&mut self, owner: u64, element: u64, name: &str, width: u32, height: u32) -> FrameShown {
         let mut shown = FrameShown { index: None, moves: false, tintable: false, events: Vec::new() };
         let Some(source) = MediaSource::read(name) else { return shown };
-        let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else { return shown };
+        let Some(key) = frame_key(name).filter(|key| key.len() <= MAX_KEY_BYTES) else {
+            let turn = self.turns.get(&owner).copied().unwrap_or(0);
+            if self.refused.insert((owner, element), (name.to_owned(), turn)).is_none_or(|(before, _)| before != name) {
+                shown.events.push(MediaEvent::Failed);
+            }
+            return shown;
+        };
+        self.refused.remove(&(owner, element));
         if !(1..=MAX_FRAME_SIDE).contains(&width)
             || !(1..=MAX_FRAME_SIDE).contains(&height)
             || width as usize * 4 * height as usize > MAX_FRAME_BYTES
@@ -213,6 +222,9 @@ impl<P> FrameStore<P> {
         pictures.used = now;
         shown.tintable = pictures.tintable;
         let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element.1) };
+        if matches!(id, ClockId::Own(..)) && self.elements.get(&element).is_some_and(|known| known.frame.key != frame.key) {
+            self.clocks.remove(&id);
+        }
         let previous = self.elements.get(&element).filter(|known| known.frame == frame && known.clock == id);
         let mut index = previous.and_then(|known| known.index);
         let mut told = self.elements.get(&element).and_then(|known| known.told.clone());
@@ -277,14 +289,22 @@ impl<P> FrameStore<P> {
             index = pictures.on_screen.filter(|at| pictures.frames.contains_key(at) && starts(at));
         }
         pictures.on_screen = index.or(pictures.on_screen);
+        let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed && pictures.frames.is_empty();
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
             let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
-            (old.key == frame.key && is_there).then_some((old, at))
+            ((old.key == frame.key || source.has("keep") && !is_gone) && is_there).then_some((old, at))
         });
         shown.index = picture.as_ref().map(|picture| picture.1);
+        if let Some((old, _)) = &picture {
+            shown.tintable = self.pictures.get(old).is_some_and(|pictures| pictures.tintable);
+        }
+        if is_gone && told.as_deref() != Some(&frame.key) {
+            shown.events.push(MediaEvent::Failed);
+            told = Some(frame.key.clone());
+        }
         if let Some(frames) = total
-            && shown.index.is_some()
+            && picture.as_ref().is_some_and(|picture| picture.0.key == frame.key)
             && told.as_deref() != Some(&frame.key)
         {
             shown.events.insert(0, MediaEvent::Loaded { frames });
@@ -297,11 +317,13 @@ impl<P> FrameStore<P> {
     pub fn end(&mut self, owner: u64) {
         let turn = self.turns.get(&owner).copied().unwrap_or(0);
         self.elements.retain(|&(of, _), element| of != owner || element.turn == turn);
+        self.refused.retain(|&(of, _), &mut (_, shown)| of != owner || shown == turn);
         self.sweep();
     }
 
     pub fn close(&mut self, owner: u64) {
         self.turns.remove(&owner);
+        self.refused.retain(|&(of, _), _| of != owner);
         self.elements.retain(|&(of, _), _| of != owner);
         self.sweep();
     }
@@ -1191,5 +1213,103 @@ mod tests {
                 assert!(later < first * 9, "{mix:?}: {later} of {first}");
             }
         }
+    }
+
+    fn step(store: &mut FrameStore, now: f64, name: &str, late: &[&str], refused: &[&str], log: &mut Vec<String>) -> (Option<String>, Option<usize>, Vec<MediaEvent>) {
+        let shown = pass(store, now, &[(1, name, 8)]).remove(0);
+        let key = store.elements.get(&(0, 1)).and_then(|element| element.picture.as_ref()).map(|picture| picture.0.key.clone());
+        assert_eq!(key.is_some(), shown.index.is_some());
+        let mut waiting = VecDeque::new();
+        while let Some(ask) = store.take_ask() {
+            match ask {
+                FrameAsk::Open { key } if refused.contains(&key.as_str()) => store.open_failed(&key),
+                FrameAsk::Open { key } if !late.contains(&key.as_str()) => {
+                    store.opened(&key, FrameInfo { width: 8, height: 8, frames: 30, rate: 30, tintable: false })
+                }
+                FrameAsk::Open { key } => waiting.push_back(FrameAsk::Open { key }),
+                FrameAsk::Frames { request, frame, count, .. } => {
+                    store.deliver(request, 32, &vec![0; 8 * frame.height as usize * 4 * count]);
+                }
+                FrameAsk::Close { key } => log.push(format!("close {key} at {now}")),
+            }
+        }
+        store.asks.append(&mut waiting);
+        (key, shown.index, shown.events)
+    }
+
+    #[test]
+    fn a_changed_key_keeps_the_old_picture_until_the_new_one_has_its_first_frame() {
+        for mode in ["loop", "once", "still"] {
+            let mut store: FrameStore = FrameStore::default();
+            let mut log = Vec::new();
+            let [a, b, c] = ["a", "b", "c"].map(|key| format!("frames:{key}:{mode}:keep"));
+            for tick in 0..5 {
+                step(&mut store, f64::from(tick) / 30., &a, &[], &[], &mut log);
+            }
+            let old = step(&mut store, 0.2, &a, &[], &[], &mut log);
+            assert_eq!(old.0.as_deref(), Some("a"), "{mode}");
+            for (now, name) in [(0.3, &b), (0.4, &c), (5., &c)] {
+                let shown = step(&mut store, now, name, &["b", "c"], &[], &mut log);
+                assert_eq!((shown.0.as_deref(), shown.1, shown.2), (Some("a"), old.1, vec![]), "{mode} at {now}");
+            }
+            assert!(!log.iter().any(|line| line.starts_with("close a")), "{mode}: {log:?}");
+            store.opened("c", FrameInfo { width: 8, height: 8, frames: 30, rate: 30, tintable: false });
+            step(&mut store, 9., &c, &[], &[], &mut log);
+            let new = step(&mut store, 9.1, &c, &[], &[], &mut log);
+            assert_eq!((new.0.as_deref(), new.1), (Some("c"), Some(0)), "{mode}");
+            assert_eq!(new.2, [MediaEvent::Loaded { frames: 30 }], "{mode}");
+            for now in [10.9, 11.2, 12.] {
+                step(&mut store, now, &c, &[], &[], &mut log);
+            }
+            let closed: Vec<_> = log.iter().filter(|line| line.starts_with("close a")).collect();
+            assert_eq!(closed, ["close a at 11.2"], "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_opened_is_told_once_and_the_old_picture_goes() {
+        let mut store: FrameStore = FrameStore::default();
+        let mut log = Vec::new();
+        for tick in 0..5 {
+            step(&mut store, f64::from(tick) / 30., "frames:a:loop", &[], &[], &mut log);
+        }
+        let mut told = Vec::new();
+        for tick in 5..12 {
+            let shown = step(&mut store, f64::from(tick) / 30., "frames:no:loop:keep", &[], &["no"], &mut log);
+            assert_eq!(shown.0.as_deref(), (tick == 5).then_some("a"), "{tick}");
+            told.extend(shown.2);
+        }
+        assert_eq!(told, [MediaEvent::Failed]);
+        for name in ["frames:account:12:loop", "frames:late:loop"] {
+            let told: Vec<_> = (20..30).flat_map(|tick| step(&mut store, f64::from(tick) / 30., name, &["late"], &[], &mut log).2).collect();
+            assert_eq!(told.len(), usize::from(name.contains("account")), "{name}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_changed_key_drops_the_old_picture_at_once_unless_the_name_keeps_it() {
+        let mut store: FrameStore = FrameStore::default();
+        let mut log = Vec::new();
+        for tick in 0..5 {
+            step(&mut store, f64::from(tick) / 30., "frames:a:loop", &[], &[], &mut log);
+        }
+        let shown = step(&mut store, 0.2, "frames:b:loop", &["b"], &[], &mut log);
+        assert_eq!((shown.0, shown.1), (None, None));
+        let shown = step(&mut store, 0.3, "frames:b:loop:keep", &["b"], &[], &mut log);
+        assert_eq!((shown.0, shown.1), (None, None));
+    }
+
+    #[test]
+    fn a_refused_name_is_told_again_after_a_good_one_and_forgotten_with_its_element() {
+        let mut store: FrameStore = FrameStore::default();
+        let (bad, good) = ("frames:account:12:loop", "frames:a:loop");
+        let told: Vec<_> = [bad, bad, good, bad, bad]
+            .iter()
+            .enumerate()
+            .map(|(tick, name)| pass(&mut store, tick as f64, &[(1, name, 8)]).remove(0).events.len())
+            .collect();
+        assert_eq!(told, [1, 0, 0, 1, 0]);
+        pass(&mut store, 6., &[]);
+        assert!(store.refused.is_empty());
     }
 }

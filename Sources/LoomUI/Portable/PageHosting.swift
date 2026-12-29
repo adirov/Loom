@@ -90,6 +90,15 @@ public extension LoomStateSession {
     @discardableResult func handle(_ name: String, _ arguments: [Value] = []) -> Bool { handle(name, arguments, directInput: false) }
 }
 
+extension LoomTestPage: LoomStateSession {
+    public func publish(_ name: String, _ value: Value) {
+        if Thread.isMainThread { set(name, value) } else { DispatchQueue.main.async { self.set(name, value) } }
+    }
+    public var liveElements: Int { root?.subtreeCount ?? Int.max }
+    public func fitsStateBudget(_ maximum: Int) -> Bool { LoomRuntimeLimits.fitsValueBudget(slots, maximum: maximum) }
+    public func detachDelegate() { origin = nil; onEmit = nil; onNeedsFlush = nil }
+}
+
 extension LoomRuntime: LoomStateSession {
     public func fitsStateBudget(_ maximum: Int) -> Bool { LoomRuntimeLimits.fitsValueBudget(slots, maximum: maximum) }
     public func detachDelegate() { delegate = nil }

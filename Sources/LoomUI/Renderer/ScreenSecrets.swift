@@ -9,13 +9,11 @@ extension Screen {
             known.element?.textLayout = nil
             (known.element?.renderObject as? Look)?.forgetText()
         }
-        runtime.root.forEachInSubtree { e in
-            if e.kind == .text, e.style.secretText == name { e.invalidateLayout() }
-        }
+        runtime.root.invalidateSubtreeLayout()
         loom_host_redraw()
     }
 
-    private func forgetOldSecrets() {
+    func forgetOldSecrets() {
         guard holdsOldSecrets else { return }
         holdsOldSecrets = false
         for known in type.secretTexts.values {

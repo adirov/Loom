@@ -188,13 +188,13 @@ extension Screen {
 
     public func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach {
         if showsMenu { return .scrolls }
+        if let child = child(p) { return child.fingerReach(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
         #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage, let hostedPage {
             if !document.uses(.onMove), let reach = hostedPage.fingerReach(at: p, isInScroll: isInScroll) { return reach }
             wakeHostedPage()
         }
         #endif
-        if let child = child(p) { return child.fingerReach(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
         return LoomFingerReach(isInScroll: isInScroll, isInteractive: Self.interactive) { hit(p, $0)?.element }
     }
 
@@ -202,6 +202,9 @@ extension Screen {
         if let pressedChild { return pressedChild.liftHeldRow() }
         guard let reorder, reorder.drag.hold, !reorder.drag.isActive, reorder.drag.finishHold() else { return }
         reorder.cancelHold?()
-        liftRow(reorder)
+        if liftRow(reorder), rustHoldsRow {
+            let p = gestures.pressedPoint
+            hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true)]], at: p, modifiers: 0)
+        }
     }
 }

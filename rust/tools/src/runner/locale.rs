@@ -6,7 +6,7 @@ mod names;
 mod numbers;
 mod zones;
 
-use dates::{Language, Moment};
+use dates::{Language, Moment, RelativeLanguage};
 use loom_compiler::Builtin;
 use loom_runtime::{
     environment::{Answer, FactHost, FormatBatch, Query, cube_root_inputs},
@@ -14,10 +14,10 @@ use loom_runtime::{
     session::Input,
     values::{Error, Result, Values},
 };
-use numbers::{Decimal, FullDuration, NumberSeparators};
+use numbers::{Decimal, FileSize, FullDuration, NumberSeparators};
 use std::{
     env,
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 use zones::Zone;
 
@@ -113,9 +113,10 @@ pub(super) struct Formats {
     system_numbers: Option<NumberSeparators>,
     language: Option<Language>,
     full_duration: Option<FullDuration>,
+    file_size: Option<FileSize>,
     clock: Option<Language>,
-    zone: Result<Zone>,
-    local: Result<Zone>,
+    zone: LazyLock<Result<Zone>>,
+    local: LazyLock<Result<Zone>>,
 }
 
 impl Formats {
@@ -127,13 +128,14 @@ impl Formats {
     pub(super) fn system() -> &'static Arc<Self> {
         static SYSTEM: OnceLock<Arc<Formats>> = OnceLock::new();
         SYSTEM.get_or_init(|| {
-            let (english, document_numbers, language, full_duration) =
+            let (english, document_numbers, language, full_duration, file_size) =
                 chosen_locale("LOOM_LOCALE", "LC_TIME", |name| {
                     (
                         English::named(name),
                         NumberSeparators::named(name),
                         Language::named(name),
                         FullDuration::named(name),
+                        FileSize::named(name),
                     )
                 });
             Arc::new(Self {
@@ -142,9 +144,10 @@ impl Formats {
                 system_numbers: chosen_locale("LOOM_LOCALE", "LC_NUMERIC", NumberSeparators::named),
                 language,
                 full_duration,
+                file_size,
                 clock: chosen_locale("LOOM_CLOCK_LOCALE", "LC_TIME", Language::named),
-                zone: Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"]),
-                local: Zone::chosen(&["TZFILE", "TZ"]),
+                zone: LazyLock::new(|| Zone::chosen(&["LOOM_TIMEZONE", "TZFILE", "TZ"])),
+                local: LazyLock::new(|| Zone::chosen(&["TZFILE", "TZ"])),
             })
         })
     }
@@ -233,12 +236,12 @@ impl Formats {
                 return batch.push(&[name.map_or(Input::Null, Input::Text), Input::Null]);
             }
             FILE_SIZE => {
-                english(usize::MAX)?;
                 let (count, exponent) = numbers::scaled(double(0)?);
+                let locale = self.file_size.map_or_else(refused, Ok)?;
                 return batch.push(&[
                     Input::Double(count),
                     Input::Int(exponent as i64),
-                    Input::Text(&numbers::file_size(count, exponent)),
+                    Input::Text(&numbers::file_size(count, exponent, locale)),
                 ]);
             }
             DURATION => {
@@ -297,11 +300,14 @@ impl Formats {
                 Some(language(1)?.template(template)?)
             }
             RELATIVE => {
-                english(usize::MAX)?;
+                let language = RelativeLanguage::named(self.language.map_or_else(refused, Ok)?)
+                    .map_or_else(refused, Ok)?;
                 Some(dates::relative(
                     double(0)?,
                     double(1)?,
                     &self.zone.clone()?,
+                    language,
+                    self.document_numbers.map_or_else(refused, Ok)?,
                 )?)
             }
             PARTS => match zone(1)? {
@@ -355,7 +361,8 @@ impl FactHost for Formats {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decimal, FullDuration, Language, NumberSeparators};
+    use super::{Decimal, FileSize, FullDuration, Language, NumberSeparators};
+    use crate::runner::locale::{dates, dates::RelativeLanguage, zones::Zone};
 
     #[test]
     fn russian_integer_grouping_uses_a_nonbreaking_space() {
@@ -519,5 +526,79 @@ mod tests {
         }
         let russian = FullDuration::named("ru_RU").unwrap();
         assert_eq!(super::numbers::short_duration(3_690.0, russian), "1 ч 2 мин");
+    }
+
+    #[test]
+    fn file_sizes_match_foundation_units_and_plural_forms() {
+        for (locale, count, exponent, expected) in [
+            ("ru_RU", 1.5, 1, "1,5 кБ"),
+            ("ru_RU", 2.0, 0, "2 байта"),
+            ("de_DE", 2.5, 2, "2,5 MB"),
+            ("de_DE", 2.0, 0, "2 Byte"),
+            ("de_DE", 1.0, 0, "1\u{a0}Byte"),
+            ("de_DE", 1.5, 3, "1,5\u{a0}GB"),
+            ("fr_FR", 1.5, 2, "1,5\u{202f}Mo"),
+            ("fr_CA", 1.5, 2, "1,5\u{a0}Mo"),
+            ("fr_FR", 1.6, 0, "1,6\u{a0}octet"),
+            ("ru_RU", 1.2, 0, "1,2 байта"),
+            ("ru_RU", 12.0, 0, "12 байт"),
+            ("ru_RU", 22.0, 0, "22 байта"),
+            ("en_US", 1.2, 0, "1.2 bytes"),
+            ("ko_KR", 1.0, 0, "1바이트"),
+            ("ko_KR", 1.5, 1, "1.5kB"),
+            ("zh_CN", 1.0, 0, "1字节"),
+            ("fr_FR", 0.0, 0, "0\u{a0}octet"),
+            ("ja_JP", 1.5, 1, "1.5 kB"),
+            ("ja_JP", 1.0, 0, "1バイト"),
+            ("hu_HU", 1.0, 0, "1 bájt"),
+        ] {
+            let locale = FileSize::named(locale).unwrap();
+            assert_eq!(super::numbers::file_size(count, exponent, locale), expected);
+        }
+    }
+
+    #[test]
+    fn relative_dates_match_swift_direction_and_case() {
+        let zone = Zone::Fixed(0);
+        let russian = NumberSeparators::named("ru_RU").unwrap();
+        for (seconds, reference, expected) in [
+            (1_700_000_060., 1_700_000_000., "через 1 минуту"),
+            (1_699_999_940., 1_700_000_000., "1 минуту назад"),
+            (1_700_000_001., 1_700_000_000., "через 1 секунду"),
+            (1_699_999_999., 1_700_000_000., "1 секунду назад"),
+            (1_700_000_021., 1_700_000_000., "через 21 секунду"),
+            (1_699_998_740., 1_700_000_000., "21 минуту назад"),
+            (1_700_000_011., 1_700_000_000., "через 11 секунд"),
+            (1_700_604_800., 1_700_000_000., "через 1 неделю"),
+            (1_699_395_200., 1_700_000_000., "1 неделю назад"),
+        ] {
+            assert_eq!(
+                dates::relative(seconds, reference, &zone, RelativeLanguage::Russian, russian)
+                    .unwrap(),
+                expected
+            );
+        }
+        assert_eq!(
+            dates::relative(
+                1_700_000_000.,
+                1_700_000_000.,
+                &zone,
+                RelativeLanguage::French,
+                NumberSeparators::named("fr_FR").unwrap(),
+            )
+            .unwrap(),
+            "dans 0 seconde"
+        );
+        assert_eq!(
+            dates::relative(
+                1_700_007_200.,
+                1_700_000_000.,
+                &zone,
+                RelativeLanguage::Japanese,
+                NumberSeparators::named("ja_JP").unwrap(),
+            )
+            .unwrap(),
+            "2 時間後"
+        );
     }
 }

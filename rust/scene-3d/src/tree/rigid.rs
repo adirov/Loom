@@ -1,3 +1,4 @@
+pub(crate) mod character;
 pub(crate) mod constraints;
 pub(crate) mod vehicle;
 use super::*;
@@ -23,6 +24,8 @@ pub(crate) enum Form {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Spec {
+    pub character: Option<character::Settings>,
+    pub drag: bool,
     pub suspension: Option<Suspension>,
     pub mass: Option<f32>,
     pub inertia: Option<V3>,
@@ -39,12 +42,60 @@ struct Live {
     key: u64,
     handle: i32,
     spec: Spec,
+    character: Option<character::Character>,
     driven: bool,
     base: Transform,
 }
 
 #[derive(Default)]
+pub(crate) struct Reports {
+    pub collisions: Vec<(Id, Id, f32)>,
+    pub sensors: Vec<(Id, Id)>,
+    pub arrivals: Vec<Id>,
+    pub settled: bool,
+}
+
+impl Reports {
+    fn collect(&mut self, world: &World, live: &[Live]) {
+        let owner = |h| live.iter().find(|b| b.handle == h).map(|b| b.id);
+        for event in world.begin_contact_events().iter().take(16 - self.collisions.len()) {
+            if let (Some(a), Some(b)) = (owner(event.body_a), owner(event.body_b)) {
+                self.collisions.push((a, b, event.speed));
+            }
+        }
+        for event in world.sensor_begin_events().iter().take(16 - self.sensors.len()) {
+            if let (Some(a), Some(b)) = (owner(event.body_a), owner(event.body_b)) {
+                self.sensors.push(if world.is_sensor(event.shape_a) { (a, b) } else { (b, a) });
+            }
+        }
+    }
+}
+
+struct Grab {
+    handle: i32,
+    depth: f32,
+    anchor: V3,
+    target: V3,
+}
+
+impl Grab {
+    fn apply(&self, world: &mut World) {
+        let pose = world.transform(self.handle);
+        let point = pose.p + rotate(pose.q, self.anchor);
+        let a = (self.target - point) * 320. - world.linear_velocity(self.handle) * 28.;
+        let magnitude = a.len();
+        if magnitude > 0.001 {
+            let factor = (700. / magnitude).min(1.) * world.mass(self.handle);
+            world.apply_force(self.handle, a * factor, Some(point));
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Bodies {
+    grab: Option<Grab>,
+    pub reports: Reports,
+    pub contacts: bool,
     pub specs: HashMap<u64, Spec>,
     pub forms: HashMap<u64, Form>,
     pub constraints: constraints::Constraints,
@@ -148,6 +199,10 @@ pub struct BodyState {
 }
 
 impl Snapshot<'_> {
+    pub fn has_bodies(&self) -> bool {
+        !self.data.bodies.live.is_empty()
+    }
+
     pub(crate) fn fixed_time(&self) -> f64 {
         let bodies = &self.data.bodies;
         bodies
@@ -273,7 +328,8 @@ impl Scene {
     pub fn step_physics(&mut self) {
         let bodies = &mut self.data.bodies;
         if let (Some(world), Some(clock)) = (&mut bodies.world, &bodies.clock) {
-            Bodies::step(world, &mut bodies.vehicles, clock.dt() as f32);
+            Bodies::step(world, &mut bodies.live, &mut bodies.reports, bodies.grab.as_ref(), &mut bodies.vehicles, clock.dt() as f32);
+            bodies.reports.collect(world, &bodies.live);
         }
     }
 
@@ -296,9 +352,11 @@ impl Scene {
             }
         }
         d.physics_awake = false;
+        d.bodies.reports = Reports::default();
         d.bodies.constraints.reset();
         d.bodies.handles.clear();
         d.bodies.world = None;
+        d.bodies.grab = None;
         if let Some(clock) = &mut d.bodies.clock {
             clock.reset();
         }
@@ -306,6 +364,44 @@ impl Scene {
 }
 
 impl Bodies {
+    pub(crate) fn pointer(&mut self, phase: u32, ray: Option<(V, V)>) -> bool {
+        if phase >= 2 { return self.grab.take().is_some(); }
+        let (Some((o, d)), Some(world)) = (ray, self.world.as_mut()) else { return false };
+        let (o, d) = (V3::from_array(o), V3::from_array(d));
+        if phase == 0 {
+            self.grab = None;
+            let Some(hit) = world.ray_cast_closest(o, o + d * 10000., u32::MAX) else { return false };
+            if !self.live.iter().any(|b| b.handle == hit.body && b.spec.drag) { return false; }
+            let pose = world.transform(hit.body);
+            self.grab = Some(Grab {
+                handle: hit.body, depth: hit.fraction * 10000.,
+                anchor: inv_rotate(pose.q, hit.point - pose.p), target: hit.point,
+            });
+            world.wake(hit.body);
+        } else if let Some(grab) = &mut self.grab {
+            grab.target = o + d * grab.depth;
+        } else { return false; }
+        true
+    }
+
+    pub(crate) fn navigate(&mut self, key: u64, navigation: &mut Navigation, to: V, speed: f32) -> bool {
+        let Some(item) = self.live.iter_mut().find(|item| item.key == key) else { return false };
+        let (Some(c), Some(world)) = (&mut item.character, &mut self.world) else { return false };
+        let from = world.position(item.handle).to_array();
+        c.walk = V3::ZERO;
+        c.route = navigation.path(from, to).map(|path| crate::game::Agent::new(item.handle as u32, path, speed));
+        world.wake(item.handle);
+        true
+    }
+
+    pub(crate) fn jump(&mut self, key: u64, speed: Option<f32>) -> bool {
+        let Some(item) = self.live.iter_mut().find(|item| item.key == key) else { return false };
+        let (Some(c), Some(settings), Some(world)) = (&mut item.character, item.spec.character, &mut self.world) else { return false };
+        c.jump(speed.unwrap_or(settings.jump));
+        world.wake(item.handle);
+        true
+    }
+
     pub(crate) fn wake(&mut self) {
         if let Some(world) = self.world.as_mut() {
             for item in &self.live {
@@ -321,6 +417,13 @@ impl Bodies {
         let Some(&handle) = self.handles.get(&key) else {
             return false;
         };
+        if name == "g3d.walk" {
+            let Some(c) = self.live.iter_mut().find(|b| b.handle == handle).and_then(|b| b.character.as_mut()) else { return false };
+            c.walk = V3::new(v[0].clamp(-100., 100.), 0., v[2].clamp(-100., 100.));
+            c.route = None;
+            world.wake(handle);
+            return true;
+        }
         if name == "g3d.drive" {
             let Some(vehicle) = self.vehicles.get_mut(&handle) else {
                 return false;
@@ -385,7 +488,7 @@ impl Bodies {
         forms: &HashMap<u64, Form>,
         index: usize,
         placed: Placed,
-    ) -> Option<i32> {
+    ) -> Option<(i32, Option<character::Character>)> {
         let node = t.nodes[index];
         let mut def = spec.body;
         def.position = V3::from_array(xyz(placed.world[3]));
@@ -418,7 +521,7 @@ impl Bodies {
             if spec.mass.is_some() || spec.inertia.is_some() {
                 world.set_mass(handle, spec.mass, spec.inertia);
             }
-            return Some(handle);
+            return Some((handle, character::Character::new(spec, shape.position, half, world.def.limits)));
         }
         let pose = Transform::new(def.position, def.rotation);
         let mut parts: Vec<(V3, [f32; 3], Quat, Form)> = Vec::new();
@@ -553,12 +656,19 @@ impl Bodies {
         if spec.mass.is_some() || spec.inertia.is_some() {
             world.set_mass(handle, spec.mass, spec.inertia);
         }
-        Some(handle)
+        let character = parts.first().and_then(|&(offset, half, _, _)| character::Character::new(spec, offset, half, world.def.limits));
+        Some((handle, character))
     }
 
-    fn step(world: &mut World, vehicles: &mut std::collections::BTreeMap<i32, Vehicle>, dt: f32) {
+    fn step(world: &mut World, live: &mut [Live], reports: &mut Reports, grab: Option<&Grab>, vehicles: &mut std::collections::BTreeMap<i32, Vehicle>, dt: f32) {
+        if let Some(grab) = grab { grab.apply(world); }
         for vehicle in vehicles.values_mut() {
             vehicle.step(world, dt)
+        }
+        for item in live {
+            if let Some(c) = &mut item.character && c.step(world, item.handle, item.spec, dt) && reports.arrivals.len() < 16 {
+                reports.arrivals.push(item.id);
+            }
         }
         world.step(dt, 4);
     }
@@ -585,12 +695,13 @@ impl Bodies {
             .extend(self.vehicles.values().flat_map(Vehicle::ids));
         self.live.retain(|item| {
             if self.specs.get(&item.key) == Some(&item.spec)
-                && t.resolve(item.id).is_some_and(|i| t.placed[i].shown)
+                && t.resolve(item.id).is_some_and(|i| t.placed[i].shown || item.spec.shape.is_sensor)
             {
                 return true;
             }
             self.vehicles.remove(&item.handle);
             self.handles.remove(&item.key);
+            if self.grab.as_ref().is_some_and(|g| g.handle == item.handle) { self.grab = None; }
             world.destroy_body(item.handle);
             if t.driven.remove(&item.id).is_some()
                 && let Some(i) = t.resolve(item.id)
@@ -606,7 +717,7 @@ impl Bodies {
                 let Some(&spec) = self.specs.get(&key) else {
                     continue;
                 };
-                if !t.links[i].alive || !t.placed[i].shown || self.handles.contains_key(&key) {
+                if !t.links[i].alive || (!t.placed[i].shown && !spec.shape.is_sensor) || self.handles.contains_key(&key) {
                     continue;
                 }
                 let mut placed = t.placed[i];
@@ -619,7 +730,8 @@ impl Bodies {
                         multiply(t.placed[parent].world, local)
                     };
                 }
-                let Some(handle) =
+                if spec.character.is_some() && self.live.iter().filter(|item| item.character.is_some()).count() >= 16 { continue; }
+                let Some((handle, character)) =
                     Self::insert(world, spec, t, &self.specs, &self.forms, i, placed)
                 else {
                     continue;
@@ -627,7 +739,7 @@ impl Bodies {
                 let driven = match spec.body.body_type {
                     BodyType::Dynamic => true,
                     BodyType::Kinematic => {
-                        spec.body.linear_velocity != V3::ZERO
+                        character.is_some() || spec.body.linear_velocity != V3::ZERO
                             || spec.body.angular_velocity != V3::ZERO
                     }
                     BodyType::Static => false,
@@ -645,6 +757,7 @@ impl Bodies {
                     key,
                     handle,
                     spec,
+                    character,
                     driven,
                 });
             }
@@ -668,15 +781,19 @@ impl Bodies {
         let clock = self.clock.get_or_insert_with(|| FixedClock::new(60, 4));
         if !stepped {
             for _ in 0..clock.advance(f64::from(dt)) {
-                Self::step(world, &mut self.vehicles, clock.dt() as f32);
+                Self::step(world, &mut self.live, &mut self.reports, self.grab.as_ref(), &mut self.vehicles, clock.dt() as f32);
+                self.reports.collect(world, &self.live);
             }
         }
-        t.physics_awake = false;
+        let was_awake = t.physics_awake;
+        t.physics_awake = self.grab.is_some();
         for item in &self.live {
             if !item.driven {
                 continue;
             }
-            let awake = world.is_awake(item.handle);
+            let awake = item.character.as_ref().map_or_else(|| world.is_awake(item.handle), |c| {
+                c.route.is_some() || world.linear_velocity(item.handle) != V3::ZERO || c.in_motion()
+            });
             let xf = interpolated_pose(world, item.handle, if awake { clock.alpha() } else { 1. });
             if dt > 0.
                 && let Some(v) = self.vehicles.get(&item.handle)
@@ -689,6 +806,7 @@ impl Bodies {
                 t.queue(item.id.index as usize);
             }
         }
+        self.reports.settled |= was_awake && !t.physics_awake;
         if !t.roots.is_empty() {
             let before = t.changed.len();
             t.update(time);

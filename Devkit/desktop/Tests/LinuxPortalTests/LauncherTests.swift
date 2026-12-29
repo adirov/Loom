@@ -43,6 +43,10 @@ final class LauncherTests: XCTestCase {
 
     func testTheWindowHasTheNameOfItsDesktopFile() {
         XCTAssertEqual(HostLauncher.applicationID("org.example.App.desktop"), "org.example.App")
+        XCTAssertEqual(HostLauncher.applicationID("org.example.App"), "org.example.App")
+        XCTAssertEqual(HostLauncher.applicationID("telegram"), "telegram")
+        XCTAssertEqual(HostLauncher.applicationID("app"), "app")
+        XCTAssertEqual(HostLauncher.applicationID(""), "")
     }
 
     func testLauncherUsesTheDesktopIDRelativeToTheApplicationsDirectory() {

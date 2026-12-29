@@ -41,29 +41,33 @@ private struct ElementInspectionWalk {
     let redactor: LoomRedactor
     var rows: [[String: Any]] = []
     var remaining: Int
-    var found = false
+    var root: (prefix: String, depth: Int)?
 
     var isFull: Bool { rows.count >= query.limit || remaining <= 0 }
 
-    mutating func visit(_ e: Element, depth: Int, path: String, inside: Bool) {
-        guard !isFull, query.details || !e.style.hidden else { return }
-        let selected = inside || (!found && (query.element == e.style.id || query.element == path))
-        if selected { found = true }
-        let shown = selected && !e.kind.isTransparent
-        if shown {
-            guard add(e, depth: depth, path: path), query.question == nil else { return }
-        }
+    mutating func visit(_ e: Element, depth: Int, path: String) -> Bool {
+        if !query.details && e.style.hidden { return true }
+        guard add(e, depth: depth, path: path, ancestors: sequence(first: e, next: \.parent).dropFirst()) else { return false }
+        let level = e.kind.isTransparent ? depth : depth + 1
         for (index, child) in e.children.enumerated() where e.hostsChosenAlternative(child) {
-            if found && !selected || isFull { break }
-            visit(child, depth: shown ? depth + 1 : depth, path: query.details ? path + ".\(index)" : "", inside: selected)
+            let childPath = query.details || query.element != nil ? path + ".\(index)" : ""
+            if !visit(child, depth: level, path: childPath) { return false }
         }
+        return true
     }
 
-    fileprivate mutating func add(_ e: Element, depth: Int, path: String) -> Bool {
+    mutating func add(_ e: Element, depth: Int, path: String, ancestors: some Sequence<Element>) -> Bool {
+        guard !isFull else { return false }
+        if let root, !path.hasPrefix(root.prefix) { return false }
+        if root == nil, let filter = query.element {
+            guard filter == e.style.id || filter == path else { return true }
+            root = (path + ".", depth)
+        }
+        if e.kind.isTransparent { return true }
         let frame = inspector.drawnFrameInRoot(e)
-        var item = summary(e, depth: depth, frame: frame)
+        var item = summary(e, depth: depth - (root?.depth ?? 0), frame: frame)
         if query.details {
-            inspector.inspect(e, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
+            inspector.inspect(e, ancestors: ancestors, frame: frame, path: path, question: query.question, redactor: redactor, item: &item)
             if let text = item["text"] as? String { item["text"] = String(text.prefix(256)) }
             guard let data = try? JSONSerialization.data(withJSONObject: item) else { return false }
             remaining -= data.count + 1
@@ -73,7 +77,7 @@ private struct ElementInspectionWalk {
             }
         }
         rows.append(item)
-        return true
+        return query.question == nil && !isFull
     }
 
     private func summary(_ e: Element, depth: Int, frame: CGRect) -> [String: Any] {
@@ -96,7 +100,7 @@ extension LoomElementInspector {
     public func inspectionTree(_ query: ElementInspectionQuery) -> [[String: Any]] {
         var walk = ElementInspectionWalk(inspector: self, query: query, redactor: runtime.redactor(),
                                          remaining: query.budget)
-        walk.visit(runtime.root, depth: 0, path: "@0", inside: query.element == nil)
+        _ = walk.visit(runtime.root, depth: 0, path: "@0")
         return walk.rows
     }
 
@@ -110,19 +114,13 @@ extension LoomElementInspector {
 extension ElementInspectionHost {
     package func projectedTree(_ query: ElementInspectionQuery, visit: (Bool, (Element, Int, String) -> Bool) -> Void) -> [[String: Any]] {
         var walk = ElementInspectionWalk(inspector: elementInspector, query: query, redactor: runtime.redactor(), remaining: query.budget)
-        var root: (path: String, depth: Int)?
+        var branch: [(prefix: String, element: Element)] = []
         visit(query.details) { element, depth, path in
-            guard !walk.isFull else { return false }
-            if let filter = query.element {
-                if let root {
-                    guard path.hasPrefix(root.path) else { return false }
-                } else {
-                    guard filter == element.style.id || filter == path else { return true }
-                    root = (path + ".", depth)
-                }
+            if query.details {
+                while let last = branch.last, !path.hasPrefix(last.prefix) { branch.removeLast() }
+                branch.append((path + ".", element))
             }
-            if element.kind.isTransparent { return true }
-            return walk.add(element, depth: depth - (root?.depth ?? 0), path: path) && query.question == nil && !walk.isFull
+            return walk.add(element, depth: depth, path: path, ancestors: branch.dropLast().reversed().lazy.map(\.element))
         }
         if query.analysis && query.limit == ElementInspectionQuery.everything.limit {
             ElementInspectionLimits.markTruncated(&walk.rows, limit: query.limit)

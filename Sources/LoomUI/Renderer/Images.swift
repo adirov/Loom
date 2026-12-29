@@ -150,6 +150,14 @@ public final class Images {
                                           LoomPageEmojiPlaces(data: places.baseAddress ?? UnsafePointer<Double>(bitPattern: 8)!, length: places.count))
             }
         }
+        registrationsChanged = loom_host_page_registered_image_changed
+        loom_host_page_image_versions { name in
+            let name = String(cString: name)
+            guard let screen = Screen.rustResourceOwner, let source = screen.painter.mediaPlayers.source(name), let id = source.dataID,
+                  screen.images.supplementalMedia == nil, screen.images.host == nil || screen.images.hostUsesDeclaredNames && !screen.images.hostHandles(name) else { return LoomRegisteredAsset() }
+            let image = screen.images.registeredImages[id]?.image
+            return LoomRegisteredAsset(version: UInt64(source.payload?.revision ?? 0) + 1, handle: image.flatMap { loom_image_lottie_exists($0) ? $0.id : nil } ?? 0)
+        }
         loom_host_page_image_source { name, mode, width, height, scale, current in
             guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
             return screen.images.pageImage(String(cString: name), mode: String(cString: mode), size: CGSize(width: width, height: height),
@@ -171,6 +179,7 @@ public final class Images {
         registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
             guard let self, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
             self.closeRegisteredImage(id)
+            self.registrationsChanged()
             loom_host_redraw()
         }
     }
@@ -443,8 +452,10 @@ public final class Images {
     }
 
     @_spi(PixelProof) public var unboundMedia: ((String) -> Void)?
-    @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)?
-    public var host: ((String, CGSize) -> HostPicture?)?
+    private var registrationsChanged: () -> Void = {}
+    var hostUsesDeclaredNames = false
+    @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)? { didSet { registrationsChanged() } }
+    public var host: ((String, CGSize) -> HostPicture?)? { didSet { hostUsesDeclaredNames = false; registrationsChanged() } }
     private(set) var hostMode = "fill"
     var asksHost: (String) -> Bool = { _ in false }
     private var asked: (name: String, handles: Bool, frame: Int)?
@@ -474,55 +485,37 @@ public final class Images {
     }
 
     func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter, flights: Flights? = nil) -> LoomPageImage {
-        func missing(_ reason: LoomPictureMiss) -> LoomPageImage {
-            var image = LoomPageImage()
-            image.miss = UInt8(reason.rawValue)
-            return image
-        }
         func borrowed(_ picture: HostPicture, template: Bool = false, isHosted: Bool = false) -> LoomPageImage {
-            let size = picture.size
-            guard picture.id != 0, size.width > 0, size.height > 0 else { return missing(LoomPictureFailed) }
-            var image = LoomPageImage()
-            (image.id, image.width, image.height, image.is_template, image.is_hosted, image.is_lent) = (picture.id, size.width, size.height, template, isHosted, picture.isLent)
-            if let leaving = picture.leaving {
-                let old = HostPicture(id: leaving.id, scale: leaving.scale).size
-                (image.leaving, image.leaving_width, image.leaving_height, image.arrival) = (leaving.id, old.width, old.height, leaving.arrival)
-            }
-            return image
+            let leaving = picture.leaving
+            return loom_host_page_borrowed_picture(picture.id, picture.scale, template, isHosted, picture.isLent,
+                                                   leaving?.id ?? 0, leaving?.scale ?? 1, leaving?.arrival ?? 0)
         }
-        if let id = painter.artworks[name] {
-            var image = LoomPageImage()
-            (image.id, image.width, image.height, image.has_tint) = (id, size.width, size.height, true)
-            return image
-        }
+        if let id = painter.artworks[name] { return loom_page_artwork(id, size.width, size.height) }
         if name == "\u{1f}wallpaper" { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0), template: false) } ?? LoomPageImage() }
         if let picture = painter.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? flights?.picture(named: name) ?? hosted(name, size, mode: mode) { return borrowed(picture, template: false, isHosted: true) }
         if let source = painter.mediaPlayers.source(name) {
             if source.isData, source.kind == "lottie" {
-                return registeredPicture(source).map { borrowed(HostPicture(id: $0.image.id), isHosted: true) } ?? missing(source.payload == nil ? LoomPicturePending : LoomPictureFailed)
+                return loom_page_registered(registeredPicture(source).map { borrowed(HostPicture(id: $0.image.id), isHosted: true) } ?? loom_page_image_miss(source.payload == nil ? LoomPicturePending : LoomPictureFailed))
             }
             if let id = picture(name) ?? picture(source.identity) { return borrowed(HostPicture(id: id)) }
         }
         switch art(name) {
         case let .bitmap(id, scale)?: return borrowed(HostPicture(id: id, scale: scale), template: takesInk(name))
         case let .vector(vector, icon)?:
-            guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return missing(LoomPictureFailed) }
+            guard let natural = self.size(name), natural.width > 0, natural.height > 0 else { return loom_page_image_miss(LoomPictureFailed) }
             let factor = min((size == .zero ? 1 : max(size.width / natural.width, size.height / natural.height)) * scale,
                              PictureFrame.side / max(natural.width, natural.height),
                              sqrt(PictureFrame.pixels / (natural.width * natural.height)))
-            guard factor.isFinite, factor > 0 else { return missing(LoomPictureFailed) }
+            guard factor.isFinite, factor > 0 else { return loom_page_image_miss(LoomPictureFailed) }
             let width = max(1, Int((natural.width * factor).rounded())), height = max(1, Int((natural.height * factor).rounded()))
             let tint = icon.tint.map { painter.palette.ink($0, "text").packed }, hasPlate = icon.base != nil
-            guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return missing(LoomPictureFailed) }
+            guard let pixels = vector.pixels(width: width, height: height, current: current, icon: icon, plate: icon.base.flatMap { painter.palette.ink($0.color) }, tint: tint) else { return loom_page_image_miss(LoomPictureFailed) }
             let made = loom_image_derived_made(pixels, pixels.count, UInt32(width))
-            var image = LoomPageImage()
-            (image.id, image.width, image.height, image.ticket) = (made.id, natural.width, natural.height, made.ticket)
-            (image.is_template, image.has_tint, image.fallback_tint) = (takesInk(name), tint != nil || hasPlate, hasPlate ? 0 : tint ?? 0)
-            return image
+            return loom_page_vector(made, natural.width, natural.height, takesInk(name), tint != nil || hasPlate, hasPlate ? 0 : tint ?? 0)
         case nil:
             var image = LoomPageImage()
             switch awaits(name) ? .empty : painter.stand(name) {
-            case .empty: return missing(awaits(name) || hostHandles(name) ? LoomPicturePending : LoomPictureAbsent)
+            case .empty: return loom_page_image_miss(awaits(name) || hostHandles(name) ? LoomPicturePending : LoomPictureAbsent)
             case .track: image.fallback_tint = painter.placeholderTrack.packed
             case let .person(gradient, _): (image.fallback_tint, image.fallback_end) = (gradient.stops[0].ink.packed, gradient.stops[1].ink.packed)
             }

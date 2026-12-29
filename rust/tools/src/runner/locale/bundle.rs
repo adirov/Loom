@@ -264,6 +264,14 @@ pub(super) fn read(file: &[u8], name: &str) -> Option<Rules> {
     bundle.rules(root, zone)
 }
 
+#[cfg(any(windows, test))]
+pub(super) fn usual_name(file: &[u8], windows_name: &str) -> Option<String> {
+    let bundle = Bundle::new(file)?;
+    let names = bundle.named(word(bundle.root, 0)?, "mapTimezones")?;
+    let places = bundle.named(names, windows_name)?;
+    bundle.text(bundle.named(places, "001")?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +313,44 @@ mod tests {
         }
     }
 
+    fn file(root: u32, out: &mut Writer) -> Vec<u8> {
+        out.0[..4].copy_from_slice(&root.to_le_bytes());
+        let mut file = vec![16, 0, 0xda, 0x27, 0, 0, 0, 0, 0, 0, 0, 0];
+        file.extend(b"ResB");
+        file.extend(&out.0);
+        file
+    }
+
+    #[test]
+    fn a_name_of_windows_leads_to_the_usual_one() {
+        let mut out = Writer(vec![0; 12]);
+        let names = ["Test/World", "Test/Land Test/Other"].map(|name| out.text(name));
+        let places = out.table(&[("001", names[0]), ("LA", names[1])]);
+        let elsewhere = out.table(&[("LA", names[1])]);
+        let zones = out.table(&[
+            ("Elsewhere Standard Time", elsewhere),
+            ("Test Standard Time", places),
+        ]);
+        let root = out.table(&[("mapTimezones", zones)]);
+        let file = file(root, &mut out);
+        assert_eq!(
+            usual_name(&file, "Test Standard Time").as_deref(),
+            Some("Test/World")
+        );
+        for name in [
+            "Test Standard",
+            "Test Standard Time 2",
+            "Elsewhere Standard Time",
+            "",
+        ] {
+            assert_eq!(usual_name(&file, name), None, "{name}");
+        }
+        assert_eq!(
+            usual_name(&file[..file.len() / 2], "Test Standard Time"),
+            None
+        );
+    }
+
     #[test]
     fn a_bundle_gives_a_zone_and_its_other_name() {
         let mut out = Writer(vec![0; 12]);
@@ -326,10 +372,7 @@ mod tests {
         let names = out.list(&names);
         let zones = out.list(&[zone, 7 << 28]);
         let root = out.table(&[("Names", names), ("Rules", rules), ("Zones", zones)]);
-        out.0[..4].copy_from_slice(&root.to_le_bytes());
-        let mut file = vec![16, 0, 0xda, 0x27, 0, 0, 0, 0, 0, 0, 0, 0];
-        file.extend(b"ResB");
-        file.extend(&out.0);
+        let mut file = file(root, &mut out);
         for name in ["Test/Zone", "Test/Same"] {
             let rules = read(&file, name).unwrap();
             for (at, offset) in [

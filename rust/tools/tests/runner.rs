@@ -405,6 +405,67 @@ test "idle" {
 }
 
 #[test]
+fn set_applies_named_values_in_order() {
+    let dir = std::env::temp_dir().join(format!("loom-set-order-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("page.loom"),
+        r#"import time
+state first = 0
+state second = 0
+state current = 0 from time.now(first + second, true)
+Text("\(current)")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("page.test.loom"),
+        r#"test "set values" {
+    set(second: 2, first: 1)
+    expect(current == 3)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("page.mock.json"),
+        r#"{"libraries":{"time.now":{"sequence":[0,1,3]}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
+fn set_defers_element_changes_until_the_last_value() {
+    let dir = std::env::temp_dir().join(format!("loom-set-change-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("page.loom"),
+        r#"state first = 0
+state second = 0
+Text("\(first + second)").onChange(of: [first, second]) { emit("changed") }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("page.test.loom"),
+        r#"test "set values" {
+    set(second: 2, first: 1)
+    expectEvent("changed", count: 1)
+    set(first: 3)
+    expectEvent("changed", count: 2)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
+
+#[test]
 fn computed_translation_keys_use_scenario_strings_before_the_catalog() {
     let dir = std::env::temp_dir().join(format!("loom-test-strings-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

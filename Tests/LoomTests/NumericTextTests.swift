@@ -9,7 +9,7 @@ final class NumericTextTests: XCTestCase {
         on run(values) { output = map(values, value => [parseInt(value), parseDouble(value)]) }
         Text("x")
         """#
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         XCTAssertTrue(runtime.handle("run", [.list(values)]))
         return runtime.value(of: "output")?.asList
     }

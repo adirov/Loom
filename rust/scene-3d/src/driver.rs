@@ -11,6 +11,8 @@ pub struct Driver {
     pub glyphs_available: bool,
     pub glyph_mask: Option<GlyphMask>,
     pub(crate) glyphs: Vec<char>,
+    pub(crate) grass: document::glyphs::Grass,
+    pub(crate) lettering: std::collections::HashMap<u64, loom_raster_3d::GlyphMaterial>,
     pub(crate) masked: Vec<char>,
     pub raster_size: Option<[usize; 2]>,
     pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
@@ -67,6 +69,8 @@ impl Driver {
             glyphs_available: true,
             glyph_mask: None,
             glyphs: Vec::new(),
+            grass: Default::default(),
+            lettering: Default::default(),
             masked: Vec::new(),
             raster_size: None,
             clouds: Default::default(),
@@ -234,6 +238,10 @@ impl Driver {
         self.view = Some((projection, size.map(f64::from)));
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
+        if self.picture.scene.view.linear != c.linear {
+            self.picture.changed_gloss.extend(self.picture.gloss.keys().copied());
+            self.picture.scene.view.linear = c.linear;
+        }
         self.picture.sync(&snapshot);
         let deforming = self.deformables.paint(&snapshot, &mut self.picture, self.trust, step);
         let sprites_active = self.picture.animating_sprites(&snapshot);
@@ -244,7 +252,6 @@ impl Driver {
         view.right = projection.right;
         view.up = projection.up;
         view.background = c.background;
-        view.linear = c.linear;
         view.ascii = c.ascii && self.glyphs_available;
         view.vignette = c.vignette;
         view.clouds_moving = self.phases.moving;
@@ -278,7 +285,10 @@ impl Driver {
         } else {
             None
         };
-        if !self.materials.is_empty() {
+        self.grass.draw(&snapshot, &mut picture.detail);
+        let had_glyphs = !picture.detail.glyphs.is_empty();
+        picture.detail.glyphs.clear();
+        if !self.materials.is_empty() || !self.lettering.is_empty() || had_glyphs {
             let viewport = self
                 .raster_size
                 .unwrap_or_else(|| size.map(|v| (v as usize).clamp(1, 1024)));
@@ -286,6 +296,10 @@ impl Driver {
                 let Some(key) = snapshot.at(*slot).and_then(|(id, _)| snapshot.key(id)) else {
                     continue;
                 };
+                item.surface.glyph = self.lettering.get(&key).map(|spec| {
+                    picture.detail.glyphs.push(spec.clone());
+                    picture.detail.glyphs.len() - 1
+                });
                 if let Some(program) = self.materials.get(&key) {
                     item.surface.shader =
                         program.prepare(item.transform, &picture.view, viewport, size, self.time);

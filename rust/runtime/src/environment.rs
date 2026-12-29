@@ -211,6 +211,10 @@ impl<'a> Environment<'a> {
         self
     }
 
+    pub(crate) fn translated_text(&self, key: &str) -> Option<String> {
+        self.translation(key).map(str::to_owned).or_else(|| self.lookup.as_ref()?(key))
+    }
+
     pub(crate) fn translation(&self, key: &str) -> Option<&str> {
         self.strings
             .get(key)
@@ -459,11 +463,7 @@ impl<'a> Environment<'a> {
         };
         let first = req.arguments.first().copied().unwrap_or(Value::Null);
         let mut args = Vec::with_capacity(req.arguments.len() + 1);
-        let lookup = |key: &str| {
-            self.translation(key)
-                .map(str::to_owned)
-                .or_else(|| self.lookup.as_ref()?(key))
-        };
+        let lookup = |key: &str| self.translated_text(key);
         if let Some(formatting) = &self.formatting
             && (req.opcode == 61 || req.arguments.len() > 1)
         {

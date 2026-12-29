@@ -135,6 +135,9 @@ final class PortablePresentationHostTests: HeldMotionTestCase {
         view.setPresentationHosts([(container, host)])
         XCTAssertTrue(window.root.hitTest(CGPoint(x: 75, y: 70)) === view)
         XCTAssertTrue(host.takesForeground(at: CGPoint(x: 75, y: 70)))
+        host.frameCenterRotation = 180
+        XCTAssertTrue(host.takesForeground(at: host.convert(CGPoint(x: 15, y: 10), to: nil)))
+        host.frameCenterRotation = 0
         XCTAssertTrue(window.root.hitTest(CGPoint(x: 150, y: 120)) === content)
         XCTAssertFalse(host.takesForeground(at: CGPoint(x: 150, y: 120)))
         XCTAssertTrue(window.root.hitTest(CGPoint(x: 250, y: 170)) === below)

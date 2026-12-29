@@ -5,7 +5,7 @@ import XCTest
 final class TypedDictionaryMemberTests: XCTestCase {
     private func texts(_ source: String) throws -> [String?] {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
-        return LoomRuntime(document: document).root.children.map(\.style.text)
+        return LoomTestPage(document: document).root.children.map(\.style.text)
     }
 
     func testKeysNamedLikeListMembersKeepTheirValues() throws {

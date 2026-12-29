@@ -20,7 +20,7 @@ final class LateImplementationTests: XCTestCase {
         Text("a").onTap { api.early(); api.late() }
         """, libraries: libraries, trust: .app)
         XCTAssertEqual(reported, [])
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
         libraries.implementAction("api.unused") { _, _ in }
         libraries.implementAction("api.early") { _, _ in }
         XCTAssertEqual(reported, [])

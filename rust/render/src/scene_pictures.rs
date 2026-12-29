@@ -180,11 +180,43 @@ fn new_document(trust: Trust) -> Box<DocumentScene> {
     Box::new(DocumentScene::new(trust))
 }
 
+fn new_scene(session: &Session<'_>) -> Live {
+    let trust = match session.trust() {
+        loom_runtime::model::Trust::App => Trust::App,
+        loom_runtime::model::Trust::User => Trust::User,
+        loom_runtime::model::Trust::Untrusted => Trust::Untrusted,
+    };
+    Live {
+        document: new_document(trust),
+        clock: SceneClock { last: 0., interval: 0. },
+        size: [0.; 2],
+        moved: false,
+        lively: false,
+        raster_motion: false,
+        more: false,
+        host_ticks: false,
+        pending: None,
+        fixed: None,
+        origin: [0.; 2],
+        press: None,
+        hover: String::new(),
+    }
+}
+
+pub fn opening_scene(session: &Session<'_>, instance: usize, frame: Frame) -> Option<Arc<dyn loom_runtime::host::SceneHost>> {
+    if frame.width <= 0. || frame.height <= 0. { return None; }
+    let mut world = new_scene(session);
+    world.size = [frame.width as f32, frame.height as f32];
+    world.document.frame_session(session, 0, instance, 0., world.size, &mut NoPhysics, &mut Rest).ok()?;
+    Some(Arc::new(World(Mutex::new(world))))
+}
+
 struct Retained {
     inputs: SceneInputs,
     drawn: Option<Drawn>,
     identity: u64,
     world: Arc<World>,
+    alone: bool,
     raster: Renderer,
     ascii: Option<Box<ascii::Pass>>,
     sprites: Vec<String>,
@@ -209,6 +241,7 @@ pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
     pub glyph_atlas: Option<GlyphAtlasBuilder>,
     pub direct_glyph_atlas: bool,
+    pub draw_seconds: Option<f64>,
     pub leaves_files: bool,
     pub models: Vec<(String, Arc<ModelResource>)>,
     revision: Option<(Revision, u64)>,
@@ -236,6 +269,10 @@ fn dimensions(frame: Frame, scale: f64) -> Option<[usize; 2]> {
 }
 
 impl ScenePictures {
+    pub fn raster_bytes(&self) -> usize {
+        self.retained.iter().map(|scene| scene.raster.bytes()).sum()
+    }
+
     pub fn images(&self) -> &[SceneImage] {
         &self.images
     }
@@ -269,8 +306,51 @@ impl ScenePictures {
         self.effects.push(DocumentEffect { name: name.clone(), words, reaches });
     }
 
+    pub fn independent(&self, snapshot: &Snapshot<'_, '_>, index: usize) -> Option<f64> {
+        let instance = self.images.get(index)?.instance as usize;
+        let identity = snapshot.session.instances().get(instance)?.identity.0;
+        let state = self.retained.iter().find(|r| r.identity == identity && r.alone)?;
+        let world = state.world.0.lock().ok()?;
+        (world.lively && !world.document.driver.paused && !world.moved && !state.raster.refining())
+            .then_some(world.clock.interval)
+    }
+
+    pub fn step(&mut self, snapshot: &Snapshot<'_, '_>, index: usize, now: f64) -> Option<f64> {
+        if !now.is_finite() || self.revision?.0 != Revision::from(snapshot) { return None; }
+        let interval = self.independent(snapshot, index);
+        let image = self.images.get_mut(index)?;
+        let instance = image.instance as usize;
+        let identity = snapshot.session.instances().get(instance)?.identity.0;
+        let state = self.retained.iter_mut().find(|r| r.identity == identity)?;
+        let mut world = state.world.0.lock().ok()?;
+        if !world.lively { return Some(f64::INFINITY); }
+        let interval = interval?;
+        let elapsed = world.clock.tick(now);
+        if elapsed <= 0. { return Some(interval); }
+        let size = world.size;
+        let drawn = world.document.frame(snapshot, instance, elapsed, size, &mut NoPhysics, &mut Rest).ok()?;
+        let start = std::time::Instant::now();
+        let time = drawn.picture.detail.time;
+        let lively = drawn.lively;
+        let next = state.raster.draw_progressive(drawn.picture, image.width, image.height).ok()?;
+        image.pixels = Arc::from(next.pixels);
+        state.drawn = Some(Drawn { pixels: image.pixels.clone(), time, is_rough: state.raster.refining() });
+        world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), false);
+        world.lively = lively;
+        Some(if lively { world.clock.interval } else { f64::INFINITY })
+    }
+
+    pub fn needs_draw(&self) -> bool {
+        self.retained.iter().any(|r| r.world.0.lock().is_ok_and(|w| w.moved))
+    }
+
     pub fn refining(&self) -> bool {
         self.sharpens || self.retained.iter().any(|r| r.raster.refining())
+    }
+
+    pub fn await_sprite(&mut self) {
+        self.revision = None;
+        self.awaits = true;
     }
 
     pub fn awaits(&self) -> bool {
@@ -323,7 +403,7 @@ impl ScenePictures {
         mut named_texture: impl FnMut(NamedTexture<'_>) -> Result<Option<ShownTexture>, Error>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
-        if self.revision == Some(stamp) && !self.refining() {
+        if self.revision == Some(stamp) && !self.refining() && !self.needs_draw() {
             return Ok(false);
         }
         self.revision = None;
@@ -354,6 +434,7 @@ impl ScenePictures {
                 let mut turns = OpenTurns::default();
                 let window = Edges { left: 0., top: 0., right: snapshot.viewport.width, bottom: snapshot.viewport.height };
                 let mut containers = None;
+                let mut composed_until = 0;
                 if !scene.shaders.is_empty() || self.fills_active {
                     self.fills.begin(snapshot.session);
                     self.fills_active = !scene.shaders.is_empty();
@@ -363,6 +444,10 @@ impl ScenePictures {
                     self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
                 }
                 turns.enter(scene, index);
+                if let Step::Group { effect, end } = cmd.step && !matches!(effect,
+                    Effect::Transform(_) | Effect::Viewport(_) | Effect::Clip(_)) {
+                    composed_until = composed_until.max(end as usize);
+                }
                 if let Step::Shader { shell, shader } = cmd.step {
                     let magnitude = turns.scale(scene, snapshot.layout, window, scale);
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
@@ -460,13 +545,18 @@ impl ScenePictures {
                 let now = scene.frame_time().unwrap_or(0.);
                 let slot = self.retained.iter().position(|r| r.identity == identity);
                 let i = slot.unwrap_or_else(|| {
-                    let trust = match snapshot.session.trust() {
-                        loom_runtime::model::Trust::App => Trust::App,
-                        loom_runtime::model::Trust::User => Trust::User,
-                        loom_runtime::model::Trust::Untrusted => Trust::Untrusted,
-                    };
+                    let origin = snapshot.layout.element_origin(cmd.element);
+                    let world = snapshot.session.opening_scene(identity)
+                        .and_then(|world| (world as Arc<dyn std::any::Any + Send + Sync>).downcast::<World>().ok())
+                        .unwrap_or_else(|| Arc::new(World(Mutex::new(new_scene(snapshot.session)))));
+                    if let Ok(mut live) = world.0.lock() {
+                        live.document.mount(snapshot.session_id);
+                        live.clock.last = now;
+                        live.origin = origin;
+                    }
                     self.retained.push(Retained {
                         inputs: SceneInputs::default(),
+                        alone: false,
                         drawn: None,
                         identity,
                         raster: Renderer::default(),
@@ -474,20 +564,7 @@ impl ScenePictures {
                         sprites: Vec::new(),
                         models: 0,
                         dark: snapshot.layout.theme.dark,
-                        world: Arc::new(World(Mutex::new(Live {
-                            document: new_document(trust),
-                            clock: SceneClock { last: now, interval: 0. },
-                            size: [0.; 2],
-                            moved: false,
-                            lively: false,
-                            more: false,
-                            host_ticks: false,
-                            pending: None,
-                            fixed: None,
-                            origin: snapshot.layout.element_origin(cmd.element),
-                            press: None,
-                            hover: String::new(),
-                        }))),
+                        world,
                     });
                     self.retained.len() - 1
                 });
@@ -542,7 +619,7 @@ impl ScenePictures {
                     state.dark = snapshot.layout.theme.dark;
                 }
                 let mut wanted: Vec<String> = Vec::new();
-                for name in world.document.emitter_images() {
+                for name in world.document.emitter_images().chain(world.document.gloss_images()) {
                     if !wanted.iter().any(|existing| existing == name) {
                         wanted.push(name.to_owned());
                     }
@@ -565,6 +642,7 @@ impl ScenePictures {
                         has_other_sprites = true;
                     }
                 }
+                let independent = index >= composed_until && panels.is_empty() && state.sprites.is_empty() && state.models == 0 && world.fixed.is_none() && !world.host_ticks;
                 if !panels.is_empty() {
                     let mut pictures = Vec::with_capacity(panels.len());
                     for (id, element, scale) in panels {
@@ -587,6 +665,8 @@ impl ScenePictures {
                     .map_err(|_| Error::Resource)?;
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
+                state.alone = independent && !drawn.snapshot.has_bodies() && !drawn.picture.view.ascii && !drawn.reads_time &&
+                    !["tick", "fixedTick", "animationEvent", "hover3d", "contact3d", "collision3d"].iter().any(|h| snapshot.session.has_handler(h));
                 let is_same = is_same && (elapsed == 0. || !lively);
                 let refine = is_same && state.raster.refining() && !drawn.picture.view.ascii;
                 let time = drawn.picture.detail.time;
@@ -616,9 +696,10 @@ impl ScenePictures {
                     Arc::from(image.pixels)
                 };
                 let duration = start.elapsed().as_secs_f64();
-                world.lively = lively;
+                world.raster_motion = state.raster.animates_grass() || state.raster.animates_clouds();
+                world.lively = lively || world.raster_motion;
                 if !is_kept && (!refine || state.raster.refining()) {
-                    world.clock.painted(now, duration, capture);
+                    world.clock.painted(now, self.draw_seconds.unwrap_or(duration), capture);
                 }
                 if !is_kept {
                     let is_rough = refine || state.raster.refining();
@@ -659,7 +740,10 @@ impl ScenePictures {
             });
         }
         if let Some((first, others)) = self.retained.split_first() {
-            snapshot.session.bind_scene(Arc::downgrade(&first.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>).map_err(|_| Error::Resource)?;
+            let hosts = self.retained.iter().map(|state| {
+                (state.identity, Arc::downgrade(&state.world) as std::sync::Weak<dyn loom_runtime::host::SceneHost>)
+            }).collect();
+            snapshot.session.bind_scenes(hosts).map_err(|_| Error::Resource)?;
             let more = self.refining() || others.iter().any(|other| {
                 other.world.0.lock().is_ok_and(|w| w.lively && !w.document.driver.paused)
             });

@@ -7,12 +7,6 @@ import XCTest
 final class ScenePhysicsTests: SceneTestCase {
     override var size: CGSize { CGSize(width: 96, height: 96) }
 
-    private func open(_ source: String, size: CGSize = CGSize(width: 96, height: 96), scale: Double = 1) throws -> Screen {
-        let screen = try make(source, size: size)
-        screen.frame(size, scale: scale, time: 0)
-        return screen
-    }
-
     private func advance(_ screen: Screen, seconds: Int) {
         let start = screen.clock.advanced
         for step in 1...(60 * seconds) { screen.clock.advance(to: start + Double(step) / 60) }
@@ -32,8 +26,7 @@ final class ScenePhysicsTests: SceneTestCase {
             Mesh(.sphere).position([0, 4, 0]).body3d(.dynamic).id("ball")
         }.frame(width: 96, height: 96)
         """)
-        var events: [String] = []
-        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
+        events = []
         let scenes = try XCTUnwrap(screen.scenes)
         let initial = try XCTUnwrap(scenes.picture(0)).pixels
         XCTAssertTrue(scenes.isRunning)
@@ -138,8 +131,7 @@ final class ScenePhysicsTests: SceneTestCase {
             Rect().fill("#ffffff").frame(width: 96, height: 20).onTap { g3d.navigate("hero", 8, 0, -8); g3d.cameraShake(0.6) }
         }
         """)
-        var arrivals: [String] = []
-        screen.hear { name, args in arrivals.append(([name] + args.map(\.text)).joined(separator: " ")) }
+        events = []
         let scenes = try XCTUnwrap(screen.scenes)
         func play(_ seconds: Int) {
             let start = screen.clock.advanced
@@ -156,7 +148,7 @@ final class ScenePhysicsTests: SceneTestCase {
         screen.frame(screen.size, scale: 1, time: screen.clock.advanced)
         XCTAssertTrue(scenes.isRunning)
         play(8)
-        XCTAssertEqual(arrivals, ["arrived hero"])
+        XCTAssertEqual(events, ["arrived hero"])
         XCTAssertFalse(scenes.isRunning)
         XCTAssertFalse(try XCTUnwrap(scenes.picture(0)).pixels == resting)
     }
@@ -165,7 +157,8 @@ final class ScenePhysicsTests: SceneTestCase {
         prepareDesktopText()
         let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         let source = try String(contentsOf: root.appendingPathComponent("Tests/Fixtures/demos/games/pebblemill.loom"), encoding: .utf8)
-        let screen = try open(source, size: CGSize(width: 640, height: 600), scale: 0.25)
+        let screen = try make(source, size: CGSize(width: 640, height: 600))
+        screen.frame(screen.size, scale: 0.25, time: 0)
         XCTAssertTrue(screen.takes("space", modifiers: 0))
         screen.frame(screen.size, scale: 0.25, time: 0)
         XCTAssertEqual(screen.runtime.value(of: "next"), .int(1))

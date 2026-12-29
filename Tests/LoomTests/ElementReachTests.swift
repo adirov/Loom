@@ -5,14 +5,12 @@ import XCTest
 final class ElementReachTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 300, height: 200)
     private let advice = LoomElementReach.Advice(outside: "scroll", clipped: "scroll inside")
-    private var runtime: LoomRuntime?
+    private var runtime: LoomTestPage?
 
     private func element(_ source: String, _ id: String) throws -> Element {
-        let made = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let made = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         runtime = made
-        var found: Element?
-        made.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
+        return try XCTUnwrap(made.element(id))
     }
 
     private func reach(_ element: Element, _ frames: [String: CGRect]) -> LoomElementReach {

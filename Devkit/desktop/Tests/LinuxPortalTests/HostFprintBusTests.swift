@@ -186,4 +186,26 @@ final class HostFprintBusTests: XCTestCase {
         bus.receive(3, id: reconnectID, code: 1, text: "verify-match")
         XCTAssertEqual(statuses, ["verify-match:true"])
     }
+
+    func testFailedConnectLeavesCurrentNilAndConnectReusesExisting() throws {
+        guard HostFprintBus.current == nil else { throw XCTSkip("HostFprintBus already connected") }
+        XCTAssertNil(HostFprintBus.connect(open: { false }))
+        XCTAssertNil(HostFprintBus.current)
+
+        guard let bus = HostFprintBus.connect(open: { true }) else {
+            return XCTFail("expected connection after failure")
+        }
+        defer { HostFprintBus.clearConnection(bus) }
+        XCTAssertTrue(HostFprintBus.current === bus)
+
+        var openCalls = 0
+        XCTAssertTrue(HostFprintBus.connect {
+            openCalls += 1
+            return false
+        } === bus)
+        XCTAssertEqual(openCalls, 0)
+
+        bus.receive(4, id: 0, code: 0, text: "")
+        XCTAssertTrue(HostFprintBus.current === bus)
+    }
 }

@@ -6,9 +6,17 @@ import XCTest
 @testable import LoomCore
 
 final class HostDependentBuiltinTests: XCTestCase {
+    private final class ImageHost: LoomEnvironment {
+        let sizes: (String) -> CGSize?
+        init(_ sizes: @escaping (String) -> CGSize?) { self.sizes = sizes }
+        func localized(_ key: String) -> String { key }
+        func imageSize(_ name: String) -> CGSize? { sizes(name) }
+    }
+
     private func run(_ expression: String, _ argument: Value = .null, locale: String = "en_US", zone: String = "UTC", imageSizes: ((String) -> CGSize?)? = nil) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run(arg) { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), imageSizes: imageSizes)
+        let runtime = LoomTestPage(document: doc, environment: FixedEnvironment(locale: locale, zone: zone))
+        runtime.imageSizes = imageSizes
         _ = runtime.handle("run", [argument])
         return runtime.value(of: "out") ?? .null
     }
@@ -155,7 +163,7 @@ final class HostDependentBuiltinTests: XCTestCase {
         }
     }
 
-    func testAHostWithItsOwnSymbolsAnswersBeforeTheSystem() {
+    func testAHostWithItsOwnSymbolsAnswersBeforeTheSystem() throws {
         let host = SymbolHost(), long = String(repeating: "a", count: 129)
         XCTAssertTrue(LoomSymbolAvailability.isAvailable("star", host: host))
         XCTAssertFalse(LoomSymbolAvailability.isAvailable("gone", host: host))
@@ -163,8 +171,9 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertFalse(LoomSymbolAvailability.isAvailable(long, host: host))
         XCTAssertEqual(host.asked, ["star", "gone"])
         XCTAssertEqual(LoomSymbolAvailability.isAvailable("lock", host: host), LoomSymbolAvailability.isAvailable("lock"))
-        XCTAssertTrue(HostEnvironment(inner: host, pure: []).drawsSymbol("star") == true)
-        XCTAssertNil(HostEnvironment(inner: nil, pure: []).drawsSymbol("star"))
+        let document = try LoomCompiler.compile(#"Text(symbolAvailable("star") ? "yes" : "no")"#)
+        XCTAssertEqual(LoomTestPage(document: document, environment: host).root.style.text, "yes")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, LoomSymbolAvailability.isAvailable("star") ? "yes" : "no")
     }
 
     func testAPhoneShowsNoShortcutBehindALabel() {
@@ -203,7 +212,7 @@ final class HostDependentBuiltinTests: XCTestCase {
         XCTAssertEqual(try run("imageSize(arg)", "icon.unknown", imageSizes: sizes), .null)
         XCTAssertEqual(try run("imageSize(\"icon.next\")"), .null)
         let doc = try Document(data: LoomCompiler.compile("Text(\"\\(imageSize(\"icon.next\")[1] ?? 0)\")").encoded())
-        let runtime = LoomRuntime(document: doc, imageSizes: sizes)
+        let runtime = LoomTestPage(document: doc, environment: ImageHost(sizes))
         XCTAssertEqual(runtime.root.style.text, "12.5")
     }
 }

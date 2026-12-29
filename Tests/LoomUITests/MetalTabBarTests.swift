@@ -109,7 +109,7 @@ final class MetalTabBarTests: LoomUITestCase {
         for tag in [NSColorSpace.sRGB, NSColorSpace.displayP3] {
             window.colorSpace = tag
             XCTAssertEqual(LoomMetalGlassSpace.shown(window.shownColorSpace).name, expected.name)
-            XCTAssertEqual(LoomMetalGlassSpace.shown(under: try XCTUnwrap(element(view, id: "glass")?.renderObject as? CALayer)).name, expected.name)
+            XCTAssertEqual(LoomMetalGlassSpace.shown(under: try XCTUnwrap(view.attachmentLayers(id: "glass").first)).name, expected.name)
         }
         XCTAssertEqual(LoomMetalGlassSpace.shown(nil).name, LoomMetalGlassSpace.sRGB.name)
     }

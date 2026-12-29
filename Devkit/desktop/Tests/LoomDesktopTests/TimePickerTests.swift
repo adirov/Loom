@@ -34,7 +34,11 @@ final class TimePickerTests: XCTestCase {
 
     private func layout(_ screen: Screen) throws -> TimeLayout { try TimeLayout(picker(screen), typesetter()) }
 
-    private func nodes(_ screen: Screen) -> [Access.Node] { screen.accessNodes().filter { $0.element.kind == .timePicker } }
+    private func nodes(_ screen: Screen) -> [Access.Node] {
+        func pickers(_ e: Element) -> [Element] { e.kind == .timePicker ? [e] : e.children.flatMap(pickers) }
+        let ids = screen.hostedPage?.handles(pickers(screen.runtime.root)).map { UInt64(truncatingIfNeeded: $0.id) } ?? []
+        return screen.accessNodes().filter { node in node.hostedInstance.map { ids.contains($0) } == true }
+    }
 
     private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan) throws {
         let node = try XCTUnwrap(nodes(screen).first { $0.label == label })
@@ -342,7 +346,7 @@ final class TimePickerTests: XCTestCase {
         type(screen, "4")
         screen.key("tab", modifiers: 0)
         type(screen, "5")
-        XCTAssertEqual(screen.text("name"), "5")
+        XCTAssertEqual(screen.accessNodes().filter { $0.role == .field && $0.label == "Name" && $0.focused }.map(\.value), ["5"])
     }
 
     func testBadTimesAreShownAndEdited() throws {
@@ -365,7 +369,7 @@ final class TimePickerTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.value), ["09:05:07", "9", "5", "7"])
         XCTAssertEqual(nodes.map(\.role), [.group, .slider, .slider, .slider])
         XCTAssertEqual(nodes.map(\.part), [0, 1, 2, 3])
-        XCTAssertEqual(nodes[0].frame, CGRect(x: 0, y: 0, width: 120, height: 30))
+        XCTAssertEqual(try XCTUnwrap(nodes.first).frame, CGRect(x: 0, y: 0, width: 120, height: 30))
         XCTAssertEqual(fields.map(\.frame), try layout(screen).fields.map(\.frame))
         XCTAssertEqual(fields.compactMap { $0.range?.value }, [9, 5, 7])
         XCTAssertEqual(fields.compactMap { $0.range?.low }, [0, 0, 0])

@@ -25,19 +25,19 @@ final class PreludeFunctionTests: XCTestCase {
     """#
 
     func testAPreludeComponentCallsPreludeFuncs() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("Badge(count: 120)", prelude: prelude))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("Badge(count: 120)", prelude: prelude))
         XCTAssertEqual(runtime.root.style.text, "99+")
         XCTAssertEqual(runtime.root.style.width, 20)
-        let inline = LoomRuntime(document: try LoomCompiler.compile("Badge(count: 120)", prelude: inlined))
+        let inline = LoomTestPage(document: try LoomCompiler.compile("Badge(count: 120)", prelude: inlined))
         XCTAssertEqual(inline.root.style.width, runtime.root.style.width)
     }
 
     func testDocumentsAndModulesCallPreludeFuncs() throws {
-        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile("Text(\"\\(double(21))\")", prelude: prelude)).root.style.text, "42")
+        XCTAssertEqual(LoomTestPage(document: try LoomCompiler.compile("Text(\"\\(double(21))\")", prelude: prelude)).root.style.text, "42")
         let viaModule = try LoomCompiler.compile("import parts from \"./parts.loom\"\nText(\"\\(parts.quad(3))\")", prelude: prelude, modules: { path, _ in
             LoomModuleSource(id: path, text: "func quad(x) = double(double(x))")
         })
-        XCTAssertEqual(LoomRuntime(document: viaModule).root.style.text, "12")
+        XCTAssertEqual(LoomTestPage(document: viaModule).root.style.text, "12")
     }
 
     func testOnlyReachedFuncsAreCompiled() throws {
@@ -56,7 +56,7 @@ final class PreludeFunctionTests: XCTestCase {
         XCTAssertEqual(Set(LoomPreludeNames.declared(in: bundle.families[0].text)), ["shout", "Shout"])
         let prepared = try LoomCompiler.PreparedPrelude(bundle.text)
         XCTAssertEqual(prepared.families(referencing: ["Text(shout(\"a\"))"]).map(\.name), ["chat"])
-        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile("Shout(text: \"hi\")", prelude: prepared)).root.style.text, "HI!")
+        XCTAssertEqual(LoomTestPage(document: try LoomCompiler.compile("Shout(text: \"hi\")", prelude: prepared)).root.style.text, "HI!")
     }
 
     func testFuncsAreReachedThroughComponentsAndOtherFamilies() throws {
@@ -75,7 +75,7 @@ final class PreludeFunctionTests: XCTestCase {
         XCTAssertEqual(try functions("Plain(title: \"a\")"), [])
         let appended = try LoomCompiler.PreparedPrelude(bundle.text).appending("component Plain(title) { Text(\"\\(total(1))\") }")
         let document = try LoomCompiler.compile("Plain(title: \"a\")", prelude: appended)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "4")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "4")
     }
 
     func testTheLastDefinitionOfAFuncIsTheOneReached() throws {
@@ -84,7 +84,7 @@ final class PreludeFunctionTests: XCTestCase {
         ])
         func shown(_ source: String, _ prelude: LoomCompiler.PreparedPrelude) throws -> (text: String?, functions: Set<String>) {
             let document = try LoomCompiler.compile(source, prelude: prelude)
-            return (LoomRuntime(document: document).root.style.text, Set((document.symbols?.exprs.values.filter { $0.kind == .function } ?? []).map(\.name)))
+            return (LoomTestPage(document: document).root.style.text, Set((document.symbols?.exprs.values.filter { $0.kind == .function } ?? []).map(\.name)))
         }
         let prepared = try LoomCompiler.PreparedPrelude(bundle.text)
         let families = try shown("Text(\"\\(tone(1))\")", prepared)

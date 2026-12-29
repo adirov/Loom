@@ -90,7 +90,7 @@ final class FontDesignTests: XCTestCase {
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "t"))
         func drawn() throws -> (glyphs: [CGGlyph], pixels: Data) {
-            let box = try XCTUnwrap(e.textLayout as? TextBox)
+            let box = try XCTUnwrap(view.textBox(e))
             let image = try XCTUnwrap(view.snapshotImage(scale: 2))
             return (glyphs(box.lines), try XCTUnwrap(image.dataProvider?.data) as Data)
         }
@@ -120,7 +120,7 @@ final class FontDesignTests: XCTestCase {
         Text(spans: spans).font(size: 15, weight: .semibold).lineLimit(1).id("t")
         """, width: 400, height: 40)
         view.updateNow()
-        let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.rustPage?.drawnText("t"))
         var fonts: [String] = []
         for line in box.lines {
             for case let run as CTRun in CTLineGetGlyphRuns(line) as NSArray {
@@ -170,11 +170,11 @@ final class FontDesignTests: XCTestCase {
         Text("1000000").font(size: 20, weight: .bold).fontDesign(round ? "rounded" : "default").id("t")
         """, width: 300, height: 100, encoded: true)
         let e = try XCTUnwrap(view.element(id: "t"))
-        let before = try XCTUnwrap(e.textLayout as? TextBox).size.width
+        let before = try XCTUnwrap(view.textBox(e)).size.width
         view.runtime.set("round", .bool(true))
         view.updateNow()
-        XCTAssertEqual(e.effectiveFont.designName, "rounded")
-        let after = try XCTUnwrap(e.textLayout as? TextBox).size.width
+        XCTAssertEqual(view.element(id: "t")?.effectiveFont.designName, "rounded")
+        let after = try XCTUnwrap(view.textBox(e)).size.width
         let rounded = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: "1000000", attributes: [.font: legacy(.boldSystemFont(ofSize: 20), .rounded)])), nil, nil, nil)
         XCTAssertEqual(after, ceil(rounded), accuracy: 1)
         XCTAssertNotEqual(before, after)

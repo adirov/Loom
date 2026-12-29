@@ -15,6 +15,8 @@ pub(crate) struct Picture {
     pub(crate) order: Vec<u64>,
     ranks: Vec<usize>,
     textures: HashMap<String, raster::Texture>,
+    pub(crate) gloss: std::collections::BTreeMap<u64, super::document::gloss::Material>,
+    pub(crate) changed_gloss: Vec<u64>,
     bindings: Vec<Option<Resource>>,
     users: HashMap<Resource, Vec<usize>>,
     reload: Vec<Resource>,
@@ -37,6 +39,8 @@ impl Picture {
             order: Vec::new(),
             ranks: Vec::new(),
             textures: HashMap::new(),
+            gloss: Default::default(),
+            changed_gloss: Vec::new(),
             bindings: Vec::new(),
             users: HashMap::new(),
             reload: Vec::new(),
@@ -76,6 +80,11 @@ impl Picture {
     pub fn texture(&mut self, name: &str, texture: Option<&raster::Texture>) {
         if self.trust != Trust::App {
             return;
+        }
+        for (&key, material) in &self.gloss {
+            if material.names().any(|asset| asset == name) {
+                self.changed_gloss.push(key);
+            }
         }
         if let Some(t) = texture {
             self.textures.insert(name.to_owned(), t.clone());
@@ -144,7 +153,10 @@ impl Picture {
         let placed = node.filter(|(_, p)| p.shown && p.bounds.is_some());
         let surface = placed.and_then(|(id, _)| snapshot.surface(id));
         let binding = self.bindings.get(slot).copied().flatten();
-        let templates = placed
+        let material = placed.filter(|_| self.scene.view.linear && !self.gloss.is_empty())
+            .and_then(|(id, _)| self.gloss.get(&snapshot.key(id)?));
+        let gloss = material.and_then(|spec| spec.bind(&self.textures));
+        let templates = placed.filter(|_| material.is_none() || gloss.is_some())
             .and_then(|_| binding.and_then(|r| self.meshes.get(&r)))
             .map_or(&[][..], Vec::as_slice);
         let transform = placed.map_or(super::IDENTITY, |(_, p)| p.instance);
@@ -165,6 +177,7 @@ impl Picture {
                 v.surface = raster::Surface::new(material as u8, roughness, metalness);
                 v.surface.casts = casts;
                 v.surface.receives = receives;
+                v.surface.linear = gloss.clone();
             }
             v
         });
@@ -201,6 +214,11 @@ impl Picture {
         for mesh in self.reload.drain(..) {
             if let Some(users) = self.users.get(&mesh) {
                 self.dirty_slots.extend_from_slice(users);
+            }
+        }
+        for key in self.changed_gloss.drain(..) {
+            if let Some(id) = snapshot.authored(key) {
+                self.dirty_slots.push(id.index as usize);
             }
         }
         for id in snapshot.removed {
@@ -248,7 +266,7 @@ pub fn generated_mesh(
             position: v.position,
             normal: unpack_normal(v.normal),
             color: v.color,
-            uv: [0.; 2],
+            uv: [v.position[0] + 0.5, 0.5 - v.position[2]],
         })
         .collect();
     Mesh::new(vertices, source.indices)

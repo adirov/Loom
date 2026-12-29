@@ -122,7 +122,7 @@ pub(crate) fn measure_field(
     })
 }
 
-pub(super) const LINE_BREAKS: [char; 7] = [
+pub const LINE_BREAKS: [char; 7] = [
     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
 ];
 

@@ -334,7 +334,7 @@ public final class LoomRowPinState {
         hasDepartingPins = false
         for (index, item) in plan.items.enumerated() {
             let (element, spec, own) = elements[index], id = ObjectIdentifier(element), previous = placed[id]
-            guard let item else { placed[id] = nil; continue }
+            guard let item else { continue }
             let placement = plan.placement(item, at: offset, scale: scale, heldAlong: path, awayAt: spot)
             if let away = placement.heldAway { now[spec.id] = away }
             else if keepDeparting, placement.top + item.pin.height <= offset, let away = heldState.floating[spec.id] {

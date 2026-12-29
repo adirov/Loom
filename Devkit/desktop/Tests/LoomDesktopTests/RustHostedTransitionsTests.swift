@@ -80,8 +80,7 @@ final class RustHostedTransitionsTests: XCTestCase {
     }
 
     private func compare(_ cells: [(String, String)], timed: Bool, scale: Double = 1, rightToLeft: Bool = false, test: String = #function) throws {
-        let root = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("fixtures/swift-transitions.plist"))
+        let data = try Data(contentsOf: swiftMotionFixtures.appendingPathComponent("swift-transitions.plist"))
         let reference = try XCTUnwrap(PropertyListDecoder().decode([String: [Data]].self, from: data)[String(test.prefix { $0 != "(" })])
         XCTAssertEqual(reference.count, steps.count + 1)
         let limits = ["both": 25, "lift": 25, "grow+blur6/0.2": 25, "inside": timed ? 55 : 1]

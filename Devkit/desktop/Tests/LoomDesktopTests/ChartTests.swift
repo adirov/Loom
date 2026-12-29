@@ -4,13 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 340)
-    private var events: [String] = []
-
-    override func setUp() {
-        events = []
-    }
+final class ChartTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 340) }
 
     private func open(type: String = "line", count: Int = 5, range: String = "[0.0, 1.0]", bound: Bool = true,
                       chart: [String] = [], preview: [String] = ["minRange: 0.1"], onTap: String = "") throws -> Screen {
@@ -21,7 +16,7 @@ final class ChartTests: XCTestCase {
         func call(_ name: String, _ extra: [String]) -> String {
             "\(name)(" + (["type: .\(type)", "series: series", "x: days"] + bindings + extra).joined(separator: ", ") + ")"
         }
-        let document = try LoomCompiler.compile("""
+        let screen = try super.open("""
         state days = [\(days)]
         state series = [
             ["id": "y0", "name": "Joined", "color": "#34C759", "values": [\(joined)]],
@@ -38,11 +33,7 @@ final class ChartTests: XCTestCase {
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
                 .onChange { emit("visible", newValue) }
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
+        """, held: true)
         events = []
         return screen
     }
@@ -198,8 +189,7 @@ final class ChartTests: XCTestCase {
         let screen = try open(chart: ["zoomable: true"])
         screen.move(CGPoint(x: 200, y: 100), held: false)
         screen.frame(size, scale: 1, time: 1)
-        let chart = ChartState.of(try XCTUnwrap(screen.runtime.root.children.first { $0.kind == .chart }))
-        let tooltip = try XCTUnwrap(chart.tooltip), point = CGPoint(x: tooltip.minX + 4, y: tooltip.midY)
+        let tooltip = try XCTUnwrap(ChartMotionTests.shown(screen).tooltip), point = CGPoint(x: tooltip.minX + 4, y: tooltip.midY)
         XCTAssertLessThan(point.x, 150)
         screen.move(point, held: false)
         screen.click(point)
@@ -208,7 +198,7 @@ final class ChartTests: XCTestCase {
         screen.frame(size, scale: 1, time: 2)
         screen.move(CGPoint(x: 384, y: 300), held: false)
         screen.frame(size, scale: 1, time: 3)
-        XCTAssertNil(chart.tooltip)
+        XCTAssertNil(try ChartMotionTests.shown(screen).tooltip)
         screen.click(point)
         XCTAssertNotEqual(events, ["zoom 1704240000 2"])
     }
@@ -288,16 +278,11 @@ final class ChartTests: XCTestCase {
     }
 
     private func legend(width: CGFloat) throws -> Screen {
-        let document = try LoomCompiler.compile("""
+        try super.open("""
         state series = [["id": "y0", "name": "A", "values": [1.0, 2.0]], ["id": "y1", "name": "B", "values": [1.0, 2.0]]]
         state visible = ["y0", "y1"]
         ChartLegend(series: series, visible: $visible).fillWidth().onChange { emit("visible", newValue) }
-        """)
-        let size = CGSize(width: width, height: 120)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        """, size: CGSize(width: width, height: 120))
     }
 
     func testLegendWrapsInANarrowWindow() throws {

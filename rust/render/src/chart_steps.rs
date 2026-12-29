@@ -362,6 +362,10 @@ impl StepFills {
         }
     }
 
+    pub fn transition(&mut self, previous: StepFills, progress: f64) {
+        self.previous = Some((Box::new(previous), progress));
+    }
+
     pub fn step_chart(
         source: &ChartSource<'_>,
         snapshot: &Snapshot<'_, '_>,

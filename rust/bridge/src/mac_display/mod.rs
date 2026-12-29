@@ -196,13 +196,22 @@ impl Tree {
 }
 
 impl Node {
+    #[cfg(test)]
     fn loop_rows(&self, track: &Loop, part: LoopPart) -> Vec<[f64; 7]> {
-        if part != LoopPart::Mask { return track.rows(part); }
+        let mut rows = Vec::new();
+        self.append_loop_rows(track, part, &mut rows);
+        rows
+    }
+
+    fn append_loop_rows(&self, track: &Loop, part: LoopPart, rows: &mut Vec<[f64; 7]>) {
+        if part != LoopPart::Mask {
+            track.append_rows(part, rows);
+            return;
+        }
         let s = &self.style;
         let [x, y, width, height] = s.frame;
-        let Some(([start, duration, reverses, repeats], segments, windows)) = track.mask_frames([width, height]) else { return Vec::new() };
-        let mut rows = Vec::new();
-        let Some(last) = windows.last() else { return rows };
+        let Some(([start, duration, reverses, repeats], segments, windows)) = track.mask_frames([width, height]) else { return };
+        let Some(last) = windows.last() else { return };
         let paths: &[u8] = if last.is_inverted { &[14] } else if windows.iter().any(|w| w.radius != last.radius) { &[20, 21, 18] } else { &[20, 21] };
         for &path in paths {
             rows.push([7., path.into(), windows.len() as f64, start, duration, reverses, repeats]);
@@ -225,7 +234,6 @@ impl Node {
                 }
             }
         }
-        rows
     }
 
     fn is_plain(&self) -> bool {
@@ -337,10 +345,15 @@ fn send_style(sink: Sink, context: usize, event: u32, id: u64, style: &Style) ->
     sink(context, event, id, 0, 0, style, [].as_ptr(), 0, [].as_ptr(), 0)
 }
 
+thread_local! {
+    static SEND_LOOP_ROWS: std::cell::Cell<Vec<[f64; 7]>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     let looped = node.looped.as_ref().filter(|_| event == 2).map(|looped| {
-        let mut rows = node.path.as_slice().to_vec();
-        rows.extend(node.loop_rows(&looped.0, looped.1));
+        let mut rows = SEND_LOOP_ROWS.take();
+        rows.extend_from_slice(node.path.as_slice());
+        node.append_loop_rows(&looped.0, looped.1, &mut rows);
         if looped.1 == LoopPart::Line && let Some((head, frames, segments)) = looped.0.path_frames() {
             rows.push(head);
             for (i, frame) in frames.iter().enumerate() {
@@ -386,7 +399,7 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     } else {
         (node.name.as_ptr(), node.name.len())
     };
-    sink(
+    let ok = sink(
         context,
         event,
         id,
@@ -397,7 +410,15 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         length,
         node.children.as_ptr(),
         node.children.len(),
-    )
+    );
+    if let Some(mut rows) = looped {
+        rows.clear();
+        if rows.capacity() > 4096 {
+            rows.shrink_to(4096);
+        }
+        SEND_LOOP_ROWS.set(rows);
+    }
+    ok
 }
 
 fn snapped(frame: Frame, scale: f64) -> Frame {
@@ -693,6 +714,7 @@ const VECTOR_BITMAP: u32 = 49;
 const HELD: u32 = 50;
 const CAPTURE: u32 = 51;
 const PIN_SCROLL: u32 = 52;
+const LIST_CONTENT: u32 = 1 << 22;
 const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
 const ROW_PIN: u16 = 292;
@@ -1071,6 +1093,7 @@ impl Presenter {
             height: size.height,
         };
         let mut tree = std::mem::take(&mut self.spare);
+        tree.viewport_effects = !scene.viewport_gradients.is_empty();
         let lift = scene.lifted.map(|_| ROOTS.len() + self.routes.len() * 2);
         for (index, id) in roots(self.routes.len()).chain(lift.map(|_| LIFT_ROOT)).enumerate() {
             let (key, before) = self.previous.root(index);
@@ -1493,6 +1516,7 @@ impl Presenter {
             } else {
                 (cmd.step, None)
             };
+            let mut viewport_fill = None;
             let mut gradient_clip = if let Some(clip) = picker_clip {
                 if clip.frame.width <= 0. || clip.frame.height <= 0. {
                     return Some(());
@@ -1804,6 +1828,13 @@ impl Presenter {
                         node.name = name.to_owned();
                         style.flags |= 2 | (u32::from(at.is_some()) << 2);
                         style.args[4] = samples as f64;
+                        if let Ok(at) = scene.viewport_gradients.binary_search_by_key(&gradient, |&(index, _)| index) {
+                            style.args[4] = scene.viewport_gradients[at].1 as f64;
+                            let mut holder = Style { kind: 5, ..Style::default() };
+                            holder.args[0] = 1.;
+                            holder.frame[..2].copy_from_slice(&tree.nodes.get(parent)?.1.style.frame[..2]);
+                            viewport_fill = Some((holder, String::new()));
+                        }
                         style.args[5] = at.unwrap_or_default();
                     }
                     style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
@@ -2424,6 +2455,13 @@ impl Presenter {
                             }
                             let [x, y, ..] = style.frame;
                             style.args = local_transform(style.args, x, y);
+                            if s.layout.has_scroll_path(cmd.element) {
+                                tree.viewport_effects = true;
+                                if node.looped.is_none() && style.args[..4] == [1., 0., 0., 1.] {
+                                    style.shift.copy_from_slice(&style.args[4..]);
+                                    style.args[4..].fill(0.);
+                                }
+                            }
                         }
                         Effect::Shadow {
                             offset,
@@ -3184,6 +3222,7 @@ impl Presenter {
                     (panel, String::new())
                 })
                 .or(blend)
+                .or(viewport_fill)
             {
                 let (place, id) = reserve(node.identity, style.kind)?;
                 let mut children = tree.take_children();
@@ -3223,6 +3262,12 @@ impl Presenter {
                 && let Some(buf) = tree.child_lists.pop()
             {
                 owner.children = buf;
+            }
+            if node.style.kind == 10 && owner.style.kind == 6
+                && owner.children.is_empty() && groups.last().is_some_and(|&(end, at, _)| end == i + 1 && at == parent)
+                && owner.looped.is_none() && owner.style.flags == 0 && owner.style.args[..4] == [1., 0., 0., 1.]
+            {
+                owner.style.frame = node.style.frame;
             }
             if owner.style.kind == DISPLACEMENT {
                 let frame = if owner.children.is_empty() { node.style.frame } else { owner.style.frame };
@@ -3272,6 +3317,17 @@ impl Presenter {
                 tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
+                if node.style.kind == 4 && item.kind == Kind::Scroll as u8 && s.layout.groups_scrolled_rows(cmd.element) {
+                    let (site, content) = reserve(node.identity, LIST_CONTENT)?;
+                    let mut style = Style { kind: 5, flags: LIST_CONTENT, ..Style::default() };
+                    style.args[0] = 1.;
+                    let layer = Node { identity: node.identity, instance: node.instance, style, ..Node::default() };
+                    node.children.push(content);
+                    tree.add(id, node, place);
+                    groups.push((end, tree.nodes.len(), plane));
+                    tree.add(content, layer, site);
+                    return Some(());
+                }
                 groups.push((end, inside.unwrap_or(tree.nodes.len()), plane));
             }
             tree.add(id, node, place);

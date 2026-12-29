@@ -14,13 +14,13 @@ final class SceneDriverAsciiTests: XCTestCase {
     }.ascii(effect, cell: [8, 12], ramp: "#", edges: false, stars: stars, crisp: true).frame(width: 101, height: 83)
     """
 
-    private func sync(_ runtime: LoomRuntime, _ driver: SceneDriver3D) throws {
+    private func sync(_ runtime: LoomTestPage, _ driver: SceneDriver3D) throws {
         let container = try runtime.scene3D(101, 83)
         driver.sync(container)
     }
 
     func testSwitchingFromPlainToAsciiKeepsTheTargetSizeAndRestoresTheOriginalFrame() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         let driver = SceneDriver3D(trust: .app)
         try sync(runtime, driver)
         XCTAssertTrue(driver.draw(width: 101, height: 83))
@@ -61,7 +61,7 @@ final class SceneDriverAsciiTests: XCTestCase {
     }
 
     func testAnimatedSkyRequestsFramesOnlyWhenRunningAndReusesTheAtlas() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         let driver = SceneDriver3D(trust: .app)
         var requests = 0
         driver.glyphMask = { _, w, h, _ in
@@ -95,7 +95,7 @@ final class SceneDriverAsciiTests: XCTestCase {
             Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)
         }.ascii(effect, cell: [8, 12], animate: false).frame(width: 101, height: 83)
         """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomTestPage(document: document, trust: .app)
         let driver = SceneDriver3D(trust: .app)
         driver.glyphMask = { _, w, h, _ in Array(repeating: 0, count: w * h) }
         let spark = try XCTUnwrap(SceneSprite3D(width: 1, height: 1, bgra: [0, 0, 255, 255]))
@@ -129,7 +129,7 @@ final class SceneDriverAsciiTests: XCTestCase {
     }
 
     func testFailedResizeDoesNotConsumeAPendingChange() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         let driver = SceneDriver3D(trust: .untrusted)
         driver.glyphMask = { _, w, h, _ in Array(repeating: 0, count: w * h) }
         runtime.set("effect", .bool(false))

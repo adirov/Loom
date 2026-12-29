@@ -13,6 +13,7 @@ INKS=['"#123456"','"#fff"','"#12345678"','.accent','"nothing"','"clear"','"text*
 WEIGHTS=["ultraLight","thin","light","regular","medium","semibold","bold","heavy","black","demibold"]
 LOOKS=["",'.fontDesign("rounded")','.fontDesign("serif")','.fontDesign("mono")','.fontDesign("app")',".monospaced()",".monospaced(false)",'.monospaced("digits")','.fontDesign("rounded").monospaced()','.fontDesign("serif").monospaced()','.fontDesign("serif").monospaced("digits")']
 PAGES={
+    "ancestors":'ZStack { ZStack { for i in range(130) key i { Rect().frame(width: 10, height: 8) } Rect().frame(width: 10, height: 8).id("target") }.opacity(0).id("panel") Rect().frame(width: 20, height: 10).id("sibling") }',
     "inks":"VStack { "+" ".join(f"Text(\"a\").color({ink}) Rect().background({ink}).border({ink}, width: 2).frame(width: 9, height: 9) Rect().tint({ink})" for ink in INKS)+" }",
     "looks":"VStack { "+" ".join(f'Text("a").fontWeight("{w}"){look}' for w in WEIGHTS for look in LOOKS)+" }",
     "styles":"VStack { "+" ".join(f'Text("a").font("{name}"){size}' for name in ("largeTitle","title","title2","headline","body","callout","subheadline","caption","footnote","none") for size in ("",".fontSize(14.5)",'.fontWeight("bold")'))+' Text("b") Text("c").font(17) Text("d").lineHeight(1.4) Text("e").fontSize(900) Text("f").fontSize(0) }',

@@ -58,6 +58,20 @@ pub fn handles(args: &[String]) -> bool {
         )
 }
 
+pub fn with_deep_stack(run: impl FnOnce() -> ExitCode + Send) -> ExitCode {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(16 << 20);
+        match worker.spawn_scoped(scope, run).map(|run| run.join()) {
+            Ok(Ok(status)) => status,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     run_with_shot(args, crate::runner::shot::command)
 }

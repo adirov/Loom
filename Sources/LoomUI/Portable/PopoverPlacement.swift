@@ -24,18 +24,4 @@ struct PopoverPlacement: Equatable {
         func rect(_ r: LoomControlRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
         (body, arrow, side) = (rect(result.body), rect(result.arrow), LoomPopoverEdge.allCases[Int(result.side) - 1].rawValue)
     }
-
-    static func visibleAnchor(_ target: Element, in visible: @autoclosure () -> CGRect, frame rect: (Element) -> CGRect) -> CGRect? {
-        guard !target.style.hidden else { return nil }
-        var frame = LoomPopoverAnchorPolicy.clippedAnchor(rect(target), bounds: visible())
-        var ancestor = target.parent
-        while let parent = ancestor {
-            if parent.style.hidden { return nil }
-            if loomRustControls ? loom_popover_clip_parent(parent.kind.isScroll, parent.style.clip, parent.kind.isTransparent) : parent.kind.isScroll || (parent.style.clip && !parent.kind.isTransparent) {
-                frame = LoomPopoverAnchorPolicy.clippedAnchor(frame, bounds: rect(parent))
-            }
-            ancestor = parent.parent
-        }
-        return frame.isEmpty ? nil : frame
-    }
 }

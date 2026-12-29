@@ -1,4 +1,4 @@
-use loom_vectors::table::{self, Entry, Scaling, Table, scaling_of_svg};
+use loom_vectors::table::{self, Entry, MAX_ENTRIES, Scaling, Table, TableIndex, scaling_of_svg};
 use loom_vectors::vector::{Gradient, Limits, Node, Picture};
 use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
 
@@ -146,4 +146,52 @@ fn a_byte_order_mark_does_not_belong_to_a_name() {
     let table = Table::open(bytes, Limits::APP).unwrap();
     assert_eq!(table.names(), ["d"]);
     assert!(table.contains("d") && !table.contains("\u{feff}d"));
+}
+
+#[test]
+fn table_index_handles_empty_max_and_damaged_inputs() {
+    let empty = table::encode(&[]).unwrap();
+    let index = TableIndex::open(&empty).unwrap();
+    assert_eq!(index.len(), 0);
+    assert!(index.is_empty());
+    assert!(index.names(&empty).is_empty());
+    assert!(!index.contains(&empty, "a"));
+
+    let picture = triangle().encode();
+    let names: Vec<_> = (0..MAX_ENTRIES).map(|i| format!("i{i:05}")).collect();
+    let entries: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Entry {
+            name,
+            scaling: if i % 2 == 0 { Scaling::Vector } else { Scaling::Raster },
+            picture: &picture,
+        })
+        .collect();
+    let full = table::encode(&entries).unwrap();
+    let full_index = TableIndex::open(&full).unwrap();
+    assert_eq!(full_index.len(), MAX_ENTRIES);
+    assert_eq!(full_index.names(&full).len(), MAX_ENTRIES);
+    for (i, name) in names.iter().enumerate() {
+        let place = full_index.find(&full, name).unwrap();
+        let (scaling, start, length) = full_index.entry_span(&full, place).unwrap();
+        assert_eq!(scaling, (i % 2) as u8);
+        assert_eq!(&full[start as usize..start as usize + length as usize], picture.as_slice());
+    }
+    assert!(full_index.entry_span(&[], 0).is_none());
+    assert!(full_index.find(&[], "i00000").is_none());
+
+    let mut overflow = entries;
+    overflow.push(Entry { name: "extra", scaling: Scaling::Vector, picture: &picture });
+    assert_eq!(table::encode(&overflow).unwrap_err(), format!("more than {MAX_ENTRIES} vectors"));
+
+    let mut state: u64 = 0x5eed_3954;
+    for _ in 0..256 {
+        let mut random = vec![0u8; 64];
+        for byte in &mut random {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            *byte = (state >> 56) as u8;
+        }
+        assert!(TableIndex::open(&random).is_err());
+    }
 }

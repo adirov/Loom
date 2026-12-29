@@ -5,7 +5,7 @@ fn shown(folder: &Path, page: &str, test: &str, settings: &[(&str, &str)]) -> St
     fs::write(&path, page).unwrap();
     fs::write(path.with_extension("test.loom"), test).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_loom-tools"));
-    for name in ["LOOM_LOCALE", "LOOM_CLOCK_LOCALE", "LOOM_TIMEZONE", "TZ"] {
+    for name in ["LOOM_LOCALE", "LOOM_CLOCK_LOCALE", "LOOM_TIMEZONE", "TZFILE", "TZ"] {
         command.env_remove(name);
     }
     let output = command
@@ -107,16 +107,53 @@ VStack {
 }
 "#;
     let test = r#"test "library" {
-    expect(element("time").text == "13:20")
-    expect(element("date").text == "15.03.2024, 13:20")
+    expect(element("time").text == "10:20")
+    expect(element("date").text == "15.03.2024, 10:20")
 }
 "#;
     let output = shown(
         &folder,
         page,
         test,
-        &[("LOOM_CLOCK_LOCALE", "de_DE"), ("LOOM_TIMEZONE", "UTC")],
+        &[("LOOM_CLOCK_LOCALE", "de_DE"), ("TZ", "UTC")],
     );
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_page_shows_the_time_of_the_computer() {
+    let directory = loom_tools::windows_system_directory().unwrap();
+    assert!(directory.is_absolute());
+    let answer = Command::new(directory.join("reg.exe"))
+        .args([
+            "query",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+        ])
+        .args(["/v", "ActiveTimeBias"])
+        .output()
+        .unwrap();
+    assert!(answer.status.success());
+    let answer = String::from_utf8_lossy(&answer.stdout);
+    let (_, minutes) = answer.trim().rsplit_once("0x").unwrap();
+    let behind = i64::from(u32::from_str_radix(minutes, 16).unwrap() as i32);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    let minute = (now / 60 - behind).rem_euclid(1_440);
+    let shown_time = format!("{:02}:{:02}", minute / 60, minute % 60);
+
+    let folder = folder("computer");
+    let page = format!(
+        "import format\nVStack {{ Text(format.time({now})).id(\"library\"); Text(formatDate({now}, \"HH:mm\")).id(\"builtin\") }}\n"
+    );
+    let test = format!(
+        r#"test "computer" {{
+    expect(element("library").text == "{shown_time}")
+    expect(element("builtin").text == "{shown_time}")
+}}
+"#
+    );
+    let output = shown(&folder, &page, &test, &[("LOOM_CLOCK_LOCALE", "en_GB")]);
     fs::remove_dir_all(folder).unwrap();
     assert_eq!(output.trim(), "1 passed, 0 failed");
 }
@@ -169,6 +206,86 @@ test "clock" {
     let output = shown(&dir, "Text(\"date\")", test, &[]);
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(output.trim(), "2 passed, 0 failed");
+}
+
+#[test]
+fn file_sizes_and_relative_dates_follow_named_locales() {
+    let folder = folder("locale-file-relative");
+    for (locale, bytes, size, one_byte, past, future, one_past) in [
+        ("ru_RU", "1500", "1,5 кБ", "1 байт", "2 часа назад", "через 2 часа", "1 час назад"),
+        ("de_DE", "2500000", "2,5 MB", "1\u{a0}Byte", "vor 2 Stunden", "in 2 Stunden", "vor 1 Stunde"),
+        ("fr_FR", "1500000", "1,5\u{202f}Mo", "1\u{a0}octet", "il y a 2 heures", "dans 2 heures", "il y a 1 heure"),
+        ("ja_JP", "1500", "1.5 kB", "1バイト", "2 時間前", "2 時間後", "1 時間前"),
+    ] {
+        let page = format!(
+            r#"import format
+VStack {{
+    Text(formatFileSize({bytes})).id("size")
+    Text(formatFileSize(1)).id("oneByte")
+    Text(relativeDate(1699992800, 1700000000)).id("past")
+    Text(relativeDate(1700007200, 1700000000)).id("future")
+    Text(relativeDate(1699996400, 1700000000)).id("onePast")
+}}
+"#
+        );
+        let test = format!(
+            r#"test "locale" {{
+    expect(element("size").text == "{size}")
+    expect(element("oneByte").text == "{one_byte}")
+    expect(element("past").text == "{past}")
+    expect(element("future").text == "{future}")
+    expect(element("onePast").text == "{one_past}")
+}}
+"#
+        );
+        let output = shown(&folder, &page, &test, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn file_sizes_and_relative_dates_refuse_an_unknown_locale() {
+    let folder = folder("locale-file-relative-refused");
+    let page = r#"import format
+VStack {
+    Text(formatFileSize(1500)).id("size")
+    Text(relativeDate(1699992800, 1700000000)).id("relative")
+}
+"#;
+    let test = r#"test "locale" {
+    expect(element("size").text == "1.5 kB")
+    expect(element("relative").text == "2 hours ago")
+}
+"#;
+    let output = shown(&folder, page, test, &[("LOOM_LOCALE", "de_CH")]);
+    assert!(output.starts_with("0 passed, 1 failed"), "{output}");
+    assert!(output.contains("Unsupported(\"locale formatter\")"), "{output}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_clock_of_the_library_follows_the_language_of_the_system() {
+    let folder = folder("language-clock");
+    let page = r#"import format
+Text(format.time(1710498030)).id("time")
+Text(format.dateTime(1710498030)).id("date")
+"#;
+    for (system, date) in [
+        ("de_DE.UTF-8", "15.03.2024, 10:20"),
+        ("ru_RU.UTF-8", "15 марта 2024\u{202f}г., 10:20"),
+    ] {
+        let test = format!(
+            r#"test "clock" {{
+    expect(element("time").text == "10:20")
+    expect(element("date").text == "{date}")
+}}
+"#
+        );
+        let output = shown(&folder, page, &test, &[("LC_ALL", system), ("TZ", "UTC")]);
+        assert_eq!(output.trim(), "1 passed, 0 failed");
+    }
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

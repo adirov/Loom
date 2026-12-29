@@ -194,7 +194,7 @@ public final class LoomMockSession {
     func scheduleTimer(_ kind: LoomTimerKind, seconds: Double, fire: @escaping () -> Void) -> (() -> Void)? {
         guard !automatic else { return nil }
         let handle = TimerHandle()
-        armTimer(handle, interval: seconds * 1000, repeats: kind == .every, fire: fire)
+        armTimer(handle, interval: (seconds * 1e9).rounded() / 1e6, repeats: kind == .every, fire: fire)
         return { [weak self] in
             handle.cancelled = true
             if let self, let index = self.pending.firstIndex(where: { $0.timer === handle }) {

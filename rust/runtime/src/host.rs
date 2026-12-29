@@ -170,7 +170,15 @@ pub(crate) fn library_answer(
     Ok(call.answer)
 }
 
-pub trait SceneHost: LibraryHost {
+pub enum SceneEvent {
+    Collision(String, String, f64),
+    Sensor(String, String),
+    Arrive(String),
+    Settled,
+}
+
+pub trait SceneHost: LibraryHost + std::any::Any {
+    fn take_events(&self) -> Vec<SceneEvent> { Vec::new() }
     fn wants_frame(&self, _ticks: bool, _fixed: bool) -> bool { true }
     fn time(&self) -> f64 { 0. }
     fn listener(&self) -> Option<([[f32; 3]; 3], bool)> { None }
@@ -211,6 +219,7 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("scroll.by", Kind::Action, 2, 3),
         ("scroll.toOffset", Kind::Action, 2, 3),
         ("scroll.reveal", Kind::Action, 1, 3),
+        ("p2d.setTile", Kind::Action, 3, 4),
         ("p2d.push", Kind::Action, 3, 3),
         ("p2d.velocity", Kind::Action, 3, 3),
         ("p2d.spin", Kind::Action, 2, 2),
@@ -283,12 +292,17 @@ pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
 }
 
 pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQueries>>;
-type SceneLink = std::sync::Weak<dyn SceneHost>;
+#[derive(Clone)]
+pub(crate) enum SceneLink {
+    Opening(u64, std::sync::Arc<dyn SceneHost>),
+    Mounted(Vec<(u64, std::sync::Weak<dyn SceneHost>)>),
+}
 
 pub(crate) struct Hosts<'a> {
     pub(super) element_limit: usize,
     pub(super) leased_lists: Vec<u32>,
     pub(crate) game_queries: Option<GameLink>,
+    pub(crate) scene_keys: std::sync::OnceLock<std::sync::Mutex<[crate::controls::held_keys::HeldKeys; 2]>>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
     functions: Vec<std::ops::Range<usize>>,
     overloads: Vec<Resolved<'a>>,
@@ -356,6 +370,7 @@ impl<'a> Hosts<'a> {
             functions,
             overloads,
             game_queries,
+            scene_keys: Default::default(),
             scene: Default::default(),
             environment: None,
         })
@@ -446,9 +461,24 @@ impl<'a> Hosts<'a> {
         Ok(())
     }
 
+    pub(crate) fn opening_scene(&self, identity: u64) -> Option<std::sync::Arc<dyn SceneHost>> {
+        match &*self.scene.get()?.lock().ok()? {
+            SceneLink::Opening(id, host) if *id == identity => Some(host.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn scene(&self) -> Result<Option<std::sync::Arc<dyn SceneHost>>> {
+        self.scene_for(None)
+    }
+
+    pub(crate) fn scene_for(&self, id: Option<u64>) -> Result<Option<std::sync::Arc<dyn SceneHost>>> {
         let Some(link) = self.scene.get() else { return Ok(None) };
-        Ok(link.lock().map_err(|_| Error::PageFault)?.upgrade())
+        Ok(match &*link.lock().map_err(|_| Error::PageFault)? {
+            SceneLink::Opening(key, host) => id.is_none_or(|i| i == *key).then(|| host.clone()),
+            SceneLink::Mounted(hosts) => hosts.iter().find(|(key, _)| id.is_none_or(|i| i == *key))
+                .and_then(|(_, host)| host.upgrade()),
+        })
     }
 
     pub(crate) fn pure(
@@ -473,6 +503,12 @@ impl<'a> Hosts<'a> {
         #[cfg(feature = "probe")]
         if let Some(host) = self.environment.as_deref().and_then(|env| env.pure) {
             host.observe_call(name, Values { constants: &doc.constants, arena }, args)?;
+        }
+        if matches!(name, "p2d.keys" | "g3d.keys") && args.is_empty() {
+            let held = self.scene_keys.get_or_init(Default::default).lock().map_err(|_| Error::PageFault)?;
+            let names = held[usize::from(name == "g3d.keys")].names();
+            let keys: Vec<_> = names.iter().map(|name| Input::Text(name)).collect();
+            return Input::List(&keys).value(&doc.constants, arena);
         }
         if matches!(
             name,

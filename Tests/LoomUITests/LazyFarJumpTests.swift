@@ -77,12 +77,6 @@ final class LazyFarJumpTests: XCTestCase {
         }
     }
 
-    private func paintRows(_ view: LoomView, _ list: Element) throws -> Range<Int> {
-        view.rustPage?.flushPendingSync()
-        var r = try XCTUnwrap(view.runtime.pageSession?.handle?.observe([.string("paintRows"), .int(Int(list.node))]))
-        return try XCTUnwrap(r.count())..<XCTUnwrap(r.count())
-    }
-
     private func blankRows(_ view: LoomView, _ scroll: Element) throws -> [Int] {
         let visible = try XCTUnwrap(view.rustPage?.visibleRows(in: scroll)?.range)
         XCTAssertFalse(visible.isEmpty)

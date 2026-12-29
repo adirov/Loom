@@ -35,7 +35,7 @@ final class SceneDriverModelTests: XCTestCase {
             Model("driver-model.glb")\(modifiers).id("actor")
         }.frame(width: 64, height: 64)
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: driver.scene.trust)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: driver.scene.trust)
         let container = try runtime.scene3D(64)
         driver.sync(container)
         return container

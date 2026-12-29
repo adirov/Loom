@@ -30,7 +30,7 @@ final class PlacedSpriteRasterTests: XCTestCase {
         }.frame(width: 100, height: 100)
         """#
         let document = try LoomCompiler.compile(source, trust: .app)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomTestPage(document: document, trust: .app)
         let scene = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: .app, materials: SceneDriver3D.materials(in: document))
         driver.sync(scene)

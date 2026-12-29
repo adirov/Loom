@@ -3,7 +3,10 @@ use crate::display::effects::Fields;
 use crate::model::Value;
 use loom_game::{self as game, PixelArt, TileLayer, Tilemap, Tileset};
 use loom_scene_2d::{Layout, Picture, Pixels as Atlas};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use loom_scene_2d::{Options, Tiles};
+
+pub(super) mod pictures;
 
 #[derive(Debug, PartialEq)]
 pub(in crate::display) struct GameArt {
@@ -93,7 +96,7 @@ fn layer(f: &Fields<'_>) -> Option<TileLayer> {
 #[derive(Clone, Default)]
 pub(crate) struct GameQueries {
     world: Option<(super::InstanceId, [f64; 2])>,
-    maps: Vec<(Layout, Arc<GameArt>)>,
+    maps: Vec<Arc<Mutex<Tiles>>>,
     heroes: Vec<(u32, loom_scene_2d::ControllerRecord)>,
     simulations: std::sync::Weak<std::sync::Mutex<super::physics::Simulations>>,
 }
@@ -122,11 +125,15 @@ impl GameQueries {
         frame: Frame,
         offset: [f64; 2],
         art: &Arc<GameArt>,
+        map: super::InstanceId,
+        pictures: &mut pictures::Pictures,
+        turn: u64,
     ) {
         let Some((world, [x, y])) = self.world else { return };
         let origin = [frame.x - x + offset[0], frame.y - y + offset[1]];
-        if world == id && let Some(layout) = Layout::new(&art.map, origin, art.scale) {
-            self.maps.push((layout, art.clone()));
+        let options = Options { origin, scale: art.scale, ..Default::default() };
+        if world == id && let Some(tiles) = pictures.tiles(map, art, options, turn) {
+            self.maps.push(tiles);
         }
     }
 
@@ -184,18 +191,30 @@ impl GameQueries {
         if let Some(sims) = self.simulations.upgrade()
             && let Ok(mut sims) = sims.lock()
         {
-            sims.perform(name, args, values);
-            sims.changed = true;
+            if name == "p2d.setTile" {
+                let [x, y, gid, extra @ ..] = args else { return };
+                let (Some(x), Some(y), Some(gid)) = (values.double(*x), values.double(*y), values.integer(*gid).and_then(|n| u32::try_from(n).ok())) else { return };
+                let layer = match extra {
+                    [Value::String(id)] => values.string(*id).ok(),
+                    [] => None,
+                    _ => return,
+                };
+                for tiles in &self.maps {
+                    if let Ok(mut tiles) = tiles.lock() && tiles.tile([x, y], layer).is_some() {
+                        sims.changed |= tiles.edit([x, y], layer, gid);
+                        break;
+                    }
+                }
+            } else {
+                sims.perform(name, args, values);
+                sims.changed = true;
+            }
         }
     }
 
     fn tile(&self, point: [f64; 2], layer: Option<&str>) -> Option<u32> {
         self.world?;
-        Some(self.maps.iter().find_map(|(layout, art)| {
-            let [x, y] = layout.tile(point)?;
-            let index = loom_scene_2d::layer_index(&art.map, layer)?;
-            Some(art.map.layers.get(index)?.gid(x.into(), y.into()) & game::GID_MASK)
-        }).unwrap_or(0))
+        Some(self.maps.iter().find_map(|map| map.lock().ok()?.tile(point, layer)).unwrap_or(0))
     }
 }
 
@@ -259,15 +278,19 @@ impl GameArt {
         })
     }
 
-    pub(super) fn draw(&self, frame: Frame, clip: Frame, grid: Grid, pen: &mut Pen<'_>) {
+    pub(super) fn draw(self: &Arc<Self>, frame: Frame, clip: Frame, grid: Grid, pen: &mut Pen<'_>, id: super::InstanceId, capture: bool) {
         let Some(layout) = Layout::new(&self.map, [frame.x, frame.y], self.scale) else {
             return;
         };
         let Some([l, t, r, b]) = layout.chunks([clip.x, clip.y, clip.width, clip.height]) else {
             return;
         };
+        let turn = pen.into.turn;
+        let cache = &mut pen.into.game_pictures;
+        let Some(tiles) = cache.active(id, turn).or_else(|| cache.tiles(id, self, Options { scale: self.scale, ..Default::default() }, turn)) else { return };
+        let Ok(tiles) = tiles.lock() else { return };
         let picture = Picture {
-            map: &self.map,
+            map: tiles.map(),
             atlases: &self.atlases,
             draw: self.draw.as_ref(),
         };
@@ -282,6 +305,11 @@ impl GameArt {
         let transform = picture_transform(pen);
         let cols = cuts(cw * scale * transform.map_or(1., |t| t.a), w);
         let rows = cuts(ch * scale * transform.map_or(1., |t| t.d), h);
+        let mut batch = pictures::Batch {
+            source: picture, map: id, tiles: &tiles, scale, transform, turn, capture,
+            pictures: &mut pen.into.game_pictures, shown: Vec::new(), pending: Vec::new(),
+            limit: loom_scene_2d::CHUNK_DRAWS_PER_FRAME,
+        };
         for y in t..=b {
             for x in l..=r {
                 let index = y as usize * layout.columns() + x as usize;
@@ -300,11 +328,13 @@ impl GameArt {
                             width: part.width as f64 * cw / w as f64,
                             height: part.height as f64 * ch / h as f64,
                         };
-                        place(area, scale, pen, |size| picture.pixels(index, part, size));
+                        batch.add(index, part, area);
                     }
                 }
             }
         }
+        let shown = batch.finish();
+        pictures::submit(shown, pen);
     }
 }
 
@@ -341,54 +371,10 @@ fn picture_transform(pen: &Pen<'_>) -> Option<Affine> {
     transform
 }
 
-pub(super) fn place(
-    frame: Frame,
-    scale: f64,
-    pen: &mut Pen<'_>,
-    draw: impl FnOnce([i64; 2]) -> Option<Atlas>,
-) {
-    let transform = picture_transform(pen);
-    let frame = transform.map_or(frame, |t| t.bounds(frame));
-    let w = (frame.width * scale - 0.01).ceil();
-    let h = (frame.height * scale - 0.01).ceil();
-    if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
-        return;
-    }
-    let Some(image) = draw([w.min(2048.) as i64, h.min(2048.) as i64]) else {
-        return;
-    };
-    let [width, height] = image.size();
-    let mut bgra = image.bytes().to_vec();
-    for pixel in bgra.chunks_exact_mut(4) {
-        pixel.swap(0, 2)
-    }
-    let frame = Frame {
-        x: (frame.x * scale).round() / scale,
-        y: (frame.y * scale).round() / scale,
-        width: w / scale,
-        height: h / scale,
-    };
-    let frame = transform.and_then(Affine::inverse).map_or(frame, |t| t.bounds(frame));
-    let picture = pen.into.pixels.len() as u32;
-    pen.into.pixels.push(Arc::new(Pixels {
-        width: width as u32,
-        height: height as u32,
-        bgra,
-    }));
-    pen.put(Step::Pixels {
-        shell: Shell {
-            frame,
-            radii: [0.; 4],
-            smooth: false,
-        },
-        picture,
-        frame,
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::pictures::place;
     use crate::display::Scene;
 
     #[test]
@@ -418,8 +404,9 @@ mod tests {
         let frame = Frame { x: 40., y: 20., width: 16., height: 8. };
         let world = crate::identity::InstanceId(1);
         queries.begin(world, frame);
-        queries.add(crate::identity::InstanceId(2), frame, [0.; 2], &art);
-        queries.add(world, frame, [3., 1.], &art);
+        let mut pictures = pictures::Pictures::default();
+        queries.add(crate::identity::InstanceId(2), frame, [0.; 2], &art, world, &mut pictures, 1);
+        queries.add(world, frame, [3., 1.], &art, world, &mut pictures, 1);
         assert_eq!(queries.tile([0., 0.], None), Some(0));
         assert_eq!(queries.tile([3., 1.], None), Some(7));
         assert_eq!(queries.tile([18., 8.], Some("sky")), Some(2));

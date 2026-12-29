@@ -112,6 +112,7 @@ final class ListOpsTests: XCTestCase {
     func testContiguousSplicesKeepRetainedRowsAndSequentialIndices() throws {
         let initial = (0..<1_000).map(Value.int)
         let view = try makeView(Self.fixture("list-ops-contiguous"), initial: ["rows": .list(initial)])
+        XCTAssertTrue(adoptPlacedRows(view))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let retained = try XCTUnwrap(fe.lazyRows?[5])
         let reinserted = try XCTUnwrap(fe.lazyRows?[0])
@@ -125,7 +126,7 @@ final class ListOpsTests: XCTestCase {
             .insert(at: 2, record: .int(-201))
         ]
         XCTAssertTrue(view.runtime.applyListOps("rows", ops))
-        view.updateNow()
+        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
         let expected: [Value] = [.int(1), .int(0), .int(-201)] + Array(initial.dropFirst(2))
         XCTAssertEqual(view.runtime.value(of: "rows"), .list(expected))
         XCTAssertTrue(fe.lazyRows?[1] === reinserted)
@@ -260,7 +261,7 @@ final class ListOpsTests: XCTestCase {
                 fullView.runtime.set("items", .list(next.map(\.value)))
                 opsView.updateNow()
                 fullView.updateNow()
-
+                XCTAssertTrue(adoptPlacedRows(opsView)); XCTAssertTrue(adoptPlacedRows(fullView))
                 XCTAssertEqual(opsView.runtime.value(of: "items"), fullView.runtime.value(of: "items"), "step \(step) value mismatch")
                 let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
                 let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
@@ -399,7 +400,7 @@ final class ListOpsTests: XCTestCase {
         _ = view.runtime.flush()
         let evalsAfterMuted = view.runtime.stats.evaluations - evalsBeforeMuted
         XCTAssertLessThanOrEqual(evalsAfterMuted, 5, "bind cascade evaluated too many expressions: \(evalsAfterMuted)")
-        XCTAssertEqual(row0.style.opacity, 0.5, accuracy: 0.001)
+        view.updateNow(); XCTAssertEqual(try XCTUnwrap(view.element(id: "r0")).style.opacity, 0.5, accuracy: 0.001)
     }
 
     func testUnhintedKeyedOpsAt5000() throws {
@@ -421,7 +422,7 @@ final class ListOpsTests: XCTestCase {
         view.updateNow()
 
         expected = applyLocally(expected, ops)
-        XCTAssertEqual(view.runtime.value(of: "rows"), .list(expected))
+        XCTAssertEqual(view.runtime.value(of: "rows"), .list(expected)); XCTAssertTrue(adoptPlacedRows(view))
         let fe = try XCTUnwrap(firstForEach(in: view.runtime.root))
         XCTAssertEqual(fe.rowCount, expected.count)
         XCTAssertEqual(view.element(id: "u4999")?.style.text, "User 4999:")
@@ -516,7 +517,7 @@ final class ListOpsTests: XCTestCase {
         XCTAssertNil(byTarget["data.conflict"])
 
         let rt = LoomRuntime(document: doc)
-        XCTAssertEqual(rt.keyedListSlots, discovered)
+        XCTAssertEqual(rt.document.keyedListSlots, discovered)
     }
 
     private func runOffMain(_ queue: DispatchQueue, _ body: @escaping () -> Void) {
@@ -664,7 +665,7 @@ final class ListOpsTests: XCTestCase {
                 }
                 opsView.updateNow()
                 fullView.updateNow()
-
+                XCTAssertTrue(adoptPlacedRows(opsView)); XCTAssertTrue(adoptPlacedRows(fullView))
                 XCTAssertEqual(opsView.runtime.value(of: "items"), fullView.runtime.value(of: "items"), "anchor=\(anchor) spacing=\(spacing) step=\(step) value mismatch")
                 let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
                 let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
@@ -821,8 +822,8 @@ final class ListOpsTests: XCTestCase {
         opsView.prefetchBudget = 0
         fullView.prefetchBudget = 0
 
-        XCTAssertEqual(opsView.runtime.keyedListSlots.count, 1)
-        XCTAssertNil(opsView.runtime.keyedListSlots[0].keyPath)
+        XCTAssertEqual(opsView.runtime.document.keyedListSlots.count, 1)
+        XCTAssertNil(opsView.runtime.document.keyedListSlots[0].keyPath)
 
         var step1 = initial
         step1[2] = makeRec("a", 2, "Edited2")
@@ -944,8 +945,8 @@ final class ListOpsTests: XCTestCase {
 
         XCTAssertLessThanOrEqual(evalsDelta, 6)
         XCTAssertEqual(view.runtime.value(of: "data"), updated)
-        let row1 = try XCTUnwrap(view.element(id: "r1"))
-        let texts = row1.children.map(\.style.text)
+        XCTAssertTrue(adoptPlacedRows(view))
+        let texts = try XCTUnwrap(view.runtime.root.descendant(id: "r1")).children.map(\.style.text)
         XCTAssertEqual(texts, ["Row 1", "99"])
     }
 

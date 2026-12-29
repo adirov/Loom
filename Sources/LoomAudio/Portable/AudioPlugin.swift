@@ -81,7 +81,7 @@ public final class LoomAudioPlugin {
     weak var view: LoomAudioHost?
     public let session: LoomAudioSession
     let trust: LoomTrust, limits: LoomAudioTrustLimits
-    let hasSoundProps: Bool, hasAudioProps: Bool
+    let hasSoundProps: Bool, hasAudioProps: Bool, hasPhysics: Bool
     package var usesPageScene = false
     var pageAction: ((String, [Value]) -> Bool)?
     var pageListener: SIMD3<Float>?, page3D = false
@@ -102,7 +102,7 @@ public final class LoomAudioPlugin {
         config = LoomAudioConfiguration(.null, limits: limits)
         session = LoomAudioSession(engine: engine)
         let doc = view.runtime.document
-        (hasSoundProps, hasAudioProps) = (doc.uses(.sound), doc.uses(.audio))
+        (hasSoundProps, hasAudioProps, hasPhysics) = (doc.uses(.sound), doc.uses(.audio), doc.uses(.physics))
         var s = session.settings
         s.maxVoices = limits.voices
         s.maxVolume = limits.volume
@@ -182,7 +182,7 @@ public final class LoomAudioPlugin {
             s.range = spatial3D != nil ? 0 : Float(max(frame.width, frame.height))
             if s != session.settings { session.update(settings: s) }
         }
-        session.setGamePaused(config.paused || spatial.contains { $0.spatialPaused })
+        session.setGamePaused(config.paused || spatial.contains { $0.spatialPaused } || hasPhysics && view.runtime.pageSession?.handle?.observe([.string("physicsPaused")])?.firstFlag == true)
         if hasSoundProps { syncEmitters(sounded) }
         updateListener()
         schedule()

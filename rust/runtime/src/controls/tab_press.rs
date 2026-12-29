@@ -25,6 +25,7 @@ pub(super) fn route(
         Input::CancelPress if page.tabs.is_held() => {
             (|_| Event::Cancel(true), super::Point::default())
         }
+        Input::DoubleTap { .. } => return page.tabs.is_held(),
         _ => return false,
     };
     let Some(group) = page.tabs.element().and_then(|e| page.instance(e)) else {

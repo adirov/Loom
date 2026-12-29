@@ -1,11 +1,12 @@
 use super::{Page, Surface};
 use crate::{
-    access::AccessHost,
+    access::{AccessHost, has_secret_name},
     controls::{
         Point,
         code_entry::{CodeCells, CodeEntry, CodeKey, code_key},
         hit::HitWalk,
         input_keys::navigation,
+        secret,
         typing::{Outcome, Report, Typed},
     },
     display::DecimalCharacters,
@@ -227,8 +228,9 @@ impl Page<'_> {
             return self.show_code(instance, &entry, surface, host);
         }
         let code = entry.code();
+        let sent = if has_secret_name(&self.session, instance)? { Input::Null } else { Input::Text(&code) };
         outcome.reports.push((instance as usize, Report::Submit(code.clone())));
-        self.run_field(instance, &[(ON_TAP, Input::Text(&code))], None, surface, host).map(|_| ())
+        self.run_field(instance, &[(ON_TAP, sent)], None, surface, host).map(|_| ())
     }
 
     fn tell_code(
@@ -248,8 +250,11 @@ impl Page<'_> {
             self.layout.codes.iter_mut().filter(|typed| typed.identity == identity).for_each(|typed| typed.is_draft = true);
         }
         outcome.reports.push((instance as usize, Report::Code(code.clone(), kind)));
-        let change = Input::Record(&[("code", Input::Text(&code)), ("kind", Input::Text(kind))]);
-        self.run_field(instance, &[(ON_CHANGE, change)], Some(&code), surface, host)
+        let mut told = [("code", Input::Text(&code)), ("kind", Input::Text(kind))];
+        if has_secret_name(&self.session, instance)? {
+            told = secret::Report::new(&code, kind).fields();
+        }
+        self.run_field(instance, &[(ON_CHANGE, Input::Record(&told))], Some(&code), surface, host)
     }
 
     pub fn write_host_field(&mut self, identity: crate::identity::InstanceId, text: &str, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {

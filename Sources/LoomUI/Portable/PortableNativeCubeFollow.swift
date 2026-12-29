@@ -57,48 +57,20 @@ package enum LoomCubeTurn {
 }
 
 extension LoomView {
-    struct CubeStateRecord {
-        weak var element: Element?
-        let link: ElementLink
-        var progress: CGFloat
-    }
-
     struct CubeFollower {
         weak var view: LoomHostView?
         let wasHidden: Bool
     }
 
-    func slotPlace(of element: Element) -> CGRect {
-        guard runtime.document.uses(.cube), element.kind == .media, !isScrolled(element),
-              presentation(of: element) == nil, raisedSpace(of: element) == nil,
-              LoomCubeGeometry.faceState(of: element) != nil else { return place(of: element) }
-        return hosted.host.unposedFrameInRoot(element)
-    }
-
     func followCubes() {
         guard runtime.document.uses(.cube) || !cubeFollowers.isEmpty || !cubeProgress.isEmpty else { return }
-        let active = slots.map { slots in
-            mounted.compactMap { element -> (element: Element, view: LoomHostView, face: (container: Element, index: Int, state: LoomCubeState))? in
-                guard let view = slots.host(of: element)?.hostView,
-                      let face = cubeFace(of: element, view: view) else { return nil }
-                return (element, view, face)
-            }
-        } ?? []
-        var seenContainers: [ObjectIdentifier: (element: Element, previous: CGFloat?, settleFrom: CGFloat?, progress: CGFloat)] = [:]
-        for item in active {
-            let containerId = ObjectIdentifier(item.face.container)
-            if seenContainers[containerId] == nil {
-                let existing = cubeProgress[containerId].flatMap { $0.element === item.face.container && $0.link === item.face.container.link ? $0.progress : nil }
-                let settleFrom = item.face.state.shouldSettle(from: existing) ? existing : nil
-                seenContainers[containerId] = (item.face.container, existing, settleFrom, item.face.state.progress)
-            }
-        }
-        var liveFollowers: Set<ObjectIdentifier> = []
-        for item in active {
-            let id = ObjectIdentifier(item.element)
-            liveFollowers.insert(id)
-            let info = seenContainers[ObjectIdentifier(item.face.container)]
-            applyCubeFollow(item.element, view: item.view, face: item.face, previous: info?.previous, settleFrom: info?.settleFrom)
+        var seen: [UInt64: CGFloat] = [:], liveFollowers: Set<ObjectIdentifier> = []
+        for mount in pageSlots.mounts.values {
+            guard let face = mount.cube, let view = slots?.host(of: mount.element)?.hostView, view.superview === self else { continue }
+            liveFollowers.insert(ObjectIdentifier(mount.element))
+            seen[face.container] = face.state.progress
+            let previous = cubeProgress[face.container]
+            applyCubeFollow(mount.element, view: view, face: face, previous: previous, settleFrom: face.state.shouldSettle(from: previous) ? previous : nil)
         }
         for (id, follower) in cubeFollowers where !liveFollowers.contains(id) {
             if let view = follower.view, let layer = view.madeLayer {
@@ -106,9 +78,7 @@ extension LoomView {
             }
             cubeFollowers.removeValue(forKey: id)
         }
-        cubeProgress = seenContainers.reduce(into: [:]) { kept, entry in
-            kept[entry.key] = CubeStateRecord(element: entry.value.element, link: entry.value.element.link, progress: entry.value.progress)
-        }
+        cubeProgress = seen
     }
 
     func endCubeFollow(for element: Element, view: LoomHostView?) {
@@ -128,12 +98,7 @@ extension LoomView {
         cubeProgress.removeAll()
     }
 
-    private func cubeFace(of element: Element, view: LoomHostView) -> (container: Element, index: Int, state: LoomCubeState)? {
-        guard element.kind == .media, view.superview === self, !isScrolled(element), raisedSpace(of: element) == nil else { return nil }
-        return LoomCubeGeometry.faceState(of: element)
-    }
-
-    private func applyCubeFollow(_ element: Element, view: LoomHostView, face: (container: Element, index: Int, state: LoomCubeState), previous: CGFloat?, settleFrom: CGFloat?) {
+    private func applyCubeFollow(_ element: Element, view: LoomHostView, face: LoomPageSlots.CubeFace, previous: CGFloat?, settleFrom: CGFloat?) {
         let id = ObjectIdentifier(element)
         if cubeFollowers[id]?.view !== view {
             if let old = cubeFollowers[id]?.view, let oldLayer = old.madeLayer {
@@ -143,7 +108,7 @@ extension LoomView {
         }
         guard let layer = view.layer else { return }
         let poses = hosted.host
-        let containerFrame = poses.unposedFrameInRoot(face.container)
+        let containerFrame = face.frame
         let elementFrame = poses.unposedFrameInRoot(element)
         let cube = face.state.box.map { $0.offsetBy(dx: containerFrame.minX, dy: containerFrame.minY) } ?? containerFrame
         let around = face.state.box != nil ? cube : elementFrame

@@ -6,7 +6,7 @@ import XCTest
 final class ColorLumaTests: XCTestCase {
     private func eval(_ expression: String, functions: String = "") throws -> Value {
         let doc = try LoomCompiler.compile("\(functions)\nstate out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: nil)
+        let runtime = LoomTestPage(document: doc, environment: nil)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }

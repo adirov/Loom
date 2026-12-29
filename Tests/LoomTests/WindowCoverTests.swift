@@ -6,7 +6,7 @@ final class WindowCoverTests: XCTestCase {
     private let area = CGRect(x: 0, y: 0, width: 300, height: 200)
 
     private func hides(_ source: String, _ frames: [String: CGRect] = [:]) throws -> Bool {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { \(source) }"), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("ZStack { \(source) }"), trust: .app)
         return LoomWindowCover.hides(area, by: runtime.root, frame: { frames[$0.style.id] ?? self.area }, alpha: { color in
             guard case let .rgba(value) = color else { return 1 }
             return CGFloat(value & 0xff) / 255

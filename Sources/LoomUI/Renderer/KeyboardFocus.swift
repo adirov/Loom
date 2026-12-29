@@ -14,8 +14,12 @@ extension Screen {
     }
 
     var focusRing: (frame: CGRect, radius: CGFloat)? {
-        if focused != nil { wakeForReading() }
-        return focused.flatMap { LoomFocusTraversal.ring(around: $0, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) } }
+        guard let focused else { return nil }
+        if drawsRustPage {
+            guard var ring = runtime.pageSession?.handle?.observe([.string("tabRing")]), ring.count() != nil, let frame = ring.rect(), let radius = ring.double() else { return nil }
+            return (frame, CGFloat(radius))
+        }
+        return LoomFocusTraversal.ring(around: focused, in: runtime) { self.stableWindow($0).bounds(CGRect(origin: .zero, size: $0.frame.size)) }
     }
 
     public func wantFirstField() {
@@ -32,9 +36,7 @@ extension Screen {
 
     public func cancelDrag() -> Bool { cancelTextDrag() || cancelReorder() || cancelToggle() }
 
-    public func endsOwnStep() -> Bool {
-        cancelDrag() || closeSwipes() || operate("escape")
-    }
+    public func endsOwnStep() -> Bool { cancelDrag() || closeSwipes() || operate("escape") }
 
     func takesFocusedKey(_ name: String) -> Bool { focused.map { LoomFocusedControlKey.action(for: name, on: $0) != nil || $0.kind == .segments && ["left", "right"].contains(name) } == true }
 

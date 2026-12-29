@@ -26,4 +26,13 @@ uint32_t loom_vector_mask_frames(const LoomVectorRect *_Nonnull rects, size_t co
 size_t loom_vector_mask_polygon(LoomVectorRect rect, LoomVectorRect bounds, LoomVectorPoint anchor, LoomVectorPlanar matrix, LoomVectorPoint *_Nonnull output, size_t length);
 uint32_t loom_vector_pad_vertices(const LoomVectorPoint *_Nonnull points, size_t count, LoomVectorPoint origin, LoomVectorPoint *_Nonnull output, size_t length);
 
+typedef struct { uint32_t index, start, length; uint8_t scaling; bool found; } LoomVectorTableEntry;
+
+LoomBridgeAnswer loom_vector_table_open(const uint8_t *_Nonnull bytes, size_t length);
+LoomBridgeAnswer loom_vector_table_names(uint64_t table, const uint8_t *_Nonnull bytes, size_t length);
+LoomVectorTableEntry loom_vector_table_lookup(uint64_t table, const uint8_t *_Nonnull bytes, size_t length, const uint8_t *_Nonnull name, size_t name_length);
+bool loom_vector_table_contains(uint64_t table, const uint8_t *_Nonnull bytes, size_t length, const uint8_t *_Nonnull name, size_t name_length);
+bool loom_vector_table_is_valid_name(const uint8_t *_Nonnull name, size_t length);
+LoomBridgeAnswer loom_vector_table_encode(const uint8_t *_Nonnull input, size_t length);
+
 #endif

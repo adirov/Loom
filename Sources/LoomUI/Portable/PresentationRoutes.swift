@@ -4,26 +4,10 @@ import LoomCore
 class LoomPresentationRoute {
     weak var element: Element?
     weak var host: LoomPresentationHost?
-    private var mounted: (page: UInt64, key: Int)?
-
-    func foreground(_ owner: LoomView, _ point: CGPoint) -> Bool? {
-        guard let element, let page = owner.presentedPage else { return nil }
-        var paths = [ObjectIdentifier: [Value]]()
-        let target: Value
-        if let mounted {
-            guard mounted.page == page.id else { return nil }
-            target = .int(mounted.key)
-        } else if let path = owner.runtime.pagePath(to: element, &paths) { target = .list(path) }
-        else { return nil }
-        guard var r = page.observe([.string("presentation"), target, .double(point.x), .double(point.y)]),
-              let key = r.integer(8), let hit = r.byte() else { return nil }
-        mounted = (page.id, Int(truncatingIfNeeded: key))
-        return hit != 0
-    }
+    fileprivate var mounted: (page: UInt64, key: Int)?
 
     init(element: Element, host: LoomPresentationHost) {
-        self.element = element
-        self.host = host
+        (self.element, self.host) = (element, host)
     }
 }
 
@@ -43,11 +27,29 @@ extension LoomPresentationPlan {
 }
 
 extension LoomPresentationHost {
+    func foreground(at point: CGPoint) -> Bool? {
+        guard let owner, let element, let page = owner.presentedPage,
+              let route = owner.presentationRoutes[ObjectIdentifier(element)], route.host === self, route.element === element else { return nil }
+        #if !LOOM_PORTABLE
+        guard owner.rustPage?.presents(self) == true else { return nil }
+        #endif
+        var paths = [ObjectIdentifier: [Value]]()
+        let target: Value
+        if let mounted = route.mounted {
+            guard mounted.page == page.id else { return nil }
+            target = .int(mounted.key)
+        } else if let path = owner.runtime.pagePath(to: element, &paths) { target = .list(path) }
+        else { return nil }
+        guard var r = page.observe([.string("presentation"), target, .double(point.x), .double(point.y)]),
+              let key = r.integer(8), let hit = r.byte() else { return nil }
+        route.mounted = (page.id, Int(truncatingIfNeeded: key))
+        return hit != 0
+    }
+
     func presentedHit(at local: CGPoint, native: (LoomView) -> LoomPlatformView?) -> LoomPlatformView? {
-        guard !isHidden, bounds.contains(local), let owner, let element else { return nil }
+        guard !isHidden, bounds.contains(local) else { return nil }
         let barrier: LoomPlatformView? = blocksMisses ? self : nil
-        guard let route = owner.presentationRoutes[ObjectIdentifier(element)], route.host === self,
-              owner.renders(element, in: self), let above = route.foreground(owner, local) else { return barrier }
+        guard let owner, let above = foreground(at: local) else { return barrier }
         if above { return owner }
         guard let hit = native(owner), hit !== self else { return barrier }
         return hit
@@ -56,16 +58,11 @@ extension LoomPresentationHost {
 
 extension LoomView {
     public func setPresentationHosts(_ hosts: [(element: Element, host: LoomPresentationHost)]) {
-        for (element, host) in hosts {
-            host.owner = self
-            host.element = element
-        }
+        for (element, host) in hosts { (host.owner, host.element) = (self, element) }
         let (routes, changed) = LoomPresentationPlan.routes(hosts, previous: presentationRoutes, shown: { ($0.element, $0.host) }, make: LoomHostedPresentation.init)
         presentationRoutes = routes
         guard !changed.isEmpty else { return }
-        for route in changed {
-            if let element = route.element { LoomPresentationPlan.markForRender(element) }
-        }
+        for route in changed { if let element = route.element { LoomPresentationPlan.markForRender(element) } }
         showPresentationRoutes()
     }
 

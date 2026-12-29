@@ -61,7 +61,7 @@ final class FingerDragTests: ScreenTestCase {
             }
             now += 0.008
             XCTAssertFalse(Desktop.window.lift())
-            func offset() -> CGFloat { LoomInputLookup.element(id: "list", in: screen.runtime.root)?.scrollOffset.y ?? -1 }
+            func offset() -> CGFloat { find(screen, "list").map { screen.shownOffset(of: $0).y } ?? -1 }
             let lifted = offset()
             if touches { XCTAssertFalse(finger(0, 100, 100)) }
             for _ in 0..<30 {

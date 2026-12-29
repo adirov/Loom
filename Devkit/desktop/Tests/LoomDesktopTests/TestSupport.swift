@@ -22,8 +22,9 @@ struct Drawn: Equatable {
 }
 
 extension Screen {
-    func click(_ p: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
+    func click(_ p: CGPoint, to end: CGPoint? = nil, moving: Bool = false, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
         down(p, button: button, clicks: clicks, modifiers: modifiers)
+        if moving, let end { move(end, held: true) }
         up(end ?? p, button: button, clicks: clicks, modifiers: modifiers)
     }
 
@@ -78,14 +79,37 @@ class ScreenTestCase: XCTestCase {
     }
 }
 
-class SceneTestCase: ScreenTestCase {
+private var scenePage: UInt64 = 0
+
+extension Scenes {
+    private var presented: LoomSceneFrame { loom_host_scene_frame(screen.hostedPage?.handle ?? 0, 0, nil, 0) }
+    var bufferBytes: Int { presented.bytes }
+    var images: Int { presented.count }
+
+    func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
+        guard let handle = screen.hostedPage?.handle else { return nil }
+        scenePage = handle
+        loom_host_stage_frame(Float(screen.size.width), Float(screen.size.height), Float(screen.painter.scale), screen.clock.advanced) { w, h, scale, _ in
+            _ = loom_host_page_draw(scenePage, w, h, scale)
+        }
+        scenePage = 0
+        guard screen.canCapture(screen.runtime.root) else { return nil }
+        let frame = loom_host_scene_frame(handle, index, nil, 0)
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: frame.width * frame.height * 4)
+        let read = loom_host_scene_frame(handle, index, &pixels, pixels.count)
+        return read.width == frame.width && read.height == frame.height ? (frame.width, frame.height, pixels) : nil
+    }
+}
+
+class SceneTestCase: DesktopTextTestCase {
     override var holdsClock: Bool { true }
 
     override func setUp() {
         super.setUp()
-        let (measured, capturing) = (Scenes.drawTime, GlassHost.capturing)
-        (Scenes.drawTime, GlassHost.capturing) = ({ _ in 1 }, false)
-        addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
+        hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
+        loom_host_scene_draw_ms(1)
+        addTeardownBlock { loom_host_scene_draw_ms(0) }
     }
 }
 
@@ -325,6 +349,8 @@ func pictureData(_ source: String, _ size: CGSize, _ options: [String] = [], tru
     return try pictureData(Screen(document: document, title: "", size: size, state: [:]), options)
 }
 
+let swiftMotionFixtures = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+    .appendingPathComponent(LoomSystem.current == .windows ? "fixtures/windows" : "fixtures")
 private(set) var capture: (frame: ((Double) -> Void)?, step: (Int) -> Bool)?
 
 func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)? = nil, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
@@ -373,6 +399,11 @@ extension XCTestCase {
     func hold<T>(_ old: T, _ new: T, _ write: @escaping (T) -> Void) {
         write(new)
         addTeardownBlock { write(old) }
+    }
+
+    func keepGlass() {
+        let glass = (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override)
+        addTeardownBlock { (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override) = glass }
     }
 
     func temporaryFile(_ name: String) -> URL {

@@ -22,11 +22,11 @@ final class OrderedListSnapshotTests: XCTestCase {
         var moved = edited
         moved.insert(moved.remove(at: moved.count - 5), at: 5)
 
-        let runtime = LoomRuntime(document: document, initialState: ["rows": rows(initial)], trust: .app)
+        let runtime = LoomTestPage(document: document, initialState: ["rows": rows(initial)], trust: .app)
         for snapshot in [edited, moved, initial] {
             let expected = rows(snapshot)
             runtime.set("rows", expected)
-            _ = runtime.flush()
+            runtime.flush()
             XCTAssertEqual(runtime.value(of: "rows"), expected)
         }
     }

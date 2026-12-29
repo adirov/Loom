@@ -1,4 +1,4 @@
-use super::game_art::{image, integer, place, record};
+use super::game_art::{image, integer, pictures, record};
 use super::{FRAME, Frame, Grid, Pen};
 use crate::display::effects::Fields;
 use crate::model::Value;
@@ -8,7 +8,7 @@ use loom_scene_2d::Pixels;
 #[derive(Debug, PartialEq)]
 pub(in crate::display) struct Sprite {
     name: String,
-    atlas: Pixels,
+    atlas: std::sync::Arc<Pixels>,
     sheet: SpriteSheet,
     clip: i64,
     automatic: bool,
@@ -129,7 +129,7 @@ impl Sprite {
         };
         Some(Self {
             name: name.to_owned(),
-            atlas: image(&fields)?,
+            atlas: image(&fields)?.into(),
             sheet,
             clip,
             automatic,
@@ -219,9 +219,7 @@ impl Sprite {
             pen.into.wake = Some(pen.into.wake.map_or(FRAME, |w| w.min(FRAME)));
         }
         let source = self.sheet.source_rect(track.animator.frame(&self.sheet));
-        place(frame, grid.density(), pen, |size| {
-            self.atlas.scaled(source, size, flip)
-        });
+        pictures::sprite(frame, grid.density(), pen, id, &self.atlas, source, flip);
     }
 }
 
@@ -268,7 +266,7 @@ mod tests {
                 [4, 1],
                 vec![9, 8, 7, 255, 6, 5, 4, 255, 3, 2, 1, 255, 11, 12, 13, 255],
             )
-            .unwrap(),
+            .unwrap().into(),
             sheet: SpriteSheet::new("art", [2, 1], 2, vec![clip]),
             clip: 0,
             automatic: false,

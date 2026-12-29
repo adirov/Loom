@@ -31,11 +31,9 @@ final class PickerEmojiRasterTests: XCTestCase {
         let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
-        var glyph: Element?
-        view.runtime.root.forEachDescendant { if $0.style.id == "glyph" { glyph = $0 } }
-        let element = try XCTUnwrap(glyph)
-        let box = try XCTUnwrap(element.textLayout as? TextBox)
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
+        let element = try XCTUnwrap(view.element(id: "glyph"))
+        let box = try XCTUnwrap(view.textBox(element))
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "glyph").first { $0.contents != nil })
         let image = try XCTUnwrap(layer.contents.map { $0 as! CGImage })
         let full = try XCTUnwrap(TextRasterizer.draw(box, color: CGColor(gray: 0, alpha: 1), size: element.frame.size, scale: layer.contentsScale, inset: element.style.padding, align: element.style.textAlign, space: LoomRasterSpace.of(window)))
         XCTAssertEqual(layer.contentsGravity, .center)

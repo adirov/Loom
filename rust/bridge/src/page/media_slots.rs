@@ -13,6 +13,8 @@ struct Ancestry {
     raised: bool,
     own: [f64; 2],
     opacity: f64,
+    path_scale: Option<f64>,
+    path_opacity: Option<f64>,
     shift: [f64; 2],
     scrolls: Vec<u32>,
     clips: Vec<Clip>,
@@ -145,6 +147,14 @@ fn ancestry(page: &Snapshot<'_, '_>, at: usize) -> Option<Ancestry> {
         let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
             shown = page.layout.moving_opacity(e).unwrap_or(opacity);
+            if let Some((scale, fade)) = page.layout.mounted_scroll_path(e) {
+                *found.path_scale.get_or_insert(1.) *= scale;
+                if let Some(level) = fade {
+                    *found.path_opacity.get_or_insert(1.) *= level;
+                    shown = level;
+                    if i == at { opacity = level; }
+                }
+            }
             if found.tracks.last() != Some(&(i as u32)) {
                 let [dx, dy] = page.layout.moving_offset_delta(e);
                 found.shift[0] += dx;
@@ -290,8 +300,22 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
     let mut found = ancestry(&page.snapshot().ok()?, at)?;
-    let inspect = if found.matrices.is_empty() { Page::inspected_frame } else { Page::unposed_frame };
-    let mut frame = inspect(page, at as u32).ok()?;
+    let layout = page.snapshot().ok()?.layout;
+    let cube = if controls && item.kind == Kind::Media as u8 && !found.raised && found.scrolls.is_empty() {
+        layout.cube_container(layout.element(at)?).and_then(|(container, side)| Some((layout.instance(container)?, side)))
+    } else {
+        None
+    };
+    let cube = match cube {
+        Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
+        None => None,
+    };
+    let inspect = |page: &mut Page<'_>, index| {
+        if !found.matrices.is_empty() || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
+        else if found.path_scale.is_some() { page.scroll_frame(index, None).ok()? }
+        else { page.inspected_frame(index).ok() }
+    };
+    let mut frame = inspect(page, at as u32)?;
     let layout = page.snapshot().ok()?.layout;
     let element = layout.element(at)?;
     let pad = layout.insets(element);
@@ -300,10 +324,18 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
         found.shift[0] += offset.x;
         found.shift[1] += offset.y;
     }
-    frame.x += found.shift[0] + pad.leading;
-    frame.y += found.shift[1] + pad.top;
-    frame.width = (frame.width - pad.horizontal()).max(0.);
-    frame.height = (frame.height - pad.vertical()).max(0.);
+    let scale = found.path_scale.filter(|_| found.matrices.is_empty()).unwrap_or(1.);
+    frame.x += found.shift[0] + pad.leading * scale;
+    frame.y += found.shift[1] + pad.top * scale;
+    frame.width = (frame.width - pad.horizontal() * scale).max(0.);
+    frame.height = (frame.height - pad.vertical() * scale).max(0.);
+    let layer_scale = if controls && scale > 0. { scale } else { 1. };
+    if layer_scale != 1. {
+        let (width, height) = (frame.width / layer_scale, frame.height / layer_scale);
+        frame.x += (frame.width - width) * 0.5;
+        frame.y += (frame.height - height) * 0.5;
+        (frame.width, frame.height) = (width, height);
+    }
     let transform = if found.moves && !found.unsupported { Some(motion(page, &found)?) } else { None };
     let mut matrix = None;
     if !found.matrices.is_empty() && !found.unsupported {
@@ -321,7 +353,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
             matrix = Some(total);
         }
     }
-    let mut clips = found.clips.iter().map(|clip| inspect(page, clip.owner)).collect::<Result<Vec<_>, _>>().ok()?;
+    let mut clips = found.clips.iter().map(|clip| inspect(page, clip.owner)).collect::<Option<Vec<_>>>()?;
     let mut origin = [0., 0.];
     for (clip, rect) in found.clips.iter().zip(&mut clips).rev() {
         rect.x += found.shift[0] - clip.inside[0];
@@ -341,7 +373,17 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     w.put(&pin(session, at).to_le_bytes())?;
     w.floats(&[frame.x, frame.y, frame.width, frame.height, found.opacity])?;
     let slides = controls && found.shift != [0.; 2];
-    w.byte(u8::from(slides) << 6 | u8::from(found.unsupported) | u8::from(found.raised) << 1 | u8::from(transform.is_some()) << 2 | u8::from(lift.is_some()) << 3 | u8::from(found.disabled) << 4 | u8::from(matrix.is_some()) << 5)?;
+    let path = layer_scale != 1. || found.path_opacity.is_some();
+    w.byte(
+        u8::from(found.unsupported)
+        | u8::from(found.raised) << 1
+        | u8::from(transform.is_some()) << 2
+        | u8::from(lift.is_some()) << 3
+        | u8::from(found.disabled) << 4
+        | u8::from(matrix.is_some()) << 5
+        | u8::from(slides) << 6
+        | u8::from(path) << 7,
+    )?;
     w.count(found.scrolls.len())?;
     for scroll in found.scrolls { w.u32(scroll)?; }
     w.count(clips.len())?;
@@ -354,6 +396,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     if let Some(t) = transform { w.floats(&[t.tx, t.ty, t.a, t.d])?; }
     if let Some(m) = matrix { w.floats(&m.0)?; }
     if slides { w.floats(&found.shift)?; }
+    if path { w.floats(&[found.path_opacity.unwrap_or(1.), layer_scale])?; }
     w.floats(&found.own)?;
     let locals = session.instance_locals(at as u32)?;
     w.count(locals.len())?;
@@ -362,6 +405,15 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, w: &mut Writer) -> Optio
     host::append_slot(session, at as u32, found.restriction, &mut style)?;
     w.count(style.len())?;
     w.put(&style)?;
+    if let Some((owner, side, bounds)) = cube {
+        let parent = session.instances().get(owner as usize)?;
+        let props = parent.properties.slice(session.properties())?;
+        let state = props.iter().rev().find(|p| p.key == 183)?.value;
+        w.u64(parent.identity.0)?;
+        w.count(side)?;
+        w.floats(&[bounds.x, bounds.y, bounds.width, bounds.height])?;
+        w.value(session.values(), state, 0)?;
+    }
     Some(())
 }
 
@@ -475,6 +527,26 @@ fn an_editor_only_follows_keyframes_with_samples() {
         }
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) { Media("part").frame(width: 20, height: 40).offset(x: 10) }
+            .frame(width: 40, height: 40).offset(y: 100)
+            .scrollPath(offset: 0, at: [0, 200], y: [100, 20], scale: [1, 0.5], opacity: [1, 0.25])
+    }.fillWidth().fillHeight()"#);
+    for (offset, expected) in [(0, [10., 100., 20., 40., 1.]), (200, [5., 20., 10., 20., 0.25]), (0, [10., 100., 20., 40., 1.])] {
+        queries::query(id, &[Input::Text("scrollPathPage"), Input::Int(offset)]).unwrap();
+        assert_eq!(step(id, Some(&packet(None, None)), Output::Advance).state, crate::DONE);
+        let bytes = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+        let component = |i: usize| f64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+        assert_eq!([25, 33, 41, 49, 57].map(component), expected);
+        assert_eq!(bytes[65] & 128 != 0, offset != 0);
+        if offset != 0 { assert_eq!(component(74), 0.25); }
+    }
+    assert!(crate::free(id));
 }
 
 #[test]

@@ -20,18 +20,18 @@ public final class LoomPresentationHost: LoomHostView {
     deinit { owner?.needsLayout = true }
 
     @_spi(LoomDesktop) public var presented: (view: LoomView, element: Element)? {
-        guard let owner, let element, owner.renders(element, in: self) else { return nil }
+        guard let owner, let element, foreground(at: .zero) != nil else { return nil }
         return (owner, element)
     }
 
     @_spi(LoomDesktop) public func takesForeground(at point: CGPoint) -> Bool {
-        presented.map { reachedHit(at: point) === $0.view } ?? false
+        owner.map { reachedHit(at: point) === $0 } ?? false
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
-        guard owner != nil else { return super.hitTest(point) }
+        guard owner != nil || blocksMisses else { return super.hitTest(point) }
         guard alphaValue > 0, userInteractionEnabled, viewport?.contains(point) != false else { return nil }
-        return presentedHit(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) { view in hitTest(point) { view.acceptsNativeHit($0, $1, in: self) } }
+        return presentedHit(at: straightened(point)) { view in hitTest(point) { view.acceptsNativeHit($0, $1, in: self) } }
     }
 
     func follow(to frame: CGRect, _ curve: LoomCurve) {
@@ -45,7 +45,7 @@ extension LoomView {
     @_spi(LoomDesktop) public var presentedElements: [Element] { presentationRoutes.values.compactMap { $0.host == nil ? nil : $0.element } }
 
     public func unprojectedFrame(of element: Element) -> CGRect? {
-        guard let host = presentationRoutes[ObjectIdentifier(element)]?.host, renders(element, in: host) else { return nil }
+        guard let shown = presentationRoutes[ObjectIdentifier(element)]?.host?.presented, shown.view === self, shown.element === element else { return nil }
         return hosted.placedFrame(of: element)
     }
 
@@ -55,11 +55,6 @@ extension LoomView {
 
     func presentation(of element: Element) -> LoomPresentationRoute? {
         LoomPresentationPlan.route(around: element, in: presentationRoutes, outermost: true)
-    }
-
-    func renders(_ element: Element, in host: LoomPresentationHost) -> Bool {
-        guard let route = presentationRoutes[ObjectIdentifier(element)], route.element === element, route.host === host else { return false }
-        return route.foreground(self, .zero) != nil
     }
 
     func place(of element: Element) -> CGRect {

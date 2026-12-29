@@ -956,10 +956,78 @@ extern "C" fn loom_vector_scaling(text: *const u8, length: usize, scaling: *mut 
     fill(text, length, scaling, 1, crate::vectors::scaling)
 }
 
-use crate::vectors::{LoomVectorPlan, LoomVectorSample};
+use crate::vectors::{LoomVectorPlan, LoomVectorSample, LoomVectorTableEntry};
 use loom_vectors::text_path::{self, Cluster, Glyph, Layout, Pen, TextBox, TextPath};
 
 numbers!(Cluster Glyph Layout Pen LoomVectorSample);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_open(bytes: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(bytes, length, crate::vectors::table_open)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_names(
+    table: u64,
+    bytes: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(bytes, length, |bytes| {
+            crate::vectors::table_names(table, bytes)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_contains(
+    table: u64,
+    bytes: *const u8,
+    length: usize,
+    name: *const u8,
+    name_length: usize,
+) -> bool {
+    guard(false, || {
+        lend(bytes, length, |bytes| {
+            lend(name, name_length, |name| {
+                crate::vectors::table_contains(table, bytes, name)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_lookup(
+    table: u64,
+    bytes: *const u8,
+    length: usize,
+    name: *const u8,
+    name_length: usize,
+) -> LoomVectorTableEntry {
+    guard(LoomVectorTableEntry::default(), || {
+        lend(bytes, length, |bytes| {
+            lend(name, name_length, |name| {
+                crate::vectors::table_lookup(table, bytes, name)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_is_valid_name(name: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(name, length, crate::vectors::table_is_valid_name)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_vector_table_encode(input: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, length, crate::vectors::table_encode)
+    })
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_vector_layouts(

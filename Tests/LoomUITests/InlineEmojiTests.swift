@@ -168,7 +168,7 @@ final class InlineEmojiTests: XCTestCase {
 
             let (view, window) = try render("VStack { Text { Span(\"Hello there \(word)\"); Span(\"🤡\").emoji(\"5\"); Span(\" hello\") }.frame(width: 90) }", images: EmojiSource())
             defer { window.close() }
-            let box = try XCTUnwrap(LoomUITests.text(view)?.textLayout as? TextBox)
+            let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.flatMap(view.textBox))
             XCTAssertFalse(box.truncated)
             XCTAssertEqual(CTLineGetStringRange(box.lines[1]).location, 12, "the second line starts with the word")
             XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
@@ -178,7 +178,7 @@ final class InlineEmojiTests: XCTestCase {
     func testTruncatedLinesHideTheEmojiTheyCut() throws {
         let (view, window) = try render("VStack { Text { Span(\"One two three \"); Span(\"🤡\").emoji(\"5\"); Span(\" four five six seven \"); Span(\"👍\").emoji(\"6\") }.lineLimit(1).frame(width: 130) }", images: EmojiSource())
         defer { window.close() }
-        let box = try XCTUnwrap(text(view)?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.elements(where: { $0.kind == .text }).first.flatMap(view.textBox))
         XCTAssertTrue(box.truncated)
         XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
     }
@@ -200,7 +200,7 @@ final class InlineEmojiTests: XCTestCase {
             .record(["text": .string(" Transfer")])
         ]))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "line")?.renderObject as? TextLayer)
+        let layer = try XCTUnwrap(view.attachmentLayers(id: "line").first)
         let boxes = (layer.sublayers ?? []).filter { $0.contentsGravity == .resize }
         XCTAssertEqual(boxes.count, 2)
         XCTAssertTrue(boxes.contains { ($0.contents as CFTypeRef?) === lock })
@@ -288,7 +288,8 @@ final class InlineEmojiTests: XCTestCase {
             for count in [12, 24, 6] {
                 view.runtime.set("label", spans(count))
                 view.updateNow()
-                let layer = try XCTUnwrap(view.element(id: "line")?.renderObject as? TextLayer)
+                view.rustPage?.flushPendingSync()
+                let layer = try XCTUnwrap(view.renderer.inlineMediaLayers.allObjects.first?.parent)
                 let shown = source.made.filter { $0.layer.superlayer === layer }
                 XCTAssertEqual(shown.count, count)
                 XCTAssertGreaterThan(Set(shown.map { $0.layer.frame.minY }).count, 1)
@@ -483,20 +484,20 @@ final class InlineEmojiTests: XCTestCase {
         let source = EmojiSource()
         weak var weakView: LoomView?
         try autoreleasepool {
-            let (view, window) = try render("state s = 1\nVStack { Text { Span(\"Great \"); Span(\"👍\").emoji(\"1\"); Span(\" and \"); Span(\"🎉\").emoji(\"\\(s)\") }.padding(leading: 10) }", images: source)
+            let (view, window) = try render("state s = 1\nVStack { Text { Span(\"Great \"); Span(\"👍\").emoji(\"1\"); Span(\" and \"); Span(\"🎉\").emoji(\"\\(s)\") }.padding(leading: 10).id(\"line\") }", images: source)
             let e = try XCTUnwrap(text(view))
             XCTAssertFalse(Flattener.isFlattenable(e))
-            let box = try XCTUnwrap(e.textLayout as? TextBox)
+            let box = try XCTUnwrap(view.textBox(e))
             let rects = box.emojiRects()
             XCTAssertEqual(rects.count, 2)
             for r in rects {
                 XCTAssertEqual(Int(r.rect.width - 4) % 2, 0, "embedded width is even")
                 XCTAssertEqual(r.rect.minX, floor(r.rect.minX))
             }
-            let layer = try XCTUnwrap(e.renderObject as? TextLayer)
+            let layer = try XCTUnwrap(view.attachmentLayers(id: "line").first)
             let images = (layer.sublayers ?? []).filter { $0.contents != nil }
             XCTAssertEqual(images.count, 2)
-            XCTAssertEqual(images[0].frame.minX, rects[0].rect.minX + 10, accuracy: 0.001)
+            XCTAssertEqual(layer.convert(try XCTUnwrap(images.first).frame, to: view.layer).minX - view.rect(of: e).minX, rects[0].rect.minX + 10, accuracy: 0.001)
             XCTAssertEqual(source.names, ["emoji:1", "emoji:1"])
             XCTAssertEqual(source.sizes.first, rects[0].rect.size)
             XCTAssertEqual(source.live, 2)
@@ -564,12 +565,10 @@ final class InlineEmojiTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile("Text { Span(\"#\").image() }"))
         let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         view.updateNow()
-        var texts: [Element] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0) } }
+        let texts = view.elements(where: { $0.kind == .text })
         XCTAssertEqual(texts.count, 2)
         XCTAssertTrue(Flattener.isFlattenable(texts[0]) == Flattener.isFlattenable(texts[1]), "an image span keeps the text flattenable")
-        let box = try XCTUnwrap(texts[0].textLayout as? TextBox)
-        let plain = try XCTUnwrap(texts[1].textLayout as? TextBox)
+        let box = try XCTUnwrap(view.textBox(texts[0])), plain = try XCTUnwrap(view.textBox(texts[1]))
         let placeholder = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: "#", attributes: [.font: LoomTheme.light.font(texts[1].effectiveFont)])), nil, nil, nil))
         XCTAssertEqual(box.size.width, ceil(CGFloat(CTLineGetTypographicBounds(plain.lines[0], nil, nil, nil)) + 11 - placeholder), accuracy: 1)
         let rect = try XCTUnwrap(box.embeddedRects([NSRange(location: 6, length: 1)]).first ?? nil)
@@ -592,21 +591,21 @@ final class InlineEmojiTests: XCTestCase {
         let source = MediaSource()
         weak var weakView: LoomView?
         try autoreleasepool {
-            let (view, window) = try render("state c = \"text\"\nVStack { Text { Span(\"What \"); Span(\"🤡\").emoji(\"lottie:ton_logo\"); Span(\" and \"); Span(\"👍\").emoji(\"5\") }.color(c).padding(leading: 10) }", images: source)
-            let e = try XCTUnwrap(text(view))
-            let box = try XCTUnwrap(e.textLayout as? TextBox)
+            let (view, window) = try render("state c = \"text\"\nVStack { Text { Span(\"What \"); Span(\"🤡\").emoji(\"lottie:ton_logo\"); Span(\" and \"); Span(\"👍\").emoji(\"5\") }.color(c).padding(leading: 10).id(\"emojiLine\") }", images: source)
+            let e = try XCTUnwrap(view.element(id: "emojiLine"))
+            let box = try XCTUnwrap(view.textBox(e))
             let rects = box.emojiRects()
             XCTAssertEqual(rects.count, 2)
-            let layer = try XCTUnwrap(e.renderObject as? TextLayer)
+            let layer = try XCTUnwrap(view.attachmentLayers(id: "emojiLine").first)
             XCTAssertEqual(source.made.count, 1)
             let media = try XCTUnwrap(source.made.first)
             XCTAssertEqual(media.id, "lottie:ton_logo")
             XCTAssertTrue(media.layer.superlayer === layer)
             XCTAssertTrue(media.view === view)
-            XCTAssertEqual(media.layer.frame.minX, rects[0].rect.minX + 10, accuracy: 0.001)
+            XCTAssertEqual(layer.convert(media.layer.frame, to: view.layer).minX - view.rect(of: e).minX, rects[0].rect.minX + 10, accuracy: 0.001)
             XCTAssertEqual(media.layer.frame.size, rects[0].rect.size)
             XCTAssertEqual(source.names, ["emoji:5"], "only the numeric id goes to the image loader")
-            XCTAssertTrue(layer.hasInlineMedia)
+            XCTAssertTrue(view.renderer.inlineMediaLayers.allObjects.contains { $0.parent === layer && $0.hasMedia })
             XCTAssertEqual(media.playable, [], "a window that is not key never starts playback")
             view.renderer.updateInlinePlayback(visible: view.bounds)
             XCTAssertEqual(media.playable, [true])
@@ -622,6 +621,7 @@ final class InlineEmojiTests: XCTestCase {
             XCTAssertNil(media.layer.superlayer)
             XCTAssertNil(media.view)
             view.setDeveloperRasterScale(2.5)
+            view.rustPage?.flushPendingSync()
             XCTAssertEqual(source.made.count, 2)
             XCTAssertEqual(source.made.last?.layer.contentsScale, 2.5)
             weakView = view
@@ -711,13 +711,13 @@ final class InlineEmojiTests: XCTestCase {
                             frame: CGRect(x: 0, y: 0, width: 150, height: 40), images: source, trust: .app, hostTextRegistry: registry)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "hosted"))
-        let explicitBox = try XCTUnwrap(element.textLayout as? TextBox)
+        let explicitBox = try XCTUnwrap(view.textBox(element))
         XCTAssertEqual(explicitBox.hostInlineMediaTint, explicit)
         XCTAssertEqual(source.made.last?.tint, explicit)
 
         view.runtime.set("label", try register(nil))
         view.updateNow()
-        let defaultBox = try XCTUnwrap(element.textLayout as? TextBox)
+        let defaultBox = try XCTUnwrap(view.textBox(element))
         XCTAssertNil(defaultBox.hostInlineMediaTint)
         XCTAssertEqual(source.made.map(\.tint), [explicit, try XCTUnwrap(theme.colors["accent"])])
         XCTAssertEqual(defaultBox.origins, explicitBox.origins)

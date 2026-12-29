@@ -469,19 +469,21 @@ extension LoomHost {
 }
 
 package final class LoomMenuMonitor: LoomEventMonitor {
+    private var attachment: NSKeyValueObservation?
     private var events: Any?
     private var observers: [NSObjectProtocol] = []
     private weak var parent: NSWindow?
     private let enablesMoves: Bool
 
-    package init(over parent: LoomHostWindow?, crossings: Bool, owns: @escaping (LoomHostWindow) -> Bool, handle: @escaping (LoomInputEvent) -> LoomInputEvent?,
-                 closeAll: @escaping () -> Void, close: @escaping () -> Void) {
+    package init(over parent: LoomHostWindow?, source: LoomHost?, crossings: Bool, owns: @escaping (LoomHostWindow) -> Bool, handle: @escaping (LoomInputEvent) -> LoomInputEvent?,
+                 sourceMoved: @escaping () -> Void, closeAll: @escaping () -> Void, close: @escaping () -> Void) {
         let parent = parent as? NSWindow
         self.parent = parent
         enablesMoves = parent?.acceptsMouseMovedEvents == false
         if enablesMoves { parent?.acceptsMouseMovedEvents = true }
         var mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .mouseMoved, .scrollWheel]
         if crossings { mask.formUnion([.mouseEntered, .mouseExited]) }
+        attachment = source?.appKitView?.observe(\.window, options: [.new]) { _, _ in sourceMoved() }
         events = NSEvent.addLocalMonitorForEvents(matching: mask) { handle($0) as? NSEvent }
         let center = NotificationCenter.default
         if let parent {
@@ -499,7 +501,7 @@ package final class LoomMenuMonitor: LoomEventMonitor {
 
     package func cancel() {
         if let events { NSEvent.removeMonitor(events) }
-        events = nil
+        events = nil; attachment = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         if enablesMoves { parent?.acceptsMouseMovedEvents = false }

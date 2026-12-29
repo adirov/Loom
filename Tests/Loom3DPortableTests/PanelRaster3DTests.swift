@@ -7,10 +7,10 @@ import XCTest
 final class PanelRaster3DTests: XCTestCase {
     private let side = 100
     private var driver = SceneDriver3D(trust: .app)
-    private var shown: LoomRuntime?
+    private var shown: LoomTestPage?
 
-    private func stage(_ nodes: String, _ arguments: String = "", camera: String = "position: [0, 0, 10], target: [0, 0, 0]", look: String = "") throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile("""
+    private func stage(_ nodes: String, _ arguments: String = "", camera: String = "position: [0, 0, 10], target: [0, 0, 0]", look: String = "") throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile("""
         state shown = true
         state x = 0.0
         Scene3D(camera: .ortho(size: 4, \(camera)), background: "#000000"\(arguments)) {
@@ -23,7 +23,7 @@ final class PanelRaster3DTests: XCTestCase {
         "Panel3D(.texture, \(arguments)) { Rect() }.frame(width: 100, height: 100)\(look)"
     }
 
-    private func draw(_ runtime: LoomRuntime, _ texels: [SIMD4<UInt8>] = [SIMD4(255, 0, 0, 255)], width: Int = 1, sprite: SceneSprite3D? = nil) throws -> Bool {
+    private func draw(_ runtime: LoomTestPage, _ texels: [SIMD4<UInt8>] = [SIMD4(255, 0, 0, 255)], width: Int = 1, sprite: SceneSprite3D? = nil) throws -> Bool {
         shown = runtime
         let scene = try runtime.scene3D(CGFloat(side))
         scene.forEachDescendant { if $0.style.panel3d != .null { $0.frame = CGRect(x: 0, y: 0, width: 100, height: 100) } }
@@ -83,7 +83,7 @@ final class PanelRaster3DTests: XCTestCase {
         }.frame(width: 100, height: 100)
         """#, trust: .app)
         driver = SceneDriver3D(trust: .app, materials: SceneDriver3D.materials(in: document))
-        XCTAssertTrue(try draw(LoomRuntime(document: document, trust: .app), [SIMD4(255, 0, 0, 255), SIMD4(128, 0, 0, 128)], width: 2))
+        XCTAssertTrue(try draw(LoomTestPage(document: document, trust: .app), [SIMD4(255, 0, 0, 255), SIMD4(128, 0, 0, 128)], width: 2))
         XCTAssertEqual([pixel(15, 50), pixel(30, 50), pixel(70, 50), pixel(50, 50)],
                        [[0, 0, 255, 255], [255, 0, 0, 255], [128, 0, 127, 255], [0, 255, 0, 255]])
     }

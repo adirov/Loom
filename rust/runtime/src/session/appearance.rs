@@ -162,7 +162,7 @@ impl Session<'_> {
             layout.show(session, host, proposal)?;
             if session.has_appearance {
                 for _ in 0..4 {
-                    if !session.run_appearance_handlers(layout)? {
+                    if !session.appearance_handlers(layout, |s, i, frame| host.opening_scene(s, i, frame))? {
                         break;
                     }
                     layout.show(session, host, proposal)?;
@@ -190,6 +190,10 @@ impl Session<'_> {
     }
 
     pub fn run_appearance_handlers(&mut self, layout: &mut PageLayout) -> Result<bool> {
+        self.appearance_handlers(layout, |_, _, _| None)
+    }
+
+    fn appearance_handlers(&mut self, layout: &mut PageLayout, mut open: impl FnMut(&Self, usize, crate::model::Frame) -> Option<std::sync::Arc<dyn crate::host::SceneHost>>) -> Result<bool> {
         if !self.has_appearance || self.document.program.operations.is_empty() {
             return Ok(false);
         }
@@ -226,6 +230,12 @@ impl Session<'_> {
             }
             active.insert(item.identity);
             if enter && !known.contains(&item.identity) {
+                if item.kind == Kind::Scene3D as u8 && !self.has_scene()
+                    && let Some(element) = layout.element(i)
+                    && let Some(world) = open(self, i, layout.layout.tree.n(element).frame)
+                {
+                    self.hosts.bind_scene(crate::host::SceneLink::Opening(item.identity.0, world))?;
+                }
                 events.push(Event::Activate {
                     instance: i as u32,
                     property: 267,

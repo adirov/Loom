@@ -7,18 +7,31 @@ final class PageScopeTests: XCTestCase {
     func testHeadlessPageReadsTheUpdatedTreeAndCallsItsLibrary() throws {
         let libs = LoomLibraries([LoomLibrary(name: "api", summary: "", functions: [LoomFunction("save", ["value"], kind: .action, summary: "")])])
         var saved: [Value] = []
-        libs.implementAction("api.save") { args, _ in saved += args }
+        libs.implementAction("api.save") { args, call in XCTAssertTrue(call.origin === self); saved += args }
         let doc = try LoomCompiler.compile("import api\nstate n = 1\nText(str(n)).id(\"label\")\non add() { n += 1; api.save(n) }", libraries: libs, trust: .app)
-        let page = LoomTestPage(document: doc, initialState: ["n": 5], libraries: libs, trust: .app)
+        XCTAssertNil(LoomHeadlessPage.start(document: doc, libraries: libs, trust: .app, defaultAwaitTimeout: 0))
+        let page = try XCTUnwrap(LoomHeadlessPage.start(document: doc, initialState: ["n": 5], libraries: libs, trust: .app, defaultAwaitTimeout: 2))
+        page.origin = self
         XCTAssertEqual(page.element("label")?.style.text, "5")
         XCTAssertTrue(page.handle("add"))
         XCTAssertEqual(page.element("label")?.style.text, "6")
         XCTAssertEqual(saved, [try XCTUnwrap(page.value(of: "n"))])
     }
 
+    func testStepReadsTheFrameAfterAScheduledAction() throws {
+        let page = LoomTestPage(document: try LoomCompiler.compile("state h = 10\nVStack { Rect().height(h).id(\"box\") }\non run() { after(2) { h = 20 } }"))
+        let size = CGSize(width: 90, height: 40)
+        XCTAssertTrue(page.step(in: size))
+        XCTAssertTrue(page.handle("run"))
+        XCTAssertTrue(page.step(by: 1, in: size))
+        XCTAssertEqual(page.frame("box")?.height, 10)
+        XCTAssertTrue(page.step(by: 1, in: size))
+        XCTAssertEqual(page.frame("box")?.height, 20)
+    }
+
     func testStandaloneActionsAndReadsUseOnePage() throws {
         let document = try LoomCompiler.compile("state n = 1\nRect().height(n)\non add() { n = n + 1 }")
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomTestPage(document: document, trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)
         XCTAssertTrue(runtime.handle("add"))
         XCTAssertEqual(page.read(0), .int(2))
@@ -27,7 +40,7 @@ final class PageScopeTests: XCTestCase {
     }
 
     func testMalformedEffectsDoNotPublishChanges() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state n = 0\nRect()"), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state n = 0\nRect()"), trust: .app)
         let page = try XCTUnwrap(runtime.pageSession)
         page.dirty = false
         var reader = LoomRustReader([0,0,0,0, 0,0,0,0,0,0,240,127, 1,0,0,0, 0,0,0,0, 1,0,0,0, 3])
@@ -38,8 +51,8 @@ final class PageScopeTests: XCTestCase {
 
     func testScopeBelongsToOneLivePage() throws {
         let document = try LoomCompiler.compile(#"VStack { Rect().frame(height: 10).id("label") Rect().frame(height: 10).id("label") }.id("stack")"#)
-        let first = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
-        let second = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
+        let first = try XCTUnwrap(LoomHeadlessPage.start(document: document, trust: .app))
+        let second = try XCTUnwrap(LoomHeadlessPage.start(document: document, trust: .app))
         XCTAssertTrue(first.pageSession?.render([.int(120), .int(80), .int(1), .int(1), .int(1), .int(0), .null, .int(0)], []) == true)
         let a = try XCTUnwrap(first.pageSession?.handle), b = try XCTUnwrap(second.pageSession?.handle)
         let current = try a.scope(), stack = try a.resolve(current, name: "stack")

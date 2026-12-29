@@ -65,7 +65,7 @@ pub fn clean(raw: &str, multiline: bool) -> Cow<'_, str> {
     let mut result = String::with_capacity(raw.len());
     let mut returned = false;
     for c in raw.chars() {
-        let line = matches!(c, '\r' | '\u{85}' | '\u{2028}' | '\u{2029}') || c == '\n' && !returned;
+        let line = super::field_label::LINE_BREAKS.contains(&c) && !(c == '\n' && returned);
         returned = c == '\r';
         if line {
             if multiline {
@@ -118,6 +118,10 @@ impl TextEdit {
             undo: VecDeque::new(),
             future: Vec::new(),
         }
+    }
+
+    pub fn is_deleting(&self) -> bool {
+        self.run.is_some_and(|(kind, _)| kind == EditKind::Deleting)
     }
 
     pub(crate) fn for_display(&self) -> Self {

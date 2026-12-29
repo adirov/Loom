@@ -82,6 +82,10 @@ public enum LoomMediaPlaybackEvent {
         .record(["event": .string("frame"), "frame": .int(frame)])
     }
 
+    public static func failed() -> Value {
+        .record(["event": .string("failed")])
+    }
+
     public static func loaded(frames: Int) -> Value {
         .record(["event": .string("load"), "frames": .int(frames)])
     }

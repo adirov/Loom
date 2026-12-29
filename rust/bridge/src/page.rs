@@ -9,7 +9,6 @@ mod text_hit;
 #[cfg(test)]
 mod state_tests;
 pub(crate) mod host;
-mod host_layers;
 mod input;
 pub(crate) mod interaction;
 pub use interaction::{TypingHost, set_typing_host};
@@ -60,7 +59,6 @@ struct LivePage {
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
-    scene_keys: [scene_keys::Keys; 2],
     scrolls: ScrollPlaces,
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
@@ -160,7 +158,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
     else {
         return None;
     };
-    let flags: u16 = integer(flags)?;
+    let flags: u32 = integer(flags)?;
     Some(Surface {
         viewport: Size {
             width: number(width)?,
@@ -176,11 +174,14 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         reduces_motion: flags & 4 != 0,
         accessibility: flags & 8 != 0,
         reduces_transparency: flags & 32 != 0,
+        flat_glass: flags & 65536 != 0,
         nests_glass: flags & 1024 != 0,
+        overflows_viewport: flags & 262144 != 0,
         button_feedback: loom_runtime::page::ButtonFeedback { enabled: flags & 16384 != 0, hover: flags & 32768 != 0 },
         inactive: flags & 64 != 0,
         app_active: flags & 512 != 0,
         renders_frames: flags & 4096 != 0,
+        capturing: flags & 262144 != 0,
         layout_only: flags & 8192 != 0,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
@@ -193,7 +194,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
 }
 
 fn looks_ahead(value: Input<'_>) -> bool {
-    list(value).and_then(|all| integer::<u16>(*all.get(5)?)).is_some_and(|flags| flags & 16 != 0)
+    list(value).and_then(|all| integer::<u32>(*all.get(5)?)).is_some_and(|flags| flags & 16 != 0)
 }
 
 fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
@@ -973,6 +974,10 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn opening_scene(&mut self, session: &Session<'_>, instance: usize, frame: loom_runtime::model::Frame) -> Option<std::sync::Arc<dyn loom_runtime::host::SceneHost>> {
+        loom_render::scene_pictures::opening_scene(session, instance, frame)
+    }
+
     fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, width: Option<f64>, placed: bool) -> Option<Size> {
         let host = self.hosted.as_mut()?;
         let item = session.instances().get(instance as usize)?;
@@ -1284,7 +1289,6 @@ fn configured(
                         audio: audio::Audio::default(),
                         selection: None,
                         drag_revision: None, editing: (None, 0),
-                        scene_keys: Default::default(),
                         scrolls: ScrollPlaces::default(),
                         moves: Default::default(),
                         media: Default::default(),
@@ -1477,7 +1481,6 @@ pub(crate) fn open_hosted(
                     audio: audio::Audio::default(),
                     selection: None,
                     drag_revision: None, editing: (None, 0),
-                    scene_keys: Default::default(),
                     scrolls: ScrollPlaces::default(),
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
@@ -2243,14 +2246,14 @@ pub fn with_painted_page<T>(
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
-    page.ensure_field_labels().ok()?;
+    page.ensure_drawn().ok()?;
     Some(work(page.snapshot().ok()?))
 }
 
 fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields: [f64; 4]) -> Option<()> {
     out.string(name)?;
-    let named = matches!(name, "drag" | "drop");
-    let n = match name { "tap" | "drag" => 2, "drop" => 4, _ => 0 };
+    let named = matches!(name, "drag" | "drop" | "tap3d" | "hover3d");
+    let n = match name { "tap" | "drag" => 2, "tap3d" | "hover3d" => 3, "drop" => 4, _ => 0 };
     out.count(n + usize::from(named))?;
     if named {
         out.byte(5)?;
@@ -2288,11 +2291,7 @@ pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| packet(data?, |request| {
         let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
         if matches!(*name, "p2d.keys" | "g3d.keys") {
-            let handle = find::<PageHandle>(id)?;
-            let mut guard = handle.try_lock().ok()?;
-            let live = guard.as_mut()?;
-            let keys = &mut live.scene_keys[usize::from(*name == "g3d.keys")];
-            return keys.command(live.page.snapshot().ok()?, name, args);
+            return with_page_snapshot(id, |page| scene_keys::command(page, name, args))?;
         }
         if *action && name.starts_with("audio.") {
             let handle = find::<PageHandle>(id)?;
@@ -2838,13 +2837,16 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 .next_deadline()
                 .is_some_and(|due| due <= now);
             let clock = [Event::Clock(now)];
-            perform(
+            live.page.keep_measured_changes(true);
+            let result = perform(
                 live,
                 surface,
                 if needs_clock { &clock } else { &[] },
                 &[],
                 output,
-            )
+            );
+            live.page.keep_measured_changes(false);
+            result
         } else {
             let result = packet(data, |root| {
                 let [settings, metrics, events, scrolls, extra @ ..] = list(root)? else {
@@ -3424,13 +3426,13 @@ mod measurement_tests {
             let [one, zero] = [Input::Double(1.), Input::Double(0.)];
             let fields = [one, one, zero, one, one, Input::Int(flags), Input::Null, Input::Int(0)];
             surface(Input::List(&fields))
-                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only])
+                .map(|s| [s.dark, s.right_to_left, s.reduces_motion, s.accessibility, s.reduces_transparency, s.inactive, s.fields.hosts_text_fields, s.rests, s.app_active, s.nests_glass, s.renders_frames, s.layout_only, s.flat_glass])
         };
-        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192].into_iter().enumerate() {
+        for (at, flag) in [1, 2, 4, 8, 32, 64, 128, 256, 512, 1024, 4096, 8192, 65536].into_iter().enumerate() {
             assert_eq!(read(flag), Some(std::array::from_fn(|i| i == at)));
         }
-        assert_eq!((read(0), read(16)), (Some([false; 12]), Some([false; 12])));
-        assert_eq!(read(16383), Some([true; 12]));
+        assert_eq!((read(0), read(16)), (Some([false; 13]), Some([false; 13])));
+        assert_eq!(read(16383 | 65536), Some([true; 13]));
     }
 
     fn ask(metrics: &mut Measurements) -> TextAnswer {

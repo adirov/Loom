@@ -106,7 +106,7 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     private func freshFrames(_ document: Document, _ state: [String: Value], _ size: CGSize) -> [CGRect] {
-        let fresh = LoomRuntime(document: document, initialState: state)
+        guard let fresh = LoomHeadlessPage.open(document: document, initialState: state, trust: .untrusted) else { XCTFail("Could not open reference page"); return [] }
         LoomHostLayout(measurer: WordMeasurer()).placePage(fresh, in: size)
         var out: [CGRect] = []
         frames(fresh.root, &out)
@@ -132,7 +132,7 @@ final class MeasureCacheTests: XCTestCase {
             .frame(width: open ? 360 : 120, height: open ? 600 : 200)
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let measurer = WordMeasurer()
         let engine = LoomHostLayout(measurer: measurer)
         let size = CGSize(width: 400, height: 800)
@@ -152,7 +152,7 @@ final class MeasureCacheTests: XCTestCase {
 
     func testAlternatingWidthsAreMostlyAnsweredFromTheCache() throws {
         let document = try LoomCompiler.compile(MeasureCacheTests.source)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let engine = LoomHostLayout(measurer: WordMeasurer())
         let widths: [CGFloat] = [400, 180]
         engine.placePage(runtime, in: CGSize(width: widths[0], height: 900))
@@ -206,7 +206,7 @@ final class MeasureCacheTests: XCTestCase {
         state words = "one two three four"
         VStack { Text(words).font(size: big ? 20 : 13) }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let engine = LoomHostLayout(measurer: WordMeasurer())
         let narrow = CGSize(width: 50, height: 900), wide = CGSize(width: 300, height: 900)
         engine.placePage(runtime, in: narrow)
@@ -253,7 +253,7 @@ final class MeasureCacheTests: XCTestCase {
     }
 
     private func fuzz(_ document: Document, seed: UInt64) throws {
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let engine = LoomHostLayout(measurer: WordMeasurer())
         let widths: [CGFloat] = [120, 175.5, 260, 400]
         var size = CGSize(width: 260, height: 1200)
@@ -297,7 +297,7 @@ final class MeasureCacheTests: XCTestCase {
             }.padding(4)
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let engine = LoomHostLayout(measurer: WordMeasurer())
         let narrow = CGSize(width: 60, height: 800), wide = CGSize(width: 400, height: 800)
         engine.placePage(runtime, in: narrow)

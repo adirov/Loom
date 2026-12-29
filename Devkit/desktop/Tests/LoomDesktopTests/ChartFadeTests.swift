@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class ChartFadeTests: ScreenTestCase {
@@ -22,83 +22,77 @@ final class ChartFadeTests: ScreenTestCase {
         """)
     }
 
-    private func chart(_ screen: Screen) -> ChartState { ChartState.of(screen.runtime.root) }
-
-    private func send(_ screen: Screen, _ name: String, at time: Double) {
-        _ = screen.runtime.handle(name, [])
-        screen.frame(size, scale: 1, time: time)
-    }
-
-    private func tap(_ screen: Screen, _ x: CGFloat, _ y: CGFloat) {
-        screen.click(CGPoint(x: x, y: y))
+    private typealias Picture = (type: String, slices: [Double])
+    private func chart(_ screen: Screen, at time: Double? = nil, sending event: String? = nil) throws -> (current: Picture, previous: Picture?, progress: Double?, zoom: Bool, reduced: Bool) {
+        if let event { _ = screen.runtime.handle(event, []) }
+        if let time { screen.frame(size, scale: 1, time: time) }
+        var r = try XCTUnwrap(screen.hostedPage?.observe([.string("chartTransition"), .int(0)]))
+        func flag() throws -> Bool { try XCTUnwrap(r.byte()) != 0 }
+        func picture() throws -> Picture { try (XCTUnwrap(r.text()), XCTUnwrap(r.items { $0.double() })) }
+        let reduced = try flag(), zoom = try flag(), shown = try picture(), leaving = try flag()
+        return try (shown, leaving ? picture() : nil, leaving ? XCTUnwrap(r.double()) : nil, zoom, reduced)
     }
 
     func testAChartFadesIntoItsPieAndBack() throws {
-        let screen = try open(), state = chart(screen)
-        XCTAssertNil(state.fading(at: 0, still: false))
-        tap(screen, 200, 100)
-        XCTAssertNotNil(state.zoom)
+        let screen = try open()
+        XCTAssertNil(try chart(screen).previous)
+        screen.click(CGPoint(x: 200, y: 100))
+        XCTAssertTrue(try chart(screen).zoom)
         screen.frame(size, scale: 1, time: 1)
-        let opening = try XCTUnwrap(state.fading(at: 1.1, still: false))
-        XCTAssertEqual(opening.picture.shownType, .percent)
-        XCTAssertEqual(state.shownType, .pie)
-        XCTAssertGreaterThan(opening.progress, 0)
-        XCTAssertLessThan(opening.progress, 1)
-        screen.frame(size, scale: 1, time: 2)
-        XCTAssertNil(state.fading(at: 2, still: false))
-        let slices = state.plot(size).slices
+        let opening = try chart(screen, at: 1.1), progress = try XCTUnwrap(opening.progress)
+        XCTAssertEqual(opening.previous?.type, "Percent")
+        XCTAssertEqual(opening.current.type, "Pie")
+        XCTAssertGreaterThan(progress, 0)
+        XCTAssertLessThan(progress, 1)
+        XCTAssertNil(try chart(screen, at: 2).previous)
+        let slices = try chart(screen).current.slices
         XCTAssertFalse(slices.isEmpty)
-        tap(screen, 24, 20)
-        XCTAssertNil(state.zoom)
-        screen.frame(size, scale: 1, time: 3)
-        let closing = try XCTUnwrap(state.fading(at: 3, still: false))
-        XCTAssertEqual(closing.picture.shownType, .pie)
-        XCTAssertEqual(closing.picture.plot(size).slices, slices)
-        XCTAssertTrue(state.plot(size).slices.isEmpty)
+        screen.click(CGPoint(x: 24, y: 20))
+        XCTAssertFalse(try chart(screen).zoom)
+        let closing = try chart(screen, at: 3)
+        XCTAssertEqual(closing.previous?.type, "Pie")
+        XCTAssertEqual(closing.previous?.slices, slices)
+        XCTAssertTrue(closing.current.slices.isEmpty)
     }
 
     func testTheChartUnderAFadeTakesTheClicks() throws {
-        let screen = try open(), state = chart(screen)
-        tap(screen, 200, 100)
+        let screen = try open()
+        screen.click(CGPoint(x: 200, y: 100))
         screen.frame(size, scale: 1, time: 1)
         screen.frame(size, scale: 1, time: 1.1)
-        tap(screen, 24, 20)
-        XCTAssertNil(state.zoom)
+        screen.click(CGPoint(x: 24, y: 20))
+        XCTAssertFalse(try chart(screen).zoom)
     }
 
     func testAChartFadesInOnceItsDataIsThere() throws {
-        let screen = try open(), state = chart(screen)
-        send(screen, "rename", at: 1)
-        XCTAssertNil(state.fading(at: 1, still: false))
-        send(screen, "load", at: 2)
-        XCTAssertNil(state.fading(at: 2, still: false))
-        send(screen, "ready", at: 3)
-        let fading = try XCTUnwrap(state.fading(at: 3.1, still: false))
-        XCTAssertTrue(fading.picture.options.loading)
-        XCTAssertFalse(state.options.loading)
-        XCTAssertNil(state.fading(at: 3.3, still: false))
+        let screen = try open()
+        XCTAssertNil(try chart(screen, at: 1, sending: "rename").previous)
+        XCTAssertNil(try chart(screen, at: 2, sending: "load").previous)
+        _ = try chart(screen, at: 3, sending: "ready")
+        let fading = try chart(screen, at: 3.1)
+        XCTAssertEqual(fading.previous?.type, "loading")
+        XCTAssertNotEqual(fading.current.type, "loading")
+        XCTAssertNil(try chart(screen, at: 3.3).previous)
     }
 
     func testStillChartsAndReducedMotionSwitchAtOnce() throws {
         let still = try open(", animated: false")
-        tap(still, 200, 100)
-        XCTAssertNil(chart(still).fading(at: 1, still: false))
+        still.click(CGPoint(x: 200, y: 100))
+        XCTAssertNil(try chart(still, at: 1).previous)
         hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let reduced = try open()
-        tap(reduced, 200, 100)
-        reduced.frame(size, scale: 1, time: 1)
-        XCTAssertNotNil(chart(reduced).zoom)
-        XCTAssertNil(chart(reduced).fading(at: 1, still: false))
+        reduced.click(CGPoint(x: 200, y: 100))
+        XCTAssertTrue(try chart(reduced, at: 1).zoom)
+        XCTAssertNil(try chart(reduced).previous)
     }
 
     func testReducedMotionDuringLoadingSkipsTheRevealFade() throws {
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open()
-        send(screen, "load", at: 1)
+        _ = try chart(screen, at: 1, sending: "load")
         LoomStandardLibrary.reduceMotionOverride = true
-        screen.frame(size, scale: 1, time: 1.5)
-        XCTAssertTrue(chart(screen).reducesMotion)
-        send(screen, "ready", at: 2)
-        XCTAssertNil(chart(screen).fading(at: 2.1, still: false))
+        XCTAssertTrue(try chart(screen, at: 1.5).reduced)
+        _ = try chart(screen, at: 2, sending: "ready")
+        XCTAssertNil(try chart(screen, at: 2.1).previous)
     }
 }

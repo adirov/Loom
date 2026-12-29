@@ -100,7 +100,6 @@ public final class Field {
     }
     private(set) var spot: FieldSpot?
     var token: UInt32?
-    var markedKeys: Set<String> = []
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
@@ -170,12 +169,6 @@ public final class Field {
     var edit: LoomTextEdit {
         get { editor.edit }
         set { editor.edit = newValue }
-    }
-
-    func keepsKey(_ name: String, modifiers: UInt32) -> Bool {
-        if edit.marked != nil { markedKeys.insert(name) }
-        else if modifiers & 32 == 0 { markedKeys.remove(name) }
-        return markedKeys.contains(name)
     }
 
     private var hidesWords: Bool { element?.style.secure == true }

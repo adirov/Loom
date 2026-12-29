@@ -19,6 +19,10 @@ impl<'a> Report<'a> {
             length: text.encode_utf16().count(),
         }
     }
+    pub fn typed(before: &str, after: &str, is_deleting: bool) -> Self {
+        let length = |text| loom_strings::characters(text).count();
+        Self::new(after, if is_deleting || length(after) < length(before) { "delete" } else { "type" })
+    }
     pub fn edit(code: Option<&str>, text: Option<&str>, kind: Option<&'a str>) -> Self {
         if let Some(code) = code {
             Self::new(code, kind.unwrap_or("type"))
@@ -26,11 +30,11 @@ impl<'a> Report<'a> {
             Self::new(text.unwrap_or_default(), "type")
         }
     }
+    pub fn fields(&self) -> [(&'static str, Input<'a>); 2] {
+        [("kind", Input::Text(self.kind)), ("length", Input::Int(self.length as i64))]
+    }
     pub fn with_record<T>(&self, send: impl FnOnce(Input<'_>) -> T) -> T {
-        send(Input::Record(&[
-            ("kind", Input::Text(self.kind)),
-            ("length", Input::Int(self.length as i64)),
-        ]))
+        send(Input::Record(&self.fields()))
     }
 }
 

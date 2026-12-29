@@ -18,12 +18,10 @@ final class LoomFlightLanding: LoomFlightLandingEntry {
     }
 }
 
-private final class MacFlightHost: LoomFlightHost {
+private final class MacFlightHost: LoomPageFlightHost {
     private weak var window: LoomHostWindow?
 
     init(_ window: LoomHostWindow) { self.window = window }
-
-    func launch(_ launch: LoomFlightLaunch) -> Bool { self.launch(launch, known: [], concealsElement: nil) }
 
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
         guard let window else { return false }
@@ -38,8 +36,12 @@ private final class MacFlightHost: LoomFlightHost {
         return true
     }
 
-    func cancel(_ id: String, animated: Bool) {
+    func cancelPending(_ id: String, animated: Bool) {
         for record in LoomFlights.pending where record.isFlight(id, in: window) { LoomFlights.drop(record, animated: animated) }
+    }
+
+    func cancel(_ id: String, animated: Bool) {
+        cancelPending(id, animated: animated)
         for landing in LoomFlights.landings where landing.record.isFlight(id, in: window) { LoomFlights.land(landing) }
     }
 

@@ -5,8 +5,8 @@ import XCTest
 
 final class RowDragLookTests: XCTestCase {
     private func drag(_ source: String, on id: String = "row") throws -> RowDrag {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        runtime.flush()
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
+        _ = runtime.flush()
         var found: Element?
         runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
         let (loop, row) = try XCTUnwrap(found?.reorderableRow)

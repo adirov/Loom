@@ -95,7 +95,7 @@ final class Scenes {
     private static let shareOfTime = 0.5
     private static let terrainPatience = 20.0
 
-    private unowned let screen: Screen
+    unowned let screen: Screen
     let panels: ScenePanels?
     private var shown: [Shown] = []
     var pendingLayout = false
@@ -115,15 +115,11 @@ final class Scenes {
         gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
     }
 
-    var hearsKeys: Bool { handlers.contains("key") && isShown }
-    private var isShown: Bool { images > 0 || screen.drawsRustPage && shown.contains { screen.fieldIsVisible($0.element) } }
-    var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
-    var images: Int { shown.count { $0.image != nil } }
+    var isShown: Bool { shown.contains { $0.image != nil || screen.drawsRustPage && screen.fieldIsVisible($0.element) } }
     var first: SceneDriver3D? { shown.first?.driver }
-    var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
-
-    func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
-        shown.indices.contains(index) ? (shown[index].driver.width, shown[index].driver.height, shown[index].driver.pixels) : nil
+    var isRunning: Bool {
+        if screen.drawsRustPage { return screen.hostedPage?.observe([.string("sceneMotion")])?.firstFlag == true }
+        return shown.contains { $0.cancelFrames != nil }
     }
 
     func install(in libraries: LoomLibraries) -> LoomLibraries {
@@ -192,7 +188,7 @@ final class Scenes {
             if let last = scene.steppedAt { scene.driver.advance(time + elapsed - last) }
             show()
             scene.steppedAt = scene.driver.wantsClock && !RenderWindows.current.isOccluded ? time + elapsed : nil
-            return scene.steppedAt.map { _ in 1 / Self.frameRate(drawMs: Self.drawTime(scene.driver)) }
+            return scene.steppedAt.map { _ in 1 / Self.frameRate(drawMs: scene.driver.drawMs) }
         }
         if refused != nil { scene.steppedAt = nil }
     }
@@ -205,20 +201,19 @@ final class Scenes {
                 continue
             }
             if turn == nil { scene.driver.look() }
-            guard moving || scene.driver.wantsClock, scene.steppedAt == nil else {
-                scene.rest()
-                continue
-            }
-            let rate = capturing ? Self.frameRates[0] : Self.frameRate(drawMs: Self.drawTime(scene.driver))
+            let runs = turn == nil ? moving : scene.driver.wantsClock
+            guard runs, scene.steppedAt == nil else { scene.rest(); continue }
+            let rate = turn == nil || capturing ? Self.frameRates[0] : Self.frameRate(drawMs: scene.driver.drawMs)
             guard rate != scene.rate else { continue }
             scene.rest()
             scene.rate = rate
-            scene.cancelFrames = screen.loomFrames(maxFps: rate) { [weak scene] in scene?.driver.advance($0) }
+            scene.cancelFrames = screen.loomFrames(maxFps: rate) { [weak screen, weak scene] dt in
+                if turn != nil { scene?.driver.advance(dt) }
+                else if let screen, !screen.drawing { _ = screen.hostedPage?.advanceSlots(at: screen.clock.advanced) }
+            }
         }
         updateHover()
     }
-
-    static var drawTime: (SceneDriver3D) -> Double = { $0.drawMs }
 
     static func frameRate(drawMs: Double) -> Double {
         let limit = shareOfTime * 1000 / max(drawMs, 0.001), slowest = frameRates[frameRates.count - 1]
@@ -236,6 +231,7 @@ final class Scenes {
         pressed = nil
         guard let hit = target(at: point) else { return false }
         pressed = hit.scene
+        if screen.drawsRustPage { return screen.hostedPage?.physicsPointer(0, point, scene: hit.scene.element) == true }
         guard hit.scene.driver.press(at: point, local: hit.local, canTap: handlers.contains("tap3d")) else { return false }
         loom_host_redraw()
         return true
@@ -244,20 +240,24 @@ final class Scenes {
     func drag(to point: CGPoint) {
         pointer = point
         guard let scene = pressed else { return }
+        if screen.drawsRustPage {
+            if screen.hostedPage?.physicsPointer(1, point, scene: scene.element) == true { loom_host_redraw() }
+            return
+        }
         let local = scene.element.flatMap { screen.inside(point, of: $0) }
         if scene.driver.drag(to: point, local: local) { loom_host_redraw() }
     }
 
     func release(at point: CGPoint) { endPress(at: point) }
 
-    func cancelPress() {
-        guard isHeld || pressed != nil else { return }
-        endPress(at: nil)
-    }
+    func cancelPress() { if isHeld { endPress(at: nil) } }
 
     private func endPress(at point: CGPoint?) {
         isHeld = false
-        if let scene = pressed {
+        if screen.drawsRustPage, let scene = pressed {
+            pressed = nil
+            _ = screen.hostedPage?.physicsPointer(point == nil ? 8 : 2, point ?? .zero, scene: scene.element)
+        } else if let scene = pressed {
             pressed = nil
             let result = scene.driver.release(at: point) { origin in
                 guard let hit = target(at: origin), hit.scene === scene else { return nil }
@@ -269,20 +269,10 @@ final class Scenes {
         if updateHover() { loom_host_redraw() }
     }
 
-    func pressKey(_ name: String, isRepeat: Bool) -> Bool {
-        isShown && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
-    }
-
-    @discardableResult
-    func releaseKey(_ name: String) -> Bool {
-        guard let released = gameKeys.release(name) else { return false }
-        for event in released.events { _ = screen.runtime.handle(event.name, event.arguments) }
-        return true
-    }
-
     func hover(_ point: CGPoint?) -> Bool {
+        let entered = pointer == nil && point != nil && handlers.contains("hover3d")
         pointer = point
-        return updateHover()
+        return updateHover() || entered
     }
 
     @discardableResult
@@ -291,6 +281,11 @@ final class Scenes {
         let over = pointer.flatMap(target)
         var changed = false
         for scene in shown.filter({ $0 !== over?.scene }) + shown.filter({ $0 === over?.scene }) {
+            if screen.drawsRustPage {
+                let point = scene === over?.scene ? pointer : nil
+                if screen.hostedPage?.physicsPointer(3, point ?? CGPoint(x: -1, y: -1), scene: scene.element) == true { changed = true }
+                continue
+            }
             guard let arguments = scene.driver.updateHover(blocked: false, local: { scene === over?.scene ? over?.local : nil }) else { continue }
             _ = screen.runtime.handle("hover3d", arguments)
             changed = true

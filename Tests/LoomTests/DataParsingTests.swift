@@ -242,7 +242,7 @@ final class DataParsingTests: XCTestCase {
         Text(jsonDecode("{\"title\":\"Ready\"}", Ticket)?.title ?? "Invalid")
         """#
         let control = try LoomCompiler.compile(schema + "\n" + sample)
-        XCTAssertEqual(LoomRuntime(document: control).root.style.text, "Ready")
+        XCTAssertEqual(LoomTestPage(document: control).root.style.text, "Ready")
         let resolver: LoomModuleResolver = { path, _ in
             LoomModuleSource(id: path, text: path == "./schema.loom" ? schema : #"""
             import "./schema.loom"
@@ -257,7 +257,7 @@ final class DataParsingTests: XCTestCase {
         for source in cases {
             do {
                 let document = try LoomCompiler.compile(source, modules: resolver)
-                XCTAssertEqual(LoomRuntime(document: document).root.style.text, "Ready", source)
+                XCTAssertEqual(LoomTestPage(document: document).root.style.text, "Ready", source)
             } catch {
                 XCTFail("\(source) failed with \(error)")
             }
@@ -288,7 +288,7 @@ final class DataParsingTests: XCTestCase {
                 let screen = declaration + "\n" + source.replacingOccurrences(of: "Status", with: name)
                 do {
                     let document = try LoomCompiler.compile(screen, modules: resolver)
-                    XCTAssertEqual(LoomRuntime(document: document).root.style.text, "ok", screen)
+                    XCTAssertEqual(LoomTestPage(document: document).root.style.text, "ok", screen)
                 } catch {
                     XCTFail("\(screen) failed with \(error)")
                 }
@@ -306,7 +306,7 @@ final class DataParsingTests: XCTestCase {
         let document = try LoomCompiler.compile(source, modules: { path, _ in
             LoomModuleSource(id: path, text: "export enum Status { idle, done(string) }")
         })
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "decoded")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "decoded")
     }
 
     func testJSONRecordValidationAcrossShapesAndDepths() {
@@ -337,7 +337,7 @@ final class DataParsingTests: XCTestCase {
         }
         Text(count(rows))
         """
-        let runtime = LoomRuntime(document: try Document(data: LoomCompiler.compile(source).encoded()))
+        let runtime = LoomTestPage(document: try Document(data: LoomCompiler.compile(source).encoded()))
         let first = #"{"title":"A","note":null,"id":1}"#
         func check(_ last: String, _ count: Int) {
             XCTAssertTrue(runtime.handle("receive", [.string(#"{"rows":[\#(first),\#(last)]}"#)]))

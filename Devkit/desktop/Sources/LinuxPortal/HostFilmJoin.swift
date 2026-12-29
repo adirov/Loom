@@ -9,6 +9,7 @@ final class HostFilmJoin {
     private let output: URL
     private let lock = NSLock()
     private var isCancelled = false
+    private var isFinished = false
     private var export: PlatformCancellable?
 
     private init(_ editing: PlatformMediaEditing, _ output: URL) { (self.editing, self.output) = (editing, output) }
@@ -31,12 +32,17 @@ final class HostFilmJoin {
         if parts.count == 1, range == nil { return completion(copy(parts[0])) }
         guard let (whole, bitRate) = join(parts), let film = range.map({ cut(whole, $0) }) ?? whole else { return completion(nil) }
         let writing = editing.transcode(film, to: output, videoBitRate: bitRate, audio: Self.sound) { [self] isWritten in
-            lock.withLock { self.export = nil }
+            lock.withLock {
+                self.isFinished = true
+                self.export = nil
+            }
             completion(isWritten ? editing.inspect(url: output)?.duration : nil)
         }
         let isLate = lock.withLock {
+            guard !isFinished else { return false }
+            if isCancelled { return true }
             export = writing
-            return isCancelled
+            return false
         }
         if isLate { writing.cancel() }
     }

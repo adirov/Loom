@@ -255,11 +255,30 @@ impl GameCamera {
         c
     }
 }
-struct Agent {
+pub(crate) struct Agent {
     body: u32,
     path: Vec<V>,
     index: usize,
     speed: f32,
+}
+impl Agent {
+    pub(crate) fn new(body: u32, path: &[V], speed: f32) -> Self {
+        Self { body, path: path.to_vec(), index: 0, speed }
+    }
+
+    pub(crate) fn velocity(&mut self, h: f32, p: V) -> Option<V> {
+        while let Some(&q) = self.path.get(self.index) {
+            let [x, _, z] = sub(q, p);
+            let flat = [x, 0., z];
+            let l = length(flat);
+            if l <= (self.speed * h).max(0.05) {
+                self.index += 1;
+                continue;
+            }
+            return Some(scale(flat.map(|v| v / l), self.speed.min(l / h)));
+        }
+        None
+    }
 }
 pub(crate) struct WalkableFace(pub usize, pub [V; 4]);
 impl AsRef<[V]> for WalkableFace {
@@ -326,18 +345,8 @@ impl Navigation {
             let Some(&(_, p)) = characters.iter().find(|c| c.0 == a.body) else {
                 return false;
             };
-            while let Some(&q) = a.path.get(a.index) {
-                let [x, _, z] = sub(q, p);
-                let flat = [x, 0., z];
-                let l = length(flat);
-                if l <= (a.speed * h).max(0.05) {
-                    a.index += 1;
-                    continue;
-                }
-                out.push(Walk::Move(
-                    a.body,
-                    scale(flat.map(|v| v / l), a.speed.min(l / h)),
-                ));
+            if let Some(velocity) = a.velocity(h, p) {
+                out.push(Walk::Move(a.body, velocity));
                 return true;
             }
             out.push(Walk::Arrive(a.body));

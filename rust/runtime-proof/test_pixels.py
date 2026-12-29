@@ -301,6 +301,42 @@ class PixelComparison(unittest.TestCase):
     def test_a_page_that_measures_text_is_repeated_with_the_sizes_of_its_drawing(self):
         self.check_repeated_replies(b"text.measure", "pixels")
 
+    def test_a_page_that_reads_its_window_and_measures_text_gets_the_sizes_of_its_drawing(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(b"widthState text.measure")
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            modes = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] in ("pixels", "drawing-hosts") and isinstance(command[-1], Path):
+                    modes.append(command[1])
+                    command[-1].write_bytes(command[1].encode())
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                hosts = command[2] if command[0] == "rust" else None
+                if hosts and hosts.is_file() and hosts.read_bytes() == b"drawing-hosts":
+                    raise ValueError('Error: "open: Unsupported(\\"standard library function\\")"')
+                color = 0 if hosts == bundle / "hosts" else 1
+                data = bytearray()
+                for step in range(2):
+                    pixels = bytes([color, 2, 3, 255, 5, 6, 7, 255]) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(modes, ["drawing-hosts", "pixels"] * 2)
+            self.assertEqual(result["status"], "equal")
+
     def test_missing_reply_on_text_measured_page_retries_with_pixels(self):
         from contextlib import contextmanager
         from unittest.mock import patch

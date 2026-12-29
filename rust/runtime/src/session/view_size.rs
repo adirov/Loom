@@ -10,6 +10,10 @@ impl Session<'_> {
         self.state().get(index).copied()
     }
 
+    pub(crate) fn keep_view_size(&mut self, size: Size) {
+        self.published_size.get_or_insert(size);
+    }
+
     pub(super) fn publish_view_size(&mut self, size: Size) -> Result<()> {
         if self.published_size == Some(size) {
             return Ok(());
@@ -36,7 +40,7 @@ impl Session<'_> {
                 }
                 let value = length as i64;
                 if self.state().get(index) != Some(&Value::Int(value)) {
-                    self.step(&[Event::Set(SlotId(index as u32), Input::Int(value))])?;
+                    self.step_measured(&[Event::Set(SlotId(index as u32), Input::Int(value))])?;
                 }
             }
         }

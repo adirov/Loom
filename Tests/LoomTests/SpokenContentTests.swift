@@ -4,7 +4,7 @@ import XCTest
 
 final class SpokenContentTests: XCTestCase {
     private func content(_ source: String, readsSensitive: Bool = false) throws -> LoomSpokenContent {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         return LoomSpokenContent(of: runtime.root, readsSensitive: readsSensitive) { $0.style.text }
     }
 
@@ -29,7 +29,7 @@ final class SpokenContentTests: XCTestCase {
         let source = "HStack { Text(\"Code\"); Text(\"1234\").accessibility(role: \"sensitive\") }"
         XCTAssertEqual(try content(source).parts, ["Code"])
         XCTAssertEqual(try content(source, readsSensitive: true).parts, ["Code", "1234"])
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("HStack { Text(\"Code\") }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("HStack { Text(\"Code\") }"))
         _ = LoomSpokenContent(of: runtime.root, readsSensitive: { XCTFail("nothing here is sensitive"); return true }()) { $0.style.text }
     }
 

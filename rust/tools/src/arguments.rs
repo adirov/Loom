@@ -4,6 +4,7 @@ use crate::{
     runner::Fonts,
 };
 use loom_compiler::{Prelude, Trust};
+use loom_runtime::number::parse_double;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -49,6 +50,12 @@ impl<'a> Arguments<'a> {
             }
         }
         Ok(parsed)
+    }
+    pub(crate) fn number(&self, name: &str) -> Result<Option<f64>, String> {
+        self.values
+            .get(name)
+            .map(|value| parse_double(value).ok_or_else(|| format!("{name} takes a number")))
+            .transpose()
     }
     pub fn require(
         &self,

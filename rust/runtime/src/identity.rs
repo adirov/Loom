@@ -1,9 +1,11 @@
 use crate::{
+    hashing::{Map, WordHasher},
     model::{NodeId, Value},
     session::Instance,
     values::{Error, Result, STATE_BYTES, Values},
 };
 use std::collections::{HashMap, VecDeque};
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, Default, Hash, Eq, PartialEq)]
 pub struct InstanceId(pub u64);
@@ -127,10 +129,27 @@ struct Known {
     origin: u32,
 }
 
+struct WaitingEntry {
+    start: u32,
+    len: u32,
+    initial: u32,
+    count: u32,
+    next: u32,
+}
+
 pub(crate) struct Waiting {
     key: Vec<u8>,
-    rows: HashMap<Vec<u8>, usize>,
+    arena: Vec<u8>,
+    entries: Vec<WaitingEntry>,
+    buckets: Map<u64, u32>,
     moved: Option<(InstanceId, NodeId)>,
+}
+
+#[inline]
+fn hash_waiting_key(bytes: &[u8]) -> u64 {
+    let mut hasher = WordHasher::default();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }
 
 pub(crate) struct Identities {
@@ -292,13 +311,16 @@ impl Identities {
     }
 
     pub(crate) fn waiting(&self, parent: InstanceId, node: NodeId) -> Waiting {
-        let mut rows = HashMap::new();
+        let mut waiting = Waiting {
+            key: Vec::new(),
+            arena: Vec::new(),
+            entries: Vec::new(),
+            buckets: Map::default(),
+            moved: None,
+        };
         if self.indexed {
-            return Waiting {
-                key: Vec::new(),
-                rows,
-                moved: Some((parent, node)),
-            };
+            waiting.moved = Some((parent, node));
+            return waiting;
         }
         if let Some(list) = self.matched.checked_sub(1)
             && self.known[list].identity == parent
@@ -310,14 +332,14 @@ impl Identities {
                             && known.node == node
                             && let Some(row) = self.row(known)
                         {
-                            *rows.entry(row.to_vec()).or_default() += 1;
+                            waiting.insert_bytes(row, 1);
                         }
                     }
                     _ => break,
                 }
             }
         }
-        Waiting { key: Vec::new(), rows, moved: None }
+        waiting
     }
 
     pub(crate) fn assign(
@@ -367,37 +389,85 @@ impl Identities {
 }
 
 impl Waiting {
+    fn find_entry(&self, bytes: &[u8], hash: u64) -> Option<usize> {
+        let mut cur = self.buckets.get(&hash).copied().unwrap_or(u32::MAX);
+        while cur != u32::MAX {
+            let idx = cur as usize;
+            let e = &self.entries[idx];
+            let s = e.start as usize;
+            if &self.arena[s..s + e.len as usize] == bytes {
+                return Some(idx);
+            }
+            cur = e.next;
+        }
+        None
+    }
+
+    fn insert_bytes(&mut self, bytes: &[u8], count: u32) -> usize {
+        let hash = hash_waiting_key(bytes);
+        if let Some(idx) = self.find_entry(bytes, hash) {
+            self.entries[idx].initial += count;
+            self.entries[idx].count += count;
+            return idx;
+        }
+        let start = self.arena.len() as u32;
+        let len = bytes.len() as u32;
+        self.arena.extend_from_slice(bytes);
+        let head = self.buckets.get(&hash).copied().unwrap_or(u32::MAX);
+        let idx = self.entries.len() as u32;
+        self.entries.push(WaitingEntry {
+            start,
+            len,
+            initial: count,
+            count,
+            next: head,
+        });
+        self.buckets.insert(hash, idx);
+        idx as usize
+    }
+
+    pub(crate) fn reset(&mut self) {
+        for entry in &mut self.entries {
+            entry.count = entry.initial;
+        }
+    }
+
     pub(crate) fn claims(&mut self, ids: &Identities, key: Value, values: Values<'_>) -> bool {
-        let row = &mut self.key;
-        row.clear();
+        self.key.clear();
         let mut left = STATE_BYTES;
-        if self.moved.is_none() && self.rows.is_empty()
-            || encode(values, key, row, &mut left, 0).is_err()
+        if self.moved.is_none() && self.entries.is_empty()
+            || encode(values, key, &mut self.key, &mut left, 0).is_err()
         {
             return false;
         }
-        if let Some((parent, node)) = self.moved
-            && !self.rows.contains_key(row)
-        {
+        let hash = hash_waiting_key(&self.key);
+        let idx = if let Some(idx) = self.find_entry(&self.key, hash) {
+            idx
+        } else if let Some((parent, node)) = self.moved {
             let address = Address {
                 parent: Some(parent),
                 node,
-                row: Some(row.clone()),
+                row: Some(self.key.clone()),
             };
             let count = ids
                 .moved
                 .get(&address)
                 .map_or(0, |ids| {
-                    usize::from(ids.first.is_some()) + ids.duplicates.len()
+                    (usize::from(ids.first.is_some()) + ids.duplicates.len()) as u32
                 });
-            self.rows.insert(row.clone(), count);
-        }
-        match self.rows.get_mut(row) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                true
-            }
-            _ => false,
+            let row = std::mem::take(&mut self.key);
+            let idx = self.insert_bytes(&row, count);
+            self.key = row;
+            idx
+        } else {
+            return false;
+        };
+        let entry = &mut self.entries[idx];
+        if entry.count > 0 {
+            entry.count -= 1;
+            true
+        } else {
+            false
         }
     }
 }
@@ -449,7 +519,7 @@ mod tests {
         let mut row = Vec::new();
         let mut left = STATE_BYTES;
         encode(values, key, &mut row, &mut left, 0).unwrap();
-        waiting.rows.insert(row, 2);
+        waiting.insert_bytes(&row, 2);
         assert!(waiting.claims(&ids, key, values));
         assert!(!waiting.claims(&ids, Value::Double(f64::NAN), values));
         assert!(waiting.claims(&ids, Value::Double(-0.0), values));

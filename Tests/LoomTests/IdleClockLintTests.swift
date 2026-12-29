@@ -84,12 +84,12 @@ final class IdleClockLintTests: XCTestCase {
         LoomStandardLibrary.clockFactory = clocks.make
         defer { LoomStandardLibrary.clockFactory = nil }
         let document = try LoomCompiler.compile("import time\n" + source, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
         runtime.activateSources()
-        _ = runtime.flush()
+        runtime.flush()
         for event in events {
             XCTAssertTrue(runtime.handle(event.name, event.arguments))
-            _ = runtime.flush()
+            runtime.flush()
         }
         return (clocks.running, runtime.value(of: name))
     }

@@ -88,3 +88,29 @@ fn history_arrivals_slide() {
         }
     });
 }
+
+#[test]
+fn a_page_with_its_own_heading_keeps_rows_below_that_heading() {
+    let id = motion_tests::test_page(r#"
+        state page = 0
+        state heading = 30
+        Pager(selection: $page) {
+            VStack(spacing: 0) {
+                Rect().frame(height: heading)
+                ScrollView { Rect().frame(width: 300, height: 800).id("rows") }.fillHeight()
+            }
+            ScrollView { Rect().frame(width: 300, height: 800) }
+        }.frame(width: 300, height: 400)
+    "#);
+    let handle = find::<PageHandle>(id).unwrap();
+    let mut guard = handle.lock().unwrap();
+    let live = guard.as_mut().unwrap();
+    live.page.set_host_insets(Some([50., 0.])).unwrap();
+    for (heading, expected) in [(30, 30.), (0, 50.), (25, 25.)] {
+        let surface = Surface { now: live.surface.now + 0.1, viewport: Size { width: 300., height: 400. }, ..live.surface };
+        perform(live, surface, &[Event::Set(SlotId(1), Input::Int(heading))], &[], Output::Advance).unwrap();
+        let rows = live.page.named_instance("rows").unwrap();
+        assert_eq!(live.page.inspected_frame(rows).unwrap().y, expected);
+    }
+    assert!(crate::free(id));
+}

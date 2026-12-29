@@ -396,11 +396,12 @@ final class PageSectionsTests: DocumentsCase {
     func testTabStaysWithTextThatIsBeingComposed() throws {
         let page = try open(selected: 2), form = try XCTUnwrap(try sections(page).sections[2]?.screen)
         try tap("field")
-        form.painter.field?.edit.mark(nil, with: "ni", selected: 2..<2)
+        let session = try XCTUnwrap(form.editorSession)
+        form.edit(1, session: session, range: nil, text: "ni", selected: 2..<2)
         XCTAssertTrue(Desktop.screen?.keepsShortcuts == true)
         try press("tab")
         XCTAssertEqual(slot(page), 2)
-        form.painter.field?.edit.unmark()
+        form.edit(2, session: session, range: nil, text: "", selected: nil)
         try press("tab")
         XCTAssertEqual(slot(page), 0)
     }

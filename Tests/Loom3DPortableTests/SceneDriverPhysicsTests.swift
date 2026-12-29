@@ -4,13 +4,13 @@ import LoomCompiler
 import XCTest
 
 final class SceneDriverPhysicsTests: XCTestCase {
-    private func attach(_ source: String, to driver: SceneDriver3D) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+    private func attach(_ source: String, to driver: SceneDriver3D) throws -> LoomTestPage {
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         try sync(runtime, driver)
         return runtime
     }
 
-    private func sync(_ runtime: LoomRuntime, _ driver: SceneDriver3D) throws {
+    private func sync(_ runtime: LoomTestPage, _ driver: SceneDriver3D) throws {
         let container = try runtime.scene3D(96)
         driver.sync(container)
     }
@@ -126,7 +126,7 @@ final class SceneDriverPhysicsTests: XCTestCase {
     }
 
     func testAnElementKeepsItsBodyWhenANewDriverPicksItUp() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(drop), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(drop), trust: .app)
         do {
             let driver = SceneDriver3D(trust: .app)
             try sync(runtime, driver)

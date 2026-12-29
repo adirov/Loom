@@ -21,6 +21,7 @@ pub(super) struct Lens {
     pub alpha: f64,
     pub path: Option<std::sync::Arc<str>>,
     pub union: Option<Rc<Union>>,
+    pub press: Option<loom_render::scene_lens::PressState>,
 }
 
 pub(super) struct Union {
@@ -116,7 +117,7 @@ impl Lens {
                 self.style.shared(union.style), self.tint, &panels, union.spacing, self.viewport, self.scale, zoom, self.active, self.alpha * factor,
             );
         }
-        loom_render::scene_lens::program_with_path(
+        loom_render::scene_lens::pressed_program(
             self.style,
             self.tint,
             place(self.frame, by(0)),
@@ -128,6 +129,7 @@ impl Lens {
             self.active,
             self.alpha * factor,
             self.path.as_deref(),
+            self.press,
         )
     }
 }
@@ -812,18 +814,43 @@ pub(super) fn walk(
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let ghosts = batch.previous;
-    if scene.exits.sources.is_empty() && ghosts.is_none_or(|_| scene.exits.samples.is_empty()) {
-        return draw(batch, scope);
+    if batch.hosted_depth != 0
+        || (scene.exits.sources.is_empty()
+            && ghosts.is_none_or(|_| scene.exits.samples.is_empty()))
+    {
+        let outer = batch.scope.take();
+        let drawn = draw(batch, scope);
+        batch.scope = outer;
+        return drawn;
     }
     let lift = scene.body() - scene.airborne;
     let raised = scene.airborne > 0 && scope == (lift..scene.body());
-    let sources = || scene.exits.sources.iter().filter(|source| {
+    let sources: Vec<_> = scene.exits.sources.iter().filter(|source| {
         if raised {
             source.scope == 0 && source.start >= lift
         } else {
             source.scope == scope.start && (scope.start != 0 || source.start < lift)
         }
-    });
+    }).collect();
+    let ghosts = ghosts.filter(|_| !raised);
+    let outer = batch.scope.replace(scope.clone());
+    let drawn = sliced(batch, scene, scope, &sources, ghosts, alpha, [0; 4], &mut draw);
+    (batch.scope, batch.row) = (outer, 0..0);
+    drawn
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sliced<Draw: FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>>(
+    batch: &mut Batch<'_>,
+    scene: &drawing::Scene,
+    scope: Range<usize>,
+    sources: &[&drawing::ExitSource],
+    ghosts: Option<&Groups>,
+    alpha: f64,
+    marks: [usize; 4],
+    draw: &mut Draw,
+) -> Result<(), Error> {
+    let sources = || sources.iter().copied();
     let mut cuts = vec![scope.start, scope.end];
     for source in sources() {
         if source.start < scope.start || source.start >= source.end || source.end > scope.end {
@@ -850,7 +877,7 @@ pub(super) fn walk(
             cuts.extend([range.start, range.end]);
         }
     }
-    if !raised && ghosts.is_some() {
+    if ghosts.is_some() {
         let places = scene.exits.samples.iter().filter(|sample| sample.scope == Some(scope.start));
         cuts.extend(places.filter_map(|sample| sample.before).filter(|at| scope.contains(at)));
     }
@@ -860,17 +887,23 @@ pub(super) fn walk(
     let keeps_wholes = batch.keeps_wholes;
     batch.keeps_wholes |= sources().next().is_some();
     let mut boundaries = Vec::with_capacity(cuts.len());
+    let mut row = 0..0;
     for (index, &cut) in cuts.iter().enumerate() {
         let (before, held) = (stage(|s| s.frame.items.len()), batch.wholes.len());
-        let after = if let Some(ghosts) = ghosts.filter(|_| !raised && !scene.exits.samples.is_empty()) {
+        let after = if let Some(ghosts) = ghosts.filter(|_| !scene.exits.samples.is_empty() && !row.contains(&cut)) {
             ghosts.draw(scene, batch, Some(cut), Some(alpha), |sample| sample.scope == Some(scope.start))?;
             stage(|s| s.frame.items.len())
         } else {
             before
         };
         boundaries.push((before..after, held..batch.wholes.len()));
-        if let Some(&next) = cuts.get(index + 1) {
-            draw(batch, cut..next)?;
+        if let Some(&next) = cuts.get(index + 1).filter(|&&next| next > row.end) {
+            batch.row = 0..0;
+            draw(batch, cut.max(row.end)..next)?;
+            if !batch.row.is_empty() {
+                let start = if row.is_empty() { batch.row.start } else { row.start };
+                row = start..batch.row.end;
+            }
         }
     }
     batch.keeps_wholes = keeps_wholes;
@@ -879,7 +912,7 @@ pub(super) fn walk(
     }
     let boundary = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| boundaries.get(at)).ok_or(Error::Group);
     let items = |range: &Range<usize>| Ok::<_, Error>(boundary(range.start)?.0.end..boundary(range.end)?.0.start);
-    for source in sources() {
+    for source in sources().filter(|source| !row.contains(&source.start)) {
         let Range { start, end } = items(&(source.start..source.end))?;
         let held = boundary(source.start)?.1.end..boundary(source.end)?.1.start;
         let joined = joined(&batch.joined, scene, source);
@@ -908,13 +941,17 @@ pub(super) fn walk(
         for (range, element) in &source.matched {
             matched.push((items(range)?, *element));
         }
-        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, [0; 4], scene, source, start..end) };
-        let cuts = moving_cuts(batch, [0; 4], scene, source, start..end);
-        let dims = dims(batch, [0; 4], source, &(start..end));
+        let slides = if source.slides.is_empty() { Vec::new() } else { slides(batch, marks, scene, source, start..end) };
+        let cuts = moving_cuts(batch, marks, scene, source, start..end);
+        let dims = dims(batch, marks, source, &(start..end));
         batch.sources.push(captured(batch, scene, source, start..end, base, held, alpha, Marked { joined, arrivals, scales, fades, colors, matched, slides, dims, cuts, entered: source.entered }));
     }
     for source in sources().filter(|source| source.is_unseen) {
-        hold_unseen(batch, scene, source, alpha, &mut draw)?;
+        hold_unseen(batch, scene, source, alpha, draw)?;
+    }
+    for source in sources().filter(|source| !source.is_unseen && row.contains(&source.start)) {
+        let marks = batch.marks.count();
+        keep(batch, |batch| sliced(batch, scene, source.start..source.end, &[source], None, alpha, marks, &mut *draw))?;
     }
     Ok(())
 }

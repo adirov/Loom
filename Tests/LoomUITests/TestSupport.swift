@@ -145,6 +145,17 @@ class PagerSwipeTestCase: VisibleWindowTestCase {
     }
 }
 
+func paintRows(_ view: LoomView, _ list: Element) throws -> Range<Int> {
+    view.rustPage?.flushPendingSync()
+    var r = try XCTUnwrap(view.runtime.pageSession?.handle?.observe([.string("paintRows"), .int(Int(list.node))]))
+    return try XCTUnwrap(r.count())..<XCTUnwrap(r.count())
+}
+
+func adoptPlacedRows(_ view: LoomView) -> Bool {
+    view.rustPage?.flushPendingSync()
+    return view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true
+}
+
 func set(_ view: LoomView, _ name: String, _ value: Value) {
     view.runtime.set(name, value)
     view.updateNow()

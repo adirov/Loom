@@ -8,7 +8,7 @@ final class ModuleConstantTests: XCTestCase {
     }
 
     private func texts(_ view: String, module: String) throws -> [String] {
-        let runtime = LoomRuntime(document: try compile(view, module: module))
+        let runtime = LoomTestPage(document: try compile(view, module: module))
         var found: [String] = []
         func walk(_ element: Element) {
             if element.kind == .text { found.append(element.style.text) }

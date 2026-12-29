@@ -3,12 +3,12 @@ import LoomCore
 import XCTest
 
 final class GlassTouchPlanTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
     private var elements: [String: Element] = [:]
 
     private func open(_ source: String) throws {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = runtime.flush()
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
+        runtime.flush()
         elements = [:]
         runtime.root.forEachDescendant { if !$0.style.id.isEmpty { elements[$0.style.id] = $0 } }
     }

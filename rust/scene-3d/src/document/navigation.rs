@@ -173,6 +173,38 @@ impl DocumentScene {
             id = parent;
         }
     }
+    pub fn take_events(&mut self) -> Vec<loom_runtime::host::SceneEvent> {
+        use loom_runtime::host::SceneEvent;
+        let reports = &mut self.driver.scene.bodies().reports;
+        let settled = std::mem::take(&mut reports.settled);
+        if reports.collisions.is_empty() && reports.sensors.is_empty() && reports.arrivals.is_empty() {
+            return if settled { vec![SceneEvent::Settled] } else { Vec::new() };
+        }
+        let mut reports = std::mem::take(reports);
+        let snapshot = self.driver.scene.snapshot();
+        let mut events = Vec::new();
+        for (a, b, speed) in reports.collisions.drain(..) {
+            let (a, b) = (self.name_of(&snapshot, a), self.name_of(&snapshot, b));
+            if !a.is_empty() || !b.is_empty() {
+                events.push(SceneEvent::Collision(a.into(), b.into(), (f64::from(speed) * 10000.).round() / 10000.));
+            }
+        }
+        for (a, b) in reports.sensors.drain(..) {
+            events.push(SceneEvent::Sensor(self.name_of(&snapshot, a).into(), self.name_of(&snapshot, b).into()));
+        }
+        for id in reports.arrivals.drain(..) {
+            events.push(SceneEvent::Arrive(self.name_of(&snapshot, id).into()));
+        }
+        if settled { events.push(SceneEvent::Settled); }
+        self.driver.scene.bodies().reports = reports;
+        events
+    }
+
+    pub fn grab(&mut self, point: [f64; 2], phase: u32) -> bool {
+        let ray = self.driver.view.and_then(|(projection, size)| projection.ray(point, size));
+        self.driver.scene.bodies().pointer(phase, ray)
+    }
+
     pub fn pointer_hit(&self, point: [f64; 2], hover: bool) -> Option<(String, [f64; 3])> {
         let (projection, size) = self.driver.view?;
         let (o, d) = projection.ray(point, size)?;
@@ -339,6 +371,15 @@ impl DocumentScene {
                 let Some((_, key)) = self.grid_sources.names.first(id) else {
                     return false;
                 };
+                if name == "g3d.navigate" {
+                    let Some(GameCommand::Navigate { target, speed, .. }) = GameCommand::read(name, args, values, |_| Some(0)) else { return false };
+                    let driver = &mut self.driver;
+                    driver.scene.update_navigation(&mut driver.navigation);
+                    return driver.scene.bodies().navigate(key, &mut driver.navigation, target, speed);
+                }
+                if name == "g3d.jump" {
+                    return self.driver.scene.bodies().jump(key, args.get(1).and_then(|&v| number(values, v)));
+                }
                 let components = |i: usize| {
                     let Value::List(list) = *args.get(i)? else {
                         return None;

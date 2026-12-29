@@ -18,7 +18,7 @@ final class StandardLibraryTests: XCTestCase {
 
     private func eval(_ expression: String, env: LoomEnvironment? = nil, functions: String = "") throws -> Value {
         let doc = try LoomCompiler.compile("\(functions)\nstate out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: env)
+        let runtime = LoomTestPage(document: doc, environment: env)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }
@@ -130,7 +130,7 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(try eval("\(name)(3, 4) + 1", functions: "func \(name)(a, b) = a * b"), .int(13), name)
             XCTAssertNoThrow(try LoomCompiler.compile("func \(name)(a, b) = a * b\nRect().frame(width: \(name)(3, 4) + 1)"), name)
         }
-        let runtime = try loomRuntime("state p = 0.5\nstate out = 0\non run {\n    let mix = p >= 1 ? 1 : p\n    out = mix * 4\n}\nRect().frame(width: out)")
+        let runtime = try testPage("state p = 0.5\nstate out = 0\non run {\n    let mix = p >= 1 ? 1 : p\n    out = mix * 4\n}\nRect().frame(width: out)")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out")?.asDouble, 2)
     }
@@ -164,7 +164,7 @@ final class StandardLibraryTests: XCTestCase {
 
     func testFormattersKeepEveryDigitOfALargeInteger() throws {
         let doc = try LoomCompiler.compile("state n = 0\nstate out = []\non run { out = [formatNumber(n), formatCurrency(n, \"USD\")] }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: "en_US", timeZoneSeconds: 0))
+        let runtime = LoomTestPage(document: doc, environment: FixedEnvironment(locale: "en_US", timeZoneSeconds: 0))
         runtime.set("n", .int(9_007_199_254_740_993))
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .list([.string("9,007,199,254,740,993"), .string("$9,007,199,254,740,993.00")]))
@@ -404,7 +404,7 @@ final class StandardLibraryTests: XCTestCase {
         Text("")
         """)
         let expected: [Value] = envs.map { env in
-            let rt = LoomRuntime(document: doc, environment: env)
+            let rt = LoomTestPage(document: doc, environment: env)
             _ = rt.handle("run")
             return rt.value(of: "out") ?? .null
         }
@@ -413,7 +413,7 @@ final class StandardLibraryTests: XCTestCase {
         DispatchQueue.concurrentPerform(iterations: 6) { worker in
             for iteration in 0 ..< 40 {
                 let index = (worker + iteration) % envs.count
-                let rt = LoomRuntime(document: doc, environment: envs[index])
+                let rt = LoomTestPage(document: doc, environment: envs[index])
                 _ = rt.handle("run")
                 let actual = rt.value(of: "out") ?? .null
                 if actual != expected[index] {

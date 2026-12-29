@@ -343,9 +343,11 @@ def page(row, swift, rust, timeout, corpus, store=None, libraries=None, scales=(
                 with tempfile.TemporaryDirectory() as folder:
                     hosts = Path(folder) / "hosts"
                     drawing_replies(scale, environment, hosts, mode)
-                    return compare_drawing(scale, sizes, environment, hosts, not view_size)
+                    original = compare_drawing(scale, sizes, environment, hosts, not view_size)
             except (OSError, EOFError, ValueError) as exc:
                 return dict(status="unavailable", error=f"{mode}: {exc}")
+            if not (view_size and measured and "standard library function" in original.get("error", "")):
+                return original
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]

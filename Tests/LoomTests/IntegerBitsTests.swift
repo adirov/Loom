@@ -9,7 +9,7 @@ final class IntegerBitsTests: XCTestCase {
         var out: [Value] = []
         for start in stride(from: 0, to: inputs.count, by: 500) {
             let batch = inputs[start ..< min(inputs.count, start + 500)]
-            let runtime = LoomRuntime(document: doc, initialState: ["inputs": .list(batch.map { .list($0.map { .int($0) }) })])
+            let runtime = LoomTestPage(document: doc, initialState: ["inputs": .list(batch.map { .list($0.map { .int($0) }) })])
             _ = runtime.handle("run")
             out += runtime.value(of: "out")?.asList ?? []
         }

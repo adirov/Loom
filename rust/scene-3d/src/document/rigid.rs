@@ -1,7 +1,7 @@
 use super::*;
 use crate::tree::rigid::constraints::Constraint;
 use crate::tree::rigid::vehicle::{Suspension, VEHICLE_BIT, WheelSpec};
-use crate::tree::rigid::{Form, Spec};
+use crate::tree::rigid::{Form, Spec, character};
 use loom_physics::math::{Quat, V3};
 use loom_physics::world_types::{BodyDef, BodyType, ShapeDef};
 use loom_physics::world_types::{JointDef, JointType};
@@ -109,7 +109,7 @@ impl Record<'_> {
         }
     }
 
-    pub(super) fn rigid(self, node: Node, trust: Trust, filters: (u32, u32)) -> Option<Spec> {
+    pub(super) fn rigid(self, node: Node, trust: Trust, filters: (u32, u32), contacts: bool) -> Option<Spec> {
         if !matches!(self.text("kind"), None | Some("group" | "mesh" | "voxels" | "model")) {
             return None;
         }
@@ -117,7 +117,7 @@ impl Record<'_> {
         let kind = r.text("type")?;
         let body_type = match kind {
             "static" | "sensor" => BodyType::Static,
-            "kinematic" => BodyType::Kinematic,
+            "kinematic" | "character" => BodyType::Kinematic,
             "dynamic" | "custom" | "breakable" | "vehicle" => BodyType::Dynamic,
             _ => return None,
         };
@@ -127,7 +127,12 @@ impl Record<'_> {
             Some("cylinder") => Form::Cylinder,
             _ => Form::Box,
         };
-        let explicit_form = r.text("shape").map(|name| parse_form(Some(name)));
+        let character = (kind == "character").then(|| character::Settings {
+            slope_cos: (r.float("slope", 45.).clamp(0., 89.) * PI / 180.).cos(),
+            step: r.float("step", 0.3),
+            jump: r.float("jump", 5.).clamp(0., 100.),
+        });
+        let explicit_form = if character.is_some() { Some(Form::Capsule) } else { r.text("shape").map(|name| parse_form(Some(name))) };
         let form = explicit_form.unwrap_or_else(|| parse_form(self.text("shape")));
         let mut body = BodyDef::new(body_type, V3::ZERO, Quat::IDENTITY);
         body.linear_velocity =
@@ -140,7 +145,7 @@ impl Record<'_> {
         body.angular_damping = r.float("angularDamping", 0.05).clamp(0., 100.);
         body.gravity_scale = r.float("gravityScale", 1.).clamp(-100., 100.);
         body.bullet = r.boolean("bullet", false);
-        body.fixed_rotation = r.boolean("fixedRotation", false);
+        body.fixed_rotation = character.is_some() || r.boolean("fixedRotation", false);
         let (density, friction, restitution) = match r.text("material") {
             Some("rubber") => (1.1, 0.85, 0.78),
             Some("ice") => (0.92, 0.025, 0.08),
@@ -155,9 +160,12 @@ impl Record<'_> {
             r.float("restitution", restitution)
                 .clamp(0., trust.body_limits().max_restitution),
             kind == "sensor" || r.boolean("sensor", false),
-            r.boolean("events", false),
+            r.boolean("events", contacts),
         );
         (shape.category, shape.mask) = filters;
+        if character.is_some() && shape.category != 0 {
+            shape.category = character::BIT | if r.get("layer").is_some() { shape.category } else { 0 };
+        }
         let suspension = (kind == "vehicle").then(|| Suspension {
             engine: r.float("engine", 12.).clamp(0., 1000.),
             brake: r.float("brake", 20.).clamp(0., 1000.),
@@ -170,6 +178,8 @@ impl Record<'_> {
             grip: r.float("grip", 1.2).clamp(0., 10.),
         });
         Some(Spec {
+            character,
+            drag: body_type == BodyType::Dynamic && r.boolean("drag", false),
             suspension,
             mass: r
                 .get("mass")

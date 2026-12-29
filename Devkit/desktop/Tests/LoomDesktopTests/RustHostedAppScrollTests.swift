@@ -93,6 +93,19 @@ final class RustHostedAppScrollTests: DesktopStageTestCase {
         XCTAssertEqual(heard, [.touched, .still, .gliding(60), .gliding(60), .gliding(90), .still])
     }
 
+    func testAPositionTheAppHoldsBeforeTheListIsAdoptedReachesRust() throws {
+        let window = LoomViewWindow(size: size)
+        let view = LoomView(document: try LoomCompiler.compile("ScrollView(anchor: .bottom) { VStack(spacing: 0) { for i in range(30) key i { Rect().frame(width: 240, height: 40) } } }.id(\"feed\").fillWidth().fillHeight()"), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        screen.frame(size, scale: 1, time: 1)
+        let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
+        XCTAssertEqual(screen.shownOffset(of: feed).y, 1080)
+        feed.rendered = false; screen.hostedPage?.isAwake = true; feed.settleScroll(at: 300)
+        XCTAssertEqual(screen.hostedPage?.settle(), true)
+        XCTAssertEqual(screen.shownOffset(of: feed).y, 300)
+    }
+
     func testTheAppCanStopOneOfTwoKeyedLists() throws {
         let heard = try compare("""
         HStack(spacing: 0) {

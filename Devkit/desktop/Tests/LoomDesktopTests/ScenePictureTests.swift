@@ -40,8 +40,8 @@ final class ScenePictureTests: XCTestCase {
             let source = scene("\"#ffffff\", texture: [\"asset\": \"\(name)\", \"filter\": \"nearest\"]") + ".frame(width: 64, height: 32)"
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
             screen.images.wear(icons: nil, pictures: { $0 == "resource:two.png" ? ([0, 0, 0, 255, 255, 255, 255, 255], 2, 1) : nil })
-            screen.frame(size, scale: 1, time: 0)
-            return try XCTUnwrap(screen.scenes?.picture(0)).pixels
+            let picture = try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"])))
+            return picture.rgba
         }
         let known = try pixels("resource:two.png"), lost = try pixels("resource:lost.png")
         XCTAssertEqual(Array(known.prefix(4)), [0, 0, 0, 255])

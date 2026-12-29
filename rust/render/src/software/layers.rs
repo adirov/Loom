@@ -1,6 +1,6 @@
 //! The layers of a group that move or mix what its children drew.
 
-use super::{PaintError, Painter, bgra, corners, glass::edges, integral, packed};
+use super::{PaintError, Painter, bgra, blur::Soft, corners, glass::edges, integral, packed};
 use crate::{
     Frame,
     geometry::{Affine, Edges},
@@ -9,7 +9,7 @@ use crate::{
     runtime::{DisplayLayer, Op, Pose, RuntimeFrame, layer_pose, rectangle, transform},
     turns::{even, turned_scale, uniform},
 };
-use loom_pixels::{Area, Blur, Image, Run, Runs, blur, bytes, floats, polygon_coverage};
+use loom_pixels::{Area, Image, Run, Runs, polygon_coverage};
 
 fn axis_aligned(t: Affine) -> bool {
     t.b.abs() < 1e-9 && t.c.abs() < 1e-9 || t.a.abs() < 1e-9 && t.d.abs() < 1e-9
@@ -658,34 +658,10 @@ impl<'a> Painter<'a> {
             return self.draw(image, children, if sigma <= 0. { clip } else { Edges::default() });
         }
         let (content, whole) = self.isolated(image, children)?;
-        let area = content.area().clone();
-        let (width, height) = (
-            (area.columns.end - area.columns.start) as usize,
-            (area.rows.end - area.rows.start) as usize,
-        );
-        let mut pixels = floats(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
-        let look = Blur {
-            radius: sigma,
-            radius_y: sigma,
-            within: None,
-            extends_edges: false,
-            linear_light: false,
-            size: [width as f64 / self.scale, height as f64 / self.scale],
-            scale: self.scale,
-        };
-        if !blur(&mut pixels, width, height, &look) {
-            return Err(Error::Geometry.into());
-        }
-        let blurred = bytes(&pixels);
-        let source = Image::new(&blurred, width, height, width * 4).ok_or(Error::Geometry)?;
         let mut shown = image.empty();
-        let frame = Frame {
-            x: whole.left,
-            y: whole.top,
-            width: whole.right - whole.left,
-            height: whole.bottom - whole.top,
-        };
-        shown.draw_pixels(source, frame, Affine::IDENTITY, true, None, None)?;
+        if let Some(soft) = Soft::new(&content, sigma, self.scale, false, |_| ())? {
+            shown.draw_pixels(soft.image()?, soft.frame, Affine::IDENTITY, true, None, None)?;
+        }
         if clip.intersect(whole) != whole {
             let coverage = polygon_coverage(&[corners(clip.intersect(whole))], false, shown.area());
             shown.ink().canvas_mut().keep(&coverage);
@@ -820,46 +796,20 @@ impl<'a> Painter<'a> {
             return self.draw(image, children, Edges::default());
         }
         let (content, whole) = self.isolated(image, children)?;
-        let area = content.area().clone();
-        let (width, height) = (
-            (area.columns.end - area.columns.start) as usize,
-            (area.rows.end - area.rows.start) as usize,
-        );
         let [r, g, b, a] = color.to_be_bytes().map(|v| f32::from(v) / 255.);
-        let mut pixels = floats(content.bgra(), width, height, width * 4).ok_or(Error::Geometry)?;
-        for pixel in pixels.as_chunks_mut::<4>().0 {
+        let soft = Soft::new(&content, sigma, self.scale, true, |pixel| {
             let alpha = pixel[3] * a;
             *pixel = [b * alpha, g * alpha, r * alpha, alpha];
-        }
-        if sigma > 0. {
-            let look = Blur {
-                radius: sigma,
-                radius_y: sigma,
-                within: None,
-                extends_edges: false,
-                linear_light: false,
-                size: [width as f64 / self.scale, height as f64 / self.scale],
-                scale: self.scale,
-            };
-            if !blur(&mut pixels, width, height, &look) {
-                return Err(Error::Geometry.into());
-            }
-        }
-        let shade = bytes(&pixels);
-        let source = Image::new(&shade, width, height, width * 4).ok_or(Error::Geometry)?;
+        })?;
         let moved = Affine {
             tx: f64::from(offset[0]) * self.scale,
             ty: f64::from(offset[1]) * self.scale,
             ..Affine::IDENTITY
         };
-        let frame = Frame {
-            x: whole.left,
-            y: whole.top,
-            width: whole.right - whole.left,
-            height: whole.bottom - whole.top,
-        };
         let mut shown = image.empty();
-        shown.draw_pixels(source, frame, moved, false, None, None)?;
+        if let Some(soft) = soft {
+            shown.draw_pixels(soft.image()?, soft.frame, moved, false, None, None)?;
+        }
         shown.composite(&content, 1.)?;
         self.lay(image, shown, whole, clip)
     }

@@ -3,7 +3,7 @@ import LoomCompiler
 @testable import LoomCore
 
 final class CodegenSafetyTests: XCTestCase {
-    private func collectText(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
+    private func collectText(_ runtime: LoomTestPage) -> [String] { texts(runtime.root) }
 
     func testModuleConstantsUserFunctionsAndClosuresCompileAndEvaluate() throws {
         let modules: LoomModuleResolver = { path, _ in
@@ -26,7 +26,7 @@ final class CodegenSafetyTests: XCTestCase {
         }
         """
         let document = try LoomCompiler.compile(source, modules: modules)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         XCTAssertEqual(collectText(runtime), ["25", "7", "6", "11"])
     }
 
@@ -47,7 +47,7 @@ final class CodegenSafetyTests: XCTestCase {
             Text(decoded == nil ? "bad" : str(decoded.id))
         }
         """
-        let runtime = try loomRuntime(source)
+        let runtime = try testPage(source)
         XCTAssertEqual(collectText(runtime), ["work", "idle", "nil", "7"])
     }
 

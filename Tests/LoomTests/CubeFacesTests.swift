@@ -50,14 +50,6 @@ final class CubeFacesTests: XCTestCase {
         }
     }
 
-    private func element(id: String, in root: Element) -> Element? {
-        if root.style.id == id { return root }
-        for child in root.children {
-            if let found = element(id: id, in: child) { return found }
-        }
-        return nil
-    }
-
     func testContainerAndFacesHandleDirectLoopGroupAndConditionalWrappers() throws {
         let source = """
         state on = true
@@ -80,12 +72,11 @@ final class CubeFacesTests: XCTestCase {
             }.cube(["progress": 0.5, "direction": "right"]).id("wrappedCube")
         }
         """
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        runtime.flush()
-        let loopCube = try XCTUnwrap(element(id: "loopCube", in: runtime.root))
-        let a = try XCTUnwrap(element(id: "a", in: runtime.root))
-        let b = try XCTUnwrap(element(id: "b", in: runtime.root))
-        let c = try XCTUnwrap(element(id: "c", in: runtime.root))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
+        let loopCube = try XCTUnwrap(runtime.element("loopCube"))
+        let a = try XCTUnwrap(runtime.element("a"))
+        let b = try XCTUnwrap(runtime.element("b"))
+        let c = try XCTUnwrap(runtime.element("c"))
         XCTAssertTrue(LoomCubeGeometry.container(of: a) === loopCube)
         XCTAssertTrue(LoomCubeGeometry.container(of: b) === loopCube)
         XCTAssertEqual(LoomCubeGeometry.faces(of: loopCube).map(ObjectIdentifier.init), [ObjectIdentifier(a), ObjectIdentifier(b)])
@@ -97,10 +88,10 @@ final class CubeFacesTests: XCTestCase {
         XCTAssertNil(LoomCubeGeometry.container(of: forEach))
         XCTAssertNil(LoomCubeGeometry.face(of: forEach))
 
-        let wrappedCube = try XCTUnwrap(element(id: "wrappedCube", in: runtime.root))
-        let g0 = try XCTUnwrap(element(id: "g0", in: runtime.root))
-        let g1 = try XCTUnwrap(element(id: "g1", in: runtime.root))
-        let nested = try XCTUnwrap(element(id: "nested", in: runtime.root))
+        let wrappedCube = try XCTUnwrap(runtime.element("wrappedCube"))
+        let g0 = try XCTUnwrap(runtime.element("g0"))
+        let g1 = try XCTUnwrap(runtime.element("g1"))
+        let nested = try XCTUnwrap(runtime.element("nested"))
         XCTAssertEqual(LoomCubeGeometry.faces(of: wrappedCube).map(ObjectIdentifier.init), [ObjectIdentifier(g0), ObjectIdentifier(g1)])
         XCTAssertEqual(LoomCubeGeometry.face(of: g0)?.index, 0)
         XCTAssertEqual(LoomCubeGeometry.face(of: g1)?.index, 1)

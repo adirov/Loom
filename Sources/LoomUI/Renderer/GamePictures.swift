@@ -58,11 +58,8 @@ final class GamePictures {
     private var rasters: [Key: Raster] = [:]
     private var atlases: [String: LoomGamePixels] = [:]
     private var isDrawn = false
-    private(set) var drawn = 0
 
     init(_ simulation: LoomPhysicsSimulation, _ images: Images) { (self.simulation, self.images) = (simulation, images) }
-
-    var count: Int { rasters.count }
 
     func paint(_ element: Element, _ canvas: Canvas, _ bounds: CGRect, turn: Int, visible: Area) -> Bool {
         if let sprite = simulation.sprite(of: element) {
@@ -102,7 +99,6 @@ final class GamePictures {
         let key = Key.sprite(atlas: sprite.atlas.key, part: sprite.part, flipped: sprite.flipped, width: place.width, height: place.height)
         let raster = rasters[key] ?? Raster()
         if rasters[key] == nil {
-            drawn += 1
             raster.show(atlas.scaled(sprite.part, width: place.width, height: place.height, flipped: sprite.flipped), width: place.width, height: place.height)
             rasters[key] = raster
         }
@@ -117,7 +113,6 @@ final class GamePictures {
         var pending: [(raster: Raster, chunk: LoomTilemapPicture.Chunk, part: LoomPixelRect, place: Place)] = []
         var paint: [(Raster, CGRect)] = []
         func update(_ raster: Raster, _ chunk: LoomTilemapPicture.Chunk, _ part: LoomPixelRect, _ place: Place) {
-            drawn += 1
             raster.show(map.pixels(of: chunk, part, width: place.width, height: place.height, atlases: sheets), width: place.width, height: place.height)
             raster.tiles = (chunk.change, loaded)
             raster.waitingSince = .max

@@ -627,20 +627,22 @@ pub(crate) fn visible_ops(
     if let Some(scene) = display.drawing() {
         // Delayed replicas record the same layer once per copy. Resource
         // lookup is keyed by the layer instance, so only register it once.
+        use loom_runtime::display::{Effect, Step};
+        let mut clip = None;
         let mut replica_ends = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (index, command) in scene.commands.iter().enumerate() {
             while replica_ends.last().is_some_and(|&end| end <= index) {
                 replica_ends.pop();
             }
-            if let loom_runtime::display::Step::Group {
-                effect: loom_runtime::display::Effect::Replica { .. },
-                end,
-            } = command.step
-            {
-                replica_ends.push(end as usize);
+            if let Step::Group { effect, end } = command.step {
+                if matches!(effect, Effect::Replica { .. }) { replica_ends.push(end as usize); }
+                clip = match effect {
+                    Effect::Clip(shell) => Some((end as usize, shell.frame)),
+                    _ => None,
+                };
             }
-            if let loom_runtime::display::Step::Content(op) = command.step {
+            if let Step::Content(op) = command.step {
                 if !replica_ends.is_empty() && !seen.insert((command.element, command.instance)) {
                     continue;
                 }
@@ -649,7 +651,7 @@ pub(crate) fn visible_ops(
                     element: command.element,
                     instance: command.instance,
                     frame,
-                    clip: frame,
+                    clip: clip.filter(|(end, _)| index < *end).map_or(frame, |(_, clip)| clip),
                     opacity: 1.,
                     ops: 0,
                 };

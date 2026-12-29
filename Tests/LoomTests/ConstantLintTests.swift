@@ -49,7 +49,7 @@ final class ConstantLintTests: XCTestCase {
 
     func testTheRuleAgreesWithWhatRuns() throws {
         func style(_ modifier: String) throws -> Style {
-            LoomRuntime(document: try LoomCompiler.compile("Text(\"a\")" + modifier), environment: DefaultEnvironment(strings: [:]), trust: .app).root.style.snapshot
+            LoomTestPage(document: try LoomCompiler.compile("Text(\"a\")" + modifier), environment: DefaultEnvironment(strings: [:]), trust: .app).root.style.snapshot
         }
         let unknown = "nobody knows this"
         let words = ["linear", "easeIn", "easeOut", "easeInOut", "default", "spring", "smooth", "bouncy", "snappy", "interactive", "easeInEaseOut", "ease-in-out", "Linear", "cubic-bezier(0.1, 0.2, 0.3, 1)", "cubic-bezier(1)", "circular", "ease"]

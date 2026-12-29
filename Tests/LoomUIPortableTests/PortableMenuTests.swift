@@ -118,6 +118,11 @@ final class PortableMenuTests: HeldMotionTestCase {
         _ = try open(three)
         for kind in [LoomEventKind.primaryDown, .primaryUp] { _ = window.send(HostEvent(kind, in: window, at: CGPoint(x: 500, y: 300))) }
         XCTAssertEqual(closed, 2)
+        let other = LoomViewWindow(size: window.frame.size), moved = try open(three)
+        other.root.addSubview(owner)
+        window.root.addSubview(owner)
+        XCTAssertTrue(owner.window === window && moved.isClosed)
+        XCTAssertEqual(closed, 3)
         XCTAssertTrue(picked.isEmpty)
     }
 

@@ -62,6 +62,10 @@ impl Canvas {
         &self.whole
     }
 
+    pub fn used(&self) -> &Area {
+        &self.used
+    }
+
     pub fn bytes(&self) -> &[u8] {
         self.pixels.as_flattened()
     }

@@ -713,8 +713,21 @@ pub(super) fn draw(
         if page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
             batch.airborne.push((batch.host_path.clone(), origin));
         }
-        let [x, y, w, h] = placement(t.bounds(layer.frame));
-        host::loom_clip_push(x, y, w, h);
+        let color = page.resources.background();
+        if color & 255 != 0 {
+            batch.spend(1)?;
+            let quad = Quad { shape: BoxShape { frame: layer.frame, ..Default::default() }, color, ..Default::default() };
+            if let Some(t) = exact {
+                batch.exact_quad(quad, t, opacity)?;
+            } else {
+                stage(|s| batch.quad(s, quad, opacity))?;
+            }
+        }
+        let clips = !page.resources.layout().is_some_and(|layout| layout.overflows_viewport);
+        if clips {
+            let [x, y, w, h] = placement(t.bounds(layer.frame));
+            host::loom_clip_push(x, y, w, h);
+        }
         batch.hosted_depth += 1;
         let outer = std::mem::replace(&mut batch.exit_space, origin);
         let viewport = batch.viewport.take();
@@ -743,7 +756,7 @@ pub(super) fn draw(
         batch.exit_space = outer;
         batch.hosted_depth -= 1;
         batch.host_path.pop();
-        host::loom_clip_pop();
+        if clips { host::loom_clip_pop(); }
         answer?;
     }
     Ok(())

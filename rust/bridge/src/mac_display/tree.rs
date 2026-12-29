@@ -54,6 +54,7 @@ impl Ordinals {
 
 #[derive(Default)]
 pub(super) struct Tree {
+    pub(super) viewport_effects: bool,
     pub(super) nodes: Vec<(u64, Node)>,
     pub(super) places: Vec<Place>,
     pub(super) underlays: Set<(u64, u64)>,

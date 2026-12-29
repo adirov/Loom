@@ -181,6 +181,7 @@ impl SceneDrawing {
             (1., true)
         };
         let mut drawing = Self::default();
+        let mut particle_turns = crate::page_images::ParticleTurns::default();
         let mut preceding = Vec::new();
         let mut following = Vec::new();
         let mask_scale = display.surface().map_or(1., |(_, grid)| grid.backing.max(1.));
@@ -772,7 +773,14 @@ impl SceneDrawing {
                     }
                 }
                 Step::Group { effect, end } => {
-                    let layer = group(effect, at, viewport)?;
+                    let layer = if matches!(effect, Effect::Transform(_)) && at + 2 == end as usize
+                        && let Some(child) = scene.commands.get(at + 1)
+                        && !particle_turns.allows(resources, child, 1., scene.backing().unwrap_or(1.))
+                    {
+                        Layer::Opacity(1.)
+                    } else {
+                        group(effect, at, viewport)?
+                    };
                     let index = drawing.layers.len() as u32;
                     drawing.layers.push(layer);
                     Command::Group {
@@ -1289,7 +1297,8 @@ impl SceneDrawing {
                         if !(asset.size.width > 0. && asset.size.height > 0. && scale > 0.) {
                             drawing.quad(Quad::default())
                         } else {
-                            let frame = centered(asset.size.width * scale, asset.size.height * scale);
+                            let size = asset.particle_size(resources.layout(), item.element, side);
+                            let frame = centered(size.width * scale, size.height * scale);
                             let index = drawing.pictures.len() as u32;
                             drawing.pictures.push(Picture {
                                 handle: asset.handle,
@@ -1685,16 +1694,6 @@ impl SceneDrawing {
                         return Err(Error::Limit);
                     }
                     let mut commands = commands.into_iter();
-                    let first = commands.next();
-                    following.extend(commands.map(|command| (at, command)));
-                    first.unwrap_or_else(|| drawing.quad(Quad::default()))
-                }
-                Step::Control { kind: Kind::Media, .. } if resources.step_fills(item.instance).is_some() => {
-                    let list = resources.step_fills(item.instance).unwrap_or_default();
-                    if drawing.commands.len() + following.len() + list.commands.len() > MAX_COMMANDS {
-                        return Err(Error::Limit);
-                    }
-                    let mut commands = drawing.embed(list)?.into_iter();
                     let first = commands.next();
                     following.extend(commands.map(|command| (at, command)));
                     first.unwrap_or_else(|| drawing.quad(Quad::default()))

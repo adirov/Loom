@@ -5,32 +5,29 @@ import XCTest
 @testable import LoomUI
 
 final class ListScrollTests: XCTestCase {
-    func value(_ heights: [(Int, Double)]) -> Value {
-        .list(heights.map { .record(["id": .int($0.0), "c": .string($0.0 % 2 == 0 ? "#3366cc" : "#66cc33"), "h": .double($0.1)]) })
-    }
+    func value(_ heights: [(Int, Double)]) -> Value { .list(heights.map { .record(["id": .int($0.0), "c": .string($0.0 % 2 == 0 ? "#3366cc" : "#66cc33"), "h": .double($0.1)]) }) }
 
     func make(_ rows: [(Int, Double)], spacing: Int) throws -> (LoomView, NSWindow) {
         let source = try Self.fixture("list-scroll-variable-heights").replacingOccurrences(of: "SPACING", with: String(spacing))
         let view = try loomView(source, width: 400, height: 600, encoded: true)
         let window = makeWindow(view, style: [.titled])
-        set(view, "items", value(rows))
+        set(view, "items", value(rows)); XCTAssertTrue(adoptPlacedRows(view))
         return (view, window)
     }
 
     func rowLayers(_ view: LoomView) -> [Int: CGRect] {
-        guard let fe = view.runtime.lazyForEaches.first else { return [:] }
-        var out: [Int: CGRect] = [:]
-        for row in fe.children {
-            guard let i = row.locals.last?.asInt else { continue }
+        guard adoptPlacedRows(view), let fe = view.runtime.lazyForEaches.first else { return [:] }
+        let layers = view.rustPage?.layers(of: fe.children.flatMap { $0.layoutChildren })
+        return fe.children.reduce(into: [:]) { out, row in
+            guard let i = row.locals.last?.asInt else { return }
             for c in row.layoutChildren {
-                if let l = c.renderObject as? CALayer, l.superlayer != nil { out[i] = l.frame }
+                if let l = layers?[ObjectIdentifier(c)]?.first, l.superlayer != nil { out[i] = l.frame }
             }
         }
-        return out
     }
 
     func checkPlacement(_ view: LoomView, spacing: CGFloat, _ context: String) {
-        guard let fe = view.runtime.lazyForEaches.first else { return XCTFail("no lazy list") }
+        guard adoptPlacedRows(view), let fe = view.runtime.lazyForEaches.first else { return XCTFail("no lazy list") }
         let n = fe.rowCount
         var lo = Int.max, hi = -1
         for row in fe.children {
@@ -81,11 +78,10 @@ final class ListScrollTests: XCTestCase {
             let list = try XCTUnwrap(view.firstScroll()), rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
             func scroll(to offset: CGFloat) {
                 view.scroll(list, by: offset - list.scrollOffset.y)
-                let deadline = Date().addingTimeInterval(5)
-                while view.hasPendingPrefetch && Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
+                drainPrefetch(view); XCTAssertTrue(adoptPlacedRows(view))
             }
             scroll(to: 0)
-            let used = try XCTUnwrap(rows.lazyRows?[2]), inner = used.children.first { $0.kind.isScroll }
+            let used = try XCTUnwrap(rows.children.first { $0.key == .int(2) }), inner = used.children.first { $0.kind.isScroll }
             if let inner { inner.kind == .hscroll ? view.scroll(inner, byX: 700) : view.scroll(inner, by: 700) } else { XCTAssertTrue(view.focusField(id: "2")) }
             let typing = window.firstResponder
             for offset in [20_000, 0] as [CGFloat] {
@@ -138,8 +134,8 @@ final class ListScrollTests: XCTestCase {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 240, height: 100), rendersInitially: false)
         view.preferLayerBackedListRendering()
         view.updateNow()
-        let title = try XCTUnwrap(view.element(id: "First")?.renderObject as? TextLayer)
-        XCTAssertTrue(title.hasGlyphs)
+        let title = try XCTUnwrap(view.attachmentLayers(id: "First").first)
+        XCTAssertTrue(title.contents != nil || title.sublayers?.contains { $0 is LiveTextLayer && $0.contents != nil } == true)
     }
 
     private func drainPrefetch(_ view: LoomView, file: StaticString = #filePath, line: UInt = #line) {
@@ -196,13 +192,13 @@ final class ListScrollTests: XCTestCase {
         defer { window.close() }
         guard let fe = view.runtime.lazyForEaches.first, let s = view.firstScroll() else { return XCTFail("no list") }
         for _ in 0..<300 { view.scroll(s, by: 40) }
-        drainPrefetch(view)
+        drainPrefetch(view); XCTAssertTrue(adoptPlacedRows(view))
         XCTAssertNil(fe.lazyRows?[1], "the first empty row is released")
         let top = s.scrollOffset.y
         let before = rowLayers(view)
         let offsets = fe.rowOffsets
         view.runtime.invalidateAllLayout()
-        view.updateNow()
+        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
         XCTAssertEqual(s.scrollOffset.y, top)
         XCTAssertEqual(fe.rowOffsets, offsets, "a full layout keeps every offset")
         XCTAssertEqual(rowLayers(view), before, "and every row layer")
@@ -214,7 +210,7 @@ final class ListScrollTests: XCTestCase {
         defer { window.close() }
         guard let fe = view.runtime.lazyForEaches.first, let s = view.firstScroll() else { return XCTFail("no list") }
         for _ in 0..<200 { view.scroll(s, by: 37) }
-        drainPrefetch(view)
+        drainPrefetch(view); XCTAssertTrue(adoptPlacedRows(view))
         let indices = fe.children.compactMap { $0.locals.last?.asInt }
         XCTAssertEqual(fe.realizedSpan, indices.min()!...indices.max()!)
         let keep = 600 * (1 + 2 * view.lazyKeep) / 44 + 8

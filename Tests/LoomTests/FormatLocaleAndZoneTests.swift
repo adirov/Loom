@@ -6,7 +6,7 @@ import XCTest
 final class FormatLocaleAndZoneTests: XCTestCase {
     private func eval(_ expression: String, locale: String = "en_US", zone: String = "UTC") throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: locale, zone: zone))
+        let runtime = LoomTestPage(document: doc, environment: FixedEnvironment(locale: locale, zone: zone))
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }

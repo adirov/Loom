@@ -1120,6 +1120,26 @@ fn a_page_that_scrolls_keeps_only_the_pictures_of_its_last_frame() {
 }
 
 #[test]
+fn a_shown_scene_keeps_its_text_when_the_other_text_is_reset() {
+    text::tests::install_bundled();
+    let mut fixture =
+        Fixture::read_at("text 1 14 12 .SystemUIFont Élan 88bbffff Rose ffffffff", 1.);
+    fixture.prepare_resources().unwrap();
+    let handle = fixture.text[0].block;
+    let surface = Surface { width: 96., height: 72., scale: 1., effects: false };
+    let revision = Revision { session: 1, display: 1, resources: 1 };
+    let mut presenter = Presenter::default();
+    presenter.update(surface, revision, fixture.list()).unwrap();
+    text::reset();
+    assert_eq!(text::count(), 1);
+    assert!(text::batch::has_line(handle, 0));
+    fixture.text_blocks.clear();
+    assert!(text::batch::has_line(handle, 0));
+    drop(presenter);
+    assert_eq!(text::count(), 0);
+}
+
+#[test]
 fn blocks_wait_for_the_last_retained_window_to_release_them() {
     text::tests::install_bundled();
     let mut fixture =

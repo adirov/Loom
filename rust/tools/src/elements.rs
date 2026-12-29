@@ -4,6 +4,7 @@ use crate::{
     files, json,
     protocol::{Fields, encode, object},
 };
+use loom_runtime::number::parse_double;
 use loom_strings::canonical;
 use std::{borrow::Cow, collections::HashMap, path::Path};
 
@@ -205,13 +206,7 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
 pub fn command(args: &[String]) -> Result<String, String> {
     let parsed = Arguments::parse("diff", args, &["--repo", "--points", "--color"], &[])?;
     parsed.require("diff", 2..=2)?;
-    let points = parsed
-        .values
-        .get("--points")
-        .copied()
-        .unwrap_or("0")
-        .parse::<f64>()
-        .ok()
+    let points = parse_double(parsed.values.get("--points").copied().unwrap_or("0"))
         .filter(|n| n.is_finite() && *n >= 0.)
         .ok_or("--points takes a finite nonnegative number")?;
     let color = parsed

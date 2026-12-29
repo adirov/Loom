@@ -6,7 +6,7 @@ import XCTest
 final class FormatBuiltinTests: XCTestCase {
     private func eval(_ expression: String, locale: String = "en_US", zone: String = "UTC", state: [String: Value] = [:]) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), initialState: state)
+        let runtime = LoomTestPage(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), initialState: state)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }
@@ -272,7 +272,7 @@ final class FormatBuiltinTests: XCTestCase {
                 let now = 1_700_000_000 + generator.next(60_000_000)
                 let offsets = [0, 3_600, 86_400, 2 * 86_400, 5 * 86_400, 6 * 86_400, 7 * 86_400, 40 * 86_400, 400 * 86_400, -86_400, -30 * 86_400]
                 let seconds = now - offsets[generator.next(offsets.count)] - generator.next(80_000)
-                let runtime = LoomRuntime(document: doc, environment: environment, initialState: ["ts": .int(seconds), "now": .int(now)])
+                let runtime = LoomTestPage(document: doc, environment: environment, initialState: ["ts": .int(seconds), "now": .int(now)])
                 _ = runtime.handle("run")
                 XCTAssertEqual(runtime.value(of: "out"), .string(reference.string(seconds, now: now)), "\(locale) \(seconds) \(now)")
                 checked += 1
@@ -403,7 +403,7 @@ final class FormatBuiltinTests: XCTestCase {
     func testProcessEnvironmentVariablesSetTheDefaultLocaleAndZone() throws {
         setVariables(locale: "ru", zone: "Asia/Tokyo")
         let doc = try LoomCompiler.compile("state out = nil\nstate hour = nil\non run { out = formatPercent(0.5)\nhour = dateParts(1710498030).hour }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, environment: DefaultEnvironment())
+        let runtime = LoomTestPage(document: doc, environment: DefaultEnvironment())
         _ = runtime.handle("run")
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "ru")
@@ -430,7 +430,7 @@ final class FormatBuiltinTests: XCTestCase {
 
     func testProcessEnvironmentVariablesApplyWithoutAnEnvironmentObject() throws {
         setVariables(locale: "de", zone: "Asia/Tokyo")
-        let runtime = try loomRuntime("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
+        let runtime = try testPage("state out = nil\nstate hour = nil\non run { out = formatUnits(1234567, 3)\nhour = dateParts(1710498030).hour }\nText(\"\")")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out"), .string("1.234,567"))
         XCTAssertEqual(runtime.value(of: "hour"), .int(19))

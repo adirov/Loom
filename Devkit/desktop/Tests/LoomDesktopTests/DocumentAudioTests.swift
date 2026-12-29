@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-@testable import Loom2D
 @testable import LoomAudio
 import LoomCompiler
 import LoomCore
@@ -217,14 +216,14 @@ final class DocumentAudioTests: ScreenTestCase {
         }.frame(width: 200, height: 100)
         """)
         let horn = try XCTUnwrap(screen.element(withId: "horn")), session = try XCTUnwrap(screen.sound).session
-        let simulation = try XCTUnwrap(screen.physicsSimulation)
+        XCTAssertNotNil(try XCTUnwrap(screen.hostedPage).placement(of: horn))
         XCTAssertEqual(session.position?(horn), SIMD3(20, 50, 0))
         session.update()
         _ = channels()
         let left = channels()
         XCTAssertEqual(left.y / left.x, 0.2, accuracy: 0.01)
         XCTAssertEqual(session.voices.first?.player.volume ?? 0, 0.648, accuracy: 0.001)
-        for _ in 0..<30 { simulation.tick(1 / 60) }
+        for frame in 1...30 { screen.frame(size, scale: 1, time: Double(frame) / 60) }
         let x = try XCTUnwrap(session.position?(horn)).x
         XCTAssertEqual(x, 180, accuracy: 3)
         session.update()
@@ -241,10 +240,10 @@ final class DocumentAudioTests: ScreenTestCase {
             Circle().frame(width: 20, height: 20).offset(x: 20, y: 40).body(.kinematic, velocity: [60, 0]).id("ear")
         }.frame(width: 200, height: 100).audio(listener: ear)
         """)
-        let sound = try XCTUnwrap(screen.sound), simulation = try XCTUnwrap(screen.physicsSimulation)
+        let sound = try XCTUnwrap(screen.sound), ear = try XCTUnwrap(screen.element(withId: "ear"))
+        XCTAssertNotNil(try XCTUnwrap(screen.hostedPage).placement(of: ear))
         XCTAssertEqual(sound.session.listener2D.x, 30, accuracy: 0.01)
-        for _ in 0..<30 { simulation.tick(1 / 60) }
-        sound.tick()
+        for frame in 1...30 { screen.frame(size, scale: 1, time: Double(frame) / 60) }
         XCTAssertEqual(sound.session.listener2D.x, 60, accuracy: 2)
         screen.change(0) { $0.set("ear", .string("")) }
         screen.frame(size, scale: 1, time: 0.5)
@@ -278,7 +277,7 @@ final class DocumentAudioTests: ScreenTestCase {
         """)
         let horn = try XCTUnwrap(screen.element(withId: "horn"))
         let heard = try XCTUnwrap(screen.sound?.session.position?(horn))
-        let container = try XCTUnwrap(screen.physicsSimulation?.container)
+        let container = try XCTUnwrap(Screen.chain(horn).first { !$0.style.physics.isNull })
         let seen = screen.window(container).apply(CGPoint(x: 20, y: 20))
         XCTAssertEqual(heard.x, Float(seen.x), accuracy: 0.01)
         XCTAssertEqual(heard.y, Float(seen.y), accuracy: 0.01)

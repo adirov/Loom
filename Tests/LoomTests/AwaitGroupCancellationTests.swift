@@ -12,7 +12,7 @@ final class AwaitGroupCancellationTests: XCTestCase {
             var started: [Value] = []
             var cancelled: [Value] = []
             var shouldCancel = true
-            weak var runtime: LoomRuntime?
+            weak var runtime: LoomTestPage?
             libraries.implementAsync("api.fetch") { args, call in
                 let id = args[0]
                 started.append(id)
@@ -20,7 +20,7 @@ final class AwaitGroupCancellationTests: XCTestCase {
                 if shouldCancel && id == .int(1) { runtime?.cancelPendingAwaits() }
                 call.reply(id)
             }
-            let instance = try loomRuntime("""
+            let instance = try testPage("""
             import api
             state result = nil
             on load { result = await \(group)(api.fetch(1), api.fetch(2)) }

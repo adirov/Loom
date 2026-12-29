@@ -58,12 +58,23 @@ impl super::super::Scene {
             if down && !(0..2).all(|i| (0.0..sim.size[i]).contains(&q[i])) {
                 continue;
             }
+            let q = if let Some([x, y, zoom]) = sim.camera {
+                [(q[0] - x) / zoom, (q[1] - y) / zoom]
+            } else { q };
+            if !q.iter().all(|v| v.is_finite() && v.abs() <= 1e7) {
+                sim.release_grab();
+                continue;
+            }
             let local = V2::new(q[0] as f32, q[1] as f32);
             if let Some(event) = sim.pointer(phase, local) {
                 return Some(event);
             }
         }
         None
+    }
+
+    pub fn holds_body(&self) -> bool {
+        self.simulations.lock().is_ok_and(|sims| sims.worlds.values().any(|sim| sim.grab.is_some()))
     }
 }
 

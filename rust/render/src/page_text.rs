@@ -1,6 +1,6 @@
 pub use loom_runtime::layout::{host_text, page::MarkedText, tree::bit::RTL};
 pub use loom_runtime::controls::{caret_places, field, field_display, field_drag, field_geometry, field_speech, input_keys, keyboard, tokens, typing};
-pub use loom_runtime::controls::field_label::FieldLines;
+pub use loom_runtime::controls::field_label::{FieldLines, LINE_BREAKS};
 use crate::{
     Frame, TableRange,
     field_view::FieldView,

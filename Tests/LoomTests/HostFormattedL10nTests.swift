@@ -15,11 +15,9 @@ final class HostFormattedL10nTests: XCTestCase {
 
     func testHostFormatterPicksThePluralForm() throws {
         let env = PluralEnvironment()
-        let rt = LoomRuntime(document: try LoomCompiler.compile("state n = 1\nText(l10n(\"Files_other\", n))"), environment: env)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile("state n = 1\nText(l10n(\"Files_other\", n))"), environment: env)
         XCTAssertEqual(texts(rt.root), ["1 file"])
         rt.set("n", .int(3))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root), ["3 files"])
         XCTAssertEqual(env.calls.last?.0, "Files_other")
         XCTAssertEqual(env.calls.last?.1, [.int(3)])
@@ -28,33 +26,28 @@ final class HostFormattedL10nTests: XCTestCase {
     func testPluralsStillReachTheHostWhenTheScreenUsesLibraryFunctions() throws {
         let env = PluralEnvironment()
         let source = "import format\nstate n = 1\nVStack { Text(format.bytes(1536)); Text(l10n(\"Files_other\", n)) }"
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source, libraries: .standard), environment: env, libraries: .standard)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile(source, libraries: .standard), environment: env, libraries: .standard)
         XCTAssertEqual(texts(rt.root), ["1.5 KB", "1 file"], "the library wrapper forwards formatted() to the host")
         rt.set("n", .int(0))
-        _ = rt.flush()
         XCTAssertEqual(texts(rt.root).last, "0 files")
         XCTAssertEqual(env.calls.last?.1, [.int(0)])
     }
 
     func testKeysWithoutArgumentsNeverReachTheFormatter() throws {
         let env = PluralEnvironment()
-        let rt = LoomRuntime(document: try LoomCompiler.compile("Text(l10n(\"Title\"))"), environment: env)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile("Text(l10n(\"Title\"))"), environment: env)
         XCTAssertEqual(texts(rt.root), ["Title"])
         XCTAssertTrue(env.calls.isEmpty)
     }
 
     func testEngineFormattingRunsWhenTheHostDeclines() throws {
         let env = PluralEnvironment()
-        let rt = LoomRuntime(document: try LoomCompiler.compile("Text(l10n(\"%2$@ and %1$@\", \"a\", \"b\"))"), environment: env)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile("Text(l10n(\"%2$@ and %1$@\", \"a\", \"b\"))"), environment: env)
         XCTAssertEqual(texts(rt.root), ["b and a"])
     }
 
     func testEngineFormattingWithoutAHostFormatter() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("Text(l10n(\"K\", 2))"), environment: DefaultEnvironment(strings: ["K": "%d items"]))
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile("Text(l10n(\"K\", 2))"), environment: DefaultEnvironment(strings: ["K": "%d items"]))
         XCTAssertEqual(texts(rt.root), ["2 items"])
     }
 
@@ -67,10 +60,9 @@ final class HostFormattedL10nTests: XCTestCase {
         }
         """#
         let strings = ["Points_one": "%d point", "Points_other": "%d points"]
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source), environment: DefaultEnvironment(strings: strings))
+        let rt = LoomTestPage(document: try LoomCompiler.compile(source), environment: DefaultEnvironment(strings: strings))
         for (change, expected) in [(1, "1 point"), (-1, "-1 point"), (0, "0 points"), (-2, "-2 points"), (21, "21 points")] {
             rt.set("change", .int(change))
-            _ = rt.flush()
             XCTAssertEqual(texts(rt.root), [expected, expected])
         }
     }
@@ -94,7 +86,7 @@ final class HostFormattedL10nTests: XCTestCase {
         XCTAssertEqual(references.map(\.line), [4, 5, 6, 8])
         XCTAssertEqual(try LoomSourceIndex.scan(source).strings.map(\.key), references.map(\.key))
         let environment = PluralEnvironment()
-        let runtime = LoomRuntime(document: document, environment: environment)
+        let runtime = LoomTestPage(document: document, environment: environment)
         XCTAssertEqual(texts(runtime.root)[1], "3 files")
         XCTAssertEqual(environment.calls.first?.0, "Files_other")
     }

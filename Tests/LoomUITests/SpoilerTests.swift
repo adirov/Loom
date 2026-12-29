@@ -168,9 +168,9 @@ final class SpoilerTests: XCTestCase {
         }
         """)
         let e = try XCTUnwrap(view.element(id: "code"))
-        let box = try XCTUnwrap(e.textLayout as? TextBox)
-        let rect = box.spoilerRects()[0]
-        let frame = view.frameInRoot(e)
+        let box = try XCTUnwrap(view.textBox(e))
+        let rect = try XCTUnwrap(box.spoilerRects().first)
+        let frame = view.rect(of: e)
         let inside = CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY)
         click(view, CGPoint(x: frame.minX + 2, y: inside.y))
         XCTAssertEqual(view.runtime.value(of: "reveals"), .int(0), "a click beside the spoiler reveals nothing")
@@ -178,7 +178,7 @@ final class SpoilerTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "reveals"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "phases"), .string("reveal:spoiler;"))
-        XCTAssertEqual((view.element(id: "code")?.textLayout as? TextBox)?.spoilers, [], "the document drops the spoiler once it is shown")
+        XCTAssertEqual(view.rustPage?.drawnText("code")?.spoilers, [], "the document drops the spoiler once it is shown")
         click(view, inside)
         XCTAssertEqual(view.runtime.value(of: "reveals"), .int(1), "a revealed text reports nothing again")
         _ = window
@@ -316,12 +316,12 @@ final class SpoilerTests: XCTestCase {
         weak var weakView: LoomView?
         weak var weakLayer: CALayer?
         try autoreleasepool {
-            let (view, window) = try render("VStack { Text(\"a ||b|| c\").markdown(.rich) }")
+            let (view, window) = try render("VStack { Text(\"a ||b|| c\").markdown(.rich).id(\"line\") }")
             weakView = view
-            weakLayer = text(view)?.renderObject as? CALayer
-            let e = try XCTUnwrap(text(view))
-            let rect = (e.textLayout as! TextBox).spoilerRects()[0]
-            let frame = view.frameInRoot(e)
+            weakLayer = try XCTUnwrap(view.attachmentLayers(id: "line").first)
+            let e = try XCTUnwrap(view.element(id: "line"))
+            let rect = try XCTUnwrap(view.textBox(e)?.spoilerRects().first)
+            let frame = view.rect(of: e)
             click(view, CGPoint(x: frame.minX + rect.midX, y: frame.minY + rect.midY))
             window.contentView = nil
             window.close()

@@ -5,7 +5,7 @@ import XCTest
 
 final class ShadowPlanTests: XCTestCase {
     private func shadow(_ modifiers: String) throws -> LoomShadowPlan? {
-        LoomShadowPlan(try LoomRuntime(document: LoomCompiler.compile("Rect()" + modifiers)).root.style)
+        LoomShadowPlan(try LoomTestPage(document: LoomCompiler.compile("Rect()" + modifiers)).root.style)
     }
 
     func testAPlainShadowIsBlackAndFallsAThirdOfItsRadius() throws {

@@ -630,6 +630,7 @@ pub fn know_opaque(image: &RenderImage) {
     OPAQUE.with_borrow_mut(|known| known.insert(image.id.0, true));
 }
 
+#[derive(Clone)]
 pub struct Draw {
     pub bounds: Bounds<Pixels>,
     pub image: Bounds<Pixels>,

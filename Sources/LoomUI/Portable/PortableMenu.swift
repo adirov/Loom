@@ -279,7 +279,6 @@ extension LoomHostWindow {
 
 extension LoomHost {
     package var owningWindow: LoomHostWindow? { hostView?.window }
-    package var attachedBounds: CGRect? { owningWindow == nil ? nil : bounds }
 
     package func windowScreenRect(_ rect: CGRect) -> CGRect {
         guard let view = hostView, let window = view.window else { return rect }
@@ -302,11 +301,12 @@ package final class LoomMenuMonitor: LoomEventMonitor {
     private var monitors: [LoomEventMonitor] = []
     private static var press: LoomEventMonitor?
 
-    package init(over parent: LoomHostWindow?, crossings: Bool, owns: @escaping (LoomHostWindow) -> Bool, handle: @escaping (LoomInputEvent) -> LoomInputEvent?,
-                 closeAll: @escaping () -> Void, close: @escaping () -> Void) {
+    package init(over parent: LoomHostWindow?, source: LoomHost?, crossings: Bool, owns: @escaping (LoomHostWindow) -> Bool, handle: @escaping (LoomInputEvent) -> LoomInputEvent?,
+                 sourceMoved: @escaping () -> Void, closeAll: @escaping () -> Void, close: @escaping () -> Void) {
         let input = LoomPortableInput.shared
         monitors = [input.monitor([.keyDown, .primaryDown, .primaryUp, .secondaryDown, .secondaryUp, .otherDown, .moved, .scroll]) { handle($0) == nil },
                     input.onDeactivation(closeAll)]
+        if let source { monitors.append(input.observe(LoomHostView.didMoveToWindowNotification, of: source, sourceMoved)) }
         if let parent { monitors.append(input.onKeyLoss(of: parent, closeAll)) }
         if let window = parent as? LoomViewWindow { monitors.append(input.onResize(of: window, closeAll)) }
     }

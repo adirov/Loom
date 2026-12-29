@@ -43,6 +43,7 @@ pub(super) const GLASS_WAVES: u32 = 18;
 pub(super) const TEXT_HIT: u32 = 19;
 pub(super) const HOSTED_LINKS: u32 = 20;
 pub(super) const FORMATTED: u32 = 21;
+const GRADIENT_COLORS: u32 = 24;
 pub(super) const LINE_CARETS: u32 = 14;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
@@ -433,6 +434,22 @@ impl Asker {
         let mut request = Writer(Vec::new());
         request.string(name)?;
         self.ask_with(IMAGE_DIMENSIONS, &mut request.0, super::input::size)
+    }
+
+    pub(super) fn gradient_colors(&self, name: &str, points: &[f64]) -> Option<Vec<[f64; 4]>> {
+        use super::input::{list, number, packet};
+        let mut request = Writer(Vec::new());
+        request.string(name)?;
+        request.floats(points)?;
+        self.ask_with(GRADIENT_COLORS, &mut request.0, |reply| packet(reply, |values| {
+            let colors = list(values)?;
+            if colors.len() != points.len() { return None }
+            colors.iter().map(|&color| {
+                let &[r, g, b, a] = list(color)? else { return None };
+                let rgba = [number(r)?, number(g)?, number(b)?, number(a)?];
+                rgba.iter().all(|n| n.is_finite()).then_some(rgba)
+            }).collect()
+        }))
     }
 
     pub(crate) fn ask_with<R>(

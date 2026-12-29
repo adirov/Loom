@@ -222,13 +222,13 @@ final class InactivePauseTests: OpenStageTestCase {
             let view = try show("state text = \"HHHH\"\n" + column("\(source).frame(width: 120, height: 30).id(\"field\")"))
             view.theme = theme
             XCTAssertTrue(view.focusField(id: "field"))
-            let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
+            let screen = try XCTUnwrap(view.surface as? Screen), session = try XCTUnwrap(screen.editorSession)
             func shown(at time: Double, inFront: Bool, selecting range: Range<Int> = 4 ..< 4) throws -> [UInt8] {
                 frames.active = inFront
-                field.edit.select(range)
-                draw(at: time)
+                screen.edit(3, session: session, range: range, text: "", selected: nil)
+                let image = try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in self.draw(at: time) }))
                 XCTAssertEqual(frames.asked != nil, inFront && range.isEmpty, "\(source) at \(time)")
-                return try picture("field", of: view).pixels
+                return image.rgba
             }
             func isGrey(_ pixels: [UInt8]) -> Bool {
                 stride(from: 0, to: pixels.count, by: 4).contains { at in pixels[at + 3] == 255 && pixels[at ..< at + 3].allSatisfy { abs(Int($0) - grey) < 3 } }

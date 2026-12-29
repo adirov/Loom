@@ -166,6 +166,10 @@ fn an_inset_moves_the_safe_area() {
         folder.findings("field.loom --inset 10"),
         both(&expected.each_ref().map(String::as_str))
     );
+    assert_eq!(
+        folder.findings("field.loom --width 0x190 --inset +0x1.4p3"),
+        both(&expected.each_ref().map(String::as_str))
+    );
 }
 
 #[test]
@@ -202,6 +206,11 @@ fn wrong_arguments_keep_the_words_and_the_order_of_the_checks() {
     );
     for (words, error) in [
         ("page.loom --width wide", "--width takes a number"),
+        (
+            "page.loom --width 0x1p --inset -1",
+            "--width takes a number",
+        ),
+        ("page.loom --inset 0x401", "Invalid width or inset"),
         ("page.loom --width 0", "Invalid width or inset"),
         ("page.loom --width 4097", "Invalid width or inset"),
         ("page.loom --inset -1", "Invalid width or inset"),

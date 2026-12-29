@@ -6,7 +6,7 @@ import XCTest
 
 final class SceneMaterialInputTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         var image: SceneSprite3D?
         var view: SceneSprite3D?
@@ -35,7 +35,7 @@ final class SceneMaterialInputTests: XCTestCase {
             }.ascii(effect, cell: [8, 8], ramp: "#").frame(width: 64, height: 64)
             """#
             let document = try LoomCompiler.compile(source, trust: trust)
-            runtime = LoomRuntime(document: document, trust: trust)
+            runtime = LoomTestPage(document: document, trust: trust)
             driver = SceneDriver3D(trust: trust, materials: SceneDriver3D.materials(in: document))
             try sync()
         }

@@ -4,7 +4,7 @@
 //! inputs since the previous frame and the frame rectangles of the element rows, in a ring of at most 600 frames and 8 MiB.
 use super::{
     Arguments, Fields, Query, Record, Row, Scenarios, Screen, Value, files, inspected_rows,
-    located, parse_double, state, string,
+    located, state, string,
 };
 use crate::{
     arguments::OPTIONS,
@@ -791,9 +791,7 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     };
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
-    let width = value("--width")
-        .map(|text| parse_double(text).ok_or("--width takes a number"))
-        .transpose()?;
+    let width = parsed.number("--width")?;
     let step = value("--step")
         .map(|text| text.parse::<i64>().map_err(|_| "--step takes an integer"))
         .transpose()?

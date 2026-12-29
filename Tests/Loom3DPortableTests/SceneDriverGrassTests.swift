@@ -7,7 +7,7 @@ import XCTest
 final class SceneDriverGrassTests: XCTestCase {
     private let driver = SceneDriver3D(trust: .user)
 
-    private func stage(_ nodes: String, states: String = "", eye: String = "[0, 0, 10]", lights: String = "Light(.ambient, intensity: 1)", trust: LoomTrust = .user) throws -> LoomRuntime {
+    private func stage(_ nodes: String, states: String = "", eye: String = "[0, 0, 10]", lights: String = "Light(.ambient, intensity: 1)", trust: LoomTrust = .user) throws -> LoomTestPage {
         let document = try LoomCompiler.compile("""
         state stopped = false
         state linearLight = false
@@ -18,10 +18,10 @@ final class SceneDriverGrassTests: XCTestCase {
             \(nodes)
         }.frame(width: 96, height: 96)
         """)
-        return LoomRuntime(document: document, trust: trust)
+        return LoomTestPage(document: document, trust: trust)
     }
 
-    private func draw(_ runtime: LoomRuntime, on target: SceneDriver3D? = nil, sprite: SceneSprite3D? = nil) throws {
+    private func draw(_ runtime: LoomTestPage, on target: SceneDriver3D? = nil, sprite: SceneSprite3D? = nil) throws {
         let element = try runtime.scene3D(96)
         let active = target ?? driver
         active.sync(element)
@@ -100,7 +100,7 @@ final class SceneDriverGrassTests: XCTestCase {
             GlyphGrass(area: [1, 1], density: 1, height: 1, patches: 0, sway: 0, colors: ["#00ff00"]).position([0.5, -0.5, 0.5]).ascii(.plain, exposure: 0.5)
         }.ascii(effect, cell: [4, 6], animate: false).frame(width: 96, height: 96)
         """)
-        let runtime = LoomRuntime(document: document, trust: .user)
+        let runtime = LoomTestPage(document: document, trust: .user)
         driver.glyphMask = solid
         try draw(runtime)
         let original = driver.pixels, green = pixel(48, 48).y

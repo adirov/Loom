@@ -43,6 +43,16 @@ impl HeldKeys {
     const NAME: usize = 128;
     const COUNT: usize = 256;
 
+    pub fn code(&self, name: &str) -> Option<u16> {
+        self.0.iter().find_map(|(&code, (held, _))| (held == name).then_some(code))
+    }
+
+    pub fn press_named(&mut self, name: &str, hears: bool) -> Option<u16> {
+        let code = self.code(name).or_else(|| (0..Self::COUNT as u16).find(|code| !self.0.contains_key(code)))?;
+        self.press(code, name, hears)?;
+        Some(code)
+    }
+
     /// Names of the keys held, each once.
     pub fn names(&self) -> BTreeSet<String> {
         self.0.values().map(|(name, _)| name.clone()).collect()

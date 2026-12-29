@@ -14,7 +14,7 @@ final class LayerMotionTests: XCTestCase {
     }
 
     @MainActor private func layer(_ view: LoomView, _ id: String) throws -> CALayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer)
+        try XCTUnwrap(view.attachmentLayers(id: id).first)
     }
 
     @MainActor func testAReusedLayerMovesFromItsNewPlaceNotFromItsPreviousElement() throws {

@@ -11,10 +11,18 @@ import XCTest
 struct HostedFrames {
     struct Frame: Decodable {
         let picture: Data, offsets: [Double]?, values: [Data?]?, selection: [String?]?, count: Int?, events: [String]?, film: [Data]?
+        func decodedValues() throws -> [Value?] {
+            try XCTUnwrap(values).map { data in
+                guard let data else { return nil }
+                var reader = LoomRustReader(Array(data))
+                return try XCTUnwrap(reader.value())
+            }
+        }
+        func singleValue() throws -> Value? { try XCTUnwrap(decodedValues().first) }
     }
     private static let swiftFrames = Result { () throws -> [String: [Frame]] in
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustHostedPage.json.zst")
-        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 28578792))
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 30787233))
         return try JSONDecoder().decode([String: [Frame]].self, from: Data(bytes))
     }
     private var frameIndex = 0
@@ -411,14 +419,10 @@ final class RustHostedPageTests: XCTestCase {
     private func playLists(_ source: String, _ acts: [Act], _ names: [String], _ state: [String: Value], steps: Int, held least: Int?, rolls: Bool = false, libraries: LoomLibraries = .standard, line: UInt, start: (Screen) throws -> Void = { _ in }) throws -> (rust: Played, swift: Played) {
         func play(rust: Bool) throws -> Played {
             if !rust && RustHostedPage.rustOnly {
-                let frame = try reference.next(name), offsets = try XCTUnwrap(frame.offsets), values = try XCTUnwrap(frame.values)
+                let frame = try reference.next(name), offsets = try XCTUnwrap(frame.offsets), values = try frame.decodedValues()
                 XCTAssertEqual(offsets.count, steps, line: line)
                 XCTAssertEqual(values.count, names.count, line: line)
-                return (frame.picture, offsets, try values.map { data in
-                    guard let data else { return nil }
-                    var reader = LoomRustReader(Array(data))
-                    return try XCTUnwrap(reader.value())
-                })
+                return (frame.picture, offsets, values)
             }
             RustHostedPage.isOn = rust
             let screen = try Screen(document: LoomCompiler.compile(source, libraries: libraries), title: "", size: listSize, state: state, libraries: libraries)
@@ -469,6 +473,10 @@ final class RustHostedPageTests: XCTestCase {
         }.frame(width: 300, height: 400)
         """##)
         func run(_ rust: Bool, _ steps: Int) throws -> (picture: Data, last: Value?, offset: CGFloat?) {
+            if !rust && RustHostedPage.rustOnly {
+                let frame = try reference.next(name)
+                return (frame.picture, try frame.singleValue(), frame.offsets?.first.map { CGFloat($0) })
+            }
             RustHostedPage.isOn = rust
             let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: self.listSize), trust: .app)
             let screen = try XCTUnwrap(view.screen)
@@ -518,6 +526,7 @@ final class RustHostedPageTests: XCTestCase {
         }.frame(width: 300, height: 400)
         """#
         func run(_ rust: Bool, _ acts: [Act]) throws -> Data {
+            if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
             RustHostedPage.isOn = rust
             let screen = try open(source, self.listSize)
             _ = screen.measure(width: self.listSize.width, limit: self.listSize.height, inset: 46, scale: 1, time: 0)
@@ -542,6 +551,7 @@ final class RustHostedPageTests: XCTestCase {
             XCTAssertTrue(try run(true, acts) == run(false, acts), "\(acts.count)")
         }
         func noList(_ rust: Bool) throws -> Data {
+            if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
             RustHostedPage.isOn = rust
             let screen = try open("Text(\"No rows\")", self.listSize)
             XCTAssertNil(screen.fitList(in: self.listSize, inset: 50, scale: 1, time: 0).list)
@@ -755,6 +765,7 @@ final class RustHostedPageTests: XCTestCase {
             """
             let document = try LoomCompiler.compile(source)
             func run(_ rust: Bool, _ steps: Int) throws -> Data {
+                if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
                 RustHostedPage.isOn = rust
                 let view = LoomView(document: document, frame: CGRect(origin: .zero, size: self.listSize), trust: .app)
                 let screen = try XCTUnwrap(view.screen)
@@ -779,6 +790,7 @@ final class RustHostedPageTests: XCTestCase {
         let below = "VStack(spacing: 0) { \(heading)\n\(b).frame(height: 370) }"
         let hidden = "VStack { ScrollView { Text(\"Hidden\") }.hidden(true)\n\(b) }"
         func run(_ rust: Bool, _ steps: Int, _ first: String, _ second: String) throws -> Data {
+            if !rust && RustHostedPage.rustOnly { return try reference.next(name).picture }
             RustHostedPage.isOn = rust
             let screen = try open("""
             state page = 0
@@ -912,21 +924,45 @@ final class RustHostedPageTests: XCTestCase {
         return " \(name)[\(fields ?? args.first?.text ?? "")]"
     }
 
+    private enum Check { case editing, shakes, code }
+
     @discardableResult
-    private func compareSteps(_ source: String, _ size: CGSize, _ acts: [(name: String, act: Act)], until ends: [Int]) throws -> [String] {
+    private func compareSteps(_ source: String, _ size: CGSize, _ acts: [(name: String, act: Act)], until ends: [Int], checking check: Check = .editing) throws -> [String] {
         func play(rust: Bool, until end: Int) throws -> (log: [String], picture: Data) {
+            if !rust && RustHostedPage.rustOnly {
+                let frame = try reference.next(name)
+                return (try XCTUnwrap(frame.events), frame.picture)
+            }
             RustHostedPage.isOn = rust
             let window = TestRenderWindow(), screen = try open(source, size)
-            var log: [String] = [], heard = ""
+            var log: [String] = [], heard = "", beeps = 0, now = 0.0
             window.screen = screen
-            Screen.copy = { heard += " copied \($0)"; return true }
-            screen.hear { heard += Self.describeEvent($0, $1) }
-            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: 0) } }, step: { step in
+            if check != .editing { screen.clock.uptime = { 0 } }
+            if check != .shakes { screen.hear { heard += Self.describeEvent($0, $1) } }
+            switch check {
+            case .editing: Screen.copy = { heard += " copied \($0)"; return true }
+            case .shakes: Screen.beep = { beeps += 1 }
+            case .code: Screen.beep = { heard += " beep" }
+            }
+            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: now) } }, step: { step in
                 XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
-                guard step < end else { return false }
-                window.perform { acts[step].act(screen) }
-                log.append("\(acts[step].name): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(window.field?.isSecret == true)\(heard)")
-                heard = ""
+                if check == .code, step > 0 {
+                    let field = window.field
+                    log.append("\(acts[step - 1].name): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(field?.isSecret == true) \(field?.isSecret == true ? field?.frame ?? .zero : .zero)\(heard)")
+                    heard = ""
+                }
+                let index = check == .shakes ? step / 2 : step
+                guard index < end else { return false }
+                if check != .editing { now += 0.05 }
+                if check == .shakes && step % 2 == 1 {
+                    log.append("\(acts[index].name): \(["name", "note", "code"].map { screen.runtime.value(of: $0)?.text ?? "" }) \(screen.editing) \(beeps)")
+                } else {
+                    window.perform { acts[index].act(screen) }
+                    if check == .editing {
+                        log.append("\(acts[index].name): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(window.field?.isSecret == true)\(heard)")
+                        heard = ""
+                    }
+                }
                 return true
             })
             return (log, picture)
@@ -934,7 +970,14 @@ final class RustHostedPageTests: XCTestCase {
         return try ends.reduce([]) { _, end in
             let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
             XCTAssertEqual(swift.log, rust.log)
-            XCTAssertEqual(swift.picture, rust.picture, "the picture after \(acts[end - 1].name)")
+            let message = "the picture after \(acts[end - 1].name)"
+            if check == .code {
+                let (a, b) = try (XCTUnwrap(TestPNG.decode(swift.picture)), XCTUnwrap(TestPNG.decode(rust.picture)))
+                XCTAssertEqual(a.rgba.count, b.rgba.count)
+                XCTAssertLessThanOrEqual(zip(a.rgba, b.rgba).map { abs(Int($0) - Int($1)) }.max() ?? 255, 1, message)
+            } else {
+                XCTAssertEqual(swift.picture, rust.picture, message)
+            }
             return swift.log
         }
     }
@@ -1054,31 +1097,7 @@ final class RustHostedPageTests: XCTestCase {
             ("opens", open), ("into the new", type("j")), ("whole", shake("title", true, false)), ("off", want("off", false)), ("the new still", type("k")), ("empty cell", shake("code", false, true)), ("digit", type("5")),
             ("shaken code", shake("code", false, false)), ("last digit", type("6")), ("full code", shake("code", false, true)), ("unfocus", { $0.unfocus() }), ("nothing", type("7")), ("unknown", shake("gone", false, false)), ("again", want("note", false)), ("the end", type("l")),
         ]
-        func play(rust: Bool, until end: Int) throws -> ([String], Data) {
-            RustHostedPage.isOn = rust
-            let window = TestRenderWindow(), screen = try self.open(source, size)
-            var log: [String] = [], beeps = 0, now = 0.0
-            window.screen = screen
-            screen.clock.uptime = { 0 }
-            Screen.beep = { beeps += 1 }
-            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: now) } }, step: { step in
-                XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
-                guard step < end * 2 else { return false }
-                now += 0.05
-                if step % 2 == 0 {
-                    window.perform { acts[step / 2].1(screen) }
-                } else {
-                    log.append("\(acts[step / 2].0): \(["name", "note", "code"].map { screen.runtime.value(of: $0)?.text ?? "" }) \(screen.editing) \(beeps)")
-                }
-                return true
-            })
-            return (log, picture)
-        }
-        for end in [1, 5, 7, 9, 11, 13, 15, 18, 20, 23, acts.count] {
-            let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
-            for (swift, rust) in zip(swift.0, rust.0) { XCTAssertEqual(swift, rust) }
-            XCTAssertEqual(swift.1, rust.1, "the picture after \(acts[end - 1].0)")
-        }
+        try compareSteps(source, size, acts, until: [1, 5, 7, 9, 11, 13, 15, 18, 20, 23, acts.count], checking: .shakes)
     }
 
     func testACodeFieldTakesDigitsKeysAndPastesAsInSwift() throws {
@@ -1112,34 +1131,7 @@ final class RustHostedPageTests: XCTestCase {
             ("own", click("own", 2)), ("own digit", type("4")), ("own return", key("enter", 0)), ("own rest", type("23")), ("own gone", key("escape", 0)), ("gone", type("5")),
             ("locks", click("code", 0)), ("locked", paste("7777")), ("locked digit", type("1")), ("locked key", key("backspace", 0)), ("locked cell", click("code", 2)), ("locked tab", key("tab", 0)), ("note again", type("c")),
         ]
-        func play(rust: Bool, until end: Int) throws -> ([String], Data) {
-            RustHostedPage.isOn = rust
-            let window = TestRenderWindow(), screen = try open(source, size)
-            var log: [String] = [], heard = "", now = 0.0
-            window.screen = screen
-            screen.clock.uptime = { 0 }
-            Screen.beep = { heard += " beep" }
-            screen.hear { heard += Self.describeEvent($0, $1) }
-            let picture = try captureData(size, frame: { scale in window.perform { screen.frame(size, scale: scale, time: now) } }, step: { step in
-                XCTAssertEqual(screen.drawsRustPage, rust, "\(step)")
-                if step > 0 {
-                    let field = window.field
-                    log.append("\(acts[step - 1].0): \(screen.runtime.value(of: "note")?.text ?? "") \(screen.editing) \(field?.isSecret == true) \(field?.isSecret == true ? field?.frame ?? .zero : .zero)\(heard)")
-                    heard = ""
-                }
-                guard step < end else { return false }
-                now += 0.05
-                window.perform { acts[step].1(screen) }
-                return true
-            })
-            return (log, picture)
-        }
-        for end in [3, 4, 8, 9, 11, 13, 16, 19, 23, 25, 29, 30, 32, 35, 38, acts.count] {
-            let swift = try play(rust: false, until: end), rust = try play(rust: true, until: end)
-            for (swift, rust) in zip(swift.0, rust.0) { XCTAssertEqual(swift, rust) }
-            let (a, b) = try (XCTUnwrap(TestPNG.decode(swift.1)), XCTUnwrap(TestPNG.decode(rust.1)))
-            XCTAssertLessThanOrEqual(zip(a.rgba, b.rgba).map { abs(Int($0) - Int($1)) }.max() ?? 255, 1, "the picture after \(acts[end - 1].0)")
-        }
+        try compareSteps(source, size, acts, until: [3, 4, 8, 9, 11, 13, 16, 19, 23, 25, 29, 30, 32, 35, 38, acts.count], checking: .code)
     }
 
     func testATimePickerThatPutsAnotherOneAboveItselfKeepsItsDigits() throws {
@@ -1237,7 +1229,11 @@ final class RustHostedPageTests: XCTestCase {
 
     private func compareKeys(_ source: String, _ acts: [Act], rightToLeft: Bool = false, line: UInt = #line) throws {
         for steps in 1 ... acts.count {
-            let shown = try [true, false].map { rust in
+            let shown: [(Data, Value?)] = try [true, false].map { rust in
+                if !rust && RustHostedPage.rustOnly {
+                    let frame = try reference.next(name)
+                    return (frame.picture, try frame.singleValue())
+                }
                 RustHostedPage.isOn = rust
                 let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
                 let picture = try film(screen, size, 1, steps: steps) { step in

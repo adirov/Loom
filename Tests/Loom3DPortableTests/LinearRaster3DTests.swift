@@ -9,13 +9,13 @@ final class LinearRaster3DTests: XCTestCase {
     private static let side = 80
 
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
         var pictures: [String: SceneSprite3D] = [:]
         private(set) var asked: [String] = []
 
         init(_ source: String, pictures: [String: SceneSprite3D] = [:], trust: LoomTrust = .app, model: Model3DAsset? = nil) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: trust)
             driver = SceneDriver3D(trust: trust)
             if let model { driver.scene.modelResolver = { _, _ in model } }
             self.pictures = pictures

@@ -207,8 +207,7 @@ final class FlightTests: XCTestCase {
     }
 
     private func flightReference(_ key: String) throws -> (picture: Data, got: Value) {
-        let root = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-        let files = try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: root.appendingPathComponent("fixtures/swift-flights.plist")))
+        let files = try PropertyListDecoder().decode([String: Data].self, from: Data(contentsOf: swiftMotionFixtures.appendingPathComponent("swift-flights.plist")))
         let json = try XCTUnwrap(files[key + ".json"])
         let got = try XCTUnwrap(LoomJSON.decodeUTF8(json, maxBytes: 4096, maxNodes: 200))
         XCTAssertEqual(records(got).count, got.asList?.count)

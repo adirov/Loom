@@ -7,7 +7,7 @@ import XCTest
 final class DirectionalShadow3DTests: XCTestCase {
     private let driver = SceneDriver3D(trust: .app)
 
-    private func stage(_ caster: String = "Mesh(.box).size([0.8, 1, 0.8]).position([boxX, 1, 0]).color(\"#e5484d\").castShadow(casts)") throws -> LoomRuntime {
+    private func stage(_ caster: String = "Mesh(.box).size([0.8, 1, 0.8]).position([boxX, 1, 0]).color(\"#e5484d\").castShadow(casts)") throws -> LoomTestPage {
         let document = try LoomCompiler.compile("""
         state sunX = 1.0
         state boxX = 0.0
@@ -26,10 +26,10 @@ final class DirectionalShadow3DTests: XCTestCase {
             \(caster)
         }.frame(width: 100, height: 100)
         """)
-        return LoomRuntime(document: document, trust: .app)
+        return LoomTestPage(document: document, trust: .app)
     }
 
-    private func draw(_ runtime: LoomRuntime) throws {
+    private func draw(_ runtime: LoomTestPage) throws {
         let container = try runtime.scene3D(100)
         driver.sync(container)
         XCTAssertTrue(driver.draw(width: 100, height: 100))
@@ -105,7 +105,7 @@ final class DirectionalShadow3DTests: XCTestCase {
 
     func testVisibleGeometryGetsTheTriangleBudgetBeforeOffscreenCasters() throws {
         driver.scene.limits.triangles = 12
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Scene3D(camera: .ortho(size: 4, position: [0, 0, 8])) {
             Mesh(.box).position([3, 0, 0])
             Mesh(.box).color("#ffffff")

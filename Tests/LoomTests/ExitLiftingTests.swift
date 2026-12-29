@@ -4,7 +4,7 @@ import XCTest
 
 final class ExitLiftingTests: XCTestCase {
     private func lifted(_ views: String, by exit: String = "fade/0.2", hiding hidden: Set<String> = []) throws -> [String: LoomTransition.Side] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { \(views) }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("ZStack { \(views) }"))
         let side = try XCTUnwrap(LoomTransition("|" + exit).exit)
         let found = LoomExitLifting.views(in: runtime.root, leavingBy: side) { !hidden.contains($0.style.id) }
         return Dictionary(uniqueKeysWithValues: found.map { ($0.element.style.id, $0.side) })

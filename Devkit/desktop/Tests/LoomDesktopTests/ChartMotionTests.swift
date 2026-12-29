@@ -39,9 +39,13 @@ final class ChartMotionTests: ScreenTestCase {
         for _ in 0..<frames { now += 1.0 / 60; screen.frame(size, scale: 2, time: now) }
     }
 
-    private typealias Plot = (isMoving: Bool, isPie: Bool, area: CGRect, target: ClosedRange<Double>, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double], piePop: [Double], leftTicks: [String], rightTicks: [String], paths: [[Double]], angles: [Double], tooltip: CGRect?)
+    typealias Plot = (isMoving: Bool, isPie: Bool, area: CGRect, target: ClosedRange<Double>, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double], piePop: [Double], leftTicks: [String], rightTicks: [String], paths: [[Double]], angles: [Double], tooltip: CGRect?)
     private func plot(_ screen: Screen, after frames: Int = 0) throws -> Plot {
         run(screen, frames: frames)
+        return try Self.shown(screen)
+    }
+
+    static func shown(_ screen: Screen) throws -> Plot {
         var r = try XCTUnwrap(screen.hostedPage?.observe([.string("chart"), .int(0)]))
         func range() throws -> ClosedRange<Double> { try XCTUnwrap(r.double())...XCTUnwrap(r.double()) }
         func numbers() throws -> [Double] { try XCTUnwrap(r.items { $0.double() }) }

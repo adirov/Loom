@@ -8,6 +8,7 @@ use crate::session::Session;
 use crate::values::{Error, Result, Values};
 use loom_charts::{ChartData, ChartKind};
 
+#[derive(Clone)]
 pub struct ChartSource<'a> {
     pub motion: Option<&'a scale_motion::ChartMotion>,
     shown: Option<scale_motion::Shown>,
@@ -78,6 +79,13 @@ impl Command {
         source.motion = layout.step_scales.view(self.element);
         source.choose(&layout.charts, self.element);
         Ok(Some(source))
+    }
+}
+
+impl PageLayout {
+    pub fn chart_placeholder(&self, element: u32) -> (bool, bool, Option<f64>) {
+        (self.step_scales.loading(element), self.step_scales.reduces_motion,
+            self.step_scales.leaving_placeholder(element).map(|(_, progress)| progress))
     }
 }
 
@@ -200,6 +208,18 @@ impl ChartSource<'_> {
 
     pub fn axes(&self) -> Option<(loom_charts::Span, Option<loom_charts::Span>)> {
         self.shown.map(|s| (s.left, s.right))
+    }
+
+    pub fn zoomed_to_pie(&self) -> bool { self.pie_zoom.is_some() }
+
+    pub fn previous(&self, layout: &PageLayout, element: u32) -> Option<(Self, f64)> {
+        let (zoom, progress) = layout.step_scales.previous(element)?;
+        let mut old = self.clone();
+        old.pie_zoom = zoom.map(|z| (z.window.clone(), z.range));
+        old.hovered = None;
+        old.motion = None;
+        old.shown = None;
+        Some((old, progress))
     }
 
     pub fn shows_pie(&self) -> bool { self.kind == ChartKind::Pie || self.pie_zoom.is_some() }

@@ -85,6 +85,31 @@ pub(crate) struct Teller<'a, 'd, P> {
 impl<P: ToldPlaces> Teller<'_, '_, P> {
     pub fn tell(&self, nodes: &[AccessNode], text: &mut impl TextHost) -> Result<Option<Vec<Told>>> {
         let mut rows = Vec::with_capacity(nodes.len());
+        if self.host.hides_text() {
+            for node in nodes {
+                let instance = node.instance;
+                let kind = self.layout.layout.tree.n(node.element).kind;
+                let explicit = |key| self.session.values().text(self.value(instance, key)?);
+                let mut label = explicit(key::LABEL)?;
+                if label.is_empty() && kind.is_input() {
+                    label = explicit(key::PLACEHOLDER)?;
+                }
+                if label.is_empty() && !kind.is_input() {
+                    continue;
+                }
+                rows.push(Told {
+                    instance,
+                    role: ToldRole::Secret,
+                    secret: true,
+                    frame: self.part_frame(instance, None)?,
+                    label,
+                    help: explicit(key::HELP)?,
+                    is_enabled: node.enabled,
+                    ..Told::default()
+                });
+            }
+            return Ok(Some(rows));
+        }
         for node in nodes {
             if matches!(node.role, Role::TimePicker | Role::CodeField) {
                 self.tell_fields(node, &mut rows, text)?;
@@ -343,7 +368,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             is_enabled: node.enabled,
             on: node.on,
             allowed: allowed(self.session, node)?,
-            is_focused: node.focused && node.role == Role::TextField,
+            is_focused: node.focused,
             secret: super::is_secret(self.session, instance)?,
             ..Told::default()
         };
@@ -459,6 +484,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             }
             rows.push(group);
         }
+        let focused = split.items.iter().position(|item| item.is_selected).unwrap_or(0);
         for (part, segment) in (0..).zip(split.items) {
             let mut button = Told {
                 part,
@@ -466,6 +492,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
                 frame: segment.frame.map(|frame| self.segment_frame(instance, frame)).unwrap_or_default(),
                 label: segment.title,
                 on: Some(segment.is_selected),
+                is_focused: node.focused && part as usize == focused,
                 allowed: split.allowed,
                 ..blank.clone()
             };

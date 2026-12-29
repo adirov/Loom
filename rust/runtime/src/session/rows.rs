@@ -18,6 +18,12 @@ impl HostRows {
         let Window { range, retained, .. } = Window::of(indices);
         Some(Self { node, range, retained })
     }
+
+    pub(crate) fn keep(&mut self, row: u32) {
+        if !self.range.contains(&row) && let Err(at) = self.retained.binary_search(&row) {
+            self.retained.insert(at, row);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -219,7 +225,7 @@ impl Turn<'_, '_> {
         let among = if steady {
             edit.start as u32..edit.new_end as u32
         } else {
-            waiting = self.ids.waiting(parent, id);
+            waiting.reset();
             kept.clear();
             0..count
         };
@@ -512,6 +518,10 @@ impl Turn<'_, '_> {
 impl Session<'_> {
     pub(crate) fn is_only_lazy_list(&self, id: InstanceId) -> bool {
         self.frame.lists.len() == 1 && self.frame.lists.contains_key(&id)
+    }
+
+    pub(crate) fn translated_text(&self, key: &str) -> Option<String> {
+        self.hosts.environment.as_deref()?.translated_text(key)
     }
 
     pub(crate) fn translation(&self, key: &str) -> Option<&str> {

@@ -270,14 +270,8 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     parsed.require("validate", 1..=1)?;
     let file = crate::files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
-    let number = |name: &str| {
-        let value = parsed.values.get(name).map(|v| v.parse::<f64>());
-        value
-            .transpose()
-            .map_err(|_| format!("{name} takes a number"))
-    };
-    let width = number("--width")?;
-    let inset = number("--inset")?.unwrap_or(0.);
+    let width = parsed.number("--width")?;
+    let inset = parsed.number("--inset")?.unwrap_or(0.);
     let case = parsed
         .values
         .get("--scenario")

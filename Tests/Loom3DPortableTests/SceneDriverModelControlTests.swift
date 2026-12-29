@@ -15,17 +15,18 @@ final class SceneDriverModelControlTests: XCTestCase {
     }
 
     private final class Stage {
-        let runtime: LoomRuntime
+        let document: Document
+        lazy var runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
         let models = Models()
         var drivers: [SceneDriver3D] = []
         var events: [[Value]] = []
         var redraws = 0
-        lazy var libraries = SceneDriver3D.installingPhysics(in: .standard, for: runtime.document, scenes: { [weak self] in
+        lazy var libraries = SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [weak self] in
             self?.drivers ?? []
         }, redraw: { [weak self] in self?.redraws += 1 })
 
         init(_ body: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            document = try LoomCompiler.compile("""
             import g3d
             state frozen = false
             on inspect() {
@@ -38,16 +39,13 @@ final class SceneDriverModelControlTests: XCTestCase {
             on rate(value) { g3d.setSpeed("hero", value) }
             on seek(value) { g3d.setTime("hero", value) }
             \(body)
-            """), trust: .app)
-            runtime.libraries = libraries
+            """)
             sync()
         }
 
         func sync() {
-            _ = runtime.flush()
             var nodes: [Element] = []
-            if runtime.root.kind == .scene3D { nodes.append(runtime.root) }
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { nodes.append($0) } }
+            runtime.sceneRoot.forEachInSubtree { if $0.kind == .scene3D { nodes.append($0) } }
             for (i, element) in nodes.enumerated() {
                 if drivers.count == i {
                     drivers.append(SceneDriver3D(trust: .app, models: models, handlers: ["animationEvent"], animationEventParameters: 3) { [weak self] _, args in

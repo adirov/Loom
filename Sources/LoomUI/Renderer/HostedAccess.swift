@@ -36,10 +36,7 @@ struct HostedOwners {
     private var entries: [ObjectIdentifier: Entry] = [:]
     let viewID = HostedOwners.nextID()
 
-    private static func nextID() -> UInt64 {
-        last += 1
-        return last
-    }
+    private static func nextID() -> UInt64 { last += 1; return last }
 
     mutating func name(_ nodes: inout [Access.Node], of screen: Screen) {
         var named: [ObjectIdentifier: Entry] = [:]
@@ -63,10 +60,13 @@ extension Screen {
 
     func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         #if LOOM_PORTABLE && !os(Android)
-        if node.owner is RustHostedPage { return node.act?(action, value, text) ?? () }
+        if let page = node.owner as? RustHostedPage {
+            guard node.role == .scrollBar else { return node.act?(action, value, text) ?? () }
+            guard !isReadSecretly, page === hostedPage, page.settle() else { return }
+        }
         #endif
         guard let root = sequence(first: self, next: \.parent).reversed().first,
-              let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
+              let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self && (node.role != .scrollBar || $0.role == .scrollBar && $0.part == node.part && $0.hostedInstance == node.hostedInstance) }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
         if !performEditor(node, now, action, text: text) { now.act?(action, value, text) }
         loom_host_redraw()
     }
@@ -89,19 +89,14 @@ extension Screen {
     static func placeHosts(_ nodes: [Access.Node], readsSensitive: Bool) -> [Access.Node] {
         let marked = Set(nodes.lazy.filter(\.marksHost).compactMap { $0.host.map(ObjectIdentifier.init) })
         guard !marked.isEmpty else { return nodes }
-        var inside: [ObjectIdentifier: [Access.Node]] = [:], outside: [Access.Node] = []
-        for node in nodes {
-            if let holder = node.hosts.dropFirst(node.marksHost ? 1 : 0).map(ObjectIdentifier.init).first(where: marked.contains) {
-                inside[holder, default: []].append(node)
-            } else {
-                outside.append(node)
-            }
+        let inside = Dictionary(grouping: nodes) { node in
+            node.hosts.lazy.dropFirst(node.marksHost ? 1 : 0).map(ObjectIdentifier.init).first(where: marked.contains)
         }
         func placed(_ node: Access.Node) -> [Access.Node] {
             guard node.marksHost, let screen = node.screen, let view = screen.hostingView else { return [node] }
             return screen.hostedNodes(of: view, (inside[ObjectIdentifier(view)] ?? []).flatMap(placed), in: node.frame, readsSensitive: readsSensitive)
         }
-        return outside.flatMap(placed)
+        return (inside[nil] ?? []).flatMap(placed)
     }
 
     private func hostedNodes(of view: LoomView, _ inside: [Access.Node], in area: CGRect, readsSensitive: Bool) -> [Access.Node] {

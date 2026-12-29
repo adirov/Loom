@@ -121,15 +121,15 @@ final class ShortCircuitTests: XCTestCase {
         }
         """#, libraries: libraries)
         calls = 0
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: document, libraries: libraries, trust: .app)
+        runtime.flush()
         for tick in 1...24 {
             runtime.set("tick", .int(tick))
-            _ = runtime.flush()
+            runtime.flush()
         }
         XCTAssertEqual(calls, 0)
         runtime.set("gate", .bool(true))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(calls, 600)
     }
 
@@ -235,8 +235,8 @@ final class ShortCircuitTests: XCTestCase {
 
     func testTheKernelSuiteMatchesItsEagerProgram() throws {
         let doc = try LoomCompiler.compile(KernelTests.source)
-        let rt = LoomRuntime(document: doc, trust: .app)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: doc, trust: .app)
+        rt.flush()
         let eager = doc.exprs.map { Expr(code: ShortCircuitTests.eager($0.code)) }
         XCTAssertGreaterThan(doc.exprs.map { ShortCircuitTests.shortCircuits($0.code) }.reduce(0, +), 0)
         for i in doc.exprs.indices {
@@ -274,16 +274,16 @@ final class ShortCircuitTests: XCTestCase {
             ("value", .int(5)), ("fallback", .string("f")), ("value", .int(6)), ("gate", .bool(true)), ("fallback", .null),
             ("names", .list([.string("p")])), ("value", .int(1)), ("gate", .null), ("value", .int(0)), ("gate", .int(2)),
         ]
-        let runtime = LoomRuntime(document: doc, trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: doc, trust: .app)
+        runtime.flush()
         var state: [String: Value] = [:]
         for round in 0..<3 {
             for (name, value) in steps {
                 runtime.set(name, value)
-                _ = runtime.flush()
+                runtime.flush()
                 state[name] = value
-                let fresh = LoomRuntime(document: doc, initialState: state)
-                XCTAssertEqual(texts(runtime), texts(fresh), "round \(round) after \(name) = \(value)")
+                let fresh = LoomTestPage(document: doc, initialState: state)
+                XCTAssertEqual(texts(runtime.root), texts(fresh.root), "round \(round) after \(name) = \(value)")
             }
         }
     }
@@ -331,7 +331,7 @@ final class ShortCircuitTests: XCTestCase {
             for title in titles {
                 for list in names {
                     let state: [String: Value] = ["total": total, "title": title, "names": list]
-                    XCTAssertEqual(texts(LoomRuntime(document: old, initialState: state)), texts(LoomRuntime(document: new, initialState: state)), "\(state)")
+                    XCTAssertEqual(texts(LoomTestPage(document: old, initialState: state).root), texts(LoomTestPage(document: new, initialState: state).root), "\(state)")
                 }
             }
         }

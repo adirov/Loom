@@ -3,17 +3,17 @@ import LoomCore
 import XCTest
 
 final class GlassMembershipTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
 
     private func roles(_ source: String) throws -> [String: LoomBlendingGlassRole] {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         var found: [String: LoomBlendingGlassRole] = [:]
         runtime.root.forEachDescendant { if !$0.style.id.isEmpty { found[$0.style.id] = LoomBlendingGlassRole($0, in: runtime.document, isRaised: $0.style.id == "raised") } }
         return found
     }
 
     private func members(_ source: String, without missing: Set<String> = []) throws -> (joined: [String], seen: [String]) {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         runtime.root.forEachDescendant { $0.rendered = $0.style.id != "unrendered" && !$0.kind.isTransparent }
         var group: Element?, joined: [String] = [], seen: [String] = []
         runtime.root.forEachDescendant { if $0.style.id == "group" { group = $0 } }
@@ -107,7 +107,7 @@ final class GlassMembershipTests: XCTestCase {
     }
 
     func testAPathJoinsOnlyWhereItsShapeCanMerge() throws {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { Rect(\"M30 0 L60 60 L0 60 Z\").glass(radius: 16).id(\"path\") }"))
+        runtime = LoomTestPage(document: try LoomCompiler.compile("ZStack { Rect(\"M30 0 L60 60 L0 60 Z\").glass(radius: 16).id(\"path\") }"))
         var path: Element?
         runtime.root.forEachDescendant { if $0.style.id == "path" { path = $0 } }
         let element = try XCTUnwrap(path)

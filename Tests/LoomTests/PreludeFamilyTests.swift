@@ -71,7 +71,7 @@ final class PreludeFamilyTests: XCTestCase {
             LoomModuleSource(id: path, text: "component Row(n) { StarBadge(count: n) }")
         }
         let document = try LoomCompiler.compile("import rows from \"./rows.loom\"\nrows.Row(n: 4)", prelude: bundle().text, modules: modules)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "4")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "4")
     }
 
     func testTheComposerReplacesAComponentInsideItsFamily() throws {
@@ -81,7 +81,7 @@ final class PreludeFamilyTests: XCTestCase {
         XCTAssertEqual(result.families[0], bundle().families[0])
         XCTAssertTrue(result.families[1].text.hasSuffix("component StarBadge(count) { Text(\"★\") }\n"))
         let document = try LoomCompiler.compile("StarBadge(count: 1)", prelude: composed.text)
-        XCTAssertEqual(LoomRuntime(document: document).root.style.text, "★")
+        XCTAssertEqual(LoomTestPage(document: document).root.style.text, "★")
         let plain = LoomPreludeComposition(core).appending("component Card(title) { Text(\"y\") }", declaring: "Card")
         XCTAssertEqual(plain.text, core + "\ncomponent Card(title) { Text(\"y\") }\n")
     }
@@ -159,7 +159,7 @@ final class PreludeFamilyTests: XCTestCase {
             return (result.compiled, families)
         }
         func shown() throws -> String? {
-            LoomRuntime(document: try Document(data: Data(contentsOf: output.appendingPathComponent("screen.loomb")))).root.style.text
+            LoomTestPage(document: try Document(data: Data(contentsOf: output.appendingPathComponent("screen.loomb")))).root.style.text
         }
         let first = try build(bundle())
         XCTAssertEqual(first.compiled, ["plain.loom", "rows.loom", "screen.loom"])

@@ -1,10 +1,11 @@
 #![forbid(unsafe_code)]
 
+use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep, with};
 use loom_vectors::{
     effect_pixels::apply,
     geometry::{Rect, Transform},
     keyframe_mask::{Planar, mask_frames_with, pad_with},
-    table::scaling_of_svg,
+    table::{self, Entry, MAX_ENTRIES, Scaling, TableIndex, is_valid_name, scaling_of_svg},
     text_path::{Cluster, TextPath},
     vector_effect::{VectorEffect, VectorEffectBudget, VectorShadow},
 };
@@ -175,6 +176,148 @@ pub(crate) fn pad_vertices(
         |place, point| output[place] = LoomVectorPoint::from_array(point),
     );
     true
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LoomVectorTableEntry {
+    pub(crate) index: u32,
+    pub(crate) start: u32,
+    pub(crate) length: u32,
+    pub(crate) scaling: u8,
+    pub(crate) found: bool,
+}
+
+fn table_error(message: String) -> LoomBridgeAnswer {
+    let mut answer = bytes(|| Some(message.into_bytes()));
+    if answer.state == DONE {
+        answer.reason = 1;
+    }
+    answer
+}
+
+pub(crate) fn table_open(input: Option<&[u8]>) -> LoomBridgeAnswer {
+    let Some(input) = input else {
+        return REFUSED_ANSWER;
+    };
+    match TableIndex::open(input) {
+        Ok(index) => keep(TableIndex::len, || Some(index)),
+        Err(message) => table_error(message),
+    }
+}
+
+pub(crate) fn table_names(id: u64, input: Option<&[u8]>) -> LoomBridgeAnswer {
+    let Some(input) = input else {
+        return REFUSED_ANSWER;
+    };
+    let Some(table) = find::<TableIndex>(id) else {
+        return REFUSED_ANSWER;
+    };
+    let names = table.names(input);
+    if names.is_empty() {
+        return LoomBridgeAnswer {
+            id: 0,
+            length: 0,
+            state: DONE,
+            reason: 0,
+        };
+    }
+    let mut out = Vec::with_capacity(names.iter().map(|name| 1 + name.len()).sum());
+    for name in names {
+        out.push(name.len() as u8);
+        out.extend_from_slice(name.as_bytes());
+    }
+    bytes(|| Some(out))
+}
+
+pub(crate) fn table_lookup(
+    id: u64,
+    input: Option<&[u8]>,
+    name: Option<&[u8]>,
+) -> LoomVectorTableEntry {
+    let Some((input, name)) = input.zip(name) else {
+        return LoomVectorTableEntry::default();
+    };
+    with::<TableIndex, _>(id, |table| {
+        let place = table.find_bytes(input, name)?;
+        let (scaling, start, length) = table.entry_span(input, place)?;
+        Some(LoomVectorTableEntry {
+            index: place as u32,
+            start,
+            length,
+            scaling,
+            found: true,
+        })
+    })
+    .flatten()
+    .unwrap_or_default()
+}
+
+pub(crate) fn table_contains(id: u64, input: Option<&[u8]>, name: Option<&[u8]>) -> bool {
+    input.zip(name).is_some_and(|(input, name)| {
+        with::<TableIndex, _>(id, |table| table.find_bytes(input, name).is_some()) == Some(true)
+    })
+}
+
+pub(crate) fn table_is_valid_name(name: Option<&[u8]>) -> bool {
+    name.and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .is_some_and(is_valid_name)
+}
+
+pub(crate) fn table_encode(input: Option<&[u8]>) -> LoomBridgeAnswer {
+    let Some(mut rest) = input else {
+        return REFUSED_ANSWER;
+    };
+    let Some((count, tail)) = rest.split_first_chunk::<4>() else {
+        return REFUSED_ANSWER;
+    };
+    rest = tail;
+    let count = u32::from_le_bytes(*count) as usize;
+    if count > MAX_ENTRIES {
+        return table_error(format!("more than {MAX_ENTRIES} vectors"));
+    }
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some((name_len, tail)) = rest.split_first_chunk::<4>() else {
+            return REFUSED_ANSWER;
+        };
+        let Some((name_bytes, tail)) =
+            tail.split_at_checked(u32::from_le_bytes(*name_len) as usize)
+        else {
+            return REFUSED_ANSWER;
+        };
+        let Ok(name) = std::str::from_utf8(name_bytes) else {
+            return REFUSED_ANSWER;
+        };
+        let Some((&scaling_byte, tail)) = tail.split_first() else {
+            return REFUSED_ANSWER;
+        };
+        let scaling = match scaling_byte {
+            0 => Scaling::Vector,
+            1 => Scaling::Raster,
+            _ => return REFUSED_ANSWER,
+        };
+        let Some((body_len, tail)) = tail.split_first_chunk::<4>() else {
+            return REFUSED_ANSWER;
+        };
+        let Some((picture, tail)) = tail.split_at_checked(u32::from_le_bytes(*body_len) as usize)
+        else {
+            return REFUSED_ANSWER;
+        };
+        entries.push(Entry {
+            name,
+            picture,
+            scaling,
+        });
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        return REFUSED_ANSWER;
+    }
+    match table::encode(&entries) {
+        Ok(encoded) => bytes(|| Some(encoded)),
+        Err(message) => table_error(message),
+    }
 }
 
 #[cfg(test)]
@@ -348,5 +491,139 @@ mod tests {
             output[MAX_VERTICES..],
             [LoomVectorPoint::default(); MAX_VERTICES]
         );
+    }
+
+    fn take_answer(answer: LoomBridgeAnswer) -> Vec<u8> {
+        assert_eq!(answer.state, DONE);
+        if answer.id == 0 {
+            assert_eq!(answer.length, 0);
+            return Vec::new();
+        }
+        let kept = find::<Vec<u8>>(answer.id).unwrap();
+        let data = kept.as_slice().to_vec();
+        assert_eq!(data.len(), answer.length);
+        assert!(crate::free(answer.id));
+        data
+    }
+
+    fn pack_encode_input(entries: &[(&str, u8, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for &(name, scaling, body) in entries {
+            out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.push(scaling);
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend_from_slice(body);
+        }
+        out
+    }
+
+    #[test]
+    fn vector_table_bridge_round_trips_and_refuses_bad_inputs() {
+        assert!(table_is_valid_name(Some(b"Icon_Check-1.a")));
+        assert!(!table_is_valid_name(Some(b"")));
+        assert!(!table_is_valid_name(Some(b"../a")));
+        assert!(!table_is_valid_name(Some(&[0xff])));
+        assert!(!table_is_valid_name(None));
+
+        let body_a = [1u8, 2, 3, 4];
+        let body_b = [5u8, 6, 7];
+        let encoded_answer = table_encode(Some(&pack_encode_input(&[
+            ("z.icon", 1, &body_b),
+            ("K", 0, &body_a),
+        ])));
+        assert_eq!((encoded_answer.state, encoded_answer.reason), (DONE, 0));
+        let encoded = take_answer(encoded_answer);
+
+        let opened = table_open(Some(&encoded));
+        assert_eq!((opened.state, opened.reason, opened.length), (DONE, 0, 2));
+
+        let names_raw = take_answer(table_names(opened.id, Some(&encoded)));
+        assert_eq!(names_raw, b"\x01K\x06z.icon");
+
+        let hit_k = table_lookup(opened.id, Some(&encoded), Some(b"K"));
+        assert!(hit_k.found);
+        assert_eq!(hit_k.scaling, 0);
+        assert_eq!(
+            &encoded[hit_k.start as usize..hit_k.start as usize + hit_k.length as usize],
+            &body_a
+        );
+        let hit_kelvin = table_lookup(opened.id, Some(&encoded), Some("\u{212a}".as_bytes()));
+        assert_eq!(hit_kelvin, hit_k);
+
+        let hit_z = table_lookup(opened.id, Some(&encoded), Some(b"z.icon"));
+        assert!(hit_z.found);
+        assert_eq!(hit_z.scaling, 1);
+        assert_eq!(
+            &encoded[hit_z.start as usize..hit_z.start as usize + hit_z.length as usize],
+            &body_b
+        );
+        assert!(!table_lookup(opened.id, Some(&encoded), Some(b"missing")).found);
+        for (name, is_there) in [
+            ("K", true),
+            ("\u{212a}", true),
+            ("z.icon", true),
+            ("missing", false),
+            ("", false),
+        ] {
+            assert_eq!(
+                table_contains(opened.id, Some(&encoded), Some(name.as_bytes())),
+                is_there
+            );
+        }
+        assert!(!table_contains(opened.id, None, Some(b"K")));
+        assert!(!table_contains(opened.id, Some(&encoded), Some(&[0xff])));
+        assert!(!table_lookup(opened.id, Some(&[]), Some(b"K")).found);
+        assert!(!table_lookup(opened.id, Some(&encoded), Some(&[0xff])).found);
+
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                let id = opened.id;
+                let data = &encoded;
+                scope.spawn(move || {
+                    for _ in 0..50 {
+                        assert_eq!(table_lookup(id, Some(data), Some(b"K")), hit_k);
+                        assert_eq!(table_lookup(id, Some(data), Some(b"z.icon")), hit_z);
+                    }
+                });
+            }
+        });
+
+        assert!(crate::free(opened.id));
+        assert!(!table_lookup(opened.id, Some(&encoded), Some(b"K")).found);
+        assert!(!table_contains(opened.id, Some(&encoded), Some(b"K")));
+        assert_eq!(table_names(opened.id, Some(&encoded)).state, crate::REFUSED);
+
+        let empty_encoded = take_answer(table_encode(Some(&pack_encode_input(&[]))));
+        let empty_open = table_open(Some(&empty_encoded));
+        assert_eq!(
+            (empty_open.state, empty_open.reason, empty_open.length),
+            (DONE, 0, 0)
+        );
+        assert!(take_answer(table_names(empty_open.id, Some(&empty_encoded))).is_empty());
+        assert!(crate::free(empty_open.id));
+
+        let dup = table_encode(Some(&pack_encode_input(&[
+            ("a", 0, &body_a),
+            ("a", 0, &body_a),
+        ])));
+        assert_eq!((dup.state, dup.reason), (DONE, 1));
+        assert_eq!(take_answer(dup), b"duplicate vector name a");
+
+        let too_many = table_encode(Some(&(MAX_ENTRIES as u32 + 1).to_le_bytes()));
+        assert_eq!((too_many.state, too_many.reason), (DONE, 1));
+        assert_eq!(
+            take_answer(too_many),
+            format!("more than {MAX_ENTRIES} vectors").into_bytes()
+        );
+
+        let bad_open = table_open(Some(b"LVT0\0\0\0\0"));
+        assert_eq!((bad_open.state, bad_open.reason), (DONE, 1));
+        assert_eq!(take_answer(bad_open), b"not a vector table");
+
+        assert_eq!(table_open(None).state, crate::REFUSED);
+        assert_eq!(table_encode(None).state, crate::REFUSED);
+        assert_eq!(table_encode(Some(&[1, 0, 0])).state, crate::REFUSED);
     }
 }

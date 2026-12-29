@@ -45,7 +45,8 @@ def skin_changed(root, skin, changes):
 
 
 def documents(root, host, args):
-    files = root.glob("packages/*/Sources/*/Loom/*.loom" if host else "**/*.loom")
+    patterns = ("packages/*/Sources/Loom/*.loom", "packages/*/Sources/*/Loom/*.loom") if host else ("**/*.loom",)
+    files = (file for pattern in patterns for file in root.glob(pattern))
     pages = {p.stem if host else p.relative_to(root).as_posix(): p for p in files
              if not p.name.endswith((".test.loom", ".mock.loom")) and
              not any(part.startswith(".") for part in p.relative_to(root).parts) and

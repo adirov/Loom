@@ -63,13 +63,9 @@ final class TextureLaneTests: XCTestCase {
         }
         let red = try sign([255, 0, 0, 255]), green = try sign([0, 255, 0, 255])
         let source = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Model(\"red\").position([-1, 0, 0]) Model(\"green\").position([1, 0, 0]) }.frame(width: \(side), height: \(side))"
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
         driver.scene.modelResolver = { name, _ in name == "red" ? red : green }
-        _ = runtime.flush()
-        var found = runtime.root
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-        let scene = try XCTUnwrap(found)
-        scene.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        let scene = try runtime.scene3D(CGFloat(side))
         driver.sync(scene)
         XCTAssertTrue(driver.draw(width: side, height: side))
         for y in stride(from: 4, to: side, by: 8) {

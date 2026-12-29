@@ -51,9 +51,9 @@ final class NativeHostTextParityTests: HostTextTestCase {
         }
         """, state: ["text": .string(text), "host": .list([.record(["text": .string(text), "host": .string(id)])]),
                      "size": .double(Double(size)), "width": .double(Double(host.size.width)), "lines": .int(lines)])
-        let hostBox = try XCTUnwrap(view.element(id: "host")?.textLayout as? TextBox)
+        let hostBox = try XCTUnwrap(view.rustPage?.drawnText("host"))
         let native = try XCTUnwrap(view.element(id: "native"))
-        let nativeBox = try XCTUnwrap(native.textLayout as? TextBox)
+        let nativeBox = try XCTUnwrap(view.textBox(native))
         let label = "\(text) \(size) \(width) \(lines)"
         XCTAssertEqual(nativeBox.size, host.size, label)
         XCTAssertEqual(native.frame.size, host.size, label)
@@ -101,7 +101,7 @@ final class NativeHostTextParityTests: HostTextTestCase {
             }
             """, state: ["title": .string(title)])
             let element = try XCTUnwrap(view.element(id: "pill"))
-            let box = try XCTUnwrap(element.textLayout as? TextBox)
+            let box = try XCTUnwrap(view.textBox(element))
             let line = try XCTUnwrap(box.lines.first)
             let lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
             let shapedWidth = ceil(lineWidth)
@@ -128,7 +128,7 @@ final class NativeHostTextParityTests: HostTextTestCase {
         let view = try mount("""
         Text { Span("Hiking club").pill(.accent, padding: 6) }.padding(h: 6, top: 2, bottom: 3).id("pill")
         """, state: [:])
-        let box = try XCTUnwrap(view.element(id: "pill")?.textLayout as? TextBox)
+        let box = try XCTUnwrap(view.element(id: "pill").flatMap(view.textBox))
         XCTAssertEqual(box.backgrounds.count, 1)
         XCTAssertEqual(box.backgrounds.first?.shape, .pill)
         XCTAssertEqual(box.backgrounds.first?.padding, 6)

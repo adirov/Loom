@@ -35,7 +35,7 @@ final class BuiltinModuleCacheTests: XCTestCase {
         XCTAssertNotEqual(first.sourceMap, second.sourceMap)
         XCTAssertEqual(first.document.encoded(), repeated.document.encoded())
         for result in [first, second, repeated] {
-            let runtime = LoomRuntime(document: try Document(data: result.document.encoded()))
+            let runtime = LoomTestPage(document: try Document(data: result.document.encoded()))
             XCTAssertEqual(runtime.root.style.text, "32")
         }
     }
@@ -87,7 +87,7 @@ final class BuiltinModuleCacheTests: XCTestCase {
                 return LoomModuleSource(id: path, text: "func caption() = \"\(caption)\"")
             })
             XCTAssertEqual(requested, ["./caption.loom"])
-            XCTAssertEqual(LoomRuntime(document: document).root.style.text, caption)
+            XCTAssertEqual(LoomTestPage(document: document).root.style.text, caption)
         }
         XCTAssertThrowsError(try LoomCompiler.compile(source, modules: { path, _ in
             LoomModuleSource(id: path, text: "import \"./caption.loom\"")

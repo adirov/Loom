@@ -162,9 +162,7 @@ final class MotionParsingTests: XCTestCase {
 
     func testACurveWrittenAsACallKeepsItsNameAndArguments() throws {
         func style(_ modifier: String) throws -> ElementStyle {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("state on = true\nRect().\(modifier)"))
-            _ = runtime.flush()
-            return runtime.root.style
+            LoomTestPage(document: try LoomCompiler.compile("state on = true\nRect().\(modifier)")).root.style
         }
         func assertSame(_ call: String, _ labels: String, line: UInt = #line) throws {
             let written = try style("animation(\(call))"), expected = try style("animation(\(labels))")
@@ -185,9 +183,7 @@ final class MotionParsingTests: XCTestCase {
 
     func testASpringGivenByItsResponseTakesPlaybackDurations() throws {
         func style(_ modifier: String) throws -> ElementStyle {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("Rect().\(modifier)"))
-            _ = runtime.flush()
-            return runtime.root.style
+            LoomTestPage(document: try LoomCompiler.compile("Rect().\(modifier)")).root.style
         }
         for name in ["animation", "colorAnimation"] {
             func curve(_ arguments: String) throws -> LoomCurve? {

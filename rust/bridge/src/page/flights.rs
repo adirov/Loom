@@ -118,27 +118,59 @@ pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Optio
     Some(())
 }
 
-pub(super) fn source(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
+fn mount(s: &Snapshot<'_, '_>, at: usize, out: &mut Writer) -> Option<()> {
+    let items = s.session.instances();
+    let mut steps = Vec::new();
+    let mut index = at;
+    while let Some(parent) = items[index].parent {
+        steps.push(index);
+        index = parent as usize;
+    }
+    out.u32(items[index].node.0)?;
+    out.count(steps.len())?;
+    for index in steps.into_iter().rev() {
+        let item = &items[index];
+        out.u32(item.node.0)?;
+        if let Some(key) = item.row_key {
+            out.u32(u32::MAX)?;
+            out.value(s.session.values(), key, 0)?;
+        } else {
+            let parent = item.parent? as usize;
+            out.count(items[parent + 1..index].iter().filter(|sibling| sibling.parent == item.parent && sibling.node == item.node).count())?;
+        }
+    }
+    Some(())
+}
+
+pub(super) fn source(s: &Snapshot<'_, '_>, name: &str, mounted: bool, out: &mut Writer) -> Option<()> {
     for (at, item) in s.session.instances().iter().enumerate() {
         let props = item.properties.slice(s.session.properties())?;
         let Some(Value::String(id)) = props.iter().rev().find(|p| p.key == FLIGHT_SOURCE).map(|p| p.value) else {
             continue;
         };
-        if s.session.values().string(id).ok()? == name && place(s, at, None).is_some() {
-            route(s, item.identity.0, out)?;
-            return super::queries::write_target(s.session, at as u32, out);
+        if s.session.values().string(id).ok()? == name && place(s, at, None).is_some_and(|(frame, _)| flight::visible(frame)) {
+            write_route(s, at, mounted, out)?;
+            return if mounted { Some(()) } else { super::queries::write_target(s.session, at as u32, out) };
         }
     }
     None
 }
 
-pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, out: &mut Writer) -> Option<()> {
+fn write_route(s: &Snapshot<'_, '_>, at: usize, mounted: bool, out: &mut Writer) -> Option<()> {
     let items = s.session.instances();
-    let at = items.iter().position(|item| item.identity.0 == identity)?;
     let (frame, _) = place(s, at, None)?;
-    out.u32(items[at].node.0)?;
-    out.u32(mac_display::name(items, at))?;
-    out.floats(&[frame.x, frame.y, frame.width, frame.height])
+    if !mounted {
+        out.u32(items[at].node.0)?;
+        out.u32(mac_display::name(items, at))?;
+    }
+    out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
+    if mounted { mount(s, at, out)?; }
+    Some(())
+}
+
+pub(super) fn route(s: &Snapshot<'_, '_>, identity: u64, mounted: bool, out: &mut Writer) -> Option<()> {
+    let at = s.layout.mounted_instance(loom_runtime::identity::InstanceId(identity))? as usize;
+    write_route(s, at, mounted, out)
 }
 
 fn union(a: ControlRect, b: ControlRect) -> ControlRect {
@@ -151,7 +183,7 @@ fn union(a: ControlRect, b: ControlRect) -> ControlRect {
     }
 }
 
-pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) -> Option<()> {
+pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], mounted: bool, out: &mut Writer) -> Option<()> {
     if ids.len() > mac_display::MOST_ROUTES {
         return None;
     }
@@ -161,7 +193,7 @@ pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) 
         .iter()
         .filter_map(|id| {
             let Input::Int(identity) = *id else { return None };
-            let at = items.iter().position(|item| item.identity.0 == identity as u64)?;
+            let at = s.layout.mounted_instance(loom_runtime::identity::InstanceId(identity as u64))? as usize;
             let (_, inset, stand_in) = matches(s.session, at, None)?;
             let (frame, _) = place(s, at, None)?;
             if stand_in {
@@ -204,9 +236,12 @@ pub(super) fn covers(s: &Snapshot<'_, '_>, ids: &[Input<'_>], out: &mut Writer) 
     for (index, at, name, crop) in covers {
         out.u64(items[index as usize].identity.0)?;
         out.string(&name)?;
-        out.u32(items[at].node.0)?;
-        out.u32(mac_display::name(items, at))?;
+        if !mounted {
+            out.u32(items[at].node.0)?;
+            out.u32(mac_display::name(items, at))?;
+        }
         out.floats(&[crop.x, crop.y, crop.width, crop.height])?;
+        if mounted { mount(s, at, out)?; }
     }
     Some(())
 }
@@ -226,6 +261,20 @@ fn local(r: ControlRect, frame: ControlRect) -> [(&'static str, Input<'static>);
     ]
 }
 
+#[repr(u8)]
+enum Delivery {
+    Pending,
+    Excluded,
+    Expired,
+    Landed,
+}
+
+impl Delivery {
+    fn write(self, bounded: bool, out: &mut Writer) -> Option<()> {
+        if bounded { out.byte(self as u8) } else { out.count(0) }
+    }
+}
+
 pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer) -> Option<()> {
     let &[
         Input::Text(name),
@@ -237,11 +286,25 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         Input::List(anchors),
         visible,
         Input::List(known),
+        ref limit @ ..,
     ] = args
     else {
         return None;
     };
     let (source, image, visible) = (rect(source)?, rect(image)?, rect(visible)?);
+    let arrival = number(since).filter(|t| t.is_finite())?;
+    let deadline = match limit {
+        [] => None,
+        [end] => Some(number(*end).filter(|t| t.is_finite())?),
+        _ => return None,
+    };
+    let bounded = deadline.is_some();
+    if deadline.is_some_and(|end| arrival >= end) {
+        return Delivery::Expired.write(bounded, out);
+    }
+    if live.surface.reduces_motion {
+        return Delivery::Excluded.write(bounded, out);
+    }
     let known = known
         .iter()
         .filter_map(|k| match k {
@@ -251,34 +314,35 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         .collect::<HashSet<_>>();
     let s = live.page.snapshot().ok()?;
     let mut spots = Vec::new();
-    if !live.surface.reduces_motion {
-        for (at, item) in s.session.instances().iter().enumerate() {
-            let Some((hold, inset, _)) = matches(s.session, at, Some(name)) else {
-                continue;
-            };
-            if known.contains(&item.identity.0) {
-                continue;
-            }
-            let Some((frame, exposed)) = place(&s, at, Some(&known)) else {
-                continue;
-            };
-            if !exposed || spots.len() == mac_display::MOST_ROUTES || !flight::accepts(frame, visible) {
-                return out.count(0);
-            }
-            let content = flight::content(inset, frame);
-            spots.push(Target {
-                identity: item.identity.0,
-                handler: handler(s.session, at as u32),
-                frame,
-                content,
-                hold,
-            });
+    for (at, item) in s.session.instances().iter().enumerate() {
+        let Some((hold, inset, _)) = matches(s.session, at, Some(name)) else {
+            continue;
+        };
+        if known.contains(&item.identity.0) {
+            continue;
         }
+        let Some((frame, exposed)) = place(&s, at, Some(&known)) else {
+            continue;
+        };
+        if !exposed || spots.len() == mac_display::MOST_ROUTES || !flight::accepts(frame, visible) {
+            return Delivery::Pending.write(bounded, out);
+        }
+        let content = flight::content(inset, frame);
+        spots.push(Target {
+            identity: item.identity.0,
+            handler: handler(s.session, at as u32),
+            frame,
+            content,
+            hold,
+        });
+    }
+    let Some(bounds) = spots.iter().map(|t| t.content).reduce(union) else {
+        return Delivery::Pending.write(bounded, out);
+    };
+    if bounded {
+        out.byte(Delivery::Landed as u8)?;
     }
     out.count(spots.len())?;
-    let Some(bounds) = spots.iter().map(|t| t.content).reduce(union) else {
-        return Some(());
-    };
     let anchors = anchors
         .iter()
         .map(|&point| {
@@ -290,7 +354,7 @@ pub(super) fn deliver(live: &mut LivePage, args: &[Input<'_>], out: &mut Writer)
         out.u64(spot.identity)?;
         out.floats(&[spot.hold])?;
         let Some(instance) = spot.handler else { continue };
-        live.page.align_media(number(since)?);
+        live.page.align_media(arrival);
         let frame = spot.frame;
         let points: Vec<_> = anchors
             .iter()

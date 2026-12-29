@@ -324,8 +324,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let held_thumb = live.page.holds_scroll_thumb();
                     let revision = live.page.snapshot().ok()?.revision;
                     live.page.set_keeps_hovered(true);
-                    let mut inputs = [TimedInput { time: surface.now, event }; 3];
+                    let mut inputs = [TimedInput { time: surface.now, event }; 4];
                     let first = super::interaction::press_handler(event);
+                    let second = super::interaction::second_click(&live.page, parts);
                     let drag = match event {
                         Control::ClickPress { point, .. } if route == PointerRoute::Drag => Some(Control::DragBegin { point }),
                         Control::MovePress { point, .. } => Some(Control::DragMove { point, threshold: number(threshold)?, modifiers }),
@@ -333,8 +334,8 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                         _ => None,
                     };
                     let sample_time = surface.now - number(age)?;
-                    let mut start = 2;
-                    for event in [drag, first].into_iter().flatten() {
+                    let mut start = 3;
+                    for event in [drag, second, first].into_iter().flatten() {
                         start -= 1;
                         inputs[start] = TimedInput { time: sample_time, event };
                     }
@@ -403,8 +404,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     });
                 }
                 [Input::Text("projectChanges"), rows] => {
-                    let rows = projected_rows(rows)?;
-                    live.page.with_session(|s| s.project_changes(&rows)).ok()?;
+                    live.page.project_changes(projected_rows(rows)?).ok()?;
                 }
                 [Input::Text("leaseLists"), Input::List(nodes)] => {
                     let nodes = nodes.iter().copied().map(integer).collect::<Option<Vec<u32>>>()?;
@@ -435,11 +435,19 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     return Some(w.0);
                 }
                 [Input::Text("place"), settings, Input::List(options), Input::List(previous), Input::List(kept), Input::Bool(later), step, margin] => {
-                    let &[Input::Bool(holds_hidden_pages), Input::Bool(resize), Input::Bool(reflow), resize_margin, least, per_view, Input::Bool(fractional), Input::List(hints)] = options else { return None };
+                    let &[Input::Bool(holds_hidden_pages), Input::Bool(resize), Input::Bool(reflow), resize_margin, least, per_view, Input::Bool(fractional), Input::List(hints), ref motion @ ..] = options else { return None };
+                    let curve = match motion {
+                        [] | [Input::Null] => None,
+                        [event] => {
+                            let Event::Animate(curve) = super::event(*event, &mut std::iter::empty())? else { return None };
+                            Some(curve)
+                        }
+                        _ => return None,
+                    };
                     let heights = row_heights(hints)?;
                     let options = loom_runtime::page::HostPlacement {
                         heights,
-                        holds_hidden_pages, resize, reflow, fractional,
+                        holds_hidden_pages, resize, reflow, fractional, curve,
                         margin: number(resize_margin).filter(|n| n.is_finite() && *n >= 0.)?,
                         least_pass_limit: integer(least)?,
                         measures_per_view: integer::<usize>(per_view)?.min(64),
@@ -505,7 +513,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     }
                     live.page.set_host_insets(insets).ok()?;
                     live.page.set_looks_ahead(looks_ahead(settings));
-                    live.page.set_flat_tabs(integer::<u16>(*list(settings)?.get(5)?)? & 2048 != 0);
+                    let flags: u32 = integer(*list(settings)?.get(5)?)?;
+                    live.page.set_flat_tabs(flags & 2048 != 0);
+                    live.page.set_tab_motion(flags & 131072 != 0);
                     live.page.set_host_rows(rows);
                     live.page.set_loop_pause(pause);
                     if let Some(names) = host_texts(settings)? {
@@ -686,6 +696,13 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     if !session.accepts_callback(&command) {
                         *reason = Reason::Stale;
                         return None;
+                    }
+                    if matches!(command, Event::Refresh)
+                        && let Some(host) = &mut live.metrics.hosted
+                        && !host.controls.is_empty()
+                    {
+                        host.controls.clear();
+                        live.page.invalidate_host_layout();
                     }
                     let action = matches!(command, Event::Action(..) | Event::ActionFor(..) | Event::UserAction(..));
                     let written = match *list(input)? {

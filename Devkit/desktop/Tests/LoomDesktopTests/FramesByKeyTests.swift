@@ -12,6 +12,7 @@ private final class Frames: LoomFrameSource {
 
     func open(_ key: String, reply: @escaping @Sendable (LoomFrameInfo?) -> Void) {
         log.append("open \(key)")
+        if key.hasPrefix("late") { return }
         reply(key == "gone" ? nil : LoomFrameInfo(width: 20, height: 20, frames: count, rate: 30))
     }
 
@@ -78,7 +79,7 @@ final class FramesByKeyTests: DesktopStageTestCase {
         let screen = try XCTUnwrap(view.surface as? Screen)
         draw(screen)
         XCTAssertTrue(screen.drawsRustPage, screen.fallbackReason ?? "")
-        XCTAssertEqual(source.log, ["open a", "0+1 20x20"])
+        XCTAssertEqual(source.log.filter { !$0.contains("late") && !$0.contains("kept") }, ["open a", "0+1 20x20"])
         XCTAssertEqual(middle(try pixels(screen)), [0, 0, 255, 255])
         view.runtime.set("shown", .bool(false))
         draw(screen)
@@ -104,6 +105,30 @@ final class FramesByKeyTests: DesktopStageTestCase {
         }
         XCTAssertEqual(try asked("still", takesKey: true), "0+1 40x40")
         XCTAssertEqual(try asked("menu", takesKey: false), "0+4 40x40")
+    }
+
+    func testAPageHearsThatAKeyCannotBeOpened() throws {
+        let view = try view("ZStack { Rectangle().fill(back).frame(width: 40, height: 40) Media(\"frames:gone:still\").frame(width: 20, height: 20).onChange { if newValue.event == \"failed\" { back = \"#ffffff\" } } }")
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        draw(screen)
+        XCTAssertEqual(middle(try pixels(screen)), [255, 255, 255, 255])
+    }
+
+    func testARowUsedAgainDoesNotShowThePictureOfTheOneBefore() throws {
+        for keeps in [false, true] {
+            let option = keeps ? ":keep" : ""
+            let view = try view("state who = \"kept\"\nstate rows = [\"kept\"]\nVStack(spacing: 0) { Media(\"frames:\\(who):still\(option)\").frame(width: 40, height: 20) for item in rows key item { Media(\"frames:\\(item):still\(option)\").frame(width: 40, height: 20) } }")
+            let screen = try XCTUnwrap(view.surface as? Screen)
+            func halves() throws -> [UInt8] {
+                draw(screen)
+                let picture = try pixels(screen)
+                return [picture[(10 * 40 + 20) * 4 + 2], picture[(30 * 40 + 20) * 4 + 2]]
+            }
+            draw(screen)
+            view.runtime.set("who", .string("late"))
+            view.runtime.set("rows", .list([.string("late")]))
+            XCTAssertEqual(try halves(), [keeps ? 255 : 0, 0], option)
+        }
     }
 
     func testAKeyWaitsForTheSource() throws {

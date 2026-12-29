@@ -58,14 +58,14 @@ final class SliderLayoutTests: XCTestCase {
     }
 
     func testTheFormFollowsTheSlider() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Slider(0.5); Slider(0.5, knob: 17); Slider(0.5, lineWidth: 3); Slider(0.5, lineWidth: 3, knob: 17); Slider(0.5, lineWidth: -2) }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("VStack { Slider(0.5); Slider(0.5, knob: 17); Slider(0.5, lineWidth: 3); Slider(0.5, lineWidth: 3, knob: 17); Slider(0.5, lineWidth: -2) }"))
         var forms: [LoomSliderLayout.Form] = []
         runtime.root.forEachDescendant { if $0.kind == .slider { forms.append(LoomSliderLayout.Form($0.style)) } }
         XCTAssertEqual(forms, [.plain, .knob(17), .line(3), .line(3), .line(0)])
     }
 
     func testSharedControlPalettesAndGeometry() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Slider(25, min: 0, max: 100, origin: 50, vertical: true).tint(\"#112233\").offTint(\"#445566\").borderColor(\"#778899\").foreground(\"#aabbcc\"); Slider(0.5, lineWidth: 3).foreground(\"#aabbcc\") }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("VStack { Slider(25, min: 0, max: 100, origin: 50, vertical: true).tint(\"#112233\").offTint(\"#445566\").borderColor(\"#778899\").foreground(\"#aabbcc\"); Slider(0.5, lineWidth: 3).foreground(\"#aabbcc\") }"))
         let s = runtime.root.children[0].style, flat = runtime.root.children[1].style
         let show: (ColorRef?, String) -> ColorRef = { $0 ?? .token($1) }
         XCTAssertEqual([LoomSliderLayout.fraction(of: s), LoomSliderLayout.originFraction(of: s)], [0.25, 0.5])

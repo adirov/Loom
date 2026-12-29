@@ -18,10 +18,14 @@ pub struct SpokenField<'a> {
     pub is_edited: bool,
 }
 
-pub(crate) fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
+pub(crate) fn has_secret_name(session: &Session<'_>, instance: u32) -> Result<bool> {
     let field = last(properties(session, instance)?, key::SECRET_FIELD);
     let name = field.map_or(Ok(String::new()), |p| session.values().text(p.value))?;
-    Ok(!name.is_empty() || holds(session, instance, key::SECURE)?)
+    Ok(!name.is_empty())
+}
+
+pub(crate) fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
+    Ok(has_secret_name(session, instance)? || holds(session, instance, key::SECURE)?)
 }
 
 pub fn spoken_field<'a>(session: &'a Session<'_>, page: &'a PageLayout, node: &AccessNode) -> Result<Option<SpokenField<'a>>> {

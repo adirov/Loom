@@ -1862,6 +1862,8 @@ mod navigation_live {
             jump_displacement(300., p.value, 1125., 200., 1200., true, 1125., 2.),
             200.
         );
+        assert_eq!(jump_displacement(300., 300., 700., 200., 700., false, 700., 2.), 400.);
+        assert_eq!(jump_displacement(700., 700., 300., 200., 700., false, 300., 2.), -400.);
         let expired = displayed(300., 25., 9., 2., 11.);
         assert!(!expired.active && expired.value == 300. && expired.remaining == 0.);
     }

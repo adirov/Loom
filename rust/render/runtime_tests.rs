@@ -626,6 +626,9 @@ fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
         opacity: 1.,
         dark: false,
         whole: false,
+        row: Frame { x: 20., y: 10., width: 400., height: 48. },
+        on_glass: true,
+        picked: false,
     };
     let mut drawn = |looks: &[TabLook], alpha, reduced| {
         scene.tabs = looks.to_vec();
@@ -638,14 +641,20 @@ fn a_tab_marker_is_drawn_by_the_lens_program_and_flat_without_transparency() {
         scene_batch::page(&mut batch, frame, &scene, Affine::IDENTITY, alpha).unwrap();
         let built = host::end();
         host::swap(&mut local);
-        let is_glass: Vec<_> = built.items().iter().map(|item| matches!(item.shape, Shape::Glass(_))).collect();
-        is_glass
+        let kinds: Vec<_> = built.items().iter().map(|item| match item.shape {
+            Shape::Glass(_) => "glass",
+            Shape::Group(..) => "group",
+            Shape::Shadow(..) => "shade",
+            _ => "flat",
+        }).collect();
+        kinds.join(" ")
     };
-    assert_eq!(drawn(&[look], 1., false), [true]);
-    assert_eq!(drawn(&[TabLook { optics: 1., lift: 1., ..look }], 1., false), [true, true]);
-    assert_eq!(drawn(&[], 1., false), [false]);
-    assert_eq!(drawn(&[look], 1., true), [false]);
-    assert_eq!(drawn(&[look], 0.5, false), [false]);
+    assert_eq!(drawn(&[look], 1., false), "glass");
+    assert_eq!(drawn(&[TabLook { optics: 1., lift: 1., ..look }], 1., false),
+        "glass group group flat group flat group group glass group group group flat group glass shade glass group glass");
+    assert_eq!(drawn(&[], 1., false), "flat");
+    assert_eq!(drawn(&[look], 1., true), "flat");
+    assert_eq!(drawn(&[look], 0.5, false), "flat");
 }
 
 #[test]

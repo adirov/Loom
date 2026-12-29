@@ -131,8 +131,14 @@ extension Screen: LoomViewSurface {
     public var measuresText: Bool { RenderWindows.drawsFrames }
     public var secretTexts: [String: String] { type.secrets }
 
-    public func focusInput(_ element: Element, selectAll: Bool) -> Bool { !element.style.disabled && focus(element, selectAll: selectAll) }
-    public func leaveInput(_ element: Element) { if painter.field?.element === element || painter.timeEntry?.element === element { unfocus() } }
+    public func focusInput(_ element: Element, selectAll: Bool) -> Bool {
+        guard !element.style.disabled else { return false }
+        #if !os(Android)
+        if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
+        #endif
+        return focus(element, selectAll: selectAll)
+    }
+    public func leaveInput(_ element: Element) { if rustFieldElement === element || painter.field?.element === element || painter.timeEntry?.element === element { unfocus() } }
 
     public func releasePointerLock() { PointerLock.end(on: self) }
     public var holdsPointer: Bool { PointerLock.holds(self) }
@@ -391,8 +397,7 @@ extension Screen: LoomViewSurface {
     }
     public func shownOpacity(of element: Element) -> Double {
         #if LOOM_PORTABLE && !os(Android)
-        let isInHost = painter.presentedElements?().contains { host in sequence(first: element, next: \.parent).contains { $0 === host } } == true
-        if drawsRustPage, !isInHost, let shown = hostedPage?.shownOpacity(of: element) { return shown }
+        if drawsRustPage || RustHostedPage.rustOnly, let shown = hostedPage?.shownOpacity(of: element) { return shown }
         #endif
         return painter.animations.shownOpacity(of: element) ?? Look.opacity(element)
     }
@@ -670,6 +675,7 @@ extension Screen: LoomViewSurface {
         }
         scrollPathPage = { [weak self] in self?.hostingView?.scrollPathPage?.surface as? Screen }
         images.host = { [weak self] name, size in self.flatMap { screen in !screen.images.hostHandles(name) ? nil : screen.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, mode: screen.images.hostMode, of: $0) } } }
+        images.hostUsesDeclaredNames = true
         images.hostLoads = { [weak self] name, size, mode in self?.images.hostHandles(name) != true ? false : self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0) } ?? false }
         painter.mountEmoji = { [weak self] items, element, origin, ink in
             guard let view = self?.hostingView else { return nil }
@@ -725,23 +731,23 @@ private extension LoomDustLayer {
     }
 }
 
-private final class FlightDeck: LoomFlightHost {
+private final class FlightDeck: LoomPageFlightHost {
     private let screen: Screen
+    private weak var window: LoomHostWindow?
 
-    init?(_ screen: Screen?) {
+    init?(_ screen: Screen?, in window: LoomHostWindow) {
+        self.window = window
         guard let screen else { return nil }
         self.screen = screen
     }
 
-    func launch(_ launch: LoomFlightLaunch) -> Bool {
-        self.launch(launch, known: [], concealsElement: nil)
-    }
-
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
-        screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: concealsElement, known: known, from: screen)
+        let record = screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: concealsElement, from: screen)
+        if let window { LoomView.flightViews(in: window).compactMap { $0.runtime.pageSession }.forEach(record.rememberTargets) }
         return true
     }
 
+    func cancelPending(_ id: String, animated: Bool) { screen.top.flights?.cancelPending(id, at: animated ? screen.clock.now : nil) }
     func cancel(_ id: String, animated: Bool) { screen.cancelFlight(id, animated: animated) }
     func isPending(_ id: String) -> Bool { screen.isFlightPending(id) }
     func isLanding(_ id: String) -> Bool { screen.isFlightLanding(id) }
@@ -1141,7 +1147,7 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
     private var picturePass = NSObject()
-    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed], isSeen: Bool)]] = [:]
+    private var inPlace: [ObjectIdentifier: [(element: Element, parts: [Placed])]] = [:]
     private var shown: Value?
     private var scrolling = false
     private var gesture: LoomEventPhase = []
@@ -1208,7 +1214,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0) }
         if let presenter { LoomPresentedWindow.presenter = presenter }
         LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
-        LoomFlights.host = { FlightDeck(holding($0)?.screen) }
+        LoomFlights.host = { FlightDeck(holding($0)?.screen, in: $0) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomRedrawMarks.show = { loom_show_damage($0) }
         LoomModalMorph.beep = { Screen.beep() }
@@ -1470,7 +1476,7 @@ public final class DesktopStage: LoomWindowSystem {
             }
             surface.painter.holdsContent = lifting.contains(ObjectIdentifier(view))
             surface.inLayers = [:]
-            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) }, $0.isSeen)) }, uniquingKeysWith: { $1 })
+            surface.painter.layers = Dictionary((inPlace[ObjectIdentifier(view)] ?? []).map { (ObjectIdentifier($0.element), ($0.element, $0.parts.map { part($0, of: surface) })) }, uniquingKeysWith: { $1 })
             order.append(view)
             (view.surface as? Screen)?.handsOverFocus = { [weak self] screen, back in self?.handOverFocus(from: screen, back: back) == true }
             return surface
@@ -1584,7 +1590,7 @@ public final class DesktopStage: LoomWindowSystem {
     func follow(active: Bool) {
         defer { isActive = active }
         if active, let presenter = LoomPresentedWindow.presenter, !isActive || !presenter.hasKeyWindow { presenter.becameKey(window) }
-        if !active, isActive { screen.fieldWithKeyboard?.markedKeys.removeAll() }
+        if !active, isActive { screen.top.markedKeys.removeAll() }
         if active, !isActive, let pane = window.focusTarget as? PlacedPane, pane.isReachable { pane.takeFocus(step: 0) }
     }
 
@@ -1765,7 +1771,7 @@ public final class DesktopStage: LoomWindowSystem {
             var parts: [Placed] = []
             guard placed.allSatisfy({ $0.appendInPlace(to: &parts) }) else { continue }
             standing.insert(ObjectIdentifier(view))
-            inPlace[ObjectIdentifier(document), default: []].append((element, parts, !visible.isEmpty))
+            inPlace[ObjectIdentifier(document), default: []].append((element, parts))
         }
         return standing
     }
@@ -2498,9 +2504,7 @@ extension Screen {
         return keyScreen?() ?? nested.values.first(where: \.holdsKeyboard) ?? hoveredChild
     }
 
-    public var keepsShortcuts: Bool {
-        showsMenu || painter.field?.edit.marked != nil || nested.values.contains(where: \.keepsShortcuts)
-    }
+    public var keepsShortcuts: Bool { showsMenu || hasMarkedInput || nested.values.contains(where: \.keepsShortcuts) }
 
     static var offeredSession: UInt32?
     private static var sessions: UInt32 = 0
@@ -2513,7 +2517,7 @@ extension Screen {
 
     var fieldWithKeyboard: Field? { painter.field ?? keyboardChild?.fieldWithKeyboard }
 
-    public func releaseFieldKey(_ name: String) { fieldWithKeyboard?.markedKeys.remove(name) }
+    public func releaseFieldKey(_ name: String) { top.markedKeys[name] = nil }
 
     func releaseKeyboard() {
         unfocus()

@@ -11,7 +11,7 @@ final class SegmentsGeometryTests: XCTestCase {
 
     func testTheSizeFollowsTheTitlesUnlessTheDocumentGivesAWidth() throws {
         func size(_ widths: [CGFloat] = [99.5, 60], _ options: String = "", _ modifiers: String = "", icons: Bool = false, in maxWidth: CGFloat = .infinity) throws -> CGSize? {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("ZStack { Segments(titles: [\"A\"], selected: 0\(options))\(modifiers) }"))
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("ZStack { Segments(titles: [\"A\"], selected: 0\(options))\(modifiers) }"))
             let segments = try XCTUnwrap(runtime.root.children.first)
             XCTAssertEqual(segments.kind, .segments)
             return LoomSegmentsGeometry.size(segments.style, labelWidths: widths, hasIcons: icons, maxWidth: maxWidth)

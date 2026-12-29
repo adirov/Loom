@@ -26,6 +26,7 @@ final class LazyDragKeyTests: LoomUITestCase {
     }
 
     private func recycleFirstRow(_ view: LoomView) throws {
+        XCTAssertTrue(adoptPlacedRows(view))
         let grid = try XCTUnwrap(view.runtime.lazyForEaches.first)
         let before = try XCTUnwrap(grid.lazyRows?[0])
         view.runtime.unrealize(grid, row: 0)

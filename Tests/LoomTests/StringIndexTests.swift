@@ -5,7 +5,7 @@ import XCTest
 final class StringIndexTests: XCTestCase {
     private func values(_ expression: String, trust: LoomTrust = .app) throws -> Value? {
         let document = try LoomCompiler.compile("state out = []\non go() { out = \(expression) }\nText(\"x\")", trust: trust)
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()), trust: trust)
+        let runtime = LoomTestPage(document: try Document(data: document.encoded()), trust: trust)
         XCTAssertTrue(runtime.handle("go"))
         return runtime.value(of: "out")
     }

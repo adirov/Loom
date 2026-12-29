@@ -4,7 +4,7 @@ import XCTest
 
 final class StrokeStyleTests: XCTestCase {
     private func change(_ modifiers: String) throws -> LoomStrokeOverride? {
-        LoomStrokeOverride(try LoomRuntime(document: LoomCompiler.compile("Svg(\"\"\"<svg viewBox=\"0 0 4 4\"></svg>\"\"\")\(modifiers)")).root.style)
+        LoomStrokeOverride(try LoomTestPage(document: LoomCompiler.compile("Svg(\"\"\"<svg viewBox=\"0 0 4 4\"></svg>\"\"\")\(modifiers)")).root.style)
     }
 
     func testDashesComeFromAListOrARecord() {

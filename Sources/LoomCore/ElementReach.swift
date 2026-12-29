@@ -90,7 +90,7 @@ public struct LoomElementReach {
 
     private static func whole(_ v: CGFloat) -> Int { v.isFinite ? Int(max(-1_000_000, min(1_000_000, v))) : 0 }
 
-    private static func isHidden(_ e: Element) -> Bool { e.style.hidden || e.style.opacity <= 0 }
+    static func isHidden(_ e: Element) -> Bool { e.style.hidden || e.style.opacity <= 0 }
 
-    private static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
+    static func clips(_ e: Element) -> Bool { e.kind.isScroll || e.style.clip }
 }

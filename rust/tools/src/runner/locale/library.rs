@@ -1,6 +1,6 @@
 use super::{
-    English, Formats, Language,
-    dates::{self, Moment},
+    English, Formats,
+    dates::{self, Language, Moment},
     names,
     numbers::Decimal,
     zones::Zone,
@@ -19,15 +19,52 @@ fn clock() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
+fn near_days(language: Language) -> [Option<&'static str>; 5] {
+    let names = match language.code() {
+        "de" => ["Vorgestern", "Gestern", "Heute", "Morgen", "Übermorgen"],
+        "es" => ["Anteayer", "Ayer", "Hoy", "Mañana", "Pasado mañana"],
+        "fr" => [
+            "Avant-hier",
+            "Hier",
+            "Aujourd’hui",
+            "Demain",
+            "Après-demain",
+        ],
+        "hu" => ["Tegnapelőtt", "Tegnap", "Ma", "Holnap", "Holnapután"],
+        "it" => ["L'altro ieri", "Ieri", "Oggi", "Domani", "Dopodomani"],
+        "ja" => ["一昨日", "昨日", "今日", "明日", "明後日"],
+        "ko" => ["그저께", "어제", "오늘", "내일", "모레"],
+        "nl" => ["Eergisteren", "Gisteren", "Vandaag", "Morgen", "Overmorgen"],
+        "pt" => ["Anteontem", "Ontem", "Hoje", "Amanhã", "Depois de amanhã"],
+        "ru" => ["Позавчера", "Вчера", "Сегодня", "Завтра", "Послезавтра"],
+        "sv" => ["I förrgår", "Igår", "Idag", "Imorgon", "I övermorgon"],
+        "uk" => ["Позавчора", "Учора", "Сьогодні", "Завтра", "Післязавтра"],
+        "zh" => ["前天", "昨天", "今天", "明天", "后天"],
+        _ => {
+            return [
+                None,
+                Some("Yesterday"),
+                Some("Today"),
+                Some("Tomorrow"),
+                None,
+            ];
+        }
+    };
+    names.map(Some)
+}
+
 fn dated(seconds: f64, now: f64, zone: &Zone, language: Language) -> Result<String> {
     let moment = Moment::new(seconds, zone)?;
-    let time = moment.pattern(&language.style("time").unwrap_or_default(), language)?;
-    let difference = moment.days - Moment::new(now, zone)?.days;
-    let Some(name) = language.relative_day(difference) else {
-        let pattern = language.style("dateTime").unwrap_or_default();
-        return moment.pattern(&pattern, language);
-    };
-    Ok(format!("{name}{}{time}", language.relative_between()))
+    let shown = |style| moment.pattern(&language.style(style).unwrap_or_default(), language);
+    let text = shown("dateTime")?;
+    let distance = moment.days - Moment::new(now, zone)?.days;
+    let name = usize::try_from(distance + 2)
+        .ok()
+        .and_then(|at| near_days(language).get(at).copied().flatten());
+    Ok(match name {
+        Some(name) => text.replacen(&shown("medium")?, name, 1),
+        None => text,
+    })
 }
 
 impl LibraryHost for Formats {
@@ -38,7 +75,7 @@ impl LibraryHost for Formats {
             None => Ok(clock()),
             Some(seconds) => seconds.ok_or(Error::InvalidReference),
         };
-        let known = |language: Option<Language>| language.map_or_else(super::refused, Ok);
+        let clock_language = || self.clock.map_or_else(super::refused, Ok);
         let text = match name {
             "format.number" => {
                 let separators = self.system_numbers.map_or_else(super::refused, Ok)?;
@@ -49,16 +86,13 @@ impl LibraryHost for Formats {
                 Decimal::from(number).write_separated(0, 0, "", "", separators)
             }
             "format.time" => {
-                let language = known(self.clock)?;
+                let language = clock_language()?;
                 let pattern = language.style("time").unwrap_or_default();
                 Moment::new(seconds()?, &self.local.clone()?)?.pattern(&pattern, language)?
             }
-            "format.dateTime" => dated(
-                seconds()?,
-                clock(),
-                &self.local.clone()?,
-                known(self.clock)?,
-            )?,
+            "format.dateTime" => {
+                dated(seconds()?, clock(), &self.local.clone()?, clock_language()?)?
+            }
             "format.languageName" | "format.regionName" | "format.scriptName" => {
                 let text = |at: usize| match args.get(at) {
                     Some(&Value::String(id)) => values.string(id).map(Some),
@@ -117,13 +151,7 @@ mod tests {
             (2.0, English::American, "Mar 17, 2024 at 10:20\u{202f}AM"),
             (-2.0, English::British, "13 Mar 2024 at 10:20"),
         ] {
-            let shown = dated(
-                now + days * 86_400.0,
-                now,
-                &Zone::Fixed(0),
-                Language::English(english),
-            )
-            .unwrap();
+            let shown = dated(now + days * 86_400.0, now, &Zone::Fixed(0), english.into()).unwrap();
             assert_eq!(shown, expected);
         }
     }
@@ -135,11 +163,11 @@ mod tests {
         let now = 1_710_498_030.0;
         assert_eq!(
             dated(now, now, &Zone::Fixed(0), german).unwrap(),
-            "Heute um 10:20"
+            "Heute, 10:20"
         );
         assert_eq!(
             dated(now, now, &Zone::Fixed(0), russian).unwrap(),
-            "сегодня в 10:20"
+            "Сегодня, 10:20"
         );
         assert_eq!(
             Moment::new(now, &Zone::Fixed(0))
@@ -148,5 +176,173 @@ mod tests {
                 .unwrap(),
             "10:20"
         );
+    }
+
+    #[test]
+    fn near_days_are_named_as_foundation_names_them() {
+        let now = 1_710_498_030.0;
+        let first = 1_710_460_800.0 + 34_200.0 - 2.0 * 86_400.0;
+        for (name, expected) in [
+            (
+                "de_DE",
+                [
+                    "Vorgestern, 09:30",
+                    "Gestern, 09:30",
+                    "Heute, 09:30",
+                    "Morgen, 09:30",
+                    "Übermorgen, 09:30",
+                    "18.03.2024, 09:30",
+                ],
+            ),
+            (
+                "es_ES",
+                [
+                    "Anteayer, 9:30",
+                    "Ayer, 9:30",
+                    "Hoy, 9:30",
+                    "Mañana, 9:30",
+                    "Pasado mañana, 9:30",
+                    "18 mar 2024, 9:30",
+                ],
+            ),
+            (
+                "fr_FR",
+                [
+                    "Avant-hier à 09:30",
+                    "Hier à 09:30",
+                    "Aujourd’hui à 09:30",
+                    "Demain à 09:30",
+                    "Après-demain à 09:30",
+                    "18 mars 2024 à 09:30",
+                ],
+            ),
+            (
+                "hu_HU",
+                [
+                    "Tegnapelőtt 9:30",
+                    "Tegnap 9:30",
+                    "Ma 9:30",
+                    "Holnap 9:30",
+                    "Holnapután 9:30",
+                    "2024. márc. 18. 9:30",
+                ],
+            ),
+            (
+                "it_IT",
+                [
+                    "L'altro ieri, 09:30",
+                    "Ieri, 09:30",
+                    "Oggi, 09:30",
+                    "Domani, 09:30",
+                    "Dopodomani, 09:30",
+                    "18 mar 2024, 09:30",
+                ],
+            ),
+            (
+                "ja_JP",
+                [
+                    "一昨日 9:30",
+                    "昨日 9:30",
+                    "今日 9:30",
+                    "明日 9:30",
+                    "明後日 9:30",
+                    "2024/03/18 9:30",
+                ],
+            ),
+            (
+                "ko_KR",
+                [
+                    "그저께 오전 9:30",
+                    "어제 오전 9:30",
+                    "오늘 오전 9:30",
+                    "내일 오전 9:30",
+                    "모레 오전 9:30",
+                    "2024. 3. 18. 오전 9:30",
+                ],
+            ),
+            (
+                "nl_NL",
+                [
+                    "Eergisteren, 09:30",
+                    "Gisteren, 09:30",
+                    "Vandaag, 09:30",
+                    "Morgen, 09:30",
+                    "Overmorgen, 09:30",
+                    "18 mrt 2024, 09:30",
+                ],
+            ),
+            (
+                "pt_BR",
+                [
+                    "Anteontem, 09:30",
+                    "Ontem, 09:30",
+                    "Hoje, 09:30",
+                    "Amanhã, 09:30",
+                    "Depois de amanhã, 09:30",
+                    "18 de mar. de 2024, 09:30",
+                ],
+            ),
+            (
+                "ru_RU",
+                [
+                    "Позавчера, 09:30",
+                    "Вчера, 09:30",
+                    "Сегодня, 09:30",
+                    "Завтра, 09:30",
+                    "Послезавтра, 09:30",
+                    "18 марта 2024\u{202f}г., 09:30",
+                ],
+            ),
+            (
+                "sv_SE",
+                [
+                    "I förrgår 09:30",
+                    "Igår 09:30",
+                    "Idag 09:30",
+                    "Imorgon 09:30",
+                    "I övermorgon 09:30",
+                    "18 mars 2024 09:30",
+                ],
+            ),
+            (
+                "uk_UA",
+                [
+                    "Позавчора, 09:30",
+                    "Учора, 09:30",
+                    "Сьогодні, 09:30",
+                    "Завтра, 09:30",
+                    "Післязавтра, 09:30",
+                    "18 бер. 2024\u{202f}р., 09:30",
+                ],
+            ),
+            (
+                "zh_CN",
+                [
+                    "前天 09:30",
+                    "昨天 09:30",
+                    "今天 09:30",
+                    "明天 09:30",
+                    "后天 09:30",
+                    "2024年3月18日 09:30",
+                ],
+            ),
+            (
+                "en_CA",
+                [
+                    "Mar 13, 2024 at 9:30\u{202f}AM",
+                    "Yesterday at 9:30\u{202f}AM",
+                    "Today at 9:30\u{202f}AM",
+                    "Tomorrow at 9:30\u{202f}AM",
+                    "Mar 17, 2024 at 9:30\u{202f}AM",
+                    "Mar 18, 2024 at 9:30\u{202f}AM",
+                ],
+            ),
+        ] {
+            let language = Language::named(name).unwrap();
+            for (day, expected) in expected.into_iter().enumerate() {
+                let at = first + day as f64 * 86_400.0;
+                assert_eq!(dated(at, now, &Zone::Fixed(0), language).unwrap(), expected);
+            }
+        }
     }
 }

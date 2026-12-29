@@ -7,6 +7,10 @@ extension LoomView {
     static var liveSplits = LoomWeakSet<LoomSplit>()
     static var liveSections = LoomWeakSet<LoomSections>()
 
+    @_spi(LoomDesktop) public static func flightViews(in window: LoomHostWindow) -> [LoomView] {
+        liveViews.live.filter { $0.window === window && $0.runtime.document.hasFlightTargets }
+    }
+
     public static var interfaceRightToLeft: Bool { LoomNavigationStage.rightToLeft }
 
     public static func setInterfaceRightToLeft(_ on: Bool) {

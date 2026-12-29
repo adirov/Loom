@@ -8,7 +8,6 @@ use zune_jpeg::{
     zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
 };
 
-pub(super) const MAX_FILE_EDGE: usize = 16_384;
 pub(super) const MAX_FILE_PIXELS: usize = 48 << 20;
 const MAX_PHOTO_PIXELS: usize = 100_000_000;
 const MAX_COEFFICIENT_BYTES: usize = 160 << 20;
@@ -29,8 +28,8 @@ impl<'a> Jpeg<'a> {
     pub(super) fn new(data: &'a [u8]) -> Option<Self> {
         let options = DecoderOptions::default()
             .set_strict_mode(false)
-            .set_max_width(MAX_FILE_EDGE)
-            .set_max_height(MAX_FILE_EDGE);
+            .set_max_width(u16::MAX.into())
+            .set_max_height(u16::MAX.into());
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
         decoder.decode_headers().ok()?;
         let (width, height) = decoder.dimensions()?;
@@ -241,6 +240,9 @@ mod tests {
             (9504, 6336, Some((4752, 3168))),
             (11_552, 8656, Some((2888, 2164))),
             (12_000, 9000, None),
+            (1440, 20_000, Some((360, 5000))),
+            (65_535, 1500, Some((8192, 188))),
+            (65_535, 1600, None),
         ] {
             let data = [claiming(small.clone(), width, height), vec![0; 2 << 20]].concat();
             assert_eq!(Jpeg::new(&data).map(|photo| photo.size), shown);
@@ -255,6 +257,36 @@ mod tests {
             .unwrap();
         let media = Media::open(&data).unwrap();
         assert_eq!((media.size.width, media.size.height), (4500, 50));
+    }
+
+    #[test]
+    fn a_long_screenshot_opens_from_its_first_row_to_its_last() {
+        for (width, height, shown) in [
+            (32, 20_000, (8, 5000)),
+            (16, 65_535, (2, 8192)),
+            (65_535, 16, (8192, 2)),
+        ] {
+            let middle = width.max(height) / 2;
+            let mut data = Vec::new();
+            GrayImage::from_fn(width, height, |x, y| {
+                image::Luma([if x.max(y) <= middle { 40 } else { 200 }])
+            })
+            .write_with_encoder(JpegEncoder::new(&mut data))
+            .unwrap();
+            let media = Media::open(&data).unwrap();
+            assert_eq!((media.size.width, media.size.height), shown);
+            let mut pixels = vec![0; media.size.bytes];
+            media.render(0., &mut pixels).unwrap();
+            let middle = shown.0.max(shown.1) as usize / 2;
+            for (at, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                let place = (at % shown.0 as usize).max(at / shown.0 as usize);
+                let level: u8 = if place < middle { 40 } else { 200 };
+                assert!(
+                    place.abs_diff(middle) < 4 || pixel[0].abs_diff(level) <= 3,
+                    "{width}x{height} at {place}: {pixel:?}"
+                );
+            }
+        }
     }
 
     #[test]

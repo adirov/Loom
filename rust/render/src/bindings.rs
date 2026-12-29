@@ -39,6 +39,7 @@ pub type SegmentLabel =
 
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub background: u32,
     pub segment_label: Option<SegmentLabel>,
     pub token_fields: &'a [(u32, crate::token_field::Layer)],
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
@@ -76,6 +77,7 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn background(&self) -> u32 { self.background }
     fn token_field(&self, instance: u32) -> Option<&crate::token_field::Layer> {
         self.token_fields
             .iter()
@@ -113,6 +115,11 @@ impl Bindings for Prepared<'_> {
         read: bool,
     ) -> Option<(f32, Option<crate::scene_lens::Coverage>)> {
         self.segment_label?(text, font, scale, point, light, read)
+    }
+
+    fn previous_chart(&self, instance: u32) -> Option<(DisplayList<'_>, f64)> {
+        let (previous, progress) = self.steps.iter().find(|p| p.0 == instance)?.1.previous.as_ref()?;
+        Some((previous.list(), *progress))
     }
 
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {

@@ -26,7 +26,7 @@ final class ImageShotTests: XCTestCase {
         let screen = try Screen(options)
         if offset > 0 {
             screen.frame(CGSize(width: 60, height: 60), scale: 1, time: 0)
-            screen.runtime.root.forEachDescendant { if $0.kind.isScroll { $0.scrollOffset.y = offset } }
+            XCTAssertTrue(screen.scroll(CGPoint(x: 30, y: 30), dx: 0, dy: -offset, precise: true))
         }
         XCTAssertTrue(try Desktop.run(screen, options))
         return try Data(contentsOf: file)

@@ -14,7 +14,7 @@ use crate::{
     display::{Command, DecimalCharacters, FRAME, Scene, Shell, Step, Stroke},
     identity::InstanceId,
     model::Value,
-    session::Session,
+    session::{Event, Input, Session},
     values::Result,
 };
 
@@ -51,7 +51,7 @@ impl PageLayout {
         focus: Option<u32>,
         controls: &mut ControlPage,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, None, None)
+        self.focus_outline_at(session, focus, controls, 0., None, None, None).map(drop)
     }
 
     pub fn focus_outline_in_window(
@@ -61,7 +61,7 @@ impl PageLayout {
         controls: &mut ControlPage,
         key_window: bool,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window), None)
+        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window), None).map(drop)
     }
 
     pub fn field_time(&self) -> Option<f64> {
@@ -77,6 +77,21 @@ impl PageLayout {
             FocusOutline::Field { instance, active } if *instance == index => Some(active),
             _ => None,
         }
+    }
+
+    pub(crate) fn follow_field_text(&mut self, typing: &mut Typing, rules: &impl crate::controls::characters::Characters) -> Result<()> {
+        let Some(FocusOutline::Field { active, .. }) = &mut self.outline else { return Ok(()) };
+        let edit = &typing.editor.edit;
+        let text = active.edit.text();
+        if typing.identity != active.identity || typing.secure() || edit.marked().is_some()
+            || std::ptr::eq(text, edit.text()) || text == edit.text() { return Ok(()) }
+        typing.follow(rules, text).map_err(|_| crate::values::Error::InvalidReference)?;
+        let edit = &typing.editor.edit;
+        if active.edit.selection() != edit.selection() {
+            active.edit.select(edit.anchor(), edit.caret());
+            self.redraw();
+        }
+        Ok(())
     }
 
     pub(crate) fn takes_typing(&self) -> bool {
@@ -257,9 +272,10 @@ impl PageLayout {
         update: Option<FieldUpdate<'_>>,
         window: Option<bool>,
         typing: Option<(&mut Typing, System)>,
-    ) -> Result<()> {
+    ) -> Result<Vec<Event<'static>>> {
         if focus.is_none() && self.outline.is_none() && self.open_searches.is_empty() && self.search_turns.is_empty() {
-            return self.move_focus_outline(session, focus, controls, time, update, window, typing);
+            self.move_focus_outline(session, focus, controls, time, update, window, typing)?;
+            return Ok(Vec::new());
         }
         self.search_turns.retain(|&(_, start)| time < start + SEARCH_SLIDE);
         let before = self.search_opens();
@@ -267,8 +283,32 @@ impl PageLayout {
         let after = self.search_opens();
         let (at, before_step, latest) = self.outlined;
         let same_data = session.revision() == if at == time { before_step } else { latest };
-        if before == after || self.native_loops {
-            return Ok(());
+        if before == after {
+            return Ok(Vec::new());
+        }
+        let mut changes = Vec::new();
+        let mut notify = |id, arguments: &'static [Input<'static>]| {
+            if let Some(instance) = self.mounted_instance(id)
+                && let Some(item) = session.instances().get(instance as usize)
+                && let Some(props) = item.properties.slice(session.properties())
+                && props.iter().any(|p| p.key == 204 && p.action.is_some())
+            {
+                changes.push(Event::ActivateWith { instance, property: 204, arguments });
+            }
+        };
+        for id in before.0.into_iter().chain(before.1.iter().copied()) {
+            if after.0 == Some(id) { continue; }
+            if !after.1.contains(&id) {
+                notify(id, &[Input::Bool(false), Input::Bool(false), Input::Bool(true)]);
+            } else if before.0 == Some(id) {
+                notify(id, &[Input::Bool(true), Input::Bool(false), Input::Bool(true)]);
+            }
+        }
+        if let Some(id) = after.0.filter(|_| before.0 != after.0) {
+            notify(id, &[Input::Bool(true), Input::Bool(true), Input::Bool(true)]);
+        }
+        if self.native_loops {
+            return Ok(changes);
         }
         let holds = |all: &(Option<InstanceId>, Vec<InstanceId>), id| all.0 == Some(id) || all.1.contains(&id);
         for id in [&before, &after].into_iter().flat_map(|all| all.0.iter().chain(&all.1).copied()) {
@@ -286,7 +326,7 @@ impl PageLayout {
                 self.search_turns.push((id, time));
             }
         }
-        Ok(())
+        Ok(changes)
     }
 
     fn move_focus_outline(

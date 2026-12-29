@@ -184,7 +184,7 @@ final class MenuRecordingTests: DocumentsCase {
     private func state() -> [(key: String, value: String)] {
         var values: [(key: String, value: String)] = []
         func written(_ r: CGRect) -> String { [r.minX, r.minY, r.width, r.height].map { EventRecording.number(Double($0)) }.joined(separator: " ") }
-        if let field = page?.painter.field?.element?.style.id { values.append(("focus", EventRecording.quoted(field))) }
+        if let field = (page?.isRustTyping == true ? page?.rustFieldElement : page?.painter.field?.element)?.style.id { values.append(("focus", EventRecording.quoted(field))) }
         if let note = page?.runtime.value(of: "note")?.asString, !note.isEmpty { values.append(("note", EventRecording.quoted(note))) }
         if let offset = element("list")?.scrollOffset.y, offset != 0 { values.append(("list", EventRecording.number(Double(offset)))) }
         for (index, level) in (menu?.levels ?? []).enumerated() {

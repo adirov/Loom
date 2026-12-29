@@ -9,7 +9,7 @@ pub(crate) struct Cloud {
     splashes: Vec<u8>,
 }
 
-fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
+pub(super) fn codes(text: &str, table: &mut Vec<char>) -> Vec<u8> {
     text.chars()
         .take(256)
         .filter_map(|c| match c as u32 {
@@ -139,21 +139,44 @@ pub(crate) fn masks(
     mask: crate::driver::GlyphMask,
 ) {
     use loom_raster_3d::Glyph;
-    detail.masks.resize(256, None);
-    known.resize(256, '\0');
-    for card in &detail.particles {
-        let code = usize::from(card.code);
+    if detail.particles.is_empty() && detail.grass.is_empty() && detail.glyphs.is_empty() {
+        return;
+    }
+    known.resize(768, '\0');
+    let mut prepare = |code: u8, weight: u8| {
         let shown = match code {
-            0..=32 => continue,
-            33..=127 => char::from(card.code),
-            _ => match table.get(code - 128) {
+            0..=32 => return,
+            33..=127 => char::from(code),
+            _ => match table.get(usize::from(code) - 128) {
                 Some(&shown) => shown,
-                None => continue,
+                None => return,
             },
         };
-        if known[code] != shown {
-            known[code] = shown;
-            detail.masks[code] = mask(shown, [Glyph::WIDTH, Glyph::HEIGHT], false).and_then(|a| Glyph::card(&a, false));
+        let key = usize::from(weight) * 256 + usize::from(code);
+        if known[key] == shown {
+            return;
+        }
+        known[key] = shown;
+        let alpha = mask(shown, [Glyph::WIDTH, Glyph::HEIGHT], weight != 0);
+        if detail.masks.len() <= key {
+            detail.masks.resize(key + 1, None);
+            detail.letters.resize(key + 1, None);
+        }
+        let glyph = alpha.and_then(|a| Glyph::card(&a, weight == 2));
+        detail.masks[key] = glyph.clone();
+        detail.letters[key] = glyph;
+    };
+    for card in &detail.particles {
+        prepare(card.code, 0);
+    }
+    for field in &detail.grass {
+        for blade in &field.blades {
+            prepare(blade.glyph as u8, field.weight);
+        }
+    }
+    for material in &detail.glyphs {
+        for &code in &material.codes {
+            prepare(code, material.weight);
         }
     }
 }

@@ -194,7 +194,7 @@ impl Emitter {
             let names = [cell.input("image")?, fields.input("image")?];
             let art = names.iter().find_map(|name| name.text()).or(image).unwrap_or("");
             let spin = [rules::radians(n("spin", 0.)?), rules::radians(n("spinRange", 0.)?)];
-            if art.ends_with(".sks") || !sprite && !art.is_empty() && spin != [0.; 2] {
+            if art.ends_with(".sks") {
                 return Ok(None);
             }
             cells.push(Cell {
@@ -271,7 +271,7 @@ impl Emitter {
     }
 
     pub(super) fn loops_image(&self) -> bool {
-        self.sprite.is_none() && !self.additive && self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some())
+        self.sprite.is_none() && !self.additive && self.playing && self.burst.is_none() && matches!(self.cells.as_slice(), [cell] if cell.art.is_some() && cell.spin == [0.; 2])
     }
 
     pub(super) fn is_plain(&self) -> bool {

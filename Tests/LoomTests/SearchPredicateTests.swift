@@ -89,7 +89,7 @@ final class SearchPredicateTests: XCTestCase {
         let q = lower(query)
         hits = filter(rows, r => matches(r.text, q))
         """
-    ) throws -> LoomRuntime {
+    ) throws -> LoomTestPage {
         let document = try LoomCompiler.compile("""
         state rows = []
         state query = ""
@@ -107,7 +107,7 @@ final class SearchPredicateTests: XCTestCase {
         }
         Text("x")
         """)
-        return LoomRuntime(document: document, initialState: ["rows": .list(rows)], trust: .app)
+        return LoomTestPage(document: document, initialState: ["rows": .list(rows)], trust: .app)
     }
 
     private func row(_ id: Int, _ text: String, author: String = "", unread: Bool = false) -> Value {
@@ -115,7 +115,7 @@ final class SearchPredicateTests: XCTestCase {
     }
 
     private func search(
-        _ runtime: LoomRuntime,
+        _ runtime: LoomTestPage,
         _ query: String,
         expecting rows: [Value],
         event: String = "run",

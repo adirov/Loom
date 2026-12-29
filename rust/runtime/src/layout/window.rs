@@ -352,11 +352,23 @@ fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
 }
 
 impl PageLayout {
+    pub fn groups_scrolled_rows(&self, scroll: u32) -> bool {
+        let tree = &self.layout.tree;
+        self.lists.iter().any(|&rows| {
+            tree.host(rows).is_some_and(|list| tree.n(list).kind == Kind::List && tree.host(list) == Some(scroll))
+                && !is_grid(tree, rows) && !self.has_headers(rows) && !self.is_left_out(rows, true)
+        })
+    }
+
     pub(super) fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
+        self.list_window(rows, viewport, false)
+    }
+
+    pub(super) fn list_window(&self, rows: u32, viewport: Size, allow_empty: bool) -> Option<Window> {
         let tree = &self.layout.tree;
         let list = tree.host(rows).filter(|_| tree.is_lazy(rows))?;
         let state = tree.rows(rows);
-        if state.count() == 0 || state.offsets.len() != state.count() {
+        if (!allow_empty && state.count() == 0) || state.offsets.len() != state.count() {
             return None;
         }
         let across = tree.n(list).kind == Kind::HList;
@@ -758,13 +770,22 @@ impl PageLayout {
             let margin = self.ahead(rows);
             let opening = self.openings.iter().find(|opening| opening.rows == id);
             let ahead = opening.zip(seen.as_ref()).map_or(margin, |(opening, seen)| opening.reach(margin, seen.length));
-            let next = match (opening.and_then(|opening| opening.next.clone()), &seen) {
+            let mut next = match (opening.and_then(|opening| opening.next.clone()), &seen) {
                 (Some(next), _) => next,
                 (None, Some(seen)) if self.margins.settled && !now.is_empty() => {
                     wanted_step(tree, rows, seen, &now, ahead)
                 }
                 _ => wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead),
             };
+            if let Some(seen) = &seen && !seen.across {
+                let travel = self.scroll_travel(seen.scroll);
+                if travel > 0. {
+                    next.start = next.start.min(first_row(tree, rows, seen.top - travel) as u32);
+                } else if travel < 0. {
+                    let end = seen.top + seen.length - travel;
+                    next.end = next.end.max(tree.rows(rows).offsets.partition_point(|&o| o < end) as u32);
+                }
+            }
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -822,7 +843,6 @@ impl PageLayout {
             built.extend_from_slice(&retained[..split_at]);
             built.extend(now);
             built.extend_from_slice(&retained[split_at..]);
-            let mut next = next;
             if maybe_release {
                 if !kept_ready {
                     self.kept_elements_into(&mut kept, spoken);
@@ -911,7 +931,10 @@ impl PageLayout {
         self.show_rows(session, host, viewport)?;
         if self.frames_only { return Ok(()); }
         for _ in 0..PUBLISHING_ROUNDS {
-            if self.targets.is_empty() || !self.publish(session)? {
+            if self.targets.is_empty() {
+                break;
+            }
+            if !session.run_appearance_handlers(self)? && !self.publish(session)? {
                 break;
             }
             self.show_rows(session, host, viewport)?;

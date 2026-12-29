@@ -9,6 +9,7 @@ use crate::{
 use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage, round_coverage_below};
 
 mod blend;
+mod blur;
 mod glass;
 mod gradients;
 mod layers;

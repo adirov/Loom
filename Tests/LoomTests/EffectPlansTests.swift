@@ -66,7 +66,7 @@ final class EffectPlansTests: XCTestCase {
         XCTAssertEqual(LoomStrokeDash.borderIntervals([6, 0, 4]), [10, 10])
 
         func element(_ source: String) throws -> Element {
-            try LoomRuntime(document: LoomCompiler.compile(source)).root
+            try LoomTestPage(document: LoomCompiler.compile(source)).root
         }
         XCTAssertFalse(try LoomBoxBorder.usesStroke(element("Rect().border(.accent, 2)")))
         XCTAssertTrue(try LoomBoxBorder.usesStroke(element("Rect().border(.accent, 2, dash: [4, 2])")))

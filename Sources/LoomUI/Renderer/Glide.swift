@@ -29,13 +29,9 @@ struct GlideOwner {
     init(screen: Screen) { (self.screen, kind) = (screen, .screen) }
 
     init?(of id: String?, in elements: [String: Element], field: Field?) {
-        if let field {
-            (self.field, kind) = (field, .field)
-        } else if let e = id.flatMap({ elements[$0] }), !e.isPager {
-            (element, kind) = (e, e.kind == .segments ? .titles : .scroll)
-        } else {
-            return nil
-        }
+        if let field { (self.field, kind) = (field, .field); return }
+        guard let id, let e = elements[id], !e.isPager else { return nil }
+        (element, kind) = (e, e.kind == .segments ? .titles : .scroll)
     }
 
     static func step(_ offset: Double, _ limit: Double, by delta: Double) -> (offset: Double, moves: Bool) {
@@ -118,21 +114,14 @@ extension Screen {
     }
 
     public func glide(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
-        guard dx != 0 || dy != 0 else {
-            endGlide()
-            return false
-        }
+        guard dx != 0 || dy != 0 else { endGlide(); return false }
         announce(.wheel(dx: dx, dy: dy, precise: true, momentum: true), at: p)
-        let moves = moveGlide(p, dx: dx, dy: dy)
-        if moves {
-            let started = glideOwner?.time == nil
-            glideOwner?.last = p
-            glideOwner?.time = clock.now
-            if started, let e = glideTarget?.element { glideStarted(e) }
-        } else {
-            glideOwner = nil
-        }
-        return moves
+        guard moveGlide(p, dx: dx, dy: dy) else { glideOwner = nil; return false }
+        let started = glideOwner?.time == nil
+        glideOwner?.last = p
+        glideOwner?.time = clock.now
+        if started, let e = glideTarget?.element { glideStarted(e) }
+        return true
     }
 
     func passesToHost(_ p: CGPoint, _ wheel: HostWheel) -> Bool {
@@ -333,7 +322,7 @@ extension Screen {
 
     @discardableResult
     public func rollWheel() -> Bool {
-        let innerRolls = nested.values.reduce(false) { $1.rollWheel() || $0 }
+        let innerRolls = nested.values.reduce(rollRustWheel()) { $1.rollWheel() || $0 }
         guard let (e, p, rest, hidden, speed, time) = wheelRoll else { return innerRolls }
         guard fieldIsVisible(e) else { wheelRoll = nil; return innerRolls }
         let past = clock.now - time, bend = Self.rollPace * rest - speed, fade = exp(-Self.rollPace * past), left = (rest + bend * past) * fade
@@ -349,7 +338,7 @@ extension Screen {
 
     public func stopWheel() {
         wheelRoll = nil
-        stopRustWheel()
+        rollRustWheel(stopping: true)
         for child in nested.values { child.stopWheel() }
     }
 }
