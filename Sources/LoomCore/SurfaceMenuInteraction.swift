@@ -94,9 +94,7 @@ public struct LoomSurfaceMenu: Sendable {
     public var time: Double { raw.time }
     public let destination: CGRect
     public let rowCount: Int
-    public var isTouching: Bool { raw.touching }
     public var isAtRest: Bool { read(loom_surface_menu_rest) }
-    public var menuRect: CGRect { read(loom_surface_menu_rect).rect }
 
     public init(source: CGRect, destination: CGRect, destinationRadius: Double, rowCount: Int, reducesMotion: Bool = false,
                 settings: LoomSurfaceMenuSettings = LoomSurfaceMenuSettings(), morphSettings: LoomMorphSettings = LoomMorphSettings(), presented: Bool = false) {

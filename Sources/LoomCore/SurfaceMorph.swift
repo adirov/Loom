@@ -104,7 +104,6 @@ public struct LoomMorphSettings: Equatable, Sendable {
     public var sourceKickCarrySpring: LoomDampedSpring { get { LoomDampedSpring(raw.sourceKickCarrySpring) } set { raw.sourceKickCarrySpring = newValue.raw } }
     public var kickFullHeight: Double { get { raw.kickFullHeight } set { raw.kickFullHeight = newValue } }
     public var kickMinimumHeight: Double { get { raw.kickMinimumHeight } set { raw.kickMinimumHeight = newValue } }
-    public func kickShare(height: Double) -> Double { loom_surface_kick_share(raw, height) }
     public static func == (a: Self, b: Self) -> Bool { loom_surface_morph_settings_equal(a.raw, b.raw) }
 }
 

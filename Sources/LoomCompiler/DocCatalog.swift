@@ -40,11 +40,6 @@ public enum LoomDocCatalog {
             kind: LoomDocEntry.Kind(rawValue: function.kind.name) ?? .pure, signature: function.name, summary: function.summary)
     }
 
-    public static func libraryEntry(_ library: LoomLibrary) -> LoomDocEntry {
-        entries(library, function: -2).first ?? LoomDocEntry(name: library.name, category: "Libraries", kind: .library,
-                                                                            signature: library.name, summary: library.summary)
-    }
-
     struct Prelude: Equatable {
         let source, host, docs: String
 

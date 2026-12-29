@@ -119,8 +119,6 @@ public final class SceneDriver3D {
 
     public var wantsClock: Bool { scene.hasTerrainWork || raster.isRough || runs }
 
-    public var movesAlone: Bool { !(ticks && core.config.ticks) && physics == nil && panels == nil && elements.isEmpty && !scene.hasTerrainWork && core.handlers.isDisjoint(with: ["animationEvent", "hover3d"]) }
-
     private var runs: Bool {
         !core.config.paused && (ticks && core.config.ticks || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
