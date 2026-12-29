@@ -3,12 +3,7 @@ import LoomCore
 
 extension LoomView {
     var isPassivePreview: Bool {
-        var parent = superview
-        while let view = parent {
-            if (view as? LoomNativeContainerView)?.surface?.passive == true { return true }
-            parent = view.superview
-        }
-        return false
+        sequence(first: self, next: \.superview).dropFirst().contains { ($0 as? LoomNativeContainerView)?.surface?.passive == true }
     }
 
     func focusables(keeping kept: Element? = nil) -> [Element] { LoomFocusTraversal.order(in: runtime, keeping: kept, isInteractive: isInteractive) }

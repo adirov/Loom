@@ -299,6 +299,7 @@ final class CompilerSymbolScanTests: XCTestCase {
         let typed = [
             ("", "width"), ("wid", "width"), ("width * ", "height"), ("width * hei", "height"), ("max(width, ", "height"), ("shop.cart.size(width, ", "height"),
             ("[width, hei", "height"), ("\"\\(wid", "width"), ("map(range(width), row => row * hei", "height"), ("width > 8 ? width : hei", "height"),
+            ("/* 🗺️ */ \"area: \\(hei", "height"),
         ]
         for header in ["func area(width, height) = ", "func area(width, height) =\n    ", "func area(width, height) -> [string: int]? = "] {
             for (code, parameter) in typed {
@@ -880,8 +881,8 @@ final class CompilerSymbolScanTests: XCTestCase {
             XCTAssertEqual(path, "./mod.loom")
             return LoomModuleSource(id: "mod.loom", text: moduleSource)
         })
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try Document(data: doc.encoded()), trust: .app)
+        rt.flush()
         XCTAssertEqual(rt.value(of: "item"), Value.record(["label": .string("FromModule")]))
     }
 

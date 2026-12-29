@@ -1,14 +1,16 @@
 #![forbid(unsafe_code)]
 use loom_runtime::{
     access::AccessHost,
+    binary::DecodeProfile,
     controls::{
         actions::Tap,
         batch::{Input as Touch, TimedInput},
     },
+    document::decode,
     layout::{
         box_model::Size,
         engine::TextAnswer,
-        page::{TextHost, TextItem},
+        page::{PageLayout, TextHost, TextItem},
         tree::Kind,
     },
     model::{SlotId, Trust},
@@ -176,4 +178,35 @@ fn an_unfocused_field_shows_the_end_it_had_and_reports_its_cleared_text_once() {
     send(&mut page, "both", &[Input::Int(4)]);
     assert_eq!((told(&page), scroll(&page)), (state(4, "new"), 78.));
     assert_eq!(page.take_cleared_tokens(), []);
+}
+
+#[test]
+fn post_show_token_phase_populates_token_scroll_content() {
+    let hex = include_str!("fixtures/token-typing.txt").lines().nth(3).unwrap();
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut session = loom_runtime::session::Session::open(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+    )
+    .unwrap();
+    let mut layout = PageLayout::default();
+    let mut host = Host;
+    let viewport = Size { width: 200., height: 400. };
+    let field = session
+        .instances()
+        .iter()
+        .position(|node| node.kind == Kind::TokenField as u8)
+        .unwrap();
+
+    session.show(&mut layout, &mut host, viewport).unwrap();
+    layout.follow_tokens(&mut session, &mut host, viewport, 1).unwrap();
+    session.step(&[Event::Handler("add", &[])]).unwrap();
+    session.show(&mut layout, &mut host, viewport).unwrap();
+    layout.follow_tokens(&mut session, &mut host, viewport, 1).unwrap();
+
+    let content = layout.layout.tree.content(layout.element(field).unwrap());
+    assert!(content.height > 0., "token content was not measured: {content:?}");
 }

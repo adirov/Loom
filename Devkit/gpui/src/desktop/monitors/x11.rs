@@ -74,6 +74,14 @@ fn work(monitor: LoomArea, alone: bool, own: &[LoomArea], shared: Option<LoomAre
     largest(own.iter().copied(), monitor).map(|index| own[index]).or(shared.filter(|_| alone)).unwrap_or(monitor)
 }
 
+fn resolve_monitor_name<E>(atom: Atom, lookup: impl FnOnce(Atom) -> Result<Vec<u8>, E>) -> Result<String, E> {
+    if atom == x11rb::NONE {
+        Ok(String::new())
+    } else {
+        lookup(atom).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
 impl Screen {
     fn atom(&self, name: &str) -> Result<Atom, ReplyError> {
         Ok(self.connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
@@ -124,7 +132,7 @@ impl Screen {
         let bounds: Vec<_> = found.iter().map(|m| area(m.x, m.y, m.width, m.height)).collect();
         let mut monitors = Vec::new();
         for (index, info) in found.iter().enumerate() {
-            let name = self.connection.get_atom_name(info.name)?.reply()?.name;
+            let name = resolve_monitor_name(info.name, |atom| Ok::<_, ReplyError>(self.connection.get_atom_name(atom)?.reply()?.name))?;
             let monitor = LoomMonitor {
                 bounds: logical(bounds[index], scale),
                 work: logical(work(bounds[index], found.len() == 1, &own, shared), scale),
@@ -132,7 +140,7 @@ impl Screen {
                 refresh: self.refresh(info, &modes).unwrap_or(0.),
                 primary: info.primary,
             };
-            monitors.push((String::from_utf8_lossy(&name).into_owned(), monitor));
+            monitors.push((name, monitor));
         }
         Ok(monitors)
     }
@@ -185,7 +193,7 @@ pub fn connect(changes: Changes) -> Option<Screen> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoomArea, ModeInfo, MonitorInfo, area, areas, connect, density, largest, logical, rate, work};
+    use super::{LoomArea, ModeInfo, MonitorInfo, area, areas, connect, density, largest, logical, rate, resolve_monitor_name, work};
     use futures::channel::mpsc::{self, TryRecvError};
     use std::{
         thread,
@@ -255,6 +263,40 @@ mod tests {
         assert_eq!(sized(3840, 2160, (597, 336)), Some(1.6666666666666667));
         assert_eq!(sized(1920, 1080, (600, 340)), Some(1.));
         assert_eq!(sized(1920, 1080, (0, 0)), None);
+    }
+
+    #[test]
+    fn none_monitor_name_maps_to_empty_without_lookup() {
+        let mut called = false;
+        let name = resolve_monitor_name(x11rb::NONE, |_| {
+            called = true;
+            Err::<Vec<u8>, _>("unexpected lookup")
+        });
+        assert_eq!(name, Ok(String::new()));
+        assert!(!called);
+    }
+
+    #[test]
+    fn nonzero_monitor_name_decodes_lossily() {
+        let mut requested = None;
+        let name = resolve_monitor_name(42, |atom| {
+            requested = Some(atom);
+            Ok::<_, &str>(b"DP-1".to_vec())
+        });
+        assert_eq!(name, Ok("DP-1".into()));
+        assert_eq!(requested, Some(42));
+
+        let lossy = resolve_monitor_name(43, |_| Ok::<_, &str>(b"DP-\xff".to_vec()));
+        assert_eq!(lossy, Ok("DP-\u{FFFD}".into()));
+    }
+
+    #[test]
+    fn nonzero_monitor_name_lookup_error_propagates() {
+        let name = resolve_monitor_name(42, |atom| {
+            assert_ne!(atom, x11rb::NONE);
+            Err("bad atom")
+        });
+        assert_eq!(name, Err("bad atom"));
     }
 
     #[test]

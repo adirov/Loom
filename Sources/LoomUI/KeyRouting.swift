@@ -12,9 +12,4 @@ extension LoomView {
         guard let event, event.eventKind == .keyDown, let window, event.eventWindow === window else { return nil }
         return event
     }
-
-    func focusTakesKey(_ name: String) -> Bool {
-        guard let e = focused else { return false }
-        return LoomFocusedControlKey.action(for: name, on: e) != nil
-    }
 }

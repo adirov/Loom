@@ -234,10 +234,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     private(set) var sprites: [ObjectIdentifier: Element] = [:]
     private var fieldLayers: [ObjectIdentifier: FieldLayer] = [:]
     var inputsChanged = false
-    func firstInput() -> Element? {
-        guard !fieldLayers.isEmpty, var field = answer([.string("firstEditor")]) else { return nil }
-        return field.integer(8).flatMap(fieldOwner)
-    }
     func inputLayer(_ e: Element) -> FieldLayer? { fieldLayers[ObjectIdentifier(e)] }
     func hostedInput(for e: Element) -> Element? {
         guard NodeKind.pageEditors.contains(e.kind), !fieldLayers.isEmpty else { return nil }
@@ -309,8 +305,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     func forgetMediaSlots(keepingDetached: Bool = false) {
-        for slot in borrowedSlots { slot.restore() }
-        borrowedSlots.removeAll()
+        borrowedSlots.removeAll { slot in
+            if keepingDetached, fieldLayers[ObjectIdentifier(slot.element)] != nil { return false }
+            slot.restore()
+            return true
+        }
         if keepingDetached { return }
         for control in movedMedia.values { view.applyNativePose(.identity, to: control) }
         movedMedia.removeAll()
@@ -858,7 +857,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         session.owner = self
         page = session.handle
         if view.structuralAnimation > 0 { session.setStructuralAnimation(view.structuralAnimation) }
-        if view.listMoveBackdrop != nil { view.configureRowMoves() }
+        if view.listMoveBackdrop != nil || view.rigidListRows { view.configureRowMoves() }
         return session.render(surfaceValues(current), [], theme: (colors, wallpaper))
     }
 
@@ -1285,22 +1284,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return lifted
     }
 
-    final class BorrowedLayer {
-        let row: String
-        let part: (node: UInt32, index: UInt32)?
-
-        init(_ source: Element, part element: Element? = nil) {
-            row = source.style.id
-            guard let element else { part = nil; return }
-            var index: UInt32 = 0, found = false
-            source.forEachDescendant { child in
-                if child === element { found = true }
-                else if !found && child.node == element.node { index += 1 }
-            }
-            part = (UInt32(bitPattern: element.node), index)
-        }
-    }
-
     func pane(_ id: String) -> LoomLayer? {
         flushPendingSync()
         guard var reply = observe([.string("namedGlass"), .string(id)]) else { return nil }
@@ -1313,14 +1296,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     func drawnText(_ id: String) -> TextBox? {
         layers(id: id).lazy.compactMap(LoomMacKeptPaint).compactMap { ($0 as? PaintedText)?.box ?? ($0 as? (LiveTextLayer, TextBox))?.1 }.first
     }
-    func layers(id: String) -> [CALayer] { layers(id: id, part: nil) }
+    func layers(id: String) -> [CALayer] { flushPendingSync(); return id.isEmpty ? [] : layers(.string(id)) }
 
-    private func layers(id: String, part: (node: UInt32, index: UInt32)?) -> [CALayer] {
-        guard !id.isEmpty, let page else { return [] }
-        flushPendingSync()
-        guard var reply = observe([.string("namedLayer"), .string(id)]), let key = reply.integer(8),
+    private func layers(_ target: Value) -> [CALayer] {
+        guard let page, var reply = observe([.string("namedLayer"), target]), let key = reply.integer(8),
               let node = reply.integer(4), let name = reply.integer(4) else { return [] }
-        if let part { return display.layers(page: page.id, node: part.node, ordinal: UInt32(name) & ~4095 | part.index & 4095) }
         if LoomFlights.landings.contains(where: { $0.view === view && $0.identity == key }) { return [] }
         if let pin = pagePins[key], let layer = pinnedLayers[ObjectIdentifier(pin)] { return [layer] }
         return display.layers(page: page.id, node: UInt32(node), ordinal: UInt32(name))
@@ -1341,8 +1321,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         var wanted = Set<ObjectIdentifier>(), layers: [ObjectIdentifier: [CALayer]] = [:]
         for row in rows {
             let key = ObjectIdentifier(row)
-            if let borrowed = row.renderObject as? BorrowedLayer {
-                layers[key] = self.layers(id: borrowed.row, part: borrowed.part)
+            if let borrowed = row.renderObject as? LoomRowReference {
+                layers[key] = self.layers(.list(borrowed.handle))
             } else if row.parent == nil, row !== view.runtime.root, !row.style.id.isEmpty {
                 layers[key] = self.layers(id: row.style.id)
             } else { wanted.insert(key) }
@@ -1454,7 +1434,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     var hasScrolls: Bool { !places.isEmpty }
     var liveScrolls: [Element] { places.compactMap(\.element) }
     func displayFrame(_ e: Element) -> CGRect? {
-        if e === openingAnchor || e.renderObject is BorrowedLayer { return e.frame }
+        if e === openingAnchor || e.renderObject is LoomRowReference { return e.frame }
         guard isLive, !isWorking, view.rustDeferredLayout else { return nil }
         if e.kind.isScroll { return shownFrame(of: e) }
         if e.parent == nil, let id = lentIdentity(e) {
@@ -2117,44 +2097,40 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         guard let target, let id = identity ?? lentIdentity(target) else { tabTarget = nil; return }
         (tabTarget, tabIdentity) = (target, .int(Int(truncatingIfNeeded: id)))
     }
-    func tabRing(refresh: Bool = false) -> (frame: CGRect, radius: CGFloat)? {
-        guard let row = tabTarget, let id = tabIdentity.asInt else { return nil }
+    func tabRing() -> (frame: CGRect, radius: CGFloat)? {
+        guard tabTarget != nil else { return nil }
         let offset = liveSlide()
         guard var r = observe([.string("tabRing"), tabIdentity, offset.scroll, .double(offset.distance)]), let index = r.count() else { return nil }
-        guard index != UInt32.max, !refresh || inputTarget(node: Int(row.node), index: index, identity: UInt64(truncatingIfNeeded: id), keeping: row) === row else { view.focus(nil); return nil }
+        guard index != UInt32.max else { view.focus(nil); return nil }
         guard let frame = r.rect(), let radius = r.double() else { return nil }
         return (frame, CGFloat(radius))
     }
+    func keyIdentity(_ e: Element) -> Value? { e === tabTarget ? tabIdentity : mountKey(e).map { .int(Int(truncatingIfNeeded: $0)) } }
     func focusKey(_ name: String, repeats: Bool) {
-        guard let target = view.focused, let session = view.runtime.pageSession, session.handle === page,
-              let id = target === tabTarget ? tabIdentity.asInt : mountKey(target).map({ Int(truncatingIfNeeded: $0) }),
-              session.accept([.string("focusKey"), .int(id), .string(name), .bool(repeats)]) != nil else { return }
+        guard let id = view.focusHandle, let session = view.runtime.pageSession, session.handle === page,
+              session.accept([.string("focusKey"), id, .string(name), .bool(repeats)]) != nil else { return }
         if name == "escape" { view.focus(nil) }
         view.updateNow()
     }
-    private func focusAddress(_ e: Element) -> Value? { e === tabTarget ? tabIdentity : address(e).map(Value.list) }
     func stepIndex(_ e: Element, by delta: Int) -> Int? {
-        guard let target = focusAddress(e), var reply = answer([.string("stepIndex"), target, .int(delta)], allowsPending: true) else { return nil }
+        guard let target = keyIdentity(e) ?? address(e).map(Value.list), var reply = answer([.string("stepIndex"), target, .int(delta)], allowsPending: true) else { return nil }
         return reply.count()
     }
-    private func fieldOwner(_ identity: UInt64) -> Element? {
+    func fieldOwner(_ identity: UInt64) -> Element? {
         (drawn[identity << 8 | UInt64(LoomMacResource.control.rawValue)]?.layer as? FieldLayer)?.owner
     }
-    func nextFocus(forward: Bool, from matches: (Element) -> Bool) -> Element? {
-        guard let key = drawn.first(where: { ($0.value.layer as? FieldLayer)?.owner.map(matches) == true })?.key else { return nil }
-        return view.nextTab(forward, .int(Int(truncatingIfNeeded: key >> 8))).flatMap { fieldOwner($0.id) ?? inputTarget(node: $0.node, index: $0.index, identity: $0.id, keeping: nil) }
+    func fieldIdentity(matching matches: (Element) -> Bool) -> UInt64? {
+        drawn.first { ($0.value.layer as? FieldLayer)?.owner.map(matches) == true }.map { $0.key >> 8 }
     }
     func tab(forward: Bool) {
         flushPendingSync()
         settleSlide()
-        let from = view.focused.flatMap(focusAddress)
-        guard view.focused == nil || from != nil, var next = view.nextTab(forward, from ?? .null),
-              let row = fieldOwner(next.id) ?? inputTarget(node: next.node, index: next.index, identity: next.id, keeping: nil) else { return }
+        guard let from = view.focusHandle, var next = view.nextTab(.bool(forward), from) else { return }
         while !next.scrolls.isAtEnd {
             guard let id = next.scrolls.count(), let delta = next.scrolls.double(), let scroll = places.first(where: { $0.instance == id })?.element else { return }
             if scroll.kind == .hscroll { view.scroll(scroll, byX: delta) } else { view.scroll(scroll, by: delta) }
         }
-        view.applyFocus(row, identity: next.id)
+        view.applyFocus(next.element, identity: next.id)
         settleSlide()
     }
     private func segmentInfo(_ e: Element) -> (frame: CGRect, slots: [CGRect])? {
@@ -2472,21 +2448,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return Self.adoptFrame(view.runtime.root, &reader) && reader.isAtEnd
     }
 
-    func rowTree(_ id: String) -> Element? {
-        guard var reply = answer([.string("rowTree"), .string(id)], geometry: true, allowsPending: true, awake: true), let frame = reply.rect() else { return nil }
-        guard let row = view.readPageTree(&reply, pose: { LoomView.notePose($0, LoomView.localPose($0) != nil) }) else { return nil }
-        row.adoptSlot(frame, under: nil)
-        row.renderObject = BorrowedLayer(row)
-        return row
-    }
-
-    func motionRow(_ id: String) -> Element? {
-        guard var reply = answer([.string("motionRow"), .string(id)], geometry: true, allowsPending: true, awake: true),
-              let node = reply.integer(4), let frame = reply.rect(), let row = view.readTarget(&reply, node: Int(node), inspecting: true) else { return nil }
-        row.adoptSlot(frame, under: nil)
-        row.renderObject = BorrowedLayer(row)
-        return row
-    }
+    func motionRow(_ id: String) -> Element? { view.rowTarget([.string("motionRow"), .string(id), .null]) }
     func frame(of id: String) -> CGRect? { id.isEmpty ? nil : openingFrame(id) ?? page?.pageRect(id, false, true) }
     func rect(of id: String, skipHidden: Bool) -> CGRect? {
         guard isLive, !isWorking, !id.isEmpty else { return nil }
@@ -2515,8 +2477,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
     func holdPosition(_ position: LoomView.LoomScrollPosition?, _ scroll: Element?, _ update: Bool, _ once: Bool) {
         let instance = scroll.flatMap { e in places.first { $0.element === e }?.instance }; guard scroll == nil || instance != nil else { return }
-        guard let position, let instance else { _ = observe([.string("releaseRow"), .int(instance ?? -1)]); return }
-        guard observe([.string("holdRow"), .int(instance), position.key, .double(position.offset), .bool(once)]) != nil else { return }
+        let args = position.map { [$0.key, Value.double($0.offset), .bool(once)] } ?? []
+        guard view.runtime.pageSession?.request([.string("holdRow"), instance.map(Value.int) ?? .null] + args) != nil, position != nil else { return }
         scrollingToRow = true
         if update { sync(.scroll); flushPendingSync() }
     }
@@ -2524,7 +2486,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         flushPendingSync()
         guard view.rustDeferredLayout, let place = places.first(where: { $0.element === scroll }) else { return nil }
         if let pinTable, pinTable.scroll == place.instance { return pinTable.rows }
-        guard let rows = LoomPinRows(answer([.string("pinRows"), .int(place.instance)])) else { return nil }
+        guard let rows = LoomPinRows(observe([.string("pinRows"), .int(place.instance), .string("mounted")]), mounted: true) else { return nil }
         pinTable = (place.instance, rows)
         return rows
     }

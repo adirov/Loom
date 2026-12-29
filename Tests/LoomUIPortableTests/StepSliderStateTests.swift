@@ -15,32 +15,6 @@ final class StepSliderStateTests: XCTestCase {
         state.press(at: CGPoint(x: geometry.center(step), y: 47), in: geometry, lifts: true, reduceMotion: reduceMotion, time: time)
     }
 
-    func testTheSettleCurveOvershootsOnceAndEndsOnTheStep() {
-        let settle = LoomStepSliderSettle(from: 1, to: 3, begin: 10)
-        let positions = settle.positions
-        XCTAssertEqual(positions.first, 1)
-        XCTAssertEqual(positions.last, 3)
-        let peak = positions.max() ?? 0
-        XCTAssertGreaterThan(peak, 3.002)
-        XCTAssertLessThan(peak, 3.02)
-        XCTAssertEqual(settle.position(at: 9), 1)
-        XCTAssertEqual(settle.position(at: 10 + 0.35 / 2), positions[30], accuracy: 1e-6)
-        XCTAssertEqual(settle.position(at: 11), 3)
-    }
-
-    func testDotsChangeColorWhenTheThumbPassesThem() throws {
-        let forward = LoomStepSliderSettle(from: 0, to: 2, begin: 0)
-        XCTAssertNil(forward.dotTrack(0))
-        XCTAssertNil(forward.dotTrack(3))
-        let near = try XCTUnwrap(forward.dotTrack(1)), far = try XCTUnwrap(forward.dotTrack(2))
-        XCTAssertEqual(near.passed, [false, true])
-        XCTAssertEqual(near.times.count, 3)
-        XCTAssertEqual(near.times.first, 0)
-        XCTAssertEqual(near.times.last, 1)
-        XCTAssertLessThan(near.times[1], far.times[1])
-        XCTAssertEqual(LoomStepSliderSettle(from: 2, to: 0, begin: 0).dotTrack(1)?.passed, [true, false])
-    }
-
     func testAPressMovesTheThumbToThePointerAndAReleaseToTheNearestStep() throws {
         var state = shown()
         XCTAssertNil(state.press(at: CGPoint(x: 200, y: 8), in: geometry, lifts: true, reduceMotion: false, time: 10))

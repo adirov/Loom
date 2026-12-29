@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomTextBaseline {
@@ -53,10 +54,7 @@ public enum LoomTextBaseline {
     }
 
     private static func alignedLift(_ font: LoomFont, lineHeight: CGFloat, spacing: CGFloat, matching reference: LoomFont) -> CGFloat {
-        let systemHeight = LoomTextBaseline.lineHeight(reference)
-        let systemSpacing = spacing == LoomTextBaseline.spacing(lineHeight: lineHeight) ? LoomTextBaseline.spacing(lineHeight: systemHeight) : spacing
-        let systemCapCentre = systemHeight - systemSpacing * 2 - capHeight(reference) / 2 - (systemHeight + systemSpacing) / 2
-        let baseline = ((lineHeight + spacing) / 2 + systemCapCentre + capHeight(font) / 2).rounded()
-        return baseline - (lineHeight - spacing * 2)
+        CGFloat(loom_label_lift(Double(lineHeight), Double(spacing), Double(capHeight(font)),
+                               Double(Self.lineHeight(reference)), Double(capHeight(reference))))
     }
 }

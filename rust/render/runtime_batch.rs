@@ -213,6 +213,18 @@ pub(super) fn draw(
             stage(|s| batch.quad(s, q, 1.))
         }
     };
+    let blinking = |batch: &mut Batch<'_>, clock: loom_render::runtime::HostedBlink, q| {
+        let separate = opacity == 1. && (batch.depth == 0 || !batch.keeps_wholes) && batch.blend.is_none() && exact.is_none_or(Affine::straight);
+        let start = stage(|s| (separate && s.can_play()).then_some(s.frame.items.len()));
+        let (shown, wait) = clock.sample(0.);
+        if start.is_some() || shown { quad(batch, q)?; }
+        if let Some(start) = start {
+            stage(|s| s.put_blink(start, clock));
+        } else {
+            crate::desktop::window::ask(wait);
+        }
+        Ok(())
+    };
     for &op in ops {
         if matches!(op, Op::Stroke { .. })
             && let Some(list) = resources.border(layer)?
@@ -381,11 +393,12 @@ pub(super) fn draw(
                 let field = resources.layout().and_then(|layout| {
                     desktop_field::paint(layout, layer, clip?, op, lines)
                 });
-                let (under, over) = field.as_deref().and_then(|ops| {
+                let (under, over) = field.as_ref().and_then(|(ops, _)| {
                     let index = ops.iter().position(|item| matches!(item, Op::Text { .. }))?;
                     Some((&ops[..index], &ops[index + 1..]))
                 }).unwrap_or_default();
-                batch.spend(under.len() + over.len())?;
+                let caret = field.as_ref().and_then(|(_, caret)| *caret);
+                batch.spend(under.len() + over.len() + usize::from(caret.is_some()))?;
                 let fills = |batch: &mut Batch<'_>, ops: &[Op]| {
                     ops.iter().try_for_each(|&op| {
                         quad(batch, rectangle(op, opacity).ok_or(Error::Geometry)?)
@@ -592,7 +605,11 @@ pub(super) fn draw(
                         })?;
                     }
                     marks(batch, backgrounds, true, opacity)
-                }).and_then(|_| fills(batch, over));
+                }).and_then(|_| fills(batch, over)).and_then(|_| {
+                    let Some((op, phase)) = caret else { return Ok(()) };
+                    let q = rectangle(op, opacity).ok_or(Error::Geometry)?;
+                    blinking(batch, loom_render::runtime::HostedBlink { color: q.color, elapsed: phase, interval: 0.5 }, q)
+                });
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }
@@ -670,6 +687,11 @@ pub(super) fn draw(
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),
         }
     }
+    if let Some(blink) = resources.hosted_blink(layer.instance) {
+        batch.spend(1)?;
+        let shape = BoxShape { frame: layer.frame, ..Default::default() };
+        return blinking(batch, blink, Quad { shape, color: super::faded(blink.color, opacity), ..Default::default() });
+    }
     if let Some(dust) = resources.hosted_dust(layer.instance) {
         let count = dust.count()?;
         batch.spend(count)?;
@@ -710,14 +732,14 @@ pub(super) fn draw(
         batch.spend(page.display.ops.len())?;
         loom_render::runtime::Input::Runtime(page).validate()?;
         let t = exact.unwrap_or(Affine::IDENTITY);
-        let [x, y] = page.resources.presented_origin();
+        let part = resources.hosted_part(layer.instance);
+        let [x, y] = part.map_or_else(|| page.resources.presented_origin(), |part| part.origin);
         let origin = Affine {
             tx: layer.frame.x + x,
             ty: layer.frame.y + y,
             ..Affine::IDENTITY
         }
         .then(t);
-        let part = resources.hosted_part(layer.instance);
         let raised = part.is_some_and(|slice| slice.hides(loom_render::planes::CONTENT));
         batch.host_path.push(layer.instance);
         if !raised && page.display.drawing().is_some_and(|scene| scene.airborne > 0) {
@@ -812,6 +834,7 @@ pub(super) fn drawing(
         nested.draw(list.commands, opacity)?;
     }
     batch.remaining = nested.remaining;
+    batch.grouped_images.get_mut().extend(nested.grouped_images.into_inner());
     batch.wholes.append(&mut nested.wholes);
     Ok(())
 }

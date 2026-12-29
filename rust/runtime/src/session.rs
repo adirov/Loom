@@ -2402,6 +2402,28 @@ impl<'a> Session<'a> {
                     return Err(error);
                 }
             };
+            let answers_only = reuse
+                && matches!(&update, Some(Some(update)) if update.is_empty())
+                && next.written.is_empty()
+                && events.iter().all(|event| {
+                    matches!(event, Event::Handler(..) | Event::Action(..) | Event::ActionFor(..) | Event::UserAction(..))
+                })
+                && self.frame.animation_ms == 0
+                && next.animation_ms == 0
+                && next.timers.scheduled_as(&self.frame.timers)
+                && !self.settled.is_due(next.arena.used_bytes())
+                && next
+                    .effects
+                    .get(if self.projecting { self.frame.effects.len() } else { 0 }..)
+                    .is_some_and(|queued| {
+                        !queued.is_empty() && queued.iter().all(|effect| matches!(effect, Effect::Emit { .. }))
+                    });
+            if answers_only {
+                self.frame.trade_values(&mut next);
+                self.frame.trade_outcome(&mut next);
+                self.spare = Tables::of(next);
+                return Ok(());
+            }
             if reuse && update.is_none() {
                 next.compare_tree(&mut self.frame, &self.document.constants, known, &mut self.places);
                 if self.places.capacity() > 2048 {

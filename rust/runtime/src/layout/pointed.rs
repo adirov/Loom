@@ -1,6 +1,7 @@
 use super::page::PageLayout;
 use super::style::flag;
 use super::tree::{Kind, NIL};
+use crate::builtins::color::Color;
 use crate::display::Paint;
 use crate::identity::InstanceId;
 use crate::model::Value;
@@ -88,19 +89,20 @@ impl PageLayout {
         let id = Some(instance.identity);
         if (pointed.pressed == id || pointed.colored == id) && values.text(value(props, PATH))?.is_empty() {
             let mut ink = None;
+            let press = Color::named(values, value(props, PRESS_COLOR))?;
             if pointed.pressed == id
-                && let Value::String(name) = value(props, PRESS_COLOR)
+                && let Some(name) = press
             {
                 let theme = &mut self.theme;
-                ink = Some(theme.ink(values.string(name)?, false).shown().unwrap_or_else(|| theme.ink("highlight", false)));
+                ink = Some(theme.ink(name, false).shown().unwrap_or_else(|| theme.ink("highlight", false)));
             }
             if ink.is_none()
                 && pointed.colored == id
                 && !values.truth(value(props, DISABLED))?
             {
-                if let Value::String(name) = value(props, HOVER_COLOR) {
-                    ink = self.theme.ink(values.string(name)?, false).shown();
-                } else if self.button_feedback.hover && value(props, PRESS_COLOR) == Value::Null
+                if let Some(name) = Color::named(values, value(props, HOVER_COLOR))? {
+                    ink = self.theme.ink(name, false).shown();
+                } else if self.button_feedback.hover && press.is_none()
                     && self.button_feedback.applies(session, kind, props)?
                 {
                     ink = self.theme.ink("highlight", false).shown();
@@ -158,7 +160,7 @@ impl PageLayout {
             return (kind == Kind::Image).then(|| (29, value(props, image)));
         }
         let color = value(props, tint);
-        matches!(color, Value::String(_)).then_some((if kind == Kind::Image { 50 } else { 18 }, color))
+        Color::named(session.values(), color).ok()?.map(|_| (if kind == Kind::Image { 50 } else { 18 }, color))
     }
 
     pub(crate) fn point(&mut self, session: &Session<'_>, pointed: Pointed) -> Result<()> {

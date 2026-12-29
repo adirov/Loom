@@ -72,7 +72,7 @@ pub fn after_removing(index: usize, count: usize) -> Action {
 
 #[derive(Default)]
 pub struct Caret {
-    forward: bool,
+    pub forward: bool,
 }
 impl Caret {
     pub fn moved(&mut self, previous: Option<Range<usize>>, selection: Range<usize>) {
@@ -103,6 +103,7 @@ impl Caret {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Ink {
     Accent,
     AccentSelected,
@@ -160,6 +161,51 @@ pub fn read(
     }))
 }
 
+const SMALL_LIST: usize = 64;
+
+enum IdIndex<'a> {
+    Sorted(&'a [i64]),
+    Set(&'a HashSet<i64>),
+}
+
+impl<'a> IdIndex<'a> {
+    fn new(
+        ids: impl ExactSizeIterator<Item = i64>,
+        buffer: &'a mut [i64; SMALL_LIST],
+        set: &'a mut HashSet<i64>,
+    ) -> Self {
+        if let Some(keys) = buffer.get_mut(..ids.len()) {
+            for (key, id) in keys.iter_mut().zip(ids) {
+                *key = id;
+            }
+            keys.sort_unstable();
+            Self::Sorted(keys)
+        } else {
+            set.clear();
+            set.extend(ids);
+            Self::Set(set)
+        }
+    }
+
+    fn contains(&self, id: i64) -> bool {
+        match self {
+            Self::Sorted(keys) => keys.binary_search(&id).is_ok(),
+            Self::Set(keys) => keys.contains(&id),
+        }
+    }
+
+    fn missing(&self, ids: impl Iterator<Item = i64>, out: &mut Vec<usize>) {
+        out.extend(ids.enumerate().filter_map(|(i, id)| (!self.contains(id)).then_some(i)));
+    }
+
+    fn unique(&self, count: usize) -> bool {
+        match self {
+            Self::Sorted(keys) => keys.windows(2).all(|pair| pair[0] != pair[1]),
+            Self::Set(keys) => keys.len() == count,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Difference {
     old: HashSet<i64>,
@@ -170,37 +216,47 @@ pub struct Difference {
 }
 impl Difference {
     pub fn update<T: PartialEq>(&mut self, old: &[Token<T>], new: &[Token<T>]) {
+        self.update_by(old, new, |t| t.id, new.starts_with(old));
+    }
+
+    pub fn update_ids(&mut self, old: &[i64], new: &[i64], same_prefix: bool) {
+        self.update_by(old, new, |id| *id, same_prefix);
+    }
+
+    fn update_by<T>(&mut self, old: &[T], new: &[T], id: fn(&T) -> i64, same_prefix: bool) {
         self.added.clear();
         self.removed.clear();
         self.rearranged = false;
-        if old == new {
+        if same_prefix && old.len() == new.len() {
             return;
         }
-        self.old.clear();
-        self.old.extend(old.iter().map(|t| t.id));
-        self.new.clear();
-        self.new.extend(new.iter().map(|t| t.id));
-        self.added.extend(
-            new.iter()
-                .enumerate()
-                .filter_map(|(i, t)| (!self.old.contains(&t.id)).then_some(i)),
-        );
-        self.removed.extend(
-            old.iter()
-                .enumerate()
-                .filter_map(|(i, t)| (!self.new.contains(&t.id)).then_some(i)),
-        );
-        self.rearranged = self.old.len() == old.len()
-            && self.new.len() == new.len()
+        let mut before = [0; SMALL_LIST];
+        let mut after = [0; SMALL_LIST];
+        let known = IdIndex::new(old.iter().map(id), &mut before, &mut self.old);
+        let kept = IdIndex::new(new.iter().map(id), &mut after, &mut self.new);
+        known.missing(new.iter().map(id), &mut self.added);
+        kept.missing(old.iter().map(id), &mut self.removed);
+        self.rearranged = !same_prefix
             && old.len() + self.added.len() == new.len()
-            && old
-                .iter()
-                .chain(self.added.iter().map(|&i| &new[i]))
-                .ne(new.iter());
+            && known.unique(old.len())
+            && kept.unique(new.len());
+    }
+
+    pub fn removed_ids(old: &[i64], new: &[i64]) -> Vec<usize> {
+        if new.starts_with(old) {
+            return Vec::new();
+        }
+        let mut buffer = [0; SMALL_LIST];
+        let mut set = HashSet::new();
+        let kept = IdIndex::new(new.iter().copied(), &mut buffer, &mut set);
+        let mut removed = Vec::new();
+        kept.missing(old.iter().copied(), &mut removed);
+        removed
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum TextChange {
     None,
     Show,
@@ -225,8 +281,10 @@ impl Field {
         true
     }
     pub fn text(&mut self, text: &str, shown: &str) -> TextChange {
-        let changed = self.typed(text);
-        if text == shown {
+        Self::text_change(self.typed(text), text == shown)
+    }
+    pub fn text_change(changed: bool, matches: bool) -> TextChange {
+        if matches {
             TextChange::None
         } else if changed {
             TextChange::Show
@@ -313,12 +371,15 @@ pub struct Press {
     pressed: Option<Hit>,
 }
 impl Press {
+    pub fn focuses(hit: bool, enabled: bool, placeholder: bool) -> bool {
+        enabled && !hit && placeholder
+    }
     pub fn press(&mut self, hit: Option<Hit>, enabled: bool, placeholder: bool) -> bool {
         if !enabled {
             return false;
         }
         self.pressed = hit;
-        hit.is_none() && placeholder
+        Self::focuses(hit.is_some(), enabled, placeholder)
     }
     pub fn cancel(&mut self) {
         self.pressed = None;
@@ -329,6 +390,9 @@ impl Press {
             return None;
         }
         let hit = hit()?;
+        Self::click(pressed, hit)
+    }
+    pub fn click(pressed: Hit, hit: Hit) -> Option<Click> {
         if hit.token != pressed.token {
             return None;
         }
@@ -449,6 +513,20 @@ pub struct Flow {
     pub height: f64,
 }
 
+pub fn advance(mut end: Point, item: f64, next: Option<f64>, width: f64) -> Point {
+    end.x += item + 5.;
+    let next = next.unwrap_or_else(|| 80f64.min(width / 3.));
+    if width - (end.x + next + 5.) < 5. {
+        end.x = 5.;
+        end.y += 26.;
+    }
+    end
+}
+
+pub fn content_height(end: Point) -> f64 {
+    (end.y + 26.).max(30.)
+}
+
 pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
     let mut origins = Vec::with_capacity(if measure { 0 } else { widths.len() });
     let mut end = Point { x: 5., y: 4. };
@@ -456,23 +534,15 @@ pub fn flow(widths: &[f64], width: f64, measure: bool) -> Flow {
         if !measure {
             origins.push(end);
         }
-        end.x += item + 5.;
-        let next = widths
-            .get(i + 1)
-            .copied()
-            .unwrap_or_else(|| 80f64.min(width / 3.));
-        if width - (end.x + next + 5.) < 5. {
-            end.x = 5.;
-            end.y += 26.;
-            if measure && end.y + 26. >= 108. {
-                break;
-            }
+        end = advance(end, item, widths.get(i + 1).copied(), width);
+        if measure && content_height(end) >= 108. {
+            break;
         }
     }
     Flow {
         origins,
         end,
-        height: (end.y + 26.).max(30.),
+        height: content_height(end),
     }
 }
 

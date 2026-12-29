@@ -37,6 +37,32 @@ impl BaselineFont<'_> {
     }
 }
 
+pub fn visual_order<T: Copy + Into<isize>>(levels: &[T], order: &mut [usize]) {
+    assert_eq!(levels.len(), order.len());
+    for (i, slot) in order.iter_mut().enumerate() {
+        *slot = i;
+    }
+    let mut level = levels.iter().copied().map(Into::<isize>::into).max().unwrap_or(0);
+    while level > 0 {
+        let next = levels.iter().copied().map(Into::<isize>::into).filter(|&n| n < level).max().unwrap_or(0).max(0);
+        if (level - next) % 2 == 1 {
+            let mut i = 0;
+            while i < order.len() {
+                if levels[order[i]].into() < level {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < order.len() && levels[order[i]].into() >= level {
+                    i += 1;
+                }
+                order[start..i].reverse();
+            }
+        }
+        level = next;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct LineGrid {
     height: f64,

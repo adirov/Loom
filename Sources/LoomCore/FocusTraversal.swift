@@ -16,19 +16,13 @@ public enum LoomFocusTraversal {
             }
             if e.kind == .fits || e.isPager {
                 if let chosen = selectedChild(of: e) { visit(chosen, silent: silent) }
-            } else if e.lazyRows != nil {
-                for child in e.children.sorted(by: { rowIndex($0) < rowIndex($1) }) { visit(child, silent: silent) }
-            } else {
-                for child in e.children { visit(child, silent: silent) }
+                return
             }
+            let children = e.lazyRows == nil ? e.children : e.children.sorted { rowIndex($0) < rowIndex($1) }
+            for child in children { visit(child, silent: silent) }
         }
         visit(runtime.root, silent: false)
         return out
-    }
-
-    public static func fields(after control: Element?, in runtime: LoomRuntime) -> ArraySlice<Element> {
-        guard let control, !LoomInputLookup.isInput(control) else { return [] }
-        return order(in: runtime, keeping: control) { _ in false }.drop { $0 !== control }.dropFirst()
     }
 
     private static func rowIndex(_ row: Element) -> Int { row.locals.last?.asInt ?? 0 }
@@ -50,13 +44,10 @@ public enum LoomFocusTraversal {
     }
 
     public static func isVisible(_ element: Element, in runtime: LoomRuntime, forTab: Bool) -> Bool {
-        var child = element
-        while !child.style.hidden {
-            if forTab && child.style.skipsTab { return false }
+        for child in sequence(first: element, next: \.parent) {
+            if child.style.hidden || forTab && child.style.skipsTab { return false }
             if child === runtime.root { return true }
-            guard let parent = child.parent else { return false }
             if !child.kind.isTransparent, let container = child.layoutParent, !includes(child, in: container) { return false }
-            child = parent
         }
         return false
     }
@@ -86,7 +77,6 @@ public enum LoomFocusTraversal {
     }
 
     public static func next(in items: [Element], after focused: Element?, forward: Bool) -> Element? {
-        guard !items.isEmpty else { return nil }
         guard let index = items.firstIndex(where: { $0 === focused }) else { return forward ? items.first : items.last }
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
     }
@@ -107,21 +97,12 @@ public enum LoomFocusTraversal {
     private static func focusFrame(_ e: Element) -> CGRect { e.frameInRoot(from: e.frame) }
 
     package static func reveal(_ e: Element, scroll: (Element, CGFloat) -> Void) {
-        var parent = e.layoutParent
-        while let ancestor = parent {
-            if ancestor.kind.isScroll {
-                let frame = focusFrame(e)
-                let viewport = focusFrame(ancestor)
-                if ancestor.kind == .hscroll {
-                    if frame.minX < viewport.minX { scroll(ancestor, frame.minX - viewport.minX - revealMargin) }
-                    else if frame.maxX > viewport.maxX { scroll(ancestor, frame.maxX - viewport.maxX + revealMargin) }
-                } else {
-                    let top = viewport.minY + ancestor.contentInsetTop, bottom = viewport.maxY - ancestor.contentInsetBottom
-                    if frame.minY < top { scroll(ancestor, frame.minY - top - revealMargin) }
-                    else if frame.maxY > bottom { scroll(ancestor, frame.maxY - bottom + revealMargin) }
-                }
-            }
-            parent = ancestor.layoutParent
+        for scrollView in sequence(first: e, next: \.layoutParent).dropFirst() where scrollView.kind.isScroll {
+            let frame = focusFrame(e), viewport = focusFrame(scrollView), horizontal = scrollView.kind == .hscroll
+            let start = horizontal ? frame.minX - viewport.minX : frame.minY - (viewport.minY + scrollView.contentInsetTop)
+            let end = horizontal ? frame.maxX - viewport.maxX : frame.maxY - (viewport.maxY - scrollView.contentInsetBottom)
+            if start < 0 { scroll(scrollView, start - revealMargin) }
+            else if end > 0 { scroll(scrollView, end + revealMargin) }
         }
     }
 

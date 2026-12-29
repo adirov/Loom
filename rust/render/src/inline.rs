@@ -1,4 +1,6 @@
-use crate::{Frame, TableRange, list::Error};
+pub mod media;
+
+use crate::{Frame, TableRange, list::Error, text::paint::Bounds};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
@@ -99,27 +101,57 @@ impl Band {
         right: f64,
         font_height: f64,
     ) -> Result<Frame, Error> {
-        let width = right.ceil() - left.floor();
+        let bounds = self.placement(left, right, mark.emoji, mark.height, font_height);
         let frame = Frame {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+        };
+        crate::list::frame_ok(frame)
+            .then_some(frame)
+            .ok_or(Error::Geometry)
+    }
+
+    pub fn placement(
+        self,
+        left: f64,
+        right: f64,
+        emoji: bool,
+        height: Option<f64>,
+        font_height: f64,
+    ) -> Bounds {
+        let width = right.ceil() - left.floor();
+        let frame = Bounds {
             x: left.floor() - 1. + self.origin[0].floor(),
             y: (-self.ascent).floor() - 2. + self.origin[1],
             width: width + width % 2. + 4.,
             height: (self.ascent + self.descent).ceil() + 4.,
         };
-        let frame = if mark.emoji {
-            frame
-        } else {
-            let width = right - left;
-            let height = mark.height.unwrap_or_else(|| width.min(font_height * 1.25));
-            Frame {
-                x: frame.x + frame.width / 2. - width / 2.,
-                y: frame.y + frame.height / 2. - height / 2. + 1.,
-                width,
-                height,
-            }
-        };
-        crate::list::frame_ok(frame)
-            .then_some(frame)
-            .ok_or(Error::Geometry)
+        if emoji {
+            return frame;
+        }
+        let width = right - left;
+        frame.inline_picture(width, height.unwrap_or_else(|| width.min(font_height * 1.25)))
+    }
+}
+
+impl Bounds {
+    pub fn inline_picture(self, width: f64, height: f64) -> Self {
+        let frame = loom_motion::Rect::new(self.x, self.y, self.width, self.height);
+        Self {
+            x: frame.mid_x() - width / 2.,
+            y: frame.mid_y() - height / 2. + 1.,
+            width,
+            height,
+        }
+    }
+
+    pub fn on_pixels(self, scale: f64) -> Self {
+        Self {
+            x: (self.x * scale).floor() / scale,
+            y: (self.y * scale).floor() / scale,
+            ..self
+        }
     }
 }

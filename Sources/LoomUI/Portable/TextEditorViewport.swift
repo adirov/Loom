@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -54,11 +55,8 @@ extension LoomTextEditor {
 
     func autoscrollWithinBounds(toward point: CGPoint) {
         guard scrollsWithinBounds, let viewport else { return }
-        if point.y < 0 {
-            scroll(to: scrollOffset - min(24, -point.y))
-        } else if point.y > viewport.height {
-            scroll(to: scrollOffset + min(24, point.y - viewport.height))
-        }
+        let past = CGFloat(loom_wheel_autoscroll(true, maximumScrollOffset, point.y, 0, viewport.height))
+        if past != 0 { scroll(to: scrollOffset + min(24, max(-24, past))) }
     }
 
     func handleScrollWheel(_ event: LoomInputEvent) -> Bool {

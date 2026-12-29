@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomSearchFieldState: Equatable, Sendable {
@@ -17,17 +18,19 @@ public struct LoomSearchFieldSnapshot: Equatable, Sendable {
     }
 
     public static func reported(state: LoomSearchFieldState, text: String, responder: Bool) -> LoomSearchFieldSnapshot {
-        LoomSearchFieldSnapshot(state: state, query: state == .none ? "" : LoomSearchFieldText.query(text), responder: responder)
+        LoomSearchFieldSnapshot(state: state, query: LoomSearchFieldText.trim(text, focused: state == .focus), responder: responder)
     }
 }
 
 public enum LoomSearchFieldText {
-    public static func query(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
+    public static func query(_ text: String) -> String { trim(text) }
+    public static func singleLine(_ text: String) -> String { trim(text, single: true) }
 
-    public static func singleLine(_ text: String) -> String {
-        text.trimmingCharacters(in: CharacterSet(charactersIn: "\n\r"))
+    fileprivate static func trim(_ text: String, single: Bool = false, focused: Bool = true) -> String {
+        let bytes = Array(text.utf8)
+        let span = loom_search_trim(bytes, bytes.count, single, focused)
+        if span.length == bytes.count { return text }
+        return String(decoding: bytes[span.start..<(span.start + span.length)], as: UTF8.self)
     }
 }
 
@@ -36,16 +39,13 @@ public struct LoomSearchFieldReplacement: Equatable {
     public let isBlank: Bool
     public let isNewline: Bool
     public let fieldIsEmpty: Bool
+    public let isAccepted: Bool
 
     public init(_ replacement: String?, range: NSRange, fieldIsEmpty: Bool) {
-        insertsAtStart = range.location == 0 && range.length == 0
-        isBlank = replacement.map { LoomSearchFieldText.query($0).isEmpty } ?? false
-        isNewline = replacement.flatMap(LoomSingleLine.joined)?.isEmpty == true
-        self.fieldIsEmpty = fieldIsEmpty
-    }
-
-    public var isAccepted: Bool {
-        !isNewline && !(isBlank && insertsAtStart && fieldIsEmpty)
+        let bytes = Array((replacement ?? "").utf8)
+        let result = loom_search_replacement(bytes, bytes.count, replacement != nil, range.location, range.length, fieldIsEmpty)
+        (insertsAtStart, isBlank, isNewline) = (result.atStart, result.blank, result.newline)
+        (self.fieldIsEmpty, isAccepted) = (fieldIsEmpty, result.accepted)
     }
 }
 
@@ -62,7 +62,8 @@ public struct LoomSearchFieldBinding: Equatable {
 
     public mutating func received(_ text: String, fieldText: String, state: LoomSearchFieldState, isResponder: Bool) -> (replaces: Bool, closes: Bool) {
         guard edited(text) else { return (false, false) }
-        return (LoomSearchFieldText.query(fieldText) != text, text.isEmpty && !isResponder && state == .focus)
+        let actions = loom_search_changes(LoomSearchFieldText.query(fieldText) == text, text.isEmpty, state == .focus, isResponder)
+        return (actions.replaces, actions.closes)
     }
 }
 
@@ -72,26 +73,19 @@ public struct LoomSearchFieldCaretMove: Equatable {
     public let head: Int
 
     package static func step(of command: String) -> (right: Bool, extending: Bool)? {
-        switch command {
-        case "moveLeft:": return (false, false)
-        case "moveRight:": return (true, false)
-        case "moveLeftAndModifySelection:": return (false, true)
-        case "moveRightAndModifySelection:": return (true, true)
-        default: return nil
-        }
+        let bytes = Array(command.utf8.prefix(32)), action = loom_search_step(bytes, bytes.count)
+        return action == 0 ? nil : (action == 2 || action == 4, action >= 3)
     }
 
     public init(from selection: NSRange, anchor: Int?, forward: Bool, extending: Bool, neighbor: (Int) -> Int?) {
-        let start = selection.location, end = selection.location + selection.length
-        let fixed = anchor ?? (forward ? start : end)
-        let moving = fixed == start ? end : start
-        if !extending, selection.length > 0 {
-            head = forward ? end : start
-        } else {
-            head = neighbor(moving) ?? moving
+        func move(_ next: Int) -> LoomSearchMove {
+            loom_search_move(selection.location, selection.length, anchor ?? -1, forward, extending, next)
         }
-        self.anchor = extending ? fixed : nil
-        self.selection = extending ? NSRange(location: min(fixed, head), length: abs(head - fixed)) : NSRange(location: head, length: 0)
+        var result = move(-1)
+        if result.moving >= 0, let next = neighbor(result.moving) { result = move(next) }
+        self.selection = NSRange(location: result.location, length: result.length)
+        self.anchor = result.anchor < 0 ? nil : result.anchor
+        head = result.head
     }
 }
 
@@ -101,7 +95,7 @@ public struct LoomSearchFieldModel: Equatable, Sendable {
         case close
     }
 
-    public enum Release: Equatable, Sendable {
+    public enum Release: UInt8, Sendable {
         case ignore
         case cancel
         case focus
@@ -124,22 +118,22 @@ public struct LoomSearchFieldModel: Equatable, Sendable {
         self.isBare = isBare
     }
 
-    public var isEmpty: Bool { !hasText && !hasTokens }
-    public var showsText: Bool { state == .focus || hasText }
-    public var showsSpinner: Bool { isLoading && state == .focus && !isBare }
-    public var showsClear: Bool { showsText && !showsSpinner && !isClearHidden }
-    public var cancellation: Cancellation { hasText ? .clear : .close }
+    package var flags: LoomSearchFlags {
+        .init(focused: state == .focus, text: hasText, tokens: hasTokens, loading: isLoading, hidden: isClearHidden, bare: isBare)
+    }
+
+    public var isEmpty: Bool { loom_search_visibility(flags).empty }
+    public var showsText: Bool { loom_search_visibility(flags).text }
+    public var showsSpinner: Bool { loom_search_visibility(flags).spinner }
+    public var showsClear: Bool { loom_search_visibility(flags).clear }
+    public var cancellation: Cancellation { loom_search_visibility(flags).clears ? .clear : .close }
 
     public func pressesClear(at point: CGPoint, in layout: LoomSearchFieldLayout, scale: CGFloat) -> Bool {
-        showsClear && layout.clearZone(scale: scale).contains(point)
+        loom_search_press(flags, point.x, point.y, layout.metrics, scale)
     }
 
     public func release(at point: CGPoint, pressedClear: Bool, isResponder: Bool, in layout: LoomSearchFieldLayout, scale: CGFloat) -> Release {
-        guard CGRect(origin: .zero, size: layout.size).contains(point) else { return .ignore }
-        if showsSpinner, layout.spinnerFrame.contains(point) { return .cancel }
-        if pressedClear, layout.clearZone(scale: scale).contains(point) { return .cancel }
-        if state != .focus { return .focus }
-        return isResponder ? .ignore : .refocus
+        Release(rawValue: loom_search_release(flags, point.x, point.y, pressedClear, isResponder, layout.metrics, scale)) ?? .ignore
     }
 }
 
@@ -158,13 +152,14 @@ public struct LoomSearchFieldLayout: Equatable {
     public static let iconSize = CGSize(width: 20, height: 20)
     public static let spinnerSize = CGSize(width: 18, height: 18)
 
-    public var size: CGSize
-    public var placeholderSize: CGSize
-    public var searchImageSize: CGSize
-    public var clearSize: CGSize
-    public var tokensWidth: CGFloat
-    public var alignsLeft: Bool
-    public var bareInsets: BareInsets?
+    public var size: CGSize { didSet { frames = loom_search_frames(metrics) } }
+    public var placeholderSize: CGSize { didSet { frames = loom_search_frames(metrics) } }
+    public var searchImageSize: CGSize { didSet { frames = loom_search_frames(metrics) } }
+    public var clearSize: CGSize { didSet { frames = loom_search_frames(metrics) } }
+    public var tokensWidth: CGFloat { didSet { frames = loom_search_frames(metrics) } }
+    public var alignsLeft: Bool { didSet { frames = loom_search_frames(metrics) } }
+    public var bareInsets: BareInsets? { didSet { frames = loom_search_frames(metrics) } }
+    private var frames = LoomSearchFrames()
 
     public init(size: CGSize, placeholderSize: CGSize, searchImageSize: CGSize, clearSize: CGSize, tokensWidth: CGFloat = 0, alignsLeft: Bool = false, bareInsets: BareInsets? = nil) {
         self.size = size
@@ -174,45 +169,30 @@ public struct LoomSearchFieldLayout: Equatable {
         self.tokensWidth = tokensWidth
         self.alignsLeft = alignsLeft
         self.bareInsets = bareInsets
+        frames = loom_search_frames(metrics)
     }
 
-    public var textInset: CGFloat { Self.iconSize.width + Self.inset / 2 + tokensWidth }
-
-    public var holderFrame: CGRect {
-        let width = placeholderSize.width + textInset, height = max(21, Self.iconSize.height)
-        let x = alignsLeft ? Self.inset : ((size.width - width) / 2).rounded()
-        return CGRect(x: x, y: ((size.height - height) / 2).rounded(), width: width, height: height)
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.size == rhs.size && lhs.placeholderSize == rhs.placeholderSize && lhs.searchImageSize == rhs.searchImageSize
+            && lhs.clearSize == rhs.clearSize && lhs.tokensWidth == rhs.tokensWidth && lhs.alignsLeft == rhs.alignsLeft && lhs.bareInsets == rhs.bareInsets
     }
 
-    public var iconFrame: CGRect {
-        let slotY = ((holderFrame.height - Self.iconSize.height) / 2).rounded() - 1
-        return CGRect(x: ((Self.iconSize.width - searchImageSize.width) / 2).rounded(),
-                      y: slotY + ((Self.iconSize.height - searchImageSize.height) / 2).rounded(),
-                      width: searchImageSize.width, height: searchImageSize.height)
+    fileprivate var metrics: LoomSearchMetrics {
+        .init(width: size.width, height: size.height, promptWidth: placeholderSize.width, promptHeight: placeholderSize.height,
+              iconWidth: searchImageSize.width, iconHeight: searchImageSize.height, clearWidth: clearSize.width, clearHeight: clearSize.height,
+              tokens: tokensWidth, leading: Double(bareInsets?.left ?? 0), trailing: Double(bareInsets?.right ?? 0), left: alignsLeft, bare: bareInsets != nil)
     }
 
-    public var placeholderFrame: CGRect {
-        CGRect(x: textInset, y: ((holderFrame.height - placeholderSize.height) / 2).rounded() - 1, width: placeholderSize.width, height: placeholderSize.height)
-    }
+    public var textInset: CGFloat { frames.inset }
+    public var holderFrame: CGRect { frames.holder.searchRect }
+    public var iconFrame: CGRect { frames.icon.searchRect }
+    public var placeholderFrame: CGRect { frames.prompt.searchRect }
+    public var inputFrame: CGRect { frames.input.searchRect }
+    public var spinnerFrame: CGRect { frames.spinner.searchRect }
+    public func clearFrame(scale: CGFloat) -> CGRect { loom_search_clear(metrics, scale, false).searchRect }
+    public func clearZone(scale: CGFloat) -> CGRect { loom_search_clear(metrics, scale, true).searchRect }
+}
 
-    public var inputFrame: CGRect {
-        let holder = holderFrame
-        if let bareInsets {
-            return CGRect(x: bareInsets.left - 2, y: holder.minY + 2, width: max(0, size.width - bareInsets.left - bareInsets.right + 2), height: holder.height)
-        }
-        return CGRect(x: holder.minX + textInset - 2, y: holder.minY + 2, width: size.width - Self.inset * 3 - clearSize.width * 2 - 5, height: holder.height)
-    }
-
-    public var spinnerFrame: CGRect {
-        CGRect(x: size.width - Self.inset - Self.spinnerSize.width + 2, y: ((size.height - Self.spinnerSize.height) / 2).rounded(), width: Self.spinnerSize.width, height: Self.spinnerSize.height)
-    }
-
-    public func clearFrame(scale: CGFloat) -> CGRect {
-        CGRect(x: size.width - Self.inset - clearSize.width, y: ((size.height - clearSize.height) / 2 * scale).rounded() / scale, width: clearSize.width, height: clearSize.height)
-    }
-
-    public func clearZone(scale: CGFloat) -> CGRect {
-        guard let bareInsets else { return clearFrame(scale: scale).insetBy(dx: -4, dy: -4) }
-        return CGRect(x: size.width - bareInsets.right, y: 0, width: bareInsets.right, height: size.height)
-    }
+private extension LoomControlRect {
+    var searchRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }

@@ -23,6 +23,12 @@ pub(super) struct Update {
     local: Option<locals::Update>,
 }
 
+impl Update {
+    pub(super) fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.reads.is_empty() && self.local.is_none()
+    }
+}
+
 impl Event<'_> {
     pub(super) fn keeps_tree(&self) -> bool {
         !matches!(

@@ -23,12 +23,24 @@ fn lock() -> MutexGuard<'static, Option<Connection>> {
     LAUNCHERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn started(message: &Message) -> bool {
+fn started(message: &Message, owner: &mut String) -> bool {
     let header = message.header();
-    message.message_type() == Type::Signal
-        && header.sender().is_some_and(|name| name.as_str() == BUS)
-        && header.member().is_some_and(|name| name.as_str() == "NameOwnerChanged")
-        && message.body().deserialize::<(String, String, String)>().is_ok_and(|(name, _, new)| name == LAUNCHER && !new.is_empty())
+    if message.message_type() != Type::Signal
+        || !header.sender().is_some_and(|name| name.as_str() == BUS)
+        || !header.interface().is_some_and(|name| name.as_str() == BUS)
+        || !header.path().is_some_and(|path| path.as_str() == "/org/freedesktop/DBus")
+        || !header.member().is_some_and(|name| name.as_str() == "NameOwnerChanged")
+    {
+        return false;
+    }
+    let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
+        return false;
+    };
+    if name != LAUNCHER || old != owner.as_str() || old == new {
+        return false;
+    }
+    *owner = new;
+    !owner.is_empty()
 }
 
 fn properties(count: i64) -> HashMap<&'static str, Value<'static>> {
@@ -54,15 +66,17 @@ fn start<T>(
 
 fn connect(connection: Connection, restarted: extern "C" fn()) -> zbus::Result<()> {
     let messages = MessageIterator::from(&connection);
+    let bus = DBusProxy::new(&connection)?;
     let rule = format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{LAUNCHER}'");
-    DBusProxy::new(&connection)?.add_match_rule(rule.as_str().try_into()?)?;
+    bus.add_match_rule(rule.as_str().try_into()?)?;
+    let mut owner = bus.get_name_owner(LAUNCHER.try_into()?).map(|name| name.to_string()).unwrap_or_default();
     let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
         thread::Builder::new().name("loom-launcher".into()).spawn(task).map(|_| ())
     };
     start(&LAUNCHERS, connection, spawn, move || {
         for message in messages {
             let Ok(message) = message else { break };
-            if started(&message) {
+            if started(&message, &mut owner) {
                 restarted();
             }
         }
@@ -86,15 +100,66 @@ pub fn loom_launcher_update(uri: char_p::Ref<'_>, count: i64) -> bool {
 mod tests {
     use super::*;
 
-    fn owner_changed(name: &str, new: &str) -> Message {
-        Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged").unwrap().sender(BUS).unwrap().build(&(name, "", new)).unwrap()
+    fn owner_changed(path: &str, sender: &str, interface: &str, name: &str, old: &str, new: &str) -> Message {
+        Message::signal(path, interface, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, old, new)).unwrap()
     }
 
     #[test]
     fn only_a_launcher_that_appears_counts_as_a_start() {
-        assert!(started(&owner_changed(LAUNCHER, ":1.7")));
-        assert!(!started(&owner_changed(LAUNCHER, "")));
-        assert!(!started(&owner_changed("org.example.Other", ":1.7")));
+        let mut owner = String::new();
+        assert!(started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, "", ":1.7"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.7", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.8");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.8", ""), &mut owner));
+        assert_eq!(owner, "");
+        assert!(started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, "", ":1.9"), &mut owner));
+        assert_eq!(owner, ":1.9");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, "org.example.Other", ":1.9", ":1.10"), &mut owner));
+        assert_eq!(owner, ":1.9");
+    }
+
+    #[test]
+    fn invalid_owner_changed_headers_and_types_are_ignored() {
+        let mut owner = ":1.7".to_owned();
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, "org.example.Other", LAUNCHER, ":1.7", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/example/Other", BUS, BUS, LAUNCHER, ":1.7", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", ":1.5", BUS, LAUNCHER, ":1.7", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, "org.example.Other", ":1.7", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        let method = Message::method_call("/org/freedesktop/DBus", "NameOwnerChanged")
+            .unwrap()
+            .sender(BUS)
+            .unwrap()
+            .interface(BUS)
+            .unwrap()
+            .build(&(LAUNCHER, ":1.7", ":1.8"))
+            .unwrap();
+        assert!(!started(&method, &mut owner));
+        assert_eq!(owner, ":1.7");
+    }
+
+    #[test]
+    fn duplicate_and_stale_owner_changes_are_ignored() {
+        let mut owner = ":1.7".to_owned();
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.7", ":1.7"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.5", ""), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.5", ":1.8"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, ":1.5", ":1.7"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, "", ":1.5"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, "", ":1.7"), &mut owner));
+        assert_eq!(owner, ":1.7");
+        let mut empty = String::new();
+        assert!(!started(&owner_changed("/org/freedesktop/DBus", BUS, BUS, LAUNCHER, "", ""), &mut empty));
+        assert_eq!(empty, "");
     }
 
     #[test]

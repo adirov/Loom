@@ -343,7 +343,7 @@ mod tests {
                 .prepare_layers(&snapshot, |layer, field, request, output| {
                     let mut theme = snapshot.layout.theme.clone();
                     let (block, spans) = super::super::desktop_rows::shape(
-                        &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
+                        &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), |_| Ok(()), |_, _| Ok(()),
                     )?;
                     let whole = block.handle();
                     counters.prepare(&mut cache, &request, layer.frame, layer.frame.x, snapshot.layout.counter_time(), false, block, &spans, output)?;

@@ -5,8 +5,15 @@ public extension LoomView {
 
     static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
 
-    func keyFieldTakes(_ keyCode: UInt16) -> Bool {
-        LoomView.keyFieldKeyCodes.contains(keyCode) && focusesKeyField
+    func keyFieldTakes(_ keyCode: UInt16) -> Bool { LoomView.keyFieldKeyCodes.contains(keyCode) && focusesKeyField }
+
+    func reservesNavigationKey(_ name: String) -> Bool {
+        window?.focusTarget === self && !focusesKeyField && LoomDocumentModal.allowsKeys(self) && (name == "tab" ? focused != nil : focusTakesKey(name))
+    }
+
+    internal func focusTakesKey(_ name: String) -> Bool {
+        guard focused != nil, let focusHandle else { return false }
+        return presentedPage?.focusTakes(name, from: focusHandle) != false
     }
 
     func passEvent() {

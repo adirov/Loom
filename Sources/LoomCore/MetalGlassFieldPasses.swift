@@ -1,7 +1,18 @@
+import CLoomBridge
 import Foundation
 
 public extension MetalGlassPathSDF {
     static func distances(side: Double, dark: Bool) -> (zero: Double, one: Double) { (margin(m: side, dark: dark), -side / 2) }
+
+    package static func buildable(_ steps: [Step], width: Int, height: Int, scale: Double) -> Bool {
+        let data = words(steps)
+        return loom_glass_field_buildable(data, data.count, Int64(width), Int64(height), scale)
+    }
+
+    internal static func needsFlood(_ steps: [Step], width: Int, height: Int) -> Bool {
+        let data = words(steps)
+        return !loom_glass_field_exact(data, data.count, Int64(width), Int64(height))
+    }
 
     static func exactSegments(_ steps: [Step], width: Int, height: Int) -> [Float]? {
         guard let outline = segments(steps), affordable(width: width, height: height, segments: outline.count / 4) else { return nil }
@@ -17,7 +28,7 @@ public extension MetalGlassPathSDF {
 }
 
 public struct MetalGlassFieldPasses: Equatable, Sendable {
-    public enum Image: Equatable, Sendable {
+    public enum Image: UInt8, Sendable {
         case distance, seeds, spareSeeds, across, blurred
     }
 
@@ -35,24 +46,33 @@ public struct MetalGlassFieldPasses: Equatable, Sendable {
     public let passes: [Pass]
 
     public init(steps: [MetalGlassPathSDF.Step], width: Int, height: Int) {
-        var passes: [Pass]
-        if let outline = MetalGlassPathSDF.exactSegments(steps, width: width, height: height) {
-            floods = false
-            images = [.distance, .across, .blurred]
-            passes = [.exact(outline)]
-        } else {
-            floods = true
-            images = [.distance, .seeds, .spareSeeds, .across, .blurred]
-            var from = Image.seeds, to = Image.spareSeeds
-            passes = [.edges(into: from)]
-            for jump in MetalGlassPathSDF.jumps(width: width, height: height) {
-                passes.append(.jump(jump, from: from, into: to))
-                swap(&from, &to)
-            }
-            passes.append(.nearest(from: from))
+        let data = MetalGlassPathSDF.words(steps)
+        var stages = [LoomGlassFieldStage](repeating: LoomGlassFieldStage(), count: Int64.bitWidth + 10)
+        let answer = loom_glass_field_schedule(data, data.count, Int64(width), Int64(height), &stages, stages.count)
+        let outline = MetalGlassPathSDF.values(answer)
+        if answer.state != LOOM_BRIDGE_DONE || (answer.length > 0 && outline == nil) {
+            _ = loom_glass_field_schedule([0], 1, Int64(width), Int64(height), &stages, stages.count)
         }
-        let sigma = Float(MetalGlassPathSDF.normalSigmaPixels)
-        passes += [.blur([1, 0, sigma], from: .distance, into: .across), .blur([0, 1, sigma], from: .across, into: .blurred), .gradients]
+        var images: [Image] = [], passes: [Pass] = []
+        for stage in stages {
+            if stage.kind == 0 { break }
+            let source = Image(rawValue: stage.source) ?? .distance
+            let target = Image(rawValue: stage.target) ?? .distance
+            switch stage.kind {
+            case 1: images.append(target)
+            case 2: if let outline { passes.append(.exact(outline)) }
+            case 3: passes.append(.edges(into: target))
+            case 4: passes.append(.jump(Int(stage.jump), from: source, into: target))
+            case 5: passes.append(.nearest(from: source))
+            case 6:
+                let (x, y, sigma) = stage.parameters
+                passes.append(.blur([x, y, sigma], from: source, into: target))
+            case 7: passes.append(.gradients)
+            default: break
+            }
+        }
+        floods = outline == nil
+        self.images = images
         self.passes = passes
     }
 
@@ -67,9 +87,9 @@ public struct MetalGlassFieldSoften: Equatable, Sendable {
     public let stride: Float
 
     public init?(blur: Double, scale: Double) {
-        sigma = Float(blur * scale)
-        guard sigma >= 0.5 else { return nil }
-        stride = max(1, sigma * 3 / Float(Self.reach))
+        let plan = loom_glass_field_blur(blur, scale)
+        guard plan.stride > 0 else { return nil }
+        (sigma, stride) = (plan.sigma, plan.stride)
     }
 
     public func parameters(horizontal: Bool) -> [Float] {
@@ -96,25 +116,15 @@ public struct MetalGlassFieldUnion: Equatable, Sendable {
     public var result: Int { parts.count % 2 }
 
     public init?(_ members: [(rect: CGRect, shape: CGSize)], rect: CGRect, smoothness: Double, clamp: Double, scale: Double) {
-        func pixels(_ r: CGRect) -> (width: Int, height: Int)? {
-            guard MetalGlassPathSDF.usable([Double(r.origin.x), Double(r.origin.y + r.size.height)]) else { return nil }
-            return MetalGlassPathSDF.pixelSize(width: Double(r.size.width), height: Double(r.size.height), scale: scale)
-        }
-        guard !members.isEmpty, let size = pixels(rect) else { return nil }
-        var parts: [Part] = []
-        parts.reserveCapacity(members.count)
-        var side = Double.infinity
-        for (r, shape) in members {
-            guard let own = pixels(r) else { return nil }
-            side = min(side, Double(min(shape.width, shape.height)))
-            let x = Double(r.origin.x - rect.origin.x) * scale
-            let y = Double(rect.origin.y + rect.size.height - r.origin.y - r.size.height) * scale
-            parts.append(Part(width: own.width, height: own.height, from: parts.count % 2, into: 1 - parts.count % 2,
-                              parameters: [Float(x.rounded()), Float(y.rounded()), Float(smoothness), Float(clamp)]))
-        }
-        (width, height) = size
+        let input = members.map { LoomGlassFieldMember(rect: LoomGlassFieldRect($0.rect), width: Double($0.shape.width), height: Double($0.shape.height)) }
+        var output = [LoomGlassFieldPart](repeating: LoomGlassFieldPart(), count: input.count)
+        let plan = loom_glass_field_union(input, input.count, LoomGlassFieldRect(rect), smoothness, clamp, scale, &output, output.count)
+        guard plan.width > 0 else { return nil }
+        (width, height, depth) = (plan.width, plan.height, plan.depth)
         self.clamp = clamp
-        depth = side / 2
-        self.parts = parts
+        parts = output.map {
+            let (x, y, smoothness, clamp) = $0.parameters
+            return Part(width: $0.width, height: $0.height, from: $0.from, into: $0.into, parameters: [x, y, smoothness, clamp])
+        }
     }
 }

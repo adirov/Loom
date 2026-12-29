@@ -249,6 +249,12 @@ impl PageLayout {
     }
 
     pub fn row_in_view(&self, scroll: u32) -> Option<(u32, usize, f64)> {
+        let tree = &self.layout.tree;
+        if self.inset_scrolls.contains(&scroll) && std::iter::successors(tree.host(scroll), |&e| tree.host(e)).any(|e| {
+            tree.is_pager(e) && crossing(self.frame_in_page(scroll), self.frame_in_page(e)).width <= 0.
+        }) {
+            return None;
+        }
         let lists = || {
             self.lists.iter().filter_map(|&rows| {
                 if !self.is_inside(rows, scroll) || self.is_left_out(rows, true) {

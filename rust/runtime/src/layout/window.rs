@@ -86,6 +86,7 @@ pub(crate) struct PinnedRow {
 pub(super) struct Pin {
     scroll: u32,
     offset: f64,
+    inset: f64,
     edge: bool,
     furthest: f64,
     pub(super) rows: Vec<PinnedRow>,
@@ -537,6 +538,7 @@ impl PageLayout {
                 pins.push(Pin {
                     scroll,
                     offset,
+                    inset: tree.scroll(scroll).map_or(0., |state| state.inset_top),
                     edge: if tree.anchors_bottom(scroll) {
                         tree.sticks_to_bottom(scroll)
                     } else if starts_right(tree, scroll) {
@@ -665,7 +667,10 @@ impl PageLayout {
         let across = tree.n(pin.scroll).kind == Kind::HScroll;
         let beyond = tree.scroll(pin.scroll).is_some_and(|s| s.elastic)
             && (pin.offset < 0.0 || pin.offset > pin.furthest + 0.5);
-        let shift = y - pin.rows[index].y;
+        let changed_inset = if !across && self.inset_scrolls.contains(&pin.scroll) {
+            tree.scroll(pin.scroll).map_or(0., |state| state.inset_top - pin.inset)
+        } else { 0. };
+        let shift = y - pin.rows[index].y - changed_inset;
         let mut target = pin.offset + if starts_right(tree, pin.scroll) { -shift } else { shift };
         if !beyond {
             target = target.max(0.0).min(limit);
@@ -675,6 +680,7 @@ impl PageLayout {
         if across {
             scroll.offset.x = target;
         } else {
+            scroll.anchor_shift += target - scroll.offset.y;
             scroll.offset.y = target;
             if bottom {
                 scroll.sticks_to_bottom = target >= limit - 0.5;

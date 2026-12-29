@@ -39,7 +39,7 @@ public class LoomSearchField: LoomSearchFieldBase {
     public var tokensWidth: CGFloat = 0 { didSet { if tokensWidth != oldValue { layoutDidChange(animated: false) } } }
     public var style: Style { didSet { applyStyle() } }
     public var query: String { text }
-    public var isEmpty: Bool { query.isEmpty && !hasTokens }
+    public var isEmpty: Bool { model.isEmpty }
 
     weak var loomPresentation: LoomView?
     var loomImages: LoomSearchImages?

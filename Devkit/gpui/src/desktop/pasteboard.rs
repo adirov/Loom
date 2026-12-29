@@ -53,6 +53,10 @@ fn report(formats: &[String], found: extern "C" fn(char_p::Raw)) {
     }
 }
 
+fn fits_within(current: usize, added: usize, limit: usize) -> bool {
+    current.checked_add(added).is_some_and(|total| total <= limit)
+}
+
 fn receive(mut stream: UnixStream, limit: usize, time: Duration) -> Option<Vec<u8>> {
     let deadline = Instant::now() + time;
     let mut received = Vec::new();
@@ -65,7 +69,7 @@ fn receive(mut stream: UnixStream, limit: usize, time: Duration) -> Option<Vec<u
         }
         match stream.read(&mut chunk) {
             Ok(0) => return Some(received),
-            Ok(count) if received.len() + count <= limit => received.extend_from_slice(&chunk[..count]),
+            Ok(count) if fits_within(received.len(), count, limit) => received.extend_from_slice(&chunk[..count]),
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             _ => return None,
         }
@@ -164,7 +168,7 @@ pub fn loom_pasteboard_result(mut bytes: c_slice::Mut<'_, u8>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{png, receive, send};
+    use super::{fits_within, png, receive, send};
     use std::{
         fs::File,
         io::{Read, Write},
@@ -212,6 +216,16 @@ mod tests {
         reader.read_to_end(&mut received).unwrap();
         sender.join().unwrap();
         assert_eq!(received, vec![7; 1_000_000]);
+    }
+
+    #[test]
+    fn chunks_respect_limit_without_overflow() {
+        assert!(fits_within(4, 4, 8));
+        assert!(!fits_within(4, 5, 8));
+        assert!(!fits_within(12, 0, 10));
+        assert!(!fits_within(usize::MAX - 2, 8, usize::MAX));
+        assert!(!fits_within(4, usize::MAX - 2, usize::MAX));
+        assert!(fits_within(4, 8, usize::MAX - 2));
     }
 
     #[test]

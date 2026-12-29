@@ -57,6 +57,7 @@ mod row_press;
 pub mod scroll;
 pub(crate) mod scroll_bar;
 pub mod search;
+pub mod selection_geometry;
 pub mod shown_text;
 pub mod secret;
 pub mod seek;

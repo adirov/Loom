@@ -3,6 +3,7 @@ use crate::model::Frame;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub struct Search {
     pub focused: bool,
     pub text: bool,
@@ -19,6 +20,7 @@ pub enum Cancellation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum Release {
     Ignore,
     Cancel,
@@ -41,15 +43,33 @@ pub fn single_line(text: &str) -> &str {
     text.trim_matches(['\n', '\r'])
 }
 
-pub fn accepts(replacement: Option<&str>, range: Range<usize>, empty: bool) -> bool {
-    let Some(text) = replacement else { return true };
-    if empty && range == (0..0) && query(text).is_empty() {
-        return false;
+pub struct Replacement {
+    pub at_start: bool,
+    pub blank: bool,
+    pub newline: bool,
+    pub empty: bool,
+}
+
+impl Replacement {
+    pub fn new(replacement: Option<&str>, range: Range<usize>, empty: bool) -> Self {
+        Self {
+            at_start: range == (0..0),
+            blank: replacement.is_some_and(|s| query(s).is_empty()),
+            newline: replacement.is_some_and(|s| {
+                !s.is_empty()
+                    && s.chars().all(|c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}'))
+            }),
+            empty,
+        }
     }
-    text.is_empty()
-        || !text
-            .chars()
-            .all(|c| matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}'))
+
+    pub fn accepted(self) -> bool {
+        !self.newline && !(self.empty && self.at_start && self.blank)
+    }
+}
+
+pub fn accepts(replacement: Option<&str>, range: Range<usize>, empty: bool) -> bool {
+    Replacement::new(replacement, range, empty).accepted()
 }
 
 #[derive(Default, Debug)]
@@ -77,10 +97,11 @@ impl Binding {
         if !self.edited(text) {
             return (false, false);
         }
-        (
-            query(field_text) != text,
-            text.is_empty() && !responder && focused,
-        )
+        Self::changes(query(field_text) == text, text.is_empty(), focused, responder)
+    }
+
+    pub fn changes(matches: bool, empty: bool, focused: bool, responder: bool) -> (bool, bool) {
+        (!matches, empty && !responder && focused)
     }
 }
 
@@ -144,7 +165,34 @@ fn contains(f: Frame, p: Point) -> bool {
     p.x >= f.x && p.y >= f.y && p.x < f.x + f.width && p.y < f.y + f.height
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum EditorAction {
+    Ignore,
+    Activate,
+    Refocus,
+    Clear,
+    Dismiss,
+    Detach,
+}
+
 impl Search {
+    pub fn editor_action(self, event: &str, responder: bool) -> EditorAction {
+        use EditorAction::*;
+        match event {
+            "pointer" | "became" if !self.focused => Activate,
+            "pointer" if !responder => Refocus,
+            "editingBegan" | "accessibility" => Activate,
+            "resigned" if self.focused && self.empty() => Dismiss,
+            "editingEnded" if self.empty() => Dismiss,
+            "windowDetached" if self.empty() => Detach,
+            "cancel" if self.cancellation() == Cancellation::Clear => Clear,
+            "cancel" => Dismiss,
+            _ => Ignore,
+        }
+    }
+
+
     pub fn empty(self) -> bool {
         !self.text && !self.tokens
     }

@@ -279,16 +279,14 @@ impl SceneDrawing {
                         kind: Kind::Segments,
                         frame,
                     } = scene.commands[end].step
-                    && let Some((titles, _)) = resources
-                        .layout()
-                        .and_then(|layout| layout.segment_titles(item.element))
+                    && let Some(page) = resources.layout()
+                    && let Some((titles, _)) = page.segment_titles(item.element)
                     && crate::scene_lens::has_segment_size(titles)
-                    && let Some(bytes) = crate::scene_lens::segment_program(
+                    && let Some((bytes, slots)) = crate::scene_lens::segment_program_with_slots(
                         titles,
                         frame,
                         viewport,
-                        scale,
-                        1.,
+                        (scale, 1.),
                         style.dark,
                         active,
                         |text, font, point, light, read| {
@@ -305,6 +303,7 @@ impl SceneDrawing {
                         panel: Quad::default(),
                     });
                     drawing.commands.push(Command::Glass(index));
+                    scene.show_glass_segments(page.identity(item.element), slots);
                     skip_glass_until = end + 1;
                     continue;
                 }
@@ -883,7 +882,7 @@ impl SceneDrawing {
                 }
                 Step::Control { kind, frame }
                     if kind != Kind::GlassWave
-                        && (resources.hosted_dust(item.instance).is_some()
+                        && (resources.hosted_dust(item.instance).is_some() || resources.hosted_blink(item.instance).is_some()
                             || resources.hosted_pages()
                             .binary_search_by_key(&item.instance, |h| h.instance)
                             .is_ok()

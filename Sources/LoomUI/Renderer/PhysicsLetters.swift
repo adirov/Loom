@@ -1,4 +1,5 @@
 #if !LOOM_ANDROID_DEMO
+import CLoomBridge
 import CLoomHost
 import Foundation
 import Loom2D
@@ -11,13 +12,8 @@ struct WeakPhysicsLetters {
 final class DesktopPhysicsLetters: LoomPhysicsLetters {
     static var maxLetters: Int { LoomTextPathLayout.maxPhysicsLetters }
 
-    private struct Entry {
-        let piece: LoomTextPiece
-        let frame: CGRect
-    }
-
     let frames: [CGRect]
-    private var entries: [Entry]
+    private var pieces: [LoomTextPiece]
     private var transforms: [P2LetterTransform]
     private weak var element: Element?
     private weak var type: Typesetter?
@@ -38,26 +34,22 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
     init?(element: Element, type: Typesetter, onEnd: (() -> Void)? = nil) {
         guard element.kind == .text else { return nil }
         let placed = type.placed(element), block = placed.block, string = placed.string
-        var entries: [Entry] = [], frames: [CGRect] = [], overflowed = false
+        var pieces: [LoomTextPiece] = [], frames: [CGRect] = [], overflowed = false
         placed.forEachLetterPiece(text: string, includeSpaces: false) { line, from, next, _, piece in
-            guard entries.count < Self.maxLetters else {
+            overflowed = pieces.count >= Self.maxLetters
+            guard !overflowed, piece.id != 0, piece.count > 0 else {
                 if piece.id != 0 { loom_text_free(piece.id) }
-                overflowed = true
-                return false
+                return !overflowed
             }
-            guard piece.id != 0, piece.count > 0 else {
-                if piece.id != 0 { loom_text_free(piece.id) }
-                return true
-            }
-            let extent = block.extent(line, from..<next), baseline = Double(placed.origin.y) + block.baselines[line]
-            let left = Double(placed.origin.x) + block.lead(line, width: placed.width, align: placed.align) + extent.left
-            let frame = CGRect(x: left, y: baseline - block.ascent, width: extent.right - extent.left, height: block.ascent + block.descent)
-            entries.append(Entry(piece: piece, frame: frame))
-            frames.append(frame)
+            let extent = block.extent(line, from..<next)
+            let lead = block.lead(line, width: placed.width, align: placed.align)
+            frames.append(loom_letter_frame(placed.origin.x, placed.origin.y, lead, block.baselines[line],
+                                            extent.left, extent.right, block.ascent, block.descent).cgFrame)
+            pieces.append(piece)
             return true
         }
-        guard !overflowed, !entries.isEmpty else {
-            for entry in entries where entry.piece.id != 0 { loom_text_free(entry.piece.id) }
+        guard !overflowed, !pieces.isEmpty else {
+            for piece in pieces { loom_text_free(piece.id) }
             return nil
         }
         self.element = element
@@ -67,9 +59,9 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
         self.align = placed.align
         self.width = placed.width
         self.origin = placed.origin
-        self.entries = entries
+        self.pieces = pieces
         self.frames = frames
-        self.transforms = Array(repeating: P2LetterTransform(dx: 0, dy: 0, cos: 1, sin: 0), count: entries.count)
+        self.transforms = Array(repeating: P2LetterTransform(dx: 0, dy: 0, cos: 1, sin: 0), count: pieces.count)
         self.onEnd = onEnd
     }
 
@@ -83,8 +75,8 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
     func end() {
         guard !ended else { return }
         ended = true
-        for entry in entries where entry.piece.id != 0 { loom_text_free(entry.piece.id) }
-        entries = []
+        for piece in pieces { loom_text_free(piece.id) }
+        pieces = []
         transforms = []
         onEnd?()
         onEnd = nil
@@ -93,11 +85,12 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
     func draw(_ placed: Typesetter.Placed, _ c: Canvas, _ visible: Area) -> Bool {
         guard isActive else { return false }
         c.backgrounds(of: placed)
-        for i in entries.indices {
-            let entry = entries[i], tf = transforms[i], cx = Double(entry.frame.midX), cy = Double(entry.frame.midY)
-            c.drawTurnedPiece(entry.piece, of: placed, away: .translation(-cx, -cy),
-                              turn: Affine(a: Double(tf.cos), b: Double(tf.sin), c: -Double(tf.sin), d: Double(tf.cos)),
-                              back: .translation(cx + Double(tf.dx), cy + Double(tf.dy)), visible: visible)
+        for i in pieces.indices {
+            let t = transforms[i]
+            let pose = loom_letter_turn(LoomPaintBounds(frames[i]), t.dx, t.dy, t.cos, t.sin)
+            c.drawTurnedPiece(pieces[i], of: placed, away: .translation(pose.x, pose.y),
+                              turn: Affine(a: pose.a, b: pose.b, c: pose.c, d: pose.d),
+                              back: .translation(pose.tx, pose.ty), visible: visible)
         }
         return true
     }

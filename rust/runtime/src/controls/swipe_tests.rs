@@ -109,6 +109,15 @@ fn an_option_fills_what_the_document_leaves_out() {
 }
 
 #[test]
+fn a_clear_color_of_an_option_is_none() {
+    for name in ["clear", "none", "#zz"].map(Text) {
+        let option = Record(&[("id", Text("pin")), ("color", name), ("iconColor", name), ("textColor", name)]);
+        let plain = Item { id: "pin".into(), title: "pin".into(), ..Item::default() };
+        assert_eq!(items(Record(&[("leading", List(&[option]))]), 1., false), [plain]);
+    }
+}
+
+#[test]
 fn only_records_are_options() {
     let options = items(
         Record(&[("leading", List(&[PIN, Text("b"), Input::Null, READ]))]),

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 
@@ -80,33 +81,12 @@ public struct LoomStackedLines {
     public let lineHeight: CGFloat
     public let truncated: Bool
 
-    enum Break {
-        case single
-        case last
-        case fit(Int)
-        case wrap(Int)
-
-        static func next<Breaker: LoomFlowBreaking>(_ breaker: Breaker, text: NSString, start: Int, width: CGFloat,
-                                                    mode: LoomTextLineMode, last: Bool, wrapsFirst: Bool) -> Break? {
-            if mode == .singleLine { return .single }
-            if last && mode != .compact && !wrapsFirst { return .last }
-            let suggested = breaker.suggestedCount(at: start, width: width)
-            let length = mode == .compact ? suggested : LoomTypesetter.lineBreakLength(suggested, in: text, at: start)
-            guard length > 0 else { return nil }
-            return last && length < breaker.length - start ? .fit(length) : .wrap(length)
-        }
-    }
-
     package struct Stacked<Line> {
         package let lines: [Line]
         package let width: CGFloat
         package let lineHeight: CGFloat
         package let spacing: CGFloat
         package let truncated: Bool
-    }
-
-    package static func lift(for font: LoomFont, mode: LoomTextLineMode, alignsToSystemBaseline: Bool, height: CGFloat, spacing: CGFloat) -> CGFloat {
-        mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
     }
 
     package static func stack<Breaker: LoomFlowBreaking>(
@@ -120,11 +100,20 @@ public struct LoomStackedLines {
         guard breaker.length > 0, maxWidth.isFinite, maxWidth > 0 else { return nil }
         let height = LoomTextBaseline.lineHeight(font), spacing = LoomTextBaseline.spacing(lineHeight: height)
         var lines: [Breaker.Line] = [], truncated = false, start = 0
+        let stack = LoomLabelStack(limit: lineLimit ?? 0, mode: mode.rawValue, wraps: wrapsBeforeTruncating)
         while start < breaker.length {
-            guard let step = Break.next(breaker, text: text, start: start, width: maxWidth, mode: mode,
-                                        last: lines.count + 1 == lineLimit, wrapsFirst: wrapsBeforeTruncating) else { break }
-            switch step {
-            case .single:
+            func step(_ count: Int) -> UInt32 { loom_label_step(stack, lines.count + 1, breaker.length - start, count) }
+            var count = 0, action = step(-1)
+            if action == LOOM_LABEL_MEASURE {
+                count = max(0, breaker.suggestedCount(at: start, width: maxWidth))
+                action = step(count)
+                if action == LOOM_LABEL_COMPOSED {
+                    count = text.rangeOfComposedCharacterSequence(at: start).length
+                    action = step(count)
+                }
+            }
+            switch action {
+            case LOOM_LABEL_WHOLE:
                 let line = singleLine()
                 truncated = line.flowWidth > maxWidth
                 if truncated {
@@ -133,26 +122,30 @@ public struct LoomStackedLines {
                 } else {
                     lines.append(line)
                 }
-            case .last:
+            case LOOM_LABEL_LAST:
                 let result = last(start)
                 lines.append(result.line)
                 truncated = result.truncated
-            case let .fit(count):
+            case LOOM_LABEL_FIT:
                 let rest = breaker.rest(at: start), mark = token(start + count - 1)
-                guard var result = rest.metrics.width > maxWidth ? cut(rest, maxWidth, mark) : rest else { return nil }
-                var limit = maxWidth
-                for _ in 0 ..< 4 {
-                    let overflow = result.metrics.width - maxWidth
-                    guard overflow > 0, limit - overflow > 1, let narrower = cut(rest, limit - overflow, mark) else { break }
-                    limit -= overflow
+                var result = rest, limit = Double(maxWidth), attempt = 0
+                while true {
+                    limit = loom_label_cut_width(Double(maxWidth), limit, Double(result.metrics.width), attempt)
+                    guard limit > 0 else { break }
+                    guard let narrower = cut(rest, CGFloat(limit), mark) else {
+                        if attempt == 0 { return nil }
+                        break
+                    }
                     result = narrower
+                    attempt += 1
                 }
                 lines.append(result)
                 truncated = true
-            case let .wrap(count):
+            case LOOM_LABEL_WRAP:
                 lines.append(breaker.line(at: start, count: count))
                 start += count
                 continue
+            default: break
             }
             break
         }
@@ -194,21 +187,24 @@ public struct LoomStackedLines {
         lines = stacked.lines
         truncated = stacked.truncated
         lineHeight = stacked.lineHeight
-        size = CGSize(width: width, height: CGFloat(stacked.lines.count) * (stacked.lineHeight + stacked.spacing))
-        let lift = Self.lift(for: font, mode: mode, alignsToSystemBaseline: alignsToSystemBaseline, height: stacked.lineHeight, spacing: stacked.spacing)
-        origins = Self.origins(stacked.lines, width: width, height: stacked.lineHeight, spacing: stacked.spacing, alignment: alignment, mode: mode,
-                               lineLimit: lineLimit, wrapsBeforeTruncating: wrapsBeforeTruncating, lift: lift)
+        (size, origins) = Self.placement(lines, width: width, height: lineHeight, spacing: stacked.spacing, font: font,
+                                         alignment: alignment, mode: mode, lineLimit: lineLimit, wraps: wrapsBeforeTruncating,
+                                         alignsToSystemBaseline: alignsToSystemBaseline)
     }
 
-    package static func origins<Line: LoomLineGeometry>(_ lines: [Line], width: CGFloat, height: CGFloat, spacing: CGFloat,
-                                                       alignment: LoomTextAlignment, mode: LoomTextLineMode, lineLimit: Int?,
-                                                       wrapsBeforeTruncating: Bool, lift: CGFloat) -> [CGPoint] {
-        let standard = mode == .standard && !wrapsBeforeTruncating
-        return lines.enumerated().map { index, line in
-            let flush = alignment.flush(startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft,
-                                        mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, index: index, lineLimit: lineLimit)
-            let x = standard && flush == 0 && alignment != .naturalTrailing ? 0 : line.pen(flush: flush, width: width)
-            return CGPoint(x: x, y: CGFloat(index) * (height + spacing) + height - spacing * 2 + lift)
+    package static func placement<Line: LoomLineGeometry>(
+        _ lines: [Line], width: CGFloat, height: CGFloat, spacing: CGFloat, font: LoomFont,
+        alignment: LoomTextAlignment, mode: LoomTextLineMode, lineLimit: Int?, wraps: Bool, alignsToSystemBaseline: Bool
+    ) -> (CGSize, [CGPoint]) {
+        let stack = LoomLabelStack(limit: lineLimit ?? 0, mode: mode.rawValue, wraps: wraps)
+        let lift = mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
+        let grid = loom_label_placement(stack, lines.count, alignment.rawValue, Double(height), Double(spacing), Double(lift))
+        let origins = lines.enumerated().map { index, line in
+            let rtl = grid.ltr != grid.rtl && (index + 1 == grid.containsAt ? line.containsRightToLeft : line.startsRightToLeft)
+            let flush = CGFloat(rtl ? grid.rtl : grid.ltr)
+            let x = grid.skipLeading && flush == 0 ? 0 : line.pen(flush: flush, width: width)
+            return CGPoint(x: x, y: CGFloat(Double(index) * grid.advance + grid.first))
         }
+        return (CGSize(width: width, height: CGFloat(grid.height)), origins)
     }
 }

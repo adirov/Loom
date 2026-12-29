@@ -564,7 +564,7 @@ mod tests {
                         .map(|_| ())
                 };
                 let mut theme = snapshot.layout.theme.clone();
-                desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., resolve, |_, _| Ok(()))?;
+                desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), resolve, |_, _| Ok(()))?;
                 let [quote] = output.written_quotes() else { panic!("{}", request.text) };
                 let place = |icon: &Picture| {
                     assert_eq!(icon.tint, Some(packed(quote.bar.color, 1.)));

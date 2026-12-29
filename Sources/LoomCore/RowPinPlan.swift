@@ -46,21 +46,28 @@ public struct LoomRowPinSpec: Equatable {
 public struct LoomPinRows: Equatable {
     public let offsets, heights: [CGFloat]
     public let origin: CGFloat
-    private let indices: [Value: Int]
+    private var indices: [Value: Int]
 
     public init(offsets: [CGFloat], heights: [CGFloat], origin: CGFloat, indices: [Value: Int]) {
         (self.offsets, self.heights, self.origin, self.indices) = (offsets, heights, origin, indices)
     }
 
-    package init?(_ reply: LoomRustReader?) {
-        guard var reader = reply, let origin = reader.double(), let count = reader.count() else { return nil }
-        var offsets: [CGFloat] = [], heights: [CGFloat] = [], indices: [Value: Int] = [:]
+    package private(set) var displayed: [Int: Value] = [:]
+    package init?(_ reply: LoomRustReader?, mounted: Bool = false) {
+        guard var reader = reply, let shown = mounted ? reader.counts() : [],
+              let origin = reader.double(), let count = reader.count() else { return nil }
+        var offsets: [CGFloat] = [], heights: [CGFloat] = []
         for _ in 0..<count {
             guard let offset = reader.double(), let height = reader.double() else { return nil }
             offsets.append(offset); heights.append(height)
         }
-        for index in 0..<count { guard let key = reader.value() else { return nil }; if indices[key] == nil { indices[key] = index } }
-        self.init(offsets: offsets, heights: heights, origin: origin, indices: indices)
+        let visible = Set(shown)
+        self.init(offsets: offsets, heights: heights, origin: origin, indices: [:])
+        for index in 0..<count {
+            guard let key = reader.value() else { return nil }
+            if indices[key] == nil { indices[key] = index }
+            if visible.contains(index) { displayed[index] = key }
+        }
     }
 
     public func index(of key: Value) -> Int? {

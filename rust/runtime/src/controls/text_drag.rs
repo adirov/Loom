@@ -16,7 +16,8 @@ use std::{borrow::Cow, ops::Range};
 const THRESHOLD: f64 = 3.0;
 const LABEL_LENGTH: usize = 60;
 const EDGE: f64 = 12.0;
-pub(super) const SCROLL_INTERVAL: f64 = 0.05;
+pub(crate) const SCROLL_INTERVAL: f64 = 0.05;
+pub(crate) const LONGEST_SCROLL: f64 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Landing {

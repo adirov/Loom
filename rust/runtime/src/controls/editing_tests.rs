@@ -2,6 +2,84 @@ use super::*;
 use crate::controls::{characters::AsciiCharacters, field::tests::FixtureCharacters};
 use std::cell::Cell;
 
+#[test]
+fn field_keys_have_unique_selectors_and_known_key_names() {
+    let mut selectors = std::collections::BTreeSet::new();
+    assert_eq!(FIELD_KEYS.len(), 9);
+    for &(selector, key) in FIELD_KEYS {
+        let name = selector.to_str().unwrap();
+        assert!(name.ends_with(':') && selectors.insert(name));
+        let key = key.to_str().unwrap().to_ascii_lowercase();
+        assert!(crate::controls::input_keys::code(&key).is_some());
+    }
+}
+
+#[test]
+fn editor_movements_recognize_only_complete_selectors() {
+    use MotionKind::*;
+    for (name, kind, forward, visual) in [
+        ("moveLeft", Character, false, true),
+        ("moveRight", Character, true, true),
+        ("moveBackward", Character, false, false),
+        ("moveForward", Character, true, false),
+        ("moveUp", Vertical, false, false),
+        ("moveDown", Vertical, true, false),
+        ("pageUp", Vertical, false, false),
+        ("pageDown", Vertical, true, false),
+        ("moveWordLeft", Word, false, true),
+        ("moveWordRight", Word, true, true),
+        ("moveWordBackward", Word, false, false),
+        ("moveWordForward", Word, true, false),
+        ("moveToLeftEndOfLine", Line, false, true),
+        ("moveToRightEndOfLine", Line, true, true),
+        ("moveToBeginningOfLine", Line, false, false),
+        ("moveToEndOfLine", Line, true, false),
+        ("moveToBeginningOfParagraph", Paragraph, false, false),
+        ("moveToEndOfParagraph", Paragraph, true, false),
+        ("moveParagraphBackward", ParagraphStep, false, false),
+        ("moveToNextParagraph", ParagraphStep, true, false),
+        ("moveParagraphForward", ParagraphForward, true, false),
+        ("moveToBeginningOfDocument", Document, false, false),
+        ("moveToEndOfDocument", Document, true, false),
+    ] {
+        let expected = Motion { kind, forward, visual, page: name.starts_with("page"), extending: false };
+        assert_eq!(Motion::selector(&format!("{name}:")), Some(expected));
+        assert_eq!(Motion::selector(&format!("{name}AndModifySelection:")), Some(Motion { extending: true, ..expected }));
+        assert!(Motion::selector(name).is_none());
+    }
+    for invalid in ["moveUp:\0extra", "moveUp\0:", "movepageUp:", "move:", "pageDown::", "Up:", "moveLeftAndModifySelectionAndModifySelection:"] {
+        assert!(Motion::selector(invalid).is_none());
+    }
+}
+
+#[test]
+fn movement_collapses_to_the_requested_edge_or_extends_from_the_head() {
+    for (anchor, head) in [(2, 9), (9, 2)] {
+        for (positive, rtl, edge) in [(true, false, 9), (false, true, 9), (true, true, 2), (false, false, 2)] {
+            let collapsed = direction(anchor, head, positive, rtl, false);
+            assert_eq!(collapsed, Direction { origin: edge, forward: edge == 9, collapse: true });
+            let extended = direction(anchor, head, positive, rtl, true);
+            assert_eq!(extended, Direction { origin: head, forward: edge == 9, collapse: false });
+        }
+    }
+    assert_eq!(line_end(5, 0, 10), Caret { index: 5, upstream: true });
+    assert_eq!(line_end(5, 0, 5), Caret { index: 5, upstream: false });
+    assert_eq!(line_end(5, 2, 10), Caret { index: 3, upstream: false });
+}
+
+#[test]
+fn page_motion_keeps_a_goal_in_the_row_and_clamps_to_the_used_height() {
+    let caret = Frame { x: 7., y: 20., width: 1., height: 10. };
+    let goal = Some(Point { x: 15., y: 22. });
+    let metrics = Lines.metrics();
+    assert_eq!(vertical_goal(caret, goal, true, true, metrics), (Point { x: 15., y: 52. }, true));
+    assert_eq!(vertical_goal(caret, goal, false, true, metrics), (Point { x: 15., y: 0. }, true));
+    let changed = Frame { y: 30., ..caret };
+    assert_eq!(vertical_goal(changed, goal, true, true, metrics), (Point { x: 15., y: 59. }, true));
+    let last = Frame { y: 50., ..caret };
+    assert_eq!(vertical_goal(last, None, true, true, metrics), (Point { x: 7., y: 61. }, false));
+}
+
 struct Lines;
 
 impl TextGeometry for Lines {

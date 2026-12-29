@@ -120,6 +120,10 @@ impl DesktopScenes {
         self.frames.awaits()
     }
 
+    pub fn assets_changed(&self) -> bool {
+        self.assets.iter().any(|asset| crate::desktop::media::loom_image_stamp(asset.image.0) != asset.image.1)
+    }
+
     pub fn prepare(
         &mut self,
         capture: bool,
@@ -133,6 +137,7 @@ impl DesktopScenes {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.density();
         #[cfg(feature = "capture")]
         { self.frames.draw_seconds = crate::desktop::window::SCENE_DRAW_SECONDS.get(); }
+        if self.assets_changed() { self.frames.await_sprite(); }
         self.frames.glyph_mask = Some(glyph_mask);
         self.frames.glyph_atlas = Some(glyph_atlas);
         self.frames.direct_glyph_atlas = true;

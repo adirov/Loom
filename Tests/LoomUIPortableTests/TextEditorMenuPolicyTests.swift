@@ -40,6 +40,15 @@ final class TextEditorMenuPolicyTests: XCTestCase {
         XCTAssertEqual(TextEditorMenuPolicy.sortedReplacementIndices(ranges: ranges, inside: NSRange(location: 2, length: 8)), [2, 1])
     }
 
+    func testReplacementOrderWithNoMatchesAndTiedStarts() {
+        let scope = NSRange(location: 2, length: 4)
+        XCTAssertEqual(TextEditorMenuPolicy.sortedReplacementIndices(ranges: [], inside: scope), [])
+        let outside = NSRange(location: 0, length: 1)
+        XCTAssertEqual(TextEditorMenuPolicy.sortedReplacementIndices(ranges: [outside], inside: scope), [])
+        let ranges = [outside, NSRange(location: 3, length: 2), NSRange(location: 3, length: 1)]
+        XCTAssertEqual(TextEditorMenuPolicy.sortedReplacementIndices(ranges: ranges, inside: scope), [1, 2])
+    }
+
     func testAdjustedSelectionUpdatesCaretAndExpandedRanges() {
         let expanded = TextEditorMenuPolicy.adjustedSelection(
             initial: NSRange(location: 2, length: 8),

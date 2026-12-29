@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct LoomHSV: Equatable {
@@ -28,7 +29,9 @@ public struct LoomHSV: Equatable {
         return byte(color.red) << 16 | byte(color.green) << 8 | byte(color.blue)
     }
 
-    public var hex: String {
+    public var hex: String { Self.hex(packed) }
+
+    fileprivate static func hex(_ packed: UInt32) -> String {
         let digits = String(packed, radix: 16)
         return "#" + String(repeating: "0", count: 6 - digits.count) + digits
     }
@@ -40,92 +43,78 @@ public struct LoomHSV: Equatable {
     }
 }
 
+private extension LoomPickerHSV {
+    init(_ color: LoomHSV) {
+        self.init(hue: color.hue, saturation: color.saturation, brightness: color.brightness)
+    }
+    var hsv: LoomHSV { LoomHSV(hue: hue, saturation: saturation, brightness: brightness) }
+}
+
+private extension LoomControlRect {
+    var pickerRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 public struct LoomColorPickerGeometry {
     public enum Part { case color, brightness }
 
-    public static let knobSide: CGFloat = 45
-    public static let pointerSize = CGSize(width: 12, height: 42)
-    private static let inset: CGFloat = 42
+    public static let knobSide = LoomColorPickerGeometry(size: .zero).knob(LoomHSV(packed: 0)).width
+    public static let pointerSize = LoomColorPickerGeometry(size: .zero).pointer(0).size
+    private let layout: LoomPickerLayout
+    public var plane: CGRect { layout.plane.pickerRect }
+    public var bar: CGRect { layout.bar.pickerRect }
 
-    public let plane: CGRect
-    public let bar: CGRect
-
-    public init(size: CGSize) {
-        plane = CGRect(x: 0, y: 0, width: size.width, height: max(0, size.height - 40))
-        bar = CGRect(x: Self.inset, y: size.height - 40, width: max(0, size.width - Self.inset * 2), height: 29)
-    }
-
-    public func knob(_ color: LoomHSV) -> CGRect {
-        let side = Self.knobSide
-        let x = plane.width * color.hue - side / 2, y = plane.height * (1 - color.saturation) - side / 2
-        return CGRect(x: max(0, min(x, plane.width - side)), y: max(0, min(y, plane.height - side)), width: side, height: side)
-    }
-
-    public func pointer(_ brightness: CGFloat) -> CGRect {
-        let size = Self.pointerSize
-        return CGRect(x: bar.minX - size.width / 2 + bar.width * (1 - brightness), y: bar.minY - 6, width: size.width, height: size.height)
-    }
+    public init(size: CGSize) { layout = loom_picker_layout(size.width, size.height) }
+    public func knob(_ color: LoomHSV) -> CGRect { loom_picker_knob(layout, .init(color)).pickerRect }
+    public func pointer(_ brightness: CGFloat) -> CGRect { loom_picker_pointer(layout, brightness).pickerRect }
 
     public static func pointerTriangles(in rect: CGRect) -> [(left: CGPoint, right: CGPoint, tip: CGPoint)] {
-        let inset: CGFloat = 0.5, left = rect.minX + inset, right = rect.maxX - inset, mid = (left + right) / 2
-        let top = rect.minY + inset, bottom = rect.maxY - inset
-        return [(CGPoint(x: left, y: top), CGPoint(x: right, y: top), CGPoint(x: mid, y: top + 6)),
-                (CGPoint(x: left, y: bottom), CGPoint(x: right, y: bottom), CGPoint(x: mid, y: bottom - 6))]
+        let p = loom_picker_triangles(.init(rect)).points
+        func point(_ p: LoomVectorPoint) -> CGPoint { CGPoint(x: p.x, y: p.y) }
+        return [p.0, p.1].map { row in (point(row.0), point(row.1), point(row.2)) }
     }
 
     public func part(at point: CGPoint, pointer: CGRect) -> Part {
-        bar.width > 0 && (bar.contains(point) || pointer.contains(point)) ? .brightness : .color
+        loom_picker_on_bar(layout, point.x, point.y, .init(pointer)) ? .brightness : .color
     }
 
     public func pick(_ part: Part, at point: CGPoint, from color: LoomHSV) -> LoomHSV {
-        func unit(_ value: CGFloat) -> CGFloat { value > 0 ? min(1, value) : 0 }
-        var next = color
-        switch part {
-        case .color:
-            guard plane.width > 0, plane.height > 0 else { return color }
-            next.hue = unit(point.x / plane.width)
-            next.saturation = unit(1 - point.y / plane.height)
-        case .brightness:
-            guard bar.width > 0 else { return color }
-            next.brightness = unit(1 - (point.x - bar.minX) / bar.width)
-        }
-        return next
+        loom_picker_pick(layout, part == .brightness, point.x, point.y, .init(color)).hsv
     }
 }
 
 public struct LoomColorPickerState {
-    public private(set) var color = LoomHSV(hue: 0, saturation: 1, brightness: 1)
-    private var shown: UInt32?
-    private var part: LoomColorPickerGeometry.Part?
+    private var state = loom_picker_new()
+    public var color: LoomHSV { state.color.hsv }
+    private var report: String? { state.result == .max ? nil : LoomHSV.hex(state.result) }
 
     public init() {}
 
-    public mutating func show(_ text: String?, reading components: (UInt32) -> LoomHSV = { LoomHSV(packed: $0) }) {
-        guard let next = text.flatMap(LoomHSV.packed), next != shown else { return }
-        if shown == nil || next != color.packed { color = components(next) }
-        shown = next
+    private mutating func receive(_ text: String?) -> UInt32? {
+        guard let next = text.flatMap(LoomHSV.packed) else { return nil }
+        state = loom_picker_show(state, next)
+        return state.result == .max ? nil : next
+    }
+
+    public mutating func show(_ text: String?) { _ = receive(text) }
+
+    public mutating func show(_ text: String?, reading components: (UInt32) -> LoomHSV) {
+        if let next = receive(text) { state.color = .init(components(next)) }
     }
 
     public mutating func press(at point: CGPoint, in size: CGSize, shownPointer: CGRect? = nil) -> String {
-        let geometry = LoomColorPickerGeometry(size: size)
-        let part = geometry.part(at: point, pointer: shownPointer ?? geometry.pointer(color.brightness))
-        self.part = part
-        color = geometry.pick(part, at: point, from: color)
-        return color.hex
+        state = loom_picker_press(state, point.x, point.y, size.width, size.height, shownPointer != nil, .init(shownPointer ?? .zero))
+        return report ?? color.hex
     }
 
     public mutating func drag(to point: CGPoint, in size: CGSize) -> String? {
-        guard let part else { return nil }
-        let before = color.packed
-        color = LoomColorPickerGeometry(size: size).pick(part, at: CGPoint(x: part == .color ? max(1, point.x) : point.x, y: point.y), from: color)
-        return color.packed == before ? nil : color.hex
+        state = loom_picker_drag(state, point.x, point.y, size.width, size.height)
+        return report
     }
 
     public mutating func release() -> String? {
-        guard part != nil else { return nil }
-        part = nil
-        return color.hex
+        state = loom_picker_end(state, false)
+        return report
     }
 
-    public mutating func cancel() { part = nil }
+    public mutating func cancel() { state = loom_picker_end(state, true) }
 }

@@ -35,29 +35,9 @@ extension LoomCoreTextBackend {
 
     public static func quotedParagraph(_ spans: LoomParsedSpans, font: LoomFont, ink: LoomColor, faces: NativeFaces, headerFont: LoomFont) -> QuotedParagraph? {
         let rich = spans.rich
-        var stripped = rich
-        stripped.runs = rich.runs.map { run in
-            var copy = run
-            copy.quote = nil
-            return copy
-        }
-        guard let attributed = LoomSpanShaper.attributed(stripped, font: FontSpec(size: font.pointSize), color: nil, theme: .light, resolvesInk: true,
-                                                         nativeFont: font, nativeInk: ink, nativeFaces: faces) else { return nil }
+        guard let attributed = LoomSpanShaper.attributed(rich, font: FontSpec(size: font.pointSize), color: nil, theme: .light, resolvesInk: true,
+                                                         nativeFont: font, nativeInk: ink, nativeFaces: faces, allowsQuotes: true, quoteStrikes: true) else { return nil }
         let length = attributed.source.length
-        let struck = rich.runs.filter { $0.strike && $0.emoji == nil && $0.location >= 0 && $0.length > 0 && NSMaxRange($0.range) <= length }
-        #if LOOM_PORTABLE && !canImport(CoreText)
-        var text = attributed.source
-        for run in struck { text.addAttribute(.strikethroughStyle, value: true, range: run.range) }
-        #else
-        let text: NSAttributedString
-        if struck.isEmpty {
-            text = attributed.text
-        } else {
-            let marked = NSMutableAttributedString(attributedString: attributed.text)
-            for run in struck { marked.addAttribute(.strikethroughStyle, value: true, range: run.range) }
-            text = marked
-        }
-        #endif
         let quotes = rich.quotes.compactMap { item -> QuotedParagraph.Quote? in
             guard item.range.location >= 0, item.range.length > 0, NSMaxRange(item.range) <= length else { return nil }
             let main = faces.ink(item.quote.color) ?? ink
@@ -65,6 +45,6 @@ extension LoomCoreTextBackend {
             return .init(range: item.range, style: item.quote, main: main, secondary: item.quote.secondary.flatMap { faces.ink($0) },
                          tertiary: item.quote.tertiary.flatMap { faces.ink($0) }, header: header)
         }
-        return QuotedParagraph(label: Label(input: text), quotes: quotes, emojis: attributed.emojis, links: attributed.links)
+        return QuotedParagraph(label: Label(input: attributed.source), quotes: quotes, emojis: attributed.emojis, links: attributed.links)
     }
 }

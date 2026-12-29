@@ -5,9 +5,6 @@ enum ModalInteractionPolicy {
     static func passive(preserveFocus: Bool) -> Bool { preserveFocus }
     static func blocksScroll(redirectsMouse: Bool) -> Bool { !redirectsMouse }
     static func blocksInput(isClosing: Bool, preserveFocus: Bool) -> Bool { !isClosing && !preserveFocus }
-    static func showsDim(fullScreen: Bool, hasEffect: Bool, hasSuperview: Bool, alpha: Double) -> Bool {
-        !fullScreen && !hasEffect && hasSuperview && alpha > 0 && alpha < 1
-    }
     static func normalizedPresentation(visualEffect: Bool, contentBelow: Bool, redirectsMouse: Bool, preserveFocus: Bool) -> (visualEffect: Bool, contentBelow: Bool, redirectsMouse: Bool, releasesPointerLock: Bool) {
         guard !preserveFocus else { return (false, false, false, false) }
         return (visualEffect, contentBelow, redirectsMouse, true)
@@ -27,7 +24,6 @@ enum ModalInteractionPolicy {
         guard !contentBelow && !isClosing && height.isFinite && !sameAsContent && isSameOrDetached else { return nil }
         return max(0, height)
     }
-    static func dimReturnDuration(isNoneDelayed: Bool) -> Double { isNoneDelayed ? 0 : 0.25 }
     static func canStartClose(isClosing: Bool) -> Bool { !isClosing }
     static func shouldTryCloseMorph(isCommon: Bool) -> Bool { isCommon }
     static func shouldDelayCloseFinish(duration: Double) -> Bool { duration > 0 }

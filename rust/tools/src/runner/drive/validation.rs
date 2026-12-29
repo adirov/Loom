@@ -41,8 +41,8 @@ fn luminance(rgb: [u32; 3]) -> f64 {
 }
 fn contrast(screen: &Screen, index: usize, background: [u32; 3]) -> Option<String> {
     let page = &screen.viewport.page;
-    let paint = page.paint(page.element(index)?);
-    let ink = channels(page.theme.color(paint.foreground, "text"));
+    let (_, foreground) = super::foreground(screen, index);
+    let ink = channels(page.theme.color(foreground, "text"));
     let a = luminance(composite(ink, background));
     let b = luminance(background);
     let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);

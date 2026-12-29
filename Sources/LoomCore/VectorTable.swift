@@ -83,7 +83,7 @@ public final class LoomVectorTable {
         }
         let answer = loom_vector_table_encode(input, input.count)
         input = []
-        guard answer.state == LOOM_BRIDGE_DONE, let output = try? answer.bytes() else { throw FormatError(description: "cannot encode vector table") }
+        guard answer.state == LOOM_BRIDGE_DONE, let output = try? LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state).bytes() else { throw FormatError(description: "cannot encode vector table") }
         guard answer.reason == 0 else { throw FormatError(description: String(decoding: output, as: UTF8.self)) }
         return output
     }
@@ -91,7 +91,7 @@ public final class LoomVectorTable {
     public init(bytes: [UInt8], limits: VectorLimits = .app) throws {
         let answer = loom_vector_table_open(bytes.isEmpty ? Self.empty : bytes, bytes.count)
         guard answer.state == LOOM_BRIDGE_DONE else { throw FormatError(description: "not a vector table") }
-        guard answer.reason == 0 else { throw FormatError(description: String(decoding: (try? answer.bytes()) ?? [], as: UTF8.self)) }
+        guard answer.reason == 0 else { throw FormatError(description: String(decoding: (try? LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state).bytes()) ?? [], as: UTF8.self)) }
         (self.bytes, self.rust, self.count, self.limits) = (bytes, try LoomBridgeObject(answer), answer.length, limits)
     }
 

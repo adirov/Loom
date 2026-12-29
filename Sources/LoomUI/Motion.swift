@@ -23,21 +23,6 @@ enum LoomSharedMove {
         "cornerRadius", make: LoomCellAnimations.moveTo, reuse: LoomCellAnimations.reuseTo)
 }
 
-extension LoomPaintedCell {
-    init(_ layer: LoomLayer) {
-        let shown = layer.displayed
-        self.init(position: shown.position, bounds: shown.bounds)
-    }
-
-    func place(_ layer: LoomLayer, radius: CGFloat) {
-        LoomLayerTransaction.still {
-            layer.bounds = bounds
-            layer.position = position
-            layer.cornerRadius = cornerRadius(radius)
-        }
-    }
-}
-
 extension LoomLayer {
     static let animatableKeys: Set<String> = ["position", "bounds", "opacity", "transform", "backgroundColor", "cornerRadius", "borderWidth", "borderColor", "shadowOpacity", "shadowRadius", "shadowOffset"]
 

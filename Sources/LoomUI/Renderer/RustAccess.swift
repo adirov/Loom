@@ -36,6 +36,8 @@ extension Screen {
         var nodes: [Access.Node] = []
         guard var reader = reply, let revision = reader.integer(8), let length = reader.count(), var table = reader.slice(length),
               table.integer(5) == 0x063149504c, let rows = table.values(), table.isAtEnd else { return [] }
+        let policy = !protected && hostingView?.trust == .app ? hostingView?.accessibilityRowProxyPolicy?() : nil
+        let proxy = policy.flatMap { hostingView?.element(id: $0.id) }.flatMap { owner.handles([$0]).first }
         for case let .list(row) in rows {
             if row.count == 6 {
                 guard let name = row[0].asString, let child = nested[name], child.parent === self, child.isReadable(readsSensitive),
@@ -44,7 +46,11 @@ extension Screen {
                 var inner = child.accessNodes(readsSensitive: readsSensitive, in: placement.bounds(frame), isEmbedded: true)
                 if row[1].isTruthy { for i in inner.indices where !inner[i].busy { inner[i].markBusy(spokenWord("Loading")) } }
                 nodes += inner
-            } else if let node = rustNode(row, owner, page, revision, readsSensitive, inside, &reader) {
+            } else if var node = rustNode(row, owner, page, revision, readsSensitive, inside, &reader) {
+                if let proxy, let policy, node.hostedInstance == UInt64(truncatingIfNeeded: proxy.id) {
+                    guard !hostLeavesOut(proxy.element) else { continue }
+                    if policy.includes, let model = policy.model { (node.proxy, node.proxyModel) = ((policy.id, page), model) }
+                }
                 if node.hostedInstance.flatMap({ hostingView?.hostsControl($0) }) != true { nodes.append(node) }
             } else { return [] }
         }
@@ -78,7 +84,7 @@ extension Screen {
             let text = value.isFinite && input && action == .edit ? String(value) : text
             let args: [Value] = [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(Int(action.rawValue)), value.isFinite ? .double(value) : .null, .string(text),
                                  .double(area.minX), .double(area.minY), .double(area.width), .double(area.height)]
-            if owner.performAccess(page, revision, part, args) {
+            if owner.performAccess(page, revision, part, args, open: open(link:)) {
                 if input { takeRustKeys(except: self); Self.rustTypingScreen = self }
                 publishRustField(); redraw()
             }

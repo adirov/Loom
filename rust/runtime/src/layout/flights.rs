@@ -328,8 +328,16 @@ impl PageLayout {
     }
 
     pub(crate) fn carries(&self, session: &Session<'_>, e: u32, id: &str) -> Result<bool> {
-        let (values, text) = (session.values(), self.id(session, e));
-        Ok(values.canonical(&text)? == values.canonical(id)?)
+        let values = session.values();
+        let item = &session.instances()[self.instance_of(e) as usize];
+        let props = item.properties.slice(session.properties()).unwrap_or_default();
+        let Some(prop) = props.iter().rev().find(|p| p.key == ID) else { return Ok(id.is_empty()) };
+        let owned;
+        let text = match prop.value {
+            crate::model::Value::String(index) => values.string(index).unwrap_or_default(),
+            other => { owned = values.text(other).unwrap_or_default(); &owned }
+        };
+        Ok(text == id || ((!text.is_ascii() || !id.is_ascii()) && values.canonical(text)? == values.canonical(id)?))
     }
 
     pub fn id(&self, session: &Session<'_>, e: u32) -> String {
@@ -375,7 +383,9 @@ impl PageLayout {
     }
 
     fn matches_in(&self, session: &Session<'_>, id: &str, root: Option<u32>, mut accept: impl FnMut(u32) -> bool) -> Result<Option<u32>> {
-        for index in 0..session.instances().len() {
+        let start = root.and_then(|e| self.instance(e)).unwrap_or(0);
+        for (index, item) in session.instances().iter().enumerate().skip(start as usize) {
+            if index != start as usize && item.parent.is_none_or(|p| p < start) && root.is_some() { break }
             let Some(e) = self.element(index) else { break };
             let transparent = self.layout.tree.n(e).kind.transparent();
             if !transparent && self.carries(session, e, id)? && !self.is_left_out(e, false) && root.is_none_or(|ancestor| self.lies_in(e, ancestor)) && accept(e) {

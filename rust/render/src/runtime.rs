@@ -27,9 +27,28 @@ pub struct HostedPage<'a> {
     pub page: RuntimeFrame<'a>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct HostedBlink {
+    pub color: u32,
+    pub elapsed: f64,
+    pub interval: f64,
+}
+
+impl HostedBlink {
+    pub fn sample(self, after: f64) -> (bool, f64) {
+        let turns = (self.elapsed + after).max(0.) / self.interval;
+        (turns.floor() % 2. == 0., (1. - turns.fract()) * self.interval + 0.01)
+    }
+}
+
 pub trait Bindings {
     fn background(&self) -> u32 { 0 }
     fn presented_origin(&self) -> [f64; 2] { [0.; 2] }
+    fn blinks(&self) -> &[(u32, HostedBlink)] { &[] }
+    fn hosted_blink(&self, instance: u32) -> Option<HostedBlink> {
+        let layers = self.blinks();
+        layers.binary_search_by_key(&instance, |p| p.0).ok().map(|i| layers[i].1)
+    }
     fn dust_layers(&self) -> &[(u32, &crate::word_dust::HostedDust)] { &[] }
     fn hosted_dust(&self, instance: u32) -> Option<&crate::word_dust::HostedDust> {
         let layers = self.dust_layers();
@@ -289,7 +308,7 @@ pub struct RuntimeFrame<'a> {
 
 impl<'a> RuntimeFrame<'a> {
     pub fn has_hosted_content(&self, instance: u32) -> bool {
-        self.hosted(instance).is_some() || self.hosted_picture(instance).is_some() || self.resources.hosted_dust(instance).is_some()
+        self.hosted(instance).is_some() || self.hosted_picture(instance).is_some() || self.resources.hosted_dust(instance).is_some() || self.resources.hosted_blink(instance).is_some()
     }
 
     pub fn hosted_picture(&self, instance: u32) -> Option<Picture> {

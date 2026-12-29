@@ -1,7 +1,7 @@
 #if LOOM_CAPTURE
 import Foundation
 import LoomCore
-import LoomRenderer
+@_spi(LoomDesktop) import LoomRenderer
 
 protocol CheckKind: AnyObject {
     static var name: String { get }
@@ -61,11 +61,7 @@ struct CheckFrame {
     let screen: Screen
 
     func picture() -> CheckPicture? {
-        guard let root = screen.runtime.root else { return nil }
-        let painter = screen.painter, look = painter.look(root), bounds = CGRect(origin: .zero, size: screen.size)
-        guard case let .drawn(width, height, pixels) = PictureSheet().draw(screen.size, scale: 1, with: painter, { canvas in
-            if !look.hidden { screen.betweenFrames { painter.draw(root, look, canvas, Area(bounds)) } }
-        }) else { return nil }
+        guard case let .drawn(width, height, pixels) = screen.presentedPicture() else { return nil }
         return CheckPicture(width: width, height: height, pixels: pixels)
     }
 }

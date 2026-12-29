@@ -1164,6 +1164,8 @@ impl Report {
                                 let prior = s.effects().len();
                                 s.show(&mut page, measure, size)
                                 .map_err(|e| format!("layout: {e:?}"))?;
+                                page.follow_tokens(s, measure, size, 1)
+                                    .map_err(|e| format!("token layout: {e:?}"))?;
                                 host.collect_from(s, &reader, prior)?;
                                 if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
                                     host.advance(s, &reader, host.now, &pure)?;

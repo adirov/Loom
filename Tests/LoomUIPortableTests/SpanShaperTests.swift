@@ -76,6 +76,52 @@ final class SpanShaperTests: XCTestCase {
         XCTAssertEqual(shaped.text.attribute(.foregroundColor, at: 5, effectiveRange: nil) as? LoomColor, .clear)
     }
 
+    func testOverlappingAttributesRestoreIndependentValuesAcrossEmoji() throws {
+        var outer = LoomRun(location: 0, length: 5)
+        outer.kern = 2
+        outer.strike = true
+        var inner = LoomRun(location: 1, length: 2)
+        inner.emoji = "7"
+        inner.kern = 0
+        var link = LoomRun(location: 0, length: 4)
+        link.link = "telegram.org"
+        let rich = LoomRichText(string: "a🙂bcd", runs: [outer, link, inner])
+        let shaped = try XCTUnwrap(LoomSpanShaper.attributed(rich, font: FontSpec(size: 13), color: nil, theme: .light,
+                                                            resolvesInk: true, nativeFont: font, nativeInk: .black))
+        let label = LoomCoreTextBackend.Label(input: shaped.source)
+        let hidden = label.hidingGlyphs(in: [NSRange(location: 4, length: 2), NSRange(location: 3, length: 2)])
+        let kern: [Double?] = [2, 0, 0, 2, 2, nil]
+        for index in kern.indices {
+            for source in [label.source, hidden.source] {
+                XCTAssertEqual(source.attribute(.kern, at: index, effectiveRange: nil) as? Double, kern[index])
+                XCTAssertEqual(source.attribute(.strikethroughStyle, at: index, effectiveRange: nil) != nil, index < 5)
+                XCTAssertEqual(source.attribute(.font, at: index, effectiveRange: nil) as? LoomFont, font)
+            }
+            if index > 0 {
+                XCTAssertEqual(hidden.source.attribute(.foregroundColor, at: index, effectiveRange: nil) as? LoomColor, .clear)
+            }
+        }
+        XCTAssertEqual(label.source.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? LoomColor, .black)
+        XCTAssertEqual(shaped.links.map(\.range), [link.range])
+        XCTAssertEqual(shaped.emojis.map(\.range), [inner.range])
+    }
+
+    func testQuotedParagraphStrikesTextButSkipsTheEmojiRun() throws {
+        var quote = LoomRun(location: 0, length: 3)
+        quote.quote = LoomQuote(id: "q", color: .token("accent"))
+        quote.strike = true
+        var emoji = LoomRun(location: 3, length: 2)
+        emoji.emoji = "7"
+        emoji.strike = true
+        let spans = LoomParsedSpans(LoomRichText(string: "abc🙂", runs: [quote, emoji]))
+        let faces = LoomCoreTextBackend.NativeFaces(bold: font, italic: font, boldItalic: font, mono: font)
+        let paragraph = try XCTUnwrap(LoomCoreTextBackend.quotedParagraph(spans, font: font, ink: .black, faces: faces, headerFont: font))
+        let source = paragraph.label.source
+        XCTAssertEqual(source.attribute(.strikethroughStyle, at: 2, effectiveRange: nil) as? Bool, true)
+        XCTAssertNil(source.attribute(.strikethroughStyle, at: 3, effectiveRange: nil))
+        XCTAssertEqual(paragraph.emojis.map(\.range), [emoji.range])
+    }
+
     func testUnsupportedRunsAreRejectedWithoutNativeFaces() {
         var spoiler = LoomRun(location: 0, length: 3)
         spoiler.spoiler = true

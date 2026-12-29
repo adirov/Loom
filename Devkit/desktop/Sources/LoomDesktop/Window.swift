@@ -131,10 +131,10 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Desktop.window.size = size
     SystemDisplay.followRenderer()
     RenderWindows.parts[RenderWindows.current.id] = nil
+    Desktop.drawsFrames = true
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Shot.advance(to: now)
-    Desktop.drawsFrames = true
     RenderWindows.followFocus()
     Desktop.stepFrames()
     Desktop.window.glide(at: now)

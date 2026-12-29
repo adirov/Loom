@@ -107,7 +107,7 @@ public extension LoomView {
         LoomModalMorph.beep()
         guard let root = runtime.root, case let .whole(container, _) = LoomShakeMotion.wholePlan(id: id, in: root) else { return }
         surface.wantShake(id, whole: true, silent: true)
-        for host in slots?.hosts(within: container) ?? [] { host.shake(beep: false) }
+        if let slots { container.forEachInSubtree { slots.host(of: pageSlot($0) ?? $0)?.shake(beep: false) } }
     }
 
     func pulseFocus(id: String, since: TimeInterval) {

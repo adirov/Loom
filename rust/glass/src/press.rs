@@ -52,6 +52,7 @@ struct Provisional {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct PressState {
     pub scale: f64,
     pub glow_center: Point,
@@ -95,25 +96,7 @@ pub struct Press {
     pub drag_glow_distance: f64,
     pub release_cutoff: Option<f64>,
     pub next_press_unanimated: bool,
-    pub(crate) scale: SpringValue,
-    pub(crate) pressed: bool,
-    pub(crate) press_time: f64,
-    pub(crate) release_time: f64,
-    pub(crate) shown_from: f64,
-    pub(crate) clock_origin: f64,
-    pub(crate) press_leak: f64,
-    pub(crate) release_leak: f64,
-    pub(crate) pointer: Point,
-    press_point: Point,
-    glow_scale: SpringValue,
-    glow_op: SpringValue,
-    glow_rise_value: SpringValue,
-    big_op: SpringValue,
-    glow_x: SpringValue,
-    glow_y: SpringValue,
-    drag_glow: bool,
-    dropped_on_release: bool,
-    pressed_scale_spring: Option<SpringValue>,
+    motion: PressMotion,
     provisional: Option<Box<Provisional>>,
 }
 
@@ -141,25 +124,7 @@ impl Press {
             drag_glow_distance: 26.0,
             release_cutoff: None,
             next_press_unanimated: false,
-            scale: SpringValue::new(1.0, Spring::DROP),
-            pressed: false,
-            press_time: NEVER,
-            release_time: NEVER,
-            shown_from: NEVER,
-            clock_origin: 0.0,
-            press_leak: NEVER,
-            release_leak: NEVER,
-            pointer: Point::default(),
-            press_point: Point::default(),
-            glow_scale: SpringValue::new(1.0, Spring::DROP),
-            glow_op: SpringValue::new(1.0, Spring::DROP),
-            glow_rise_value: SpringValue::new(0.0, Spring::DROP),
-            big_op: SpringValue::new(1.0, Spring::DROP),
-            glow_x: SpringValue::new(0.0, Spring::DROP),
-            glow_y: SpringValue::new(0.0, Spring::DROP),
-            drag_glow: false,
-            dropped_on_release: false,
-            pressed_scale_spring: None,
+            motion: PressMotion::default(),
             provisional: None,
         }
     }
@@ -178,15 +143,15 @@ impl Press {
     }
 
     pub fn is_pressed(&self) -> bool {
-        self.pressed
+        self.motion.pressed
     }
 
     pub fn pointer(&self) -> Point {
-        self.pointer
+        self.motion.pointer
     }
 
     pub fn dropped_on_release(&self) -> bool {
-        self.dropped_on_release
+        self.motion.dropped_on_release
     }
 
     pub fn release_cutoff_for(width: f64) -> Option<f64> {
@@ -311,15 +276,6 @@ impl Press {
         self.provisional.as_ref().map_or(0, |p| p.events.len())
     }
 
-    fn leak_frame(&self, start: f64, reference: f64) -> f64 {
-        let p = self.frame_grid.as_ref().map_or(0.00625, |g| g.period);
-        reference
-            + swift_max(
-                0.0,
-                ((start + PRESENTATION_LEAK_AGE - reference) / p - 1e-6).ceil(),
-            ) * p
-    }
-
     fn frame_target(&self, t: f64, frames: i64) -> f64 {
         self.frame_grid
             .as_ref()
@@ -328,19 +284,161 @@ impl Press {
             })
     }
 
-    fn end_age(&self, spring: Spring, d0: f64, v0: f64) -> f64 {
+    fn timing(&self, t: f64, frames: i64, spring: Spring) -> PressTiming {
+        PressTiming {
+            spring,
+            pressed_scale: self.pressed_scale,
+            target: self.frame_target(t, frames),
+            period: self.frame_grid.as_ref().map_or(0.00625, |g| g.period),
+            distance: self.settle_epsilon.0,
+            velocity: self.settle_epsilon.1,
+        }
+    }
+
+    pub fn press(&mut self, p: Point, t: f64) {
+        let before = self.clone();
+        let timing = self.timing(t, 1, self.press_spring);
+        self.motion
+            .press(p, t, timing, self.press_lead, self.next_press_unanimated);
+        self.next_press_unanimated = false;
+        self.note(Kind::Press, p, t, timing.target, before);
+    }
+
+    pub fn drag(&mut self, p: Point, t: f64) {
+        self.record(Kind::Drag, p, t);
+        self.motion.drag(p, t, self.drag_glow_distance);
+    }
+
+    pub fn end_press(&mut self, p: Point, t: f64) {
+        if !self.motion.pressed {
+            return;
+        }
+        let before = self.clone();
+        let timing = self.timing(t, 0, self.release_spring);
+        self.motion.release(p, t, timing, self.release_cutoff);
+        if self.motion.dropped_on_release {
+            self.record(Kind::Release, p, t);
+            self.next_press_unanimated = true;
+        } else {
+            self.note(Kind::Release, p, t, timing.target, before);
+        }
+    }
+
+    pub fn state(&self, t: f64) -> PressState {
+        let display = PressDisplay {
+            pressed_scale: self.pressed_scale,
+            glow_level: self.glow_level,
+            big_glow_level: self.big_glow_level,
+            glow_base_size: self.glow_base_size,
+            glow_limit: self.glow_limit,
+            period: self.frame_grid.as_ref().map_or(0.00625, |g| g.period),
+            glow_is_white: self.glow_is_white,
+            presentation_leaks: self.presentation_leaks,
+            live: self.frame_grid.as_ref().is_some_and(FrameGrid::is_live),
+        };
+        self.motion.state(t, display)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PressDisplay {
+    pub pressed_scale: f64,
+    pub glow_level: f64,
+    pub big_glow_level: f64,
+    pub glow_base_size: f64,
+    pub glow_limit: f64,
+    pub period: f64,
+    pub glow_is_white: bool,
+    pub presentation_leaks: bool,
+    pub live: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PressTiming {
+    pub spring: Spring,
+    pub pressed_scale: f64,
+    pub target: f64,
+    pub period: f64,
+    pub distance: f64,
+    pub velocity: f64,
+}
+
+impl PressTiming {
+    fn leak_frame(&self, start: f64) -> f64 {
+        let p = self.period;
+        self.target
+            + swift_max(
+                0.0,
+                ((start + PRESENTATION_LEAK_AGE - self.target) / p - 1e-6).ceil(),
+            ) * p
+    }
+
+    fn end_age(&self, d0: f64, v0: f64) -> f64 {
         let a = swift_max((self.pressed_scale - 1.0).abs(), 1e-9);
         for k in 0..=1200 {
-            let (d, v) = spring.evaluate(d0, v0, k as f64 * CLOCK_STEP);
-            if d.abs() / a < self.settle_epsilon.0 && v.abs() / a < self.settle_epsilon.1 {
+            let (d, v) = self.spring.evaluate(d0, v0, k as f64 * CLOCK_STEP);
+            if d.abs() / a < self.distance && v.abs() / a < self.velocity {
                 return k as f64 * CLOCK_STEP;
             }
         }
         f64::INFINITY
     }
+}
 
-    pub fn press(&mut self, p: Point, t: f64) {
-        let before = self.clone();
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PressMotion {
+    scale: SpringValue,
+    pressed: bool,
+    press_time: f64,
+    release_time: f64,
+    shown_from: f64,
+    clock_origin: f64,
+    press_leak: f64,
+    release_leak: f64,
+    pointer: Point,
+    press_point: Point,
+    glow_scale: SpringValue,
+    glow_op: SpringValue,
+    glow_rise_value: SpringValue,
+    big_op: SpringValue,
+    glow_x: SpringValue,
+    glow_y: SpringValue,
+    drag_glow: bool,
+    dropped_on_release: bool,
+    pressed_scale_spring: SpringValue,
+}
+
+impl Default for PressMotion {
+    fn default() -> Self {
+        Self {
+            scale: SpringValue::new(1.0, Spring::DROP),
+            pressed: false,
+            press_time: NEVER,
+            release_time: NEVER,
+            shown_from: NEVER,
+            clock_origin: 0.0,
+            press_leak: NEVER,
+            release_leak: NEVER,
+            pointer: Point::default(),
+            press_point: Point::default(),
+            glow_scale: SpringValue::new(1.0, Spring::DROP),
+            glow_op: SpringValue::new(1.0, Spring::DROP),
+            glow_rise_value: SpringValue::new(0.0, Spring::DROP),
+            big_op: SpringValue::new(1.0, Spring::DROP),
+            glow_x: SpringValue::new(0.0, Spring::DROP),
+            glow_y: SpringValue::new(0.0, Spring::DROP),
+            drag_glow: false,
+            dropped_on_release: false,
+            pressed_scale_spring: SpringValue::new(1.0, Spring::DROP),
+        }
+    }
+}
+
+impl PressMotion {
+    pub fn press(&mut self, p: Point, t: f64, timing: PressTiming, lead: f64, instant: bool) {
         self.pressed = true;
         self.press_time = t;
         self.pointer = p;
@@ -348,9 +446,9 @@ impl Press {
         self.drag_glow = false;
         self.glow_x = SpringValue::new(p.x, Spring::DROP);
         self.glow_y = SpringValue::new(p.y, Spring::DROP);
-        let u1 = self.frame_target(t, 1);
+        let u1 = timing.target;
         let t0 = swift_max(
-            u1 - self.press_lead,
+            u1 - lead,
             if self.release_time.is_finite() {
                 self.release_time
             } else {
@@ -359,35 +457,30 @@ impl Press {
         );
         self.shown_from = u1;
         self.clock_origin = t0;
-        self.press_leak = self.leak_frame(t0, u1);
+        self.press_leak = timing.leak_frame(t0);
         self.release_leak = NEVER;
         let q = CLOCK_STEP;
         self.scale
-            .retarget(self.pressed_scale, self.press_spring, t0, q);
-        let age = self.end_age(
-            self.press_spring,
-            self.scale.start_value() - self.pressed_scale,
+            .retarget(timing.pressed_scale, timing.spring, t0, q);
+        let age = timing.end_age(
+            self.scale.start_value() - timing.pressed_scale,
             self.scale.start_velocity(),
         );
         self.scale.end(age);
-        self.pressed_scale_spring = None;
         self.glow_scale = SpringValue::new(1.0, Spring::DROP);
         self.glow_op = SpringValue::new(1.0, Spring::DROP);
         self.big_op = SpringValue::new(1.0, Spring::DROP);
         self.glow_rise_value = SpringValue::new(0.0, Spring::DROP);
         self.glow_rise_value.retarget(1.0, GLOW_RISE, t0, q);
         self.release_time = NEVER;
-        if self.next_press_unanimated {
-            self.next_press_unanimated = false;
-            self.scale = SpringValue::new(self.pressed_scale, Spring::DROP);
+        if instant {
+            self.scale = SpringValue::new(timing.pressed_scale, Spring::DROP);
             self.glow_rise_value = SpringValue::new(1.0, Spring::DROP);
             self.press_leak = NEVER;
         }
-        self.note(Kind::Press, p, t, self.shown_from, before);
     }
 
-    pub fn drag(&mut self, p: Point, t: f64) {
-        self.record(Kind::Drag, p, t);
+    pub fn drag(&mut self, p: Point, t: f64, distance: f64) {
         self.pointer = p;
         if self.pressed {
             let q = CLOCK_STEP;
@@ -400,7 +493,7 @@ impl Press {
         }
         if self.pressed
             && !self.drag_glow
-            && (p.x - self.press_point.x).hypot(p.y - self.press_point.y) >= self.drag_glow_distance
+            && (p.x - self.press_point.x).hypot(p.y - self.press_point.y) >= distance
         {
             self.drag_glow = true;
             self.glow_scale.retarget(2.0, DRAG_GLOW_SPRING, t, 0.0);
@@ -408,60 +501,47 @@ impl Press {
         }
     }
 
-    pub fn end_press(&mut self, p: Point, t: f64) {
+    pub fn release(&mut self, p: Point, t: f64, timing: PressTiming, cutoff: Option<f64>) {
         if !self.pressed {
             return;
         }
-        let before = self.clone();
         self.pressed = false;
         self.pointer = p;
         self.dropped_on_release = false;
-        if self
-            .release_cutoff
-            .is_some_and(|cutoff| t - self.press_time >= cutoff)
-        {
-            self.record(Kind::Release, p, t);
+        if cutoff.is_some_and(|c| t - self.press_time >= c) {
             self.dropped_on_release = true;
-            self.next_press_unanimated = true;
             self.scale = SpringValue::new(1.0, Spring::DROP);
             self.glow_op = SpringValue::new(0.0, Spring::DROP);
             self.big_op = SpringValue::new(0.0, Spring::DROP);
             self.release_time = NEVER;
-            self.pressed_scale_spring = None;
             return;
         }
         let q = CLOCK_STEP;
-        let u0 = self.frame_target(t, 0);
+        let u0 = timing.target;
         let tr = self.clock_origin + ((u0 - self.clock_origin) / q - 1e-6).ceil() * q;
         self.release_time = tr;
-        self.release_leak = self.leak_frame(tr, u0);
-        self.pressed_scale_spring = Some(self.scale);
-        self.scale.retarget(1.0, self.release_spring, tr, q);
-        let age = self.end_age(
-            self.release_spring,
-            self.scale.start_value() - 1.0,
-            self.scale.start_velocity(),
-        );
+        self.release_leak = timing.leak_frame(tr);
+        self.pressed_scale_spring = self.scale;
+        self.scale.retarget(1.0, timing.spring, tr, q);
+        let age = timing.end_age(self.scale.start_value() - 1.0, self.scale.start_velocity());
         self.scale.end(age);
         self.glow_scale
             .retarget(1.0 + GLOW_RELEASE_GROWTH, GLOW_RELEASE, tr, q);
         self.glow_op.retarget(0.0, GLOW_RELEASE, tr, q);
         self.big_op.retarget(0.0, GLOW_RELEASE, tr, q);
-        self.note(Kind::Release, p, t, u0, before);
     }
 
-    pub fn state(&self, t: f64) -> PressState {
-        let live = self.frame_grid.as_ref().is_some_and(FrameGrid::is_live);
-        let c = if live { t + BOUNDARY_SLACK } else { t };
-        let (mut op, mut size, mut big) = (0.0, self.glow_base_size, 0.0);
+    pub fn state(&self, t: f64, display: PressDisplay) -> PressState {
+        let c = if display.live { t + BOUNDARY_SLACK } else { t };
+        let (mut op, mut size, mut big) = (0.0, display.glow_base_size, 0.0);
         let shown = t >= self.shown_from - 1e-4;
         if self.pressed || self.release_time.is_finite() {
             let rise = clamp01(self.glow_rise_value.value(c));
             let f = swift_max(0.0, self.glow_op.value(c)) * rise;
-            op = if shown { self.glow_level * f } else { 0.0 };
-            size = self.glow_base_size * self.glow_scale.value(c);
+            op = if shown { display.glow_level * f } else { 0.0 };
+            size = display.glow_base_size * self.glow_scale.value(c);
             big = if shown {
-                self.big_glow_level * rise * clamp01(self.big_op.value(c))
+                display.big_glow_level * rise * clamp01(self.big_op.value(c))
             } else {
                 0.0
             };
@@ -471,16 +551,13 @@ impl Press {
         } else {
             self.scale.value(c)
         };
-        if let Some(previous) = self
-            .pressed_scale_spring
-            .filter(|_| !self.pressed && t < self.release_time)
-        {
-            s = previous.value(c);
+        if !self.pressed && t < self.release_time {
+            s = self.pressed_scale_spring.value(c);
         }
-        if self.presentation_leaks {
-            let half = self.frame_grid.as_ref().map_or(0.00625, |g| g.period) / 2.0;
+        if display.presentation_leaks {
+            let half = display.period / 2.0;
             if (t - self.press_leak).abs() < half && (self.pressed || t < self.release_time) {
-                s = self.pressed_scale;
+                s = display.pressed_scale;
             }
             if (t - self.release_leak).abs() < half && !self.pressed {
                 s = 1.0;
@@ -499,9 +576,9 @@ impl Press {
             scale: s,
             glow_center: center,
             glow_size: size,
-            glow_base_size: self.glow_base_size,
-            glow_limit: self.glow_limit,
-            glow_is_white: self.glow_is_white,
+            glow_base_size: display.glow_base_size,
+            glow_limit: display.glow_limit,
+            glow_is_white: display.glow_is_white,
             glow_opacity: op,
             big_glow_opacity: big,
             active,

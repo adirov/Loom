@@ -26,6 +26,7 @@ mod places;
 mod slide;
 mod tree;
 mod vectors;
+use loom_render::recovery::Scope;
 pub(crate) use slide::{inside, slide};
 use places::Change;
 use tree::{Place, Tree};
@@ -247,6 +248,7 @@ impl Node {
 
 #[derive(Default)]
 struct Presenter {
+    failures: loom_render::recovery::Failures,
     direct_controls: bool,
     raises_in_scrolls: bool,
     stamp: Option<(u64, u64, u64, u64)>,
@@ -1050,6 +1052,10 @@ fn mixed(mode: Mixing, props: &[EvaluatedProperty], values: Values<'_>) -> Optio
     })
 }
 
+fn report_recovery(page: &str, message: &str) {
+    eprintln!("{page}\t{message}");
+}
+
 impl Presenter {
     fn collect(
         &mut self,
@@ -1067,6 +1073,7 @@ impl Presenter {
         command: &mut Option<(usize, u32, u32)>,
         mut labels: Option<&mut crate::page::ControlResources<'_>>,
     ) -> Option<Tree> {
+        self.failures.begin(&s);
         let (size, grid) = s.display.surface()?;
         let scene = s.layout.native_display_scene(s.display, &mut self.scene)?;
         let mut masked = Set::default();
@@ -1182,6 +1189,7 @@ impl Presenter {
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
         let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
+        let failure = std::cell::Cell::new("invalid display operands");
         let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {
                 marks.push(tree.nodes.len() as u32);
@@ -2059,10 +2067,7 @@ impl Presenter {
                 }
                 Step::Border { shell, stroke } => {
                     if stroke.dash.count != 0 || stroke.trim.is_some() {
-                        self.reason = format!(
-                            "Unsupported dashed or trimmed border at element {}",
-                            cmd.element
-                        );
+                        failure.set("unsupported dashed or trimmed border");
                         return None;
                     }
                     let shell = snap_shell(shell);
@@ -2571,8 +2576,7 @@ impl Presenter {
                                 node.resource = s.resources;
                                 node.name = name.to_string();
                             } else {
-                                self.reason =
-                                    format!("Unsupported {kind:?} mask at element {}", cmd.element);
+                                failure.set("unsupported mask");
                                 return None;
                             }
                         }
@@ -2847,7 +2851,7 @@ impl Presenter {
                             tint,
                         } => {
                             if !self.direct_controls && s.layout.vector_stroke(cmd.element).moves {
-                                self.reason = format!("Unsupported moving stroke of a vector at element {}", cmd.element);
+                                failure.set("unsupported moving vector stroke");
                                 return None;
                             }
                             let frame = snap_frame(frame);
@@ -2877,7 +2881,7 @@ impl Presenter {
                                     return Some(());
                                 }
                                 let Some(image) = self.vectors.pixels(&s, cmd.element, op, frame, scale, &mut raster_pixels) else {
-                                    self.reason = format!("Cannot rasterize vector at element {}", cmd.element);
+                                    failure.set("vector unavailable");
                                     return None;
                                 };
                                 style.kind = 22;
@@ -2890,10 +2894,7 @@ impl Presenter {
                             }
                         }
                         Op::Corners { .. } | Op::Stroke { .. } => {
-                            self.reason = format!(
-                                "Unsupported content stroke or corners at element {}",
-                                cmd.element
-                            );
+                            failure.set("unsupported stroke or corners");
                             return None;
                         }
                     }
@@ -3085,7 +3086,7 @@ impl Presenter {
                     if let Some(size) = pattern.size {
                         let tiles = pattern.tiles(size, frame);
                         if tiles.is_empty() {
-                            self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                            failure.set("invalid wallpaper size");
                             return None;
                         }
                         if node.operands.capacity() == 0 {
@@ -3337,9 +3338,12 @@ impl Presenter {
         for (i, cmd) in scene.commands.iter().enumerate() {
             if draw(i, cmd, i < omitted_until).is_none() {
                 command.get_or_insert((i, cmd.element, cmd.instance));
-                if let Step::Group { end, .. } = cmd.step {
+                let scope = if let Step::Group { end, .. } = cmd.step {
                     omitted_until = omitted_until.max(end as usize);
-                }
+                    Scope::Group
+                } else { Scope::Item };
+                let identity = s.session.instances().get(cmd.instance as usize).map_or(0, |n| n.identity.0);
+                self.failures.note(identity, scope, failure.replace("invalid display operands"), report_recovery);
             }
         }
         let last = scene.commands.len();
@@ -3614,6 +3618,8 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         for &idx in &state.changes {
             let (id, n) = &mut next.nodes[idx];
             if !send(sink, ctx, 0, *id, n) {
+                let scope = if n.children.is_empty() { Scope::Item } else { Scope::Group };
+                state.failures.note(n.identity, scope, "layer unavailable", report_recovery);
                 *n = Node {
                     style: Style { kind: 5, frame: n.style.frame, ..Style::default() },
                     identity: n.identity,
@@ -3695,6 +3701,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     recycle_vec(&mut state.orders, 4096);
     recycle_vec(&mut state.slides, 4096);
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
+    state.failures.finish();
     state.stamp = Some(stamp);
     crate::page_presented(page, stamp.1);
     Some(changed.into())

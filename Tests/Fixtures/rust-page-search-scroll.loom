@@ -1,0 +1,16 @@
+import scroll
+state query = ""
+state other = "other"
+state low = false
+state swapped = false
+on find { scroll.to("rows", "top", false) }
+on clear { query = ""; scroll.to("rows", "top", false) }
+on pick { query = "picked"; scroll.to("rows", "top", false) }
+on move { low = true; scroll.to("rows", "top", false) }
+on replace { swapped = true; scroll.to("rows", "top", false) }
+VStack(spacing: 0) {
+    if swapped { TextField("Other", text: $other).lineLimit(1).frame(width: 200, height: 30) }
+    else if !low { TextField("Find", text: $query).lineLimit(1).frame(width: 200, height: 30) }
+    ScrollView { VStack(spacing: 0) { for n in range(20) key n { Rect().frame(height: 20) } } }.frame(height: 60).id("rows")
+    if low { TextField("Find", text: $query).lineLimit(1).frame(width: 200, height: 30) }
+}

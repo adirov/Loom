@@ -120,6 +120,31 @@ final class GlassLensMotionTests: XCTestCase {
         XCTAssertFalse(springs.isPlaced)
     }
 
+    func testPresentationPreservesCopiesAndMatchesIndividualSamples() {
+        var source = LoomGlassLensSprings(followsTabs: true)
+        source.place(rest, progress: 0)
+        source.move(to: lifted.offsetBy(dx: 120, dy: 0), progress: 1, receipt: 1)
+        var desktop = source, host = source, reference = source
+        let grid = Grid(origin: 0, period: 1.0 / 60)
+        for index in 0...120 {
+            let t = 1 + Double(index) / 60
+            let d = desktop.presentation(at: t)
+            host.start(until: t)
+            let m = host.presentation(at: t, grid: grid, still: false) { Double($0.midX) }
+            reference.start(until: t)
+            let plain = reference.frame(at: t, grid: nil)
+            let shown = reference.flexed(plain, at: t, grid: nil)
+            XCTAssertEqual(d.frame, shown)
+            XCTAssertEqual(m.frame, shown)
+            XCTAssertEqual(m.size, plain.size)
+            XCTAssertEqual(d.optics, reference.optics(at: t, grid: nil))
+            XCTAssertEqual(m.lift, reference.progress(at: t, grid: nil))
+            XCTAssertEqual(d.moves, !reference.isSettled(at: t))
+        }
+        XCTAssertEqual(source.frame(at: 4, grid: nil), rest)
+        XCTAssertFalse(source.isSettled(at: 4))
+    }
+
     func testEveryPartFollowsTheSpringOfTheMove() {
         let moved = lifted.offsetBy(dx: 60, dy: 0)
         for (goal, progress, spring) in [(lifted, 1.0, MetalGlassSpring.lift), (moved, 1, .move)] {

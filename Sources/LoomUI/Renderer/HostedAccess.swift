@@ -27,10 +27,7 @@ public final class DocumentPart {
 }
 
 struct HostedOwners {
-    private struct Entry {
-        weak var owner: AnyObject?
-        let id: UInt64
-    }
+    private struct Entry { weak var owner: AnyObject?; let id: UInt64 }
 
     private static var last: UInt64 = 1 << 62
     private var entries: [ObjectIdentifier: Entry] = [:]
@@ -44,15 +41,14 @@ struct HostedOwners {
             guard let owner = nodes[index].owner, owner !== screen else { continue }
             let key = ObjectIdentifier(owner), known = entries[key].flatMap { $0.owner === owner ? $0 : nil }
             let entry = known ?? Entry(owner: owner, id: Self.nextID())
-            named[key] = entry
-            nodes[index].hostedID = entry.id
+            (named[key], nodes[index].hostedID) = (entry, entry.id)
         }
         entries = named
     }
 }
 
 extension Screen {
-    private static let deepestHost = 64
+    private static let roleAliases: [String: LoomAccessibilityRole] = ["busyIndicator": .progressIndicator, "incrementor": .slider]
 
     var hidesHostedViews: Bool { isAccessibilityHidden && !accessHost().isOutside && (hostingView?.hostAccessibilityChildren != nil || hostingView?.hostAccessibilityIsElement != nil || spokenEditor != nil) }
 
@@ -61,12 +57,18 @@ extension Screen {
     func performHosted(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         #if LOOM_PORTABLE && !os(Android)
         if let page = node.owner as? RustHostedPage {
-            guard node.role == .scrollBar else { return node.act?(action, value, text) ?? () }
+            let reveal = node.enabled && (action == .press || action == .menu) ? node.proxy : nil
+            guard node.role == .scrollBar || reveal != nil else { return node.act?(action, value, text) ?? () }
             guard !isReadSecretly, page === hostedPage, page.settle() else { return }
+            if let reveal {
+                guard page.handle == reveal.page, let model = node.proxyModel, let view = hostingView, view.trust == .app,
+                      let policy = view.accessibilityRowProxyPolicy?(), policy.includes, policy.model === model, policy.id == reveal.name,
+                      let row = view.element(id: reveal.name), page.handles([row]).first.map({ UInt64(truncatingIfNeeded: $0.id) }) == node.hostedInstance, hostShows(row) else { return }
+            }
         }
         #endif
         guard let root = sequence(first: self, next: \.parent).reversed().first,
-              let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self && (node.role != .scrollBar || $0.role == .scrollBar && $0.part == node.part && $0.hostedInstance == node.hostedInstance) }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
+              let now = root.accessNodes().first(where: { $0.owner === node.owner && $0.id == node.id && $0.screen === self && $0.proxy?.name == node.proxy?.name && $0.proxyModel === node.proxyModel && (node.role != .scrollBar || $0.role == .scrollBar && $0.part == node.part && $0.hostedInstance == node.hostedInstance) }), now.enabled || action == .reveal, action != .named || now.names == node.names else { return }
         if !performEditor(node, now, action, text: text) { now.act?(action, value, text) }
         loom_host_redraw()
     }
@@ -113,9 +115,9 @@ extension Screen {
             if let part = item as? DocumentPart { return part.read() }
             if let hosted = item as? LoomHostView { return (held[ObjectIdentifier(hosted)] ?? []).flatMap { $0.read() } }
             let owner = item as AnyObject
-            guard depth < Self.deepestHost, !isSecret, seen.updateValue(owner, forKey: ObjectIdentifier(owner)) == nil,
+            guard depth < Access.Node.deepestHost, !isSecret, seen.updateValue(owner, forKey: ObjectIdentifier(owner)) == nil,
                   let read = (item as? LoomSpokenPart)?.read() ?? LoomView.readHostAccessibility(item), !read.isWithheld(readsSensitive: readsSensitive) else { return [] }
-            let frame = (read.screenFrame.flatMap(windowFrame) ?? area).intersection(area)
+            let frame = (read.screenFrame.flatMap { frame in view.window.map { CGRect(origin: $0.convertPoint(fromScreen: frame.origin), size: frame.size) } } ?? area).intersection(area)
             let row = read.isElement ? [node(read, owner: owner, frame: frame.isNull || frame.isEmpty ? .zero : frame, hitTest: hitTest)] : []
             return read.isSecure ? row : row + read.children.flatMap { nodes(of: $0, depth: depth + 1) }
         }
@@ -124,13 +126,9 @@ extension Screen {
         return own + found
     }
 
-    private func windowFrame(_ frame: CGRect) -> CGRect? {
-        hostingView?.window.map { CGRect(origin: $0.convertPoint(fromScreen: frame.origin), size: frame.size) }
-    }
-
     private func node(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect, hitTest: ((CGPoint) -> Bool)?, hostedID: UInt64? = nil) -> Access.Node {
         let isSecret = read.isSecure || isReadSecretly
-        let role = isSecret ? .secret : (read.role.flatMap(LoomAccessibilityRole.init(hosted:)) ?? viewSpeech?().role).map(Access.Role.init) ?? .group
+        let role = isSecret ? .secret : (read.role.flatMap { Self.roleAliases[$0] ?? LoomAccessibilityRole(named: $0) } ?? viewSpeech?().role).map(Access.Role.init) ?? .group
         var node = Access.Node(element: runtime.root, screen: self, role: role, frame: !frame.isEmpty && hitTest?(CGPoint(x: frame.midX, y: frame.midY)) == false ? .zero : frame,
                                label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused, selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner, hostedID: hostedID)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
@@ -157,24 +155,13 @@ extension Screen {
     }
 }
 
-private extension LoomAccessibilityRole {
-    init?(hosted name: String) {
-        switch name {
-        case "busyIndicator": self = .progressIndicator
-        case "incrementor": self = .slider
-        default: self.init(named: name)
-        }
-    }
-}
-
 private extension Access.Node {
     var host: LoomHostView? { screen.flatMap { sequence(first: $0, next: \.parent).lazy.compactMap(\.hostingView).first } }
     var hosts: [LoomHostView] {
-        host.map { host in
-            Array(sequence(first: host) { view in (view as? LoomView)?.hostAccessibilityParent == nil ? view.viewAround : view.accessibilityParent() as? LoomHostView }.prefix(Self.deepestView))
-        } ?? []
+        guard let host else { return [] }
+        return Array(sequence(first: host) { view in (view as? LoomView)?.hostAccessibilityParent == nil ? view.viewAround : view.accessibilityParent() as? LoomHostView }.prefix(Self.deepestView))
     }
-    static let deepestView = 1024
+    static let deepestView = 1024, deepestHost = 64
 }
 #else
 struct HostedOwners {}

@@ -237,6 +237,7 @@ pub struct Scene {
     flat_matrices: Vec<Affine>,
     sprite_notes: Vec<sprite::Note>,
     sprites: Map<InstanceId,sprite::Track>,
+    pub sprite_images: Map<u32, (Arc<str>, Frame)>,
     simulations: Arc<std::sync::Mutex<physics::Simulations>>,
     game: game_art::GameQueries,
     game_pictures: game_art::pictures::Pictures,
@@ -300,6 +301,7 @@ pub struct Scene {
     pub guarded: bool,
     guarded_before: bool,
     pub(crate) focused_field_seen: bool,
+    pub(crate) field_wake: Option<f64>,
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
@@ -328,6 +330,12 @@ pub struct Scene {
     renumbered: bool,
     keeps: bool,
     records: bool,
+    changing_width: bool,
+    pub resting_rows: usize,
+    pub replayed_rows: usize,
+    retained_rows: usize,
+    settling_rows: usize,
+    last_spinner: usize,
     pictures: usize,
     theme_gen: u64,
     turn: u64,
@@ -409,6 +417,10 @@ impl Scene {
     }
 
     pub fn next_wake(&self) -> Option<f64> {
+        self.frame_wake().into_iter().chain(self.field_wake).reduce(f64::min)
+    }
+
+    pub fn frame_wake(&self) -> Option<f64> {
         self.wake.into_iter().chain(self.turns_at).reduce(f64::min)
     }
 
@@ -638,7 +650,8 @@ impl Scene {
     }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
-        self.shown.is_some_and(|(stamp, ..)| stamp[..2] != layout.stamp()[..2])
+        let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
+        self.shown.is_some_and(|(stamp, ..)| numbered(stamp) != numbered(layout.stamp()))
     }
 
     pub fn window_active(&self) -> Option<bool> {
@@ -759,6 +772,7 @@ impl Scene {
         self.timer_events.clear();
         self.swaps.clear();
         self.sprite_notes.clear();
+        self.sprite_images.clear();
         self.game.clear();
         self.game_pictures.pending = false;
         self.turn_origins.clear();
@@ -817,7 +831,7 @@ impl Scene {
         #[cfg(test)]
         self.visited.clear();
         self.kept_ranges.clear();
-        (self.wake, self.turns_at, self.due) = (None, None, f64::INFINITY);
+        (self.wake, self.turns_at, self.field_wake, self.due) = (None, None, None, f64::INFINITY);
     }
 }
 
@@ -1420,6 +1434,7 @@ impl PageLayout {
             let passed = into.drawn - now;
             into.wake = into.wake.map(|wake| wake + passed);
             into.turns_at = into.turns_at.map(|at| at + passed);
+            into.field_wake = into.field_wake.map(|at| at + passed);
             into.drawn = now;
             return false;
         }
@@ -1465,7 +1480,13 @@ impl PageLayout {
         if self.follow_tabs(stage, grid, into.allows_lenses()) {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
-        let quiet = allow_keep
+        into.changing_width = into.shown.is_some_and(|(_, previous, ..)| previous.width != viewport.width);
+        into.resting_rows = 0;
+        into.retained_rows = 0;
+        into.settling_rows = 0;
+        into.last_spinner = 0;
+        let quiet = allow_keep && self.reuses_rows
+            && !self.signs.shows()
             && !self.matching.watches()
             && self.row_flights.is_empty()
             && self.row_drag.is_none()
@@ -1760,9 +1781,12 @@ impl PageLayout {
         let mut shown = self.model(e, kind, &self.paints[e as usize], fx_ref.unwrap_or(Effects::empty()), own);
         let offset = shown.turn.offset;
         let moved = self.moving_with(e, kind, fx_ref, &mut shown, &stage);
-        if matches!(kind, Kind::Image | Kind::Media) && let Some(motion) = self.movers.motions.get_mut(&e) {
+        if matches!(kind, Kind::Image | Kind::Media) {
             let target = Frame { x: own.x + scope.origin[0] + offset[0], y: own.y + scope.origin[1] + offset[1], ..own };
-            if !moved.active || (own.width, own.height) == (shown.frame.width, shown.frame.height) || touches_margin(target, scope.clip, CULL_MARGIN) {
+            let visible = || self.path_shift(e).and_then(|path| path.around(None, target)).map_or(target, |pose| pose.bounds(target));
+            if (!moved.active || (own.width, own.height) == (shown.frame.width, shown.frame.height) || touches_margin(visible(), scope.clip, CULL_MARGIN))
+                && let Some(motion) = self.movers.motions.get_mut(&e)
+            {
                 motion.picture_size = [own.width, own.height];
             }
         }
@@ -1933,6 +1957,15 @@ impl PageLayout {
         let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
             super::glass_fill(&self.theme, glass.dark, scene.glass_tint(glass), glass.strength, scene.reduced_transparency));
         (shadow, fill)
+    }
+
+    pub fn plays_keyframes(&self, element: u32, time: f64) -> bool {
+        if self.pauses_loops(element) { return false; }
+        if let Some(track) = self.movers.motions.get(&element).and_then(|motion| motion.playing()) {
+            return !track.is_still() && !track.is_paused() && !track.is_past(time);
+        }
+        self.effects.get(&element).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref())
+            .is_some_and(|track| track.loops_forever() && !track.is_constant())
     }
 
     pub fn ring_fraction(&self, scene: &Scene, element: u32) -> Option<f64> {
@@ -2443,6 +2476,10 @@ impl Traversal<'_> {
         }
         let node = self.layout.tree.n(e);
         let (kind, own, leaf, name, bits) = (node.kind, node.frame, node.kids.count == 0, node.name, node.bits);
+        if kind == Kind::Spinner {
+            into.breaks += 1;
+            into.last_spinner = into.breaks;
+        }
         if self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -2483,6 +2520,14 @@ impl Traversal<'_> {
         let is_settled = !roams || self.movers.may_rest();
         into.breaks += usize::from(!is_settled);
         let mut tracked = None;
+        let outer = (into.records, into.keeps);
+        let (row, child) = if into.records && !leaf && !kind.transparent() {
+            keep::listing(&self.layout.tree, e)
+        } else {
+            (false, false)
+        };
+        let (retained, replayed, start) = (into.retained_rows, into.replayed_rows, into.commands.len());
+        let (restless, breaks) = (self.movers.restless, into.breaks);
         if !leaf
             && let Self::Layout(page) = self
             && (into.records || into.keeps)
@@ -2502,17 +2547,33 @@ impl Traversal<'_> {
             let vy = scope.clip.y - scope.origin[1];
             let view = [vx, vy, vx + scope.clip.width, vy + scope.clip.height];
             let place = [0, 1].map(|at| Place::of([sides, drawn].map(|sides| [sides[at], sides[at + 2]]), [view[at], view[at + 2]]));
-            if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, scope.grid().density(), content, view, place, into) {
+            let (left, top) = (scope.clip.x - content[0], scope.clip.y - content[1]);
+            let view = [left, top, left + scope.clip.width, top + scope.clip.height];
+            if row && page.effects.get(&e).is_some_and(|fx| fx.matrix().is_some()) {
+                into.breaks += 1;
+                (into.records, into.keeps) = (false, false);
+            } else if row && into.changing_width {
+                into.resting_rows += 1;
+            } else if into.keeps && let Some(index) = keep::keep_scene_subtree(page, e, scope, scope.grid().density(), content, view, place, into) {
                 page.reaches[e as usize].scene_seen = index;
                 return;
-            }
-            if into.records {
-                tracked = Some((into.snapshot_mark(&page.movers), content, view, place));
+            } else if into.records {
+                tracked = Some((into.snapshot_mark(&page.movers), content, view, place, row || child));
             }
         }
         self.compose_body(e, kind, own, leaf, name, scope, into);
-        if let Some((mark, content, view, place)) = tracked
-            && let Some(index) = into.finish_mark(&self.movers, e, mark, scope.ink, content, view, place)
+        if row && into.records {
+            if self.movers.restless == restless && into.breaks == breaks {
+                into.replayed_rows = replayed;
+            }
+            if !is_settled && into.commands.len() > start && into.last_spinner <= breaks {
+                into.retained_rows = retained;
+                into.settling_rows += 1;
+            }
+        }
+        (into.records, into.keeps) = outer;
+        if let Some((mark, content, view, place, row)) = tracked
+            && let Some(index) = into.finish_mark(&self.movers, e, mark, scope.ink, content, view, place, row)
             && let Self::Layout(page) = self
         {
             page.reaches[e as usize].scene_seen = index;
@@ -5194,6 +5255,7 @@ impl PageLayout {
         scope: &Scope,
         pen: &mut Pen<'_>,
     ) {
+        let frame = if kind == Kind::Segments { super::list::inset(frame, self.insets(e)) } else { frame };
         if let Some(effects) = effects {
             if let Some(pie) = effects.pie().as_ref() {
                 let inks = super::pie::inks(paint, &self.theme);
@@ -5426,7 +5488,6 @@ impl PageLayout {
                 pen.put(Step::Content(op));
             }
             Some(op) => pen.put(Step::Content(op)),
-            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                 let own = self.layout.tree.n(e).frame;
                 if !pen.into.native_loops && self.search_is_loading(e) {

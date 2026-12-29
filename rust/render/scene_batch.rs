@@ -579,8 +579,9 @@ fn clipped(
     let arrivals = batch.arrivals.len();
     let result = body(batch);
     super::exit_groups::preserve(&mut batch.sources[before..]);
+    let open = (batch.marks.depth > 0).then(|| super::exit_groups::Closing::open(layer.1));
     let uncut = Marks::close_layer(batch, layer, |_| layer::finish_round(host::rect(x, y, w, h), host::corners(a, b, c, d), shape.smooth));
-    batch.marks.round = Some((points, uncut.is_some()));
+    batch.marks.round = open.map(|open| (points, open(uncut.is_some())));
     if let Some(round) = uncut {
         for (_, _, child) in &mut batch.arrivals[arrivals..] {
             std::rc::Rc::make_mut(child).rounds.push(round);
@@ -850,7 +851,7 @@ impl Painter<'_> {
         let end = range.end;
         let result = self.walk_steps(batch, range, canvas);
         batch.marks.follows_layers = follows_layers;
-        batch.marks.note(end);
+        batch.marks.note_end(end);
         batch.marks.depth -= 1;
         result
     }
@@ -877,7 +878,9 @@ impl Painter<'_> {
                 _ => return result,
             };
             if at < limit && limit <= range.end {
-                recovery.failed = Some(super::Omission { at, end: limit, element: command.element, error });
+                use loom_render::recovery::Scope;
+                let scope = if matches!(command.step, Step::Group { .. }) { Scope::Group } else { Scope::Item };
+                recovery.failed = Some(super::Omission { at, end: limit, element: command.element, scope, error });
             }
         }
         result
@@ -1689,7 +1692,9 @@ impl Painter<'_> {
             let (batch_joined, lenses, layer) = (batch.joined.len(), batch.lenses.len(), batch.marks.here());
             self.dressed(batch, look.own, range.clone(), inner)?;
             super::exit_groups::preserve(&mut batch.sources[before..]);
-            if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes)) {
+            let hosted = !self.frame.resources.hosted_pages().is_empty()
+                && self.scene.commands[range.clone()].iter().any(|cmd| self.frame.hosted(cmd.instance).is_some());
+            if Marks::close_layer(batch, layer, |batch| layer::fade_end(canvas.alpha as f32, batch.keeps_wholes, hosted)) {
                 super::exit_groups::note_fade(batch, self.scene, (look.own, range), layer, true);
                 if super::stage(|s| s.frame.items.last().is_some_and(|item| super::exit_groups::sheet(item).is_some())) {
                     for (_, _, child) in batch.arrivals[arrivals..].iter_mut().filter(|(_, slot, _)| *slot == layer.1) {
@@ -3681,6 +3686,7 @@ fn a_rejected_group_never_draws_its_children_or_loses_its_siblings() {
     assert!(recovery.retry());
     assert_eq!(recovery.omitted.len(), 1);
     assert_eq!(recovery.omitted[0].element, 1);
+    assert_eq!(recovery.omitted[0].scope, loom_render::recovery::Scope::Group);
     let mut local = host::Stage::default();
     host::swap(&mut local);
     host::begin(host::rect(0., 0., 64., 64.), 1.);

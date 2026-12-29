@@ -406,6 +406,9 @@ fn a_page_takes_the_theme_of_its_project() {
     fs::create_dir_all(page.0.join("tools/loom")).unwrap();
     fs::rename(page.0.join("look"), page.0.join("tools/loom/theme")).unwrap();
     assert_eq!([shown(&project), shown(&night)], expected);
+    let extremes = themes.replace("[15,", "[0.5,").replace("[16,", "[900,");
+    fs::write(page.0.join("tools/loom/theme/themes.json"), extremes).unwrap();
+    assert_eq!([shown(&project).0, shown(&night).0], [1., 200.]);
 }
 
 #[test]
@@ -479,4 +482,45 @@ fn bench_times_scroll_when_the_hosts_rows_overflow() {
     assert_eq!(scrolls(700, WIDE), [true; 2]);
     assert_eq!(scrolls(900, WIDE), [false; 2]);
     assert_eq!(scrolls(600, Fonts::Fixed), [true; 2]);
+}
+
+#[test]
+fn drive_uses_host_text_and_symbols_to_choose_the_button() {
+    let page = Page::new("drive");
+    let source = r#"import text
+VStack {
+    if text.measure("WWWWWW", ["size": 28])[0] > 80 && symbolAvailable("star") {
+        Button("Large") { emit("large") }.id("wide")
+    } else {
+        Button("Small") { emit("small") }.id("narrow")
+    }
+}"#;
+    fs::write(page.0.join("page.loom"), source).unwrap();
+    let press = |fonts, id| {
+        let steps = format!(r#"[{{"press":"{id}"}}]"#);
+        let args = [vec!["drive".to_owned()], page.words(&["--steps", &steps])].concat();
+        let none = |_: &[String]| Err(String::new());
+        run_with_captures(&args, |run| run(fonts), none, none)
+    };
+    assert_eq!(press(Fonts::Fixed, "narrow"), ExitCode::SUCCESS);
+    assert_eq!(press(Fonts::Fixed, "wide"), ExitCode::from(2));
+    assert_eq!(
+        press(Fonts::Host(|_| Box::new(Measuring)), "wide"),
+        ExitCode::SUCCESS
+    );
+}
+
+#[test]
+fn streaming_drive_enters_the_font_host_but_surveys_and_mcp_do_not() {
+    let from_host = ExitCode::from(47);
+    let dispatch = |command: &str, flag: &str| {
+        let args = [command, flag, "--unknown"].map(str::to_owned);
+        let none = |_: &[String]| Err(String::new());
+        run_with_captures(&args, |_| from_host, none, none)
+    };
+    assert_eq!(dispatch("page.loom", "--drive"), from_host);
+    for flag in ["--list", "--all", "--changed", "--mcp"] {
+        assert_eq!(dispatch("drive", flag), ExitCode::from(2));
+    }
+    assert_eq!(dispatch("survey", "--list"), ExitCode::from(2));
 }

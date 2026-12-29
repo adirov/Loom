@@ -187,7 +187,9 @@ impl State {
         let sent_by = |service| self.provider(service).is_some_and(|(_, owner)| owner == sender);
         let outcome = match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
             _ if !fits => None,
-            (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => return self.owner_changed(message),
+            (Some(BUS), Some("NameOwnerChanged")) if sender == BUS && header.path().is_some_and(|path| path.as_str() == "/org/freedesktop/DBus") => {
+                return self.owner_changed(message);
+            }
             (Some(MANAGER), Some("PrepareForSleep")) if sent_by(Service::Login) => flag(message).map(Outcome::Sleep),
             (Some(name), Some("ActiveChanged")) if self.provider(Service::ScreenSaver) == Some((name, sender)) => {
                 flag(message).map(Outcome::ScreenSaver)
@@ -217,8 +219,12 @@ impl State {
     }
 
     fn owner_changed(&mut self, signal: &Message) -> Vec<Outcome> {
-        let Ok((name, _, owner)) = signal.body().deserialize::<(String, String, String)>() else { return Vec::new() };
+        let Ok((name, old, owner)) = signal.body().deserialize::<(String, String, String)>() else { return Vec::new() };
         let Some(service) = Service::ALL.into_iter().find(|service| service.names().contains(&name.as_str())) else { return Vec::new() };
+        let current = self.owners.get(&name).map_or("", String::as_str);
+        if old != current || old == owner {
+            return Vec::new();
+        }
         let provider = |state: &Self| state.provider(service).map(|(name, owner)| (name, owner.to_owned()));
         let before = provider(self);
         self.owners.insert(name, owner);
@@ -362,8 +368,14 @@ mod tests {
         state.receive(&signal.build(body).unwrap())
     }
 
+    fn change_owner_from(state: &mut State, sender: &str, name: &str, old: &str, owner: &str) -> Vec<Outcome> {
+        let signal = Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged").unwrap().sender(sender).unwrap();
+        state.receive(&signal.build(&(name, old, owner)).unwrap())
+    }
+
     fn change_owner(state: &mut State, sender: &str, name: &str, owner: &str) -> Vec<Outcome> {
-        signal(state, sender, BUS, "NameOwnerChanged", &(name, "", owner))
+        let old = state.owners.get(name).cloned().unwrap_or_default();
+        change_owner_from(state, sender, name, &old, owner)
     }
 
     fn reply<B: serde::Serialize + DynamicType>(state: &mut State, sender: &str, call: &Message, body: &B) -> Vec<Outcome> {
@@ -662,5 +674,165 @@ mod tests {
         );
         assert_eq!(reply(&mut state, STRANGER, &gnome, &true), []);
         assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn stale_loss_owner_change_is_ignored() {
+        let mut state = connected();
+        let login_read = state.begin(1, Request::Read(Service::Login)).unwrap();
+        let delay_sleep = state.begin(2, Request::DelaySleep).unwrap();
+        let saver_read = state.begin(3, Request::Read(Service::ScreenSaver)).unwrap();
+
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, STRANGER, ""), []);
+        assert_eq!(state.owners.get(LOGIND).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.len(), 3);
+        assert_eq!(reply(&mut state, OWNER, &login_read, &HashMap::<&str, Value>::new()), [Outcome::Answered(1, UNKNOWN, UNKNOWN)]);
+        assert!(state.pending.contains_key(&delay_sleep.primary_header().serial_num()));
+        assert!(state.pending.contains_key(&saver_read.primary_header().serial_num()));
+    }
+
+    #[test]
+    fn stale_replace_owner_change_is_ignored() {
+        let mut state = connected();
+        let display_read = state.begin(1, Request::Read(Service::Display)).unwrap();
+        let nothing = HashMap::<&str, Value>::new();
+
+        assert_eq!(change_owner_from(&mut state, BUS, MUTTER, STRANGER, ":1.9"), []);
+        assert_eq!(change_owner_from(&mut state, BUS, MUTTER, STRANGER, OWNER), []);
+        assert_eq!(state.owners.get(MUTTER).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [display_read.primary_header().serial_num()]);
+        assert_eq!(
+            signal(&mut state, OWNER, PROPERTIES, "PropertiesChanged", &(MUTTER, &nothing, vec!["PowerSaveMode"])),
+            [Outcome::Changed(Service::Display)]
+        );
+        assert_eq!(reply(&mut state, OWNER, &display_read, &Value::I32(2)), [Outcome::Answered(1, 2, UNKNOWN)]);
+    }
+
+    #[test]
+    fn stale_activation_owner_change_is_ignored() {
+        let mut state = connected();
+        let login_read = state.begin(1, Request::Read(Service::Login)).unwrap();
+
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, "", STRANGER), []);
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, "", OWNER), []);
+        assert_eq!(state.owners.get(LOGIND).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [login_read.primary_header().serial_num()]);
+        assert_eq!(reply(&mut state, OWNER, &login_read, &HashMap::<&str, Value>::new()), [Outcome::Answered(1, UNKNOWN, UNKNOWN)]);
+    }
+
+    #[test]
+    fn duplicate_owner_change_is_ignored() {
+        let mut state = connected();
+        let login_read = state.begin(1, Request::Read(Service::Login)).unwrap();
+
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, OWNER, OWNER), []);
+        assert_eq!(state.owners.get(LOGIND).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [login_read.primary_header().serial_num()]);
+
+        let mut empty = State::default();
+        assert_eq!(change_owner_from(&mut empty, BUS, LOGIND, "", ""), []);
+        assert!(!empty.owners.contains_key(LOGIND));
+        empty.owners.insert(LOGIND.into(), String::new());
+        assert_eq!(change_owner_from(&mut empty, BUS, LOGIND, "", ""), []);
+        assert_eq!(empty.owners.get(LOGIND).map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn name_owner_changed_requires_dbus_path() {
+        let mut state = connected();
+        let login_read = state.begin(1, Request::Read(Service::Login)).unwrap();
+        let other = Message::signal("/other", BUS, "NameOwnerChanged").unwrap().sender(BUS).unwrap();
+
+        assert_eq!(state.receive(&other.build(&(LOGIND, OWNER, "")).unwrap()), []);
+        let other = Message::signal("/other", BUS, "NameOwnerChanged").unwrap().sender(BUS).unwrap();
+        assert_eq!(state.receive(&other.build(&(LOGIND, OWNER, STRANGER)).unwrap()), []);
+        assert_eq!(signal(&mut state, BUS, BUS, "NameOwnerChanged", &(LOGIND, OWNER, "")), []);
+        assert_eq!(state.owners.get(LOGIND).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [login_read.primary_header().serial_num()]);
+
+        let mut empty = State::default();
+        let other = Message::signal("/other", BUS, "NameOwnerChanged").unwrap().sender(BUS).unwrap();
+        assert_eq!(empty.receive(&other.build(&(LOGIND, "", OWNER)).unwrap()), []);
+        assert!(empty.owners.is_empty());
+
+        assert_eq!(
+            change_owner_from(&mut state, BUS, LOGIND, OWNER, ""),
+            [Outcome::Running(Service::Login, false), Outcome::Answered(1, UNKNOWN, UNKNOWN)]
+        );
+    }
+
+    #[test]
+    fn screen_saver_tracks_stale_signals_per_name() {
+        let mut state = connected();
+        let common_call = state.begin(1, Request::Read(Service::ScreenSaver)).unwrap();
+        let switched = [Outcome::Running(Service::ScreenSaver, false), Outcome::Running(Service::ScreenSaver, true)];
+
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, STRANGER, ""), []);
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, STRANGER, ":1.9"), []);
+        assert_eq!(change_owner_from(&mut state, BUS, COMMON_SAVER, "", STRANGER), []);
+        assert_eq!(state.owners.get(GNOME_SAVER), None);
+        assert_eq!(state.owners.get(COMMON_SAVER).map(String::as_str), Some(OWNER));
+        assert_eq!(state.pending.keys().copied().collect::<Vec<_>>(), [common_call.primary_header().serial_num()]);
+        assert_eq!(signal(&mut state, OWNER, COMMON_SAVER, "ActiveChanged", &true), [Outcome::ScreenSaver(true)]);
+
+        assert_eq!(
+            change_owner_from(&mut state, BUS, GNOME_SAVER, "", STRANGER),
+            [
+                Outcome::Running(Service::ScreenSaver, false),
+                Outcome::Answered(1, UNKNOWN, UNKNOWN),
+                Outcome::Running(Service::ScreenSaver, true),
+            ]
+        );
+        assert_eq!(change_owner_from(&mut state, BUS, COMMON_SAVER, ":1.9", ""), []);
+        assert_eq!(change_owner_from(&mut state, BUS, COMMON_SAVER, ":1.9", ":1.10"), []);
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, "", ":1.10"), []);
+        assert_eq!(state.owners.get(COMMON_SAVER).map(String::as_str), Some(OWNER));
+        assert_eq!(state.owners.get(GNOME_SAVER).map(String::as_str), Some(STRANGER));
+
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, STRANGER, ""), switched);
+        assert_eq!(signal(&mut state, OWNER, COMMON_SAVER, "ActiveChanged", &false), [Outcome::ScreenSaver(false)]);
+
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, "", STRANGER), switched);
+        assert_eq!(change_owner_from(&mut state, BUS, COMMON_SAVER, OWNER, ""), []);
+        assert_eq!(state.owners.get(COMMON_SAVER).map(String::as_str), Some(""));
+        assert_eq!(change_owner_from(&mut state, BUS, GNOME_SAVER, STRANGER, ""), [Outcome::Running(Service::ScreenSaver, false)]);
+    }
+
+    #[test]
+    fn genuine_owner_transitions_after_init_and_pending_isolation() {
+        let mut state = State::default();
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, STRANGER, ""), []);
+        assert!(!state.owners.contains_key(LOGIND));
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, "", OWNER), [Outcome::Running(Service::Login, true)]);
+        assert_eq!(change_owner_from(&mut state, BUS, LOGIND, "", OWNER), []);
+        assert_eq!(change_owner_from(&mut state, BUS, COMMON_SAVER, "", OWNER), [Outcome::Running(Service::ScreenSaver, true)]);
+        assert_eq!(change_owner_from(&mut state, BUS, MUTTER, "", OWNER), [Outcome::Running(Service::Display, true)]);
+
+        let login_call = state.begin(1, Request::Read(Service::Login)).unwrap();
+        let saver_call = state.begin(2, Request::Read(Service::ScreenSaver)).unwrap();
+        let display_call = state.begin(3, Request::Read(Service::Display)).unwrap();
+
+        assert_eq!(
+            change_owner_from(&mut state, BUS, LOGIND, OWNER, STRANGER),
+            [Outcome::Running(Service::Login, false), Outcome::Answered(1, UNKNOWN, UNKNOWN), Outcome::Running(Service::Login, true)]
+        );
+        assert_eq!(reply(&mut state, OWNER, &login_call, &HashMap::<&str, Value>::new()), []);
+        assert_eq!(
+            change_owner_from(&mut state, BUS, MUTTER, OWNER, ""),
+            [Outcome::Running(Service::Display, false), Outcome::Answered(3, UNKNOWN, UNKNOWN)]
+        );
+        assert_eq!(reply(&mut state, OWNER, &display_call, &Value::I32(1)), []);
+        assert_eq!(reply(&mut state, OWNER, &saver_call, &true), [Outcome::Answered(2, 1, UNKNOWN)]);
+        assert!(state.pending.is_empty());
+
+        let mut initialized = State::default();
+        initialized.owners.insert(LOGIND.into(), ":1.10".into());
+        assert_eq!(change_owner_from(&mut initialized, BUS, LOGIND, "", ":1.10"), []);
+        assert_eq!(change_owner_from(&mut initialized, BUS, LOGIND, "", ":1.5"), []);
+        assert_eq!(change_owner_from(&mut initialized, BUS, LOGIND, ":1.5", ":1.10"), []);
+        assert_eq!(
+            change_owner_from(&mut initialized, BUS, LOGIND, ":1.10", ":1.11"),
+            [Outcome::Running(Service::Login, false), Outcome::Running(Service::Login, true)]
+        );
     }
 }

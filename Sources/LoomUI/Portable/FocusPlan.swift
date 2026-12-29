@@ -1,9 +1,7 @@
 import LoomCore
 
 enum FocusPlan {
-    enum Request {
-        case ignore, clear, focus
-    }
+    enum Request { case ignore, clear, focus }
 
     enum Responder<Control, Field> {
         case control(Control)
@@ -11,8 +9,7 @@ enum FocusPlan {
         case view
 
         var keepsRing: Bool {
-            if case .control = self { return false }
-            return true
+            switch self { case .control: false; case .view, .field: true }
         }
     }
 

@@ -31,7 +31,7 @@ pub(super) fn read(text: &str) -> Option<u32> {
     known.then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
-struct RGB;
+pub struct RGB;
 
 impl ColorComponents for RGB {
     fn pack(&self, hsv: Hsv) -> u32 { packed(hsv) }
@@ -148,6 +148,88 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_picker_keeps_the_chosen_part_and_exact_hsv_between_reports() {
+        use crate::controls::Point;
+        let mut picker = Picker::default();
+        let bounds = Frame { width: 350., height: 122., ..Frame::default() };
+        let press = |x, y| ColorTouch::Press(Point { x, y });
+        let drag = |x, y| ColorTouch::Drag(Point { x, y });
+        picker.show(read("#ff0000"));
+        assert_eq!(picker.touch(bounds, press(175., 41.)), Some(0x80ffff));
+        assert_eq!(picker.state.color, Hsv { hue: 0.5, saturation: 0.5, brightness: 1. });
+        assert_eq!(picker.touch(bounds, drag(175., 41.)), None);
+        assert_eq!(picker.touch(bounds, ColorTouch::Release), Some(0x80ffff));
+
+        let start = picker.show(read("#2481cc"));
+        picker.touch(bounds, press(241.5, 97.));
+        assert_eq!(picker.state.color, Hsv { brightness: 0.25, ..start });
+        picker.touch(bounds, press(100., 97.));
+        assert_eq!(picker.touch(bounds, drag(500., 97.)), Some(0));
+        assert_eq!(picker.state.color, Hsv { brightness: 0., ..start });
+        assert_eq!(picker.show(read("#000000")), Hsv { brightness: 0., ..start });
+        picker.touch(bounds, press(100., 97.));
+        picker.touch(bounds, drag(150., 10.));
+        assert_eq!(picker.state.color, Hsv { brightness: 1. - 108. / 266., ..start });
+        picker.touch(bounds, press(150., 78.));
+        picker.touch(bounds, drag(42., 30.));
+        assert_eq!(picker.state.color, Hsv { brightness: 1., ..start });
+        picker.touch(bounds, press(70., 30.));
+        picker.touch(bounds, drag(140., 100.));
+        assert_eq!(picker.state.color, Hsv { hue: 0.4, saturation: 0., brightness: 1. });
+        picker.touch(bounds, drag(-40., -10.));
+        assert_eq!(picker.state.color, Hsv { hue: 1. / 350., saturation: 1., brightness: 1. });
+        picker.touch(bounds, drag(900., 300.));
+        assert_eq!(picker.state.color, Hsv { hue: 1., saturation: 0., brightness: 1. });
+        picker.touch(bounds, press(0., 30.));
+        assert_eq!(picker.state.color.hue, 0.);
+    }
+
+    #[test]
+    fn color_picker_ignores_unchanged_input_and_repaints_a_shared_color() {
+        use crate::controls::Point;
+        let bounds = Frame { width: 350., height: 122., ..Frame::default() };
+        let (mut first, mut second) = (Picker::default(), Picker::default());
+        let initial = read("#2481cc");
+        assert_eq!(packed(first.show(initial)), 0x2481cc);
+        let before = second.show(initial);
+        let pick = first.touch(bounds, ColorTouch::Press(Point { x: 175., y: 41. }));
+        assert_eq!(pick, Some(0x66cccc));
+        let picked = first.state.color;
+        assert_eq!(first.show(initial), picked);
+        assert_eq!(first.show(pick), picked);
+        assert_eq!(second.show(pick), picked);
+        assert_ne!(before, picked);
+        assert_eq!(packed(first.show(read("#ff6a00"))), 0xff6a00);
+        assert_eq!(packed(first.show(read("not a colour"))), 0xff6a00);
+    }
+
+    #[test]
+    fn color_picker_draws_bounded_gradients_a_disc_and_two_pointer_paths_without_a_wakeup() {
+        let bounds = Frame { width: 350., height: 122., ..Frame::default() };
+        let geometry = ColorGeometry::new(350., 122.);
+        for brightness in [0., 0.5, 1.] {
+            let color = Hsv { hue: 0.5, saturation: 0.5, brightness };
+            let mut scene = crate::display::Scene::default();
+            draw(color, bounds, &mut scene.pen(1, 1));
+            let shades: Vec<_> = scene.commands.iter().filter_map(|command| match command.step {
+                Step::Shade { shell, .. } => Some(shell.frame),
+                _ => None,
+            }).collect();
+            assert_eq!(shades, [geometry.plane, geometry.plane, geometry.bar]);
+            assert_eq!(scene.stops[0], (0., [brightness, 0., 0., 1.]));
+            assert_eq!(scene.stops[7], (0., [brightness, brightness, brightness, 0.]));
+            assert_eq!(scene.stops[8], (1., [brightness, brightness, brightness, 1.]));
+            assert_eq!(scene.stops[9..], [(0., [0.5, 1., 1., 1.]), (1., BLACK)]);
+            let disc = Frame { x: 155.5, y: 21.5, width: 39., height: 39. };
+            assert!(scene.commands.iter().any(|c| matches!(c.step, Step::Fill { shell, color: ink } if shell.frame == disc && ink == [brightness / 2., brightness, brightness, 1.])));
+            let pointer = geometry.pointer(brightness);
+            assert!(scene.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Clip(shell), .. } if shell.frame == pointer)));
+            assert_eq!(scene.commands.iter().filter(|c| matches!(c.step, Step::Path { frame, .. } if frame == pointer)).count(), 2);
+            assert_eq!(scene.next_wake(), None);
+        }
+    }
 
     #[test]
     fn a_picker_keeps_its_color_for_text_that_is_not_a_color() {

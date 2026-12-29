@@ -282,9 +282,8 @@ final class LoomMetalLens {
         guard #available(macOS 10.14, *), let host = output.superlayer, let pipelines = LoomMetalGlassPipelines.shared, springs.isPlaced else { return }
         let t = LoomMetalGlass.stills ? (LoomMetalGlass.clock?() ?? LoomHostClock.now + 10) : LoomMetalLens.now()
         let grid = LoomMetalLens.grid
-        let progress = springs.optics(at: t, grid: grid)
-        let plain = springs.frame(at: t, grid: grid), size = plain.size
-        let frame = LoomMetalGlass.stills ? plain : springs.flexed(plain, at: t, grid: grid) { shownCenter($0, in: host) }
+        let sample = springs.presentation(at: t, grid: grid, still: LoomMetalGlass.stills) { shownCenter($0, in: host) }
+        let progress = sample.optics, size = sample.size, frame = sample.frame
         guard frame.width >= 2, frame.height >= 2 else {
             output.contents = nil
             raised.contents = nil
@@ -298,7 +297,7 @@ final class LoomMetalLens {
         let start = LoomHostClock.now
         let rect = host.convert(frame, to: root)
         let canvas = [Double(root.bounds.width), Double(root.bounds.height)]
-        let tabs = springs.followsTabs ? GlassTabLens(rect: rect, size: size, optics: progress, progress: springs.progress(at: t, grid: grid)) : nil
+        let tabs = springs.followsTabs ? GlassTabLens(rect: rect, size: size, optics: progress, progress: sample.lift) : nil
         let bar = items?.superlayer.map { LoomMetalGlassGroup.rootFrame($0, in: root, live: !LoomMetalGlass.stills) } ?? rect
         guard let area = MetalGlassControlScenes.lens(frame: tabs == nil ? rect : rect.union(bar), canvas: canvas, scale: Double(scale)),
               var lens = tabs == nil ? area : tabs?.scene(canvas: canvas, scale: Double(scale)) else { return }

@@ -172,6 +172,19 @@ fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
     !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
 }
 
+fn owner_changed(owner: &mut String, owner_generation: &mut u64, old: &str, new: &str) -> Option<bool> {
+    if old != owner.as_str() || old == new {
+        return None;
+    }
+    let lost = !old.is_empty();
+    owner.clear();
+    owner.push_str(new);
+    if lost {
+        *owner_generation = owner_generation.wrapping_add(1);
+    }
+    Some(lost)
+}
+
 fn list(event: Event, shortcuts: &[Shortcut]) {
     for shortcut in shortcuts {
         emit(event, 8, 0, 0, &shortcut.id);
@@ -270,23 +283,20 @@ fn receive(event: Event, located: Located, message: &Message) {
                     return;
                 };
                 if name == SERVICE {
-                    let started = !new.is_empty();
-                    let lost = portal(|p| {
-                        p.owner = new;
-                        if old.is_empty() {
-                            return Vec::new();
-                        }
-                        p.owner_generation = p.owner_generation.wrapping_add(1);
-                        p.pending.reset()
-                    });
-                    if !old.is_empty() {
+                    let Some((lost, replies)) = portal(|p| {
+                        let lost = owner_changed(&mut p.owner, &mut p.owner_generation, &old, &new)?;
+                        Some((lost, if lost { p.pending.reset() } else { Vec::new() }))
+                    }).flatten() else {
+                        return;
+                    };
+                    if lost {
                         awake::release_all();
                         emit(event, 4, 0, 0, "");
-                        for reply in lost.unwrap_or_default() {
+                        for reply in replies {
                             reply.fail(event);
                         }
                     }
-                    if started {
+                    if !new.is_empty() {
                         emit(event, 7, 0, 0, "");
                     }
                     network_changed();
@@ -804,5 +814,69 @@ mod tests {
         assert!(slot.lock().unwrap().is_some());
         done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(*ORDER_EVENTS.lock().unwrap(), vec![(0, 0, 0), (4, 1, 0)]);
+    }
+
+    #[test]
+    fn stale_loss_owner_change_is_ignored() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.5", ""), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+    }
+
+    #[test]
+    fn stale_replace_owner_change_is_ignored() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.5", ":1.7"), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.5", ":1.9"), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+    }
+
+    #[test]
+    fn stale_activation_owner_change_is_ignored() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, "", ":1.5"), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+        assert_eq!(owner_changed(&mut owner, &mut generation, "", ":1.9"), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+    }
+
+    #[test]
+    fn duplicate_owner_change_is_ignored() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.9", ":1.9"), None);
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+        let mut empty = String::new();
+        let mut empty_generation = 0;
+        assert_eq!(owner_changed(&mut empty, &mut empty_generation, "", ""), None);
+        assert_eq!((empty.as_str(), empty_generation), ("", 0));
+    }
+
+    #[test]
+    fn genuine_activation_updates_owner_without_loss() {
+        let mut owner = String::new();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, "", ":1.9"), Some(false));
+        assert_eq!((owner.as_str(), generation), (":1.9", 3));
+    }
+
+    #[test]
+    fn genuine_replace_updates_owner_and_bumps_generation() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.9", ":1.12"), Some(true));
+        assert_eq!((owner.as_str(), generation), (":1.12", 4));
+    }
+
+    #[test]
+    fn genuine_loss_clears_owner_and_bumps_generation() {
+        let mut owner = ":1.9".to_owned();
+        let mut generation = 3;
+        assert_eq!(owner_changed(&mut owner, &mut generation, ":1.9", ""), Some(true));
+        assert_eq!((owner.as_str(), generation), ("", 4));
     }
 }

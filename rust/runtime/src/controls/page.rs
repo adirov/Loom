@@ -11,6 +11,7 @@ use super::{
     widgets::Kind,
 };
 use crate::{
+    builtins::color::Color,
     display::Affine,
     layout::{
         page::{PageLayout, TextPress, TextSpot},
@@ -313,21 +314,11 @@ fn read_properties(
             Element::Toggle | Element::Slider | Element::StepSlider | Element::Segments | Element::ColorPicker
                 | Element::Chart | Element::ChartPreview | Element::ChartLegend
         );
-    let color = |value| -> Result<bool> {
-        Ok(
-            matches!(value,Value::String(id) if crate::builtins::color::Color::parse(values.string(id)?).is_some()),
-        )
-    };
+    let color = |value| Color::named(values, value).map(|name| name.is_some());
     for p in props {
         let v = p.value;
         match p.key {
-            17 => {
-                has_background = match v {
-                    Value::Null => false,
-                    Value::String(id) => !values.string(id)?.is_empty(),
-                    _ => true,
-                };
-            }
+            17 => has_background = color(v)?,
             19 => {
                 target.corner_radius = values
                     .double(v)
@@ -390,7 +381,7 @@ fn read_properties(
             }
             93 => has_effects |= values.double(v).is_some_and(|n| n.is_finite() && n != 1.),
             94 | 95 => has_effects |= values.double(v).is_some_and(|n| n.is_finite() && n != 0.),
-            97 | 164 | 182 => has_effects |= values.truth(v)?,
+            97 => has_effects |= values.truth(v)?,
             115 => target.hover_color = color(v)?,
             116 => dims &= !values.double(v).is_some_and(|v| v.is_finite() && v >= 1.),
             117 => control.long_press = p.action,
@@ -1133,7 +1124,8 @@ impl ControlPage {
             }
             if !target.control.disabled && self.button_feedback.applies(session, n.kind, props)? {
                 target.press_feedback = true;
-                target.hover_color |= self.button_feedback.hover && !props.iter().any(|p| p.key == 59 && p.value != Value::Null);
+                let press = props.iter().rev().find(|p| p.key == 59).map_or(Value::Null, |p| p.value);
+                target.hover_color |= self.button_feedback.hover && Color::named(session.values(), press)?.is_none();
             }
             if n.kind == Element::TokenField {
                 read_scroll(tree, e, &mut node, &mut target);
@@ -2388,7 +2380,7 @@ impl ControlPage {
         self.ready && self.has_text_actions
     }
 
-    fn text_action_handler_for_instance(
+    pub(crate) fn text_action_handler_for_instance(
         &self,
         instance: u32,
     ) -> Option<super::text_actions::TextActionHandler> {

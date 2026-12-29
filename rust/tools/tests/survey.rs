@@ -39,11 +39,13 @@ VStack {
         ("screens", 2),
         ("cases", 6),
         ("actions", 3),
-        ("findings", 0),
+        ("findings", 4),
         ("unavailable", 2),
     ] {
         assert_eq!(summary.field(key).as_double(), Some(n as f64), "{result}")
     }
+    let contrasts = result.matches("contrast 4.13 below 4.5").count();
+    assert_eq!(contrasts, 4, "{result}");
     assert!(!result.contains("refused") && !result.contains("LoomDesktop"));
     let selected = run(&["--list", "walk.loom"]).unwrap();
     assert!(!selected.contains("simple.loom"));
@@ -159,4 +161,107 @@ fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
     let summary = run(&project, "--changed");
     assert_eq!(summary.integer("findings"), Some(1));
     assert_eq!(counts(summary), wanted(2));
+}
+
+#[test]
+fn changed_telegram_engine_pin_checks_all_host_screens() {
+    use std::{
+        path::PathBuf,
+        process::{self, Command},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let root = Fixture(std::env::temp_dir().join(format!(
+        "loom-survey-engine-pin-{}-{}",
+        process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    )));
+    for path in [
+        "packages/First/Sources/First/Loom/first.loom",
+        "packages/Second/Sources/Loom/second.loom",
+        "packages/LoomExtra/README.md",
+    ] {
+        let file = root.0.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, r#"Text("Title")"#).unwrap();
+    }
+    for path in ["packages/Loom", "submodules/telegram-ios"] {
+        fs::create_dir_all(root.0.join(path)).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    let pin = |path: &str, digit: &str| {
+        git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},{}", digit.repeat(40), path),
+        ]);
+    };
+    let commit = || {
+        git(&[
+            "-c",
+            "user.name=Local fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    pin("packages/Loom", "1");
+    pin("submodules/telegram-ios", "1");
+    commit();
+    let run = |host: bool, pick: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loom-tools"));
+        cmd.arg("survey");
+        if host {
+            cmd.arg("--repo");
+        }
+        let output = cmd
+            .arg(&root.0)
+            .args(pick)
+            .args(["--cases", "default", "--open-only", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        let summary = json::parse(text.lines().last().unwrap()).unwrap();
+        (summary.integer("screens"), summary.integer("cases"))
+    };
+    let wanted = |n| (Some(n), Some(n));
+    assert_eq!(run(true, &["--all"]), wanted(2));
+    assert_eq!(run(true, &["--changed"]), wanted(0));
+    pin("submodules/telegram-ios", "2");
+    assert_eq!(run(true, &["--changed"]), wanted(0));
+    fs::write(root.0.join("packages/LoomExtra/README.md"), "changed").unwrap();
+    assert_eq!(run(true, &["--changed"]), wanted(0));
+    pin("packages/Loom", "2");
+    assert_eq!(run(true, &["--changed"]), wanted(2));
+    assert_eq!(run(false, &["--changed"]), wanted(0));
+    assert_eq!(run(true, &["--list", "second"]), wanted(1));
+    commit();
+    assert_eq!(run(true, &["--changed"]), wanted(0));
+    assert_eq!(run(true, &["--changed", "HEAD~1"]), wanted(2));
+    git(&["update-index", "--force-remove", "packages/Loom"]);
+    fs::write(root.0.join("packages/Loom/README.md"), "initial").unwrap();
+    git(&["add", "packages/Loom/README.md"]);
+    commit();
+    fs::write(root.0.join("packages/Loom/README.md"), "changed").unwrap();
+    assert_eq!(run(true, &["--changed"]), wanted(0));
 }

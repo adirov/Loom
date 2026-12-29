@@ -14,8 +14,9 @@ pub fn allows(selector: &str, editable: bool, length: usize, speaking: bool) -> 
         _ => return None,
     })
 }
+pub const MAX_GUESSES: usize = 8;
 pub fn guesses<T>(items: &[T]) -> &[T] {
-    &items[..items.len().min(8)]
+    &items[..items.len().min(MAX_GUESSES)]
 }
 pub fn valid_lookup(word: &str) -> bool {
     word.chars().any(char::is_alphanumeric)

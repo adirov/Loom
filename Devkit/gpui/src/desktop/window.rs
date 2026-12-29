@@ -135,8 +135,14 @@ thread_local! {
     static QUEUE: RefCell<Vec<Step>> = RefCell::default();
 }
 
+#[cfg(feature = "desktop")]
+type PublicFrame = (u64, stage::runtime_render::Revision);
+#[cfg(not(feature = "desktop"))]
+type PublicFrame = ();
+
 #[derive(Clone)]
 struct Shown {
+    source: Option<PublicFrame>,
     window: gpui::AnyWindowHandle,
     view: gpui::EntityId,
     bounds: Bounds<Pixels>,
@@ -296,7 +302,7 @@ fn hand_frame(window: &Window) {
 #[cfg(not(feature = "capture"))]
 fn hand_frame(_: &Window) {}
 
-fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
+fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<(stage::Scene, Option<PublicFrame>)> {
     hand_frame(window);
     media::sweep(cx, window);
     text::install(window.text_system().clone());
@@ -333,8 +339,17 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     }
     let scene = stage::end();
     #[cfg(feature = "desktop")]
-    let scene = RUST_PAGE.with_borrow_mut(|page| page.take()).unwrap_or(scene);
-    drawn.then_some(scene)
+    let frame = RUST_PAGE.with_borrow_mut(|pages| pages.finish_frame(scene, |key| {
+        SHOWN.with_borrow(|shown| {
+            let shown = shown.as_ref()?;
+            (shown.source == Some(key) && shown.private_page.is_none() && shown.window == window.window_handle() && shown.bounds == bounds
+                && shown.viewport == page_size(window) && shown.scale == window.scale_factor()
+                && shown.scene.is_still()).then(|| shown.scene.clone())
+        })
+    }));
+    #[cfg(not(feature = "desktop"))]
+    let frame = (scene, None);
+    drawn.then_some(frame)
 }
 
 #[cfg(feature = "desktop")]
@@ -384,6 +399,12 @@ pub fn loom_host_page_dust_count(handle: u64) -> i32 {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_page_blink(name: char_p::Ref<'_>, color: u32, first: f64, interval: f64) {
+    RUST_PAGE.with_borrow_mut(|pages| pages.blink(name.to_str(), color, first, interval));
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_dust(name: char_p::Ref<'_>, width: f64, height: f64, color: u32, time: f64,
                            x: f64, y: f64, w: f64, h: f64, births: f64, stream: u64, from: f64, until: f64) -> bool {
     let word = loom_render::word_dust::HostedWord { rect: [x, y, w, h], births, stream, from, until };
@@ -392,8 +413,8 @@ pub fn loom_host_page_dust(name: char_p::Ref<'_>, width: f64, height: f64, color
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_presented_scene(name: char_p::Ref<'_>, handle: u64, root: u64, x: f64, y: f64) {
-    RUST_PAGE.with_borrow_mut(|pages| pages.presented_scene(name.to_str(), handle, root, [x, y]))
+pub fn loom_host_page_presented_scene(name: char_p::Ref<'_>, handle: u64, root: u64, x: f64, y: f64, left: f64, top: f64, foreground: bool) {
+    RUST_PAGE.with_borrow_mut(|pages| pages.presented_scene(name.to_str(), handle, root, [x, y], [left, top], foreground))
 }
 
 #[cfg(feature = "desktop")]
@@ -416,7 +437,90 @@ pub fn loom_host_page_part(part: u32, holds: u32) {
 }
 
 #[cfg(feature = "desktop")]
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomPaintedImage {
+    pub tag: u32,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub alpha: f64,
+}
+
+#[cfg(all(feature = "desktop", feature = "capture"))]
+#[derive(Default)]
+struct ImageWatch {
+    names: Vec<(String, u32, u32)>,
+    painted: Vec<LoomPaintedImage>,
+    visible: bool,
+}
+
+#[cfg(all(feature = "desktop", feature = "capture"))]
+thread_local! {
+    static IMAGE_WATCH: RefCell<Option<ImageWatch>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_watch_image(tag: u32, name: char_p::Ref<'_>) {
+    #[cfg(feature = "capture")]
+    IMAGE_WATCH.with_borrow_mut(|watch| {
+        if tag == 0 {
+            *watch = None;
+        } else {
+            watch.get_or_insert_default().names.push((name.to_str().to_owned(), tag, 0));
+        }
+    });
+}
+
+#[cfg(all(feature = "desktop", feature = "capture"))]
+pub(crate) fn resolved_image(name: &str, handle: u32) {
+    IMAGE_WATCH.with_borrow_mut(|watch| {
+        if let Some(watch) = watch
+            && let Some(entry) = watch.names.iter_mut().find(|(n, ..)| n == name)
+        {
+            entry.2 = handle;
+        }
+    });
+}
+
+#[cfg(all(feature = "desktop", feature = "capture"))]
+pub(crate) fn painted_image(handle: u32, frame: loom_render::Frame, alpha: f64) {
+    IMAGE_WATCH.with_borrow_mut(|watch| {
+        if handle != 0 && let Some(watch) = watch
+            && let Some(&(_, tag, _)) = watch.names.iter().find(|(_, _, id)| *id == handle)
+        {
+            let loom_render::Frame { x, y, width, height } = frame;
+            watch.painted.push(LoomPaintedImage { tag, x, y, width, height, alpha });
+        }
+    });
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_painted_image(index: u32) -> LoomPaintedImage {
+    #[cfg(feature = "capture")]
+    if let Some(image) = IMAGE_WATCH.with_borrow(|watch| watch.as_ref().filter(|w| w.visible)?.painted.get(index as usize).copied()) {
+        return image;
+    }
+    LoomPaintedImage::default()
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_guarded() -> bool {
+    RUST_PAGE.with_borrow(|pages| pages.is_guarded())
+}
+
+#[cfg(feature = "desktop")]
 fn note_rust_page_shield(guarded: bool) {
+    #[cfg(feature = "capture")]
+    IMAGE_WATCH.with_borrow_mut(|watch| {
+        if guarded { *watch = None; }
+        else if let Some(watch) = watch { watch.visible = true; }
+    });
     PENDING.with_borrow_mut(|p| {
         if guarded {
             p.rust_guarded = true;
@@ -426,23 +530,49 @@ fn note_rust_page_shield(guarded: bool) {
     });
 }
 
+#[cfg(all(feature = "desktop", feature = "capture"))]
+thread_local! { static PAGE_PACE: Cell<f64> = const { Cell::new(f64::INFINITY) }; }
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_pace() -> f64 {
+    #[cfg(feature = "capture")]
+    { PAGE_PACE.get() }
+    #[cfg(not(feature = "capture"))]
+    { f64::INFINITY }
+}
+
+#[cfg(feature = "desktop")]
+pub(super) fn can_play_image(id: u32) -> bool {
+    RUST_PAGE.with_borrow(|page| page.can_play_image(id))
+}
+
 #[cfg(feature = "desktop")]
 fn show_rust_page(
     handle: u64,
     draw: impl FnOnce(&mut stage::runtime_render::DesktopPages) -> Result<bool, stage::runtime_render::Error>,
 ) -> bool {
     text::ensure_system();
-    let shown = RUST_PAGE.with_borrow_mut(|page| {
-        let is_seen = draw(page).map_err(|error| page.failed(handle, error)).ok()?;
-        Some((page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY }))
+    #[cfg(feature = "capture")]
+    IMAGE_WATCH.with_borrow_mut(|watch| {
+        if let Some(watch) = watch { watch.visible = false; }
     });
+    let mut page = RUST_PAGE.take();
+    let _child = crate::desktop::media::named_pictures::ChildImages::enter(0);
+    let shown = draw(&mut page).map_err(|error| page.failed(handle, error)).ok().map(|is_seen| {
+        (page.is_guarded(), page.plays(), if is_seen { page.wait(handle, STAGED_AT.get()) } else { f64::INFINITY })
+    });
+    RUST_PAGE.set(page);
     let Some((guarded, plays, wait)) = shown else {
         note_rust_page_shield(true);
         return false;
     };
     note_rust_page_shield(guarded);
-    if plays { loom_host_pace(1. / 60.) }
-    if wait > 0. && wait <= SOON { loom_host_pace(wait + EARLY) } else { loom_host_wake(wait) }
+    let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
+    if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
+    if pace.is_finite() { loom_host_pace(pace) }
+    #[cfg(feature = "capture")]
+    PAGE_PACE.set(pace);
     true
 }
 
@@ -477,6 +607,24 @@ pub(super) fn plays_scenes() -> bool {
 pub fn loom_host_scene_parts(plays: bool) {
     #[cfg(feature = "capture")]
     SCENE_PARTS.set(plays);
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_blink_count() -> usize {
+    #[cfg(feature = "capture")]
+    { stage::blink_count() }
+    #[cfg(not(feature = "capture"))]
+    { 0 }
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_blink_tick(index: usize, elapsed: f64) -> f64 {
+    #[cfg(feature = "capture")]
+    { stage::blink_tick(index, elapsed).unwrap_or(-1.) }
+    #[cfg(not(feature = "capture"))]
+    { -1. }
 }
 
 #[cfg(feature = "desktop")]
@@ -630,7 +778,13 @@ pub fn loom_host_page_public_picture(handle: u64, width: f32, height: f32, scale
 
 #[ffi_export]
 pub fn loom_host_page_fallback(page: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
-    log_page_failure(page.to_str(), reason.to_str())
+    let handle = page.to_str().parse::<u64>().unwrap_or_default();
+    #[cfg(feature = "desktop")]
+    let revision = loom_bridge::with_page_snapshot(handle, |s| s.revision).unwrap_or_default();
+    #[cfg(not(feature = "desktop"))]
+    let revision = 0;
+    let reason = reason.to_str().strip_prefix("prepare surface ").unwrap_or(reason.to_str());
+    log_page_failure(&format!("{handle}@{revision}"), &format!("prepare surface: {reason}, omit"))
 }
 
 pub(crate) fn log_page_failure(page: &str, reason: &str) {
@@ -788,25 +942,23 @@ fn restage(window: &mut Window, cx: &mut App) {
     else {
         return window.refresh();
     };
-    let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
+    let Some((scene, source)) = stage_frame(shown.bounds, window, cx) else { return };
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
         if scene != shown.scene {
             refresh_cursor(window, cx);
         }
-        SHOWN.set(Some(Shown { scene, ..shown }));
+        SHOWN.set(Some(Shown { scene, source, ..shown }));
         surface::unchanged();
         settle(window, cx);
     } else {
-        let is_plain = !window.is_a11y_active();
-        let is_kept = is_plain && !shown.waits;
-        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), shown.scale, cx)).flatten();
+        let steps = (!shown.waits).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), shown.scale, cx)).flatten();
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
             window.refresh();
         }
-        let steps = steps.or_else(|| is_plain.then(|| stage::Steps::whole(&scene, shown.steps.as_deref(), shown.scale, cx)).flatten()).map(Rc::new);
-        NEXT.set(Some(Shown { scene, steps, waits: false, ..shown }));
+        let steps = steps.or_else(|| stage::Steps::whole(&scene, shown.steps.as_deref(), shown.scale, cx)).map(Rc::new);
+        NEXT.set(Some(Shown { scene, source, steps, waits: false, ..shown }));
     }
 }
 
@@ -828,7 +980,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     }
     let time = frame_time(cx);
     let Some(shown) = SHOWN.with_borrow(Option::clone)
-        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window) && !window.is_a11y_active())
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window) && !access::is_behind(window))
         .filter(|s| s.scene.turns_by(time))
     else {
         return restage(window, cx);
@@ -1172,7 +1324,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
         49 => true,
         61 => modifiers == Modifiers::none(),
         39..49 if cfg!(target_os = "macos") && modifiers.control => true,
-        _ if alt_gr(modifiers) => modifiers.number_of_modifiers() == 2 && matches!(key.as_bytes(), [b'1'..=b'9' | b'-']),
+        _ if alt_gr(modifiers) => modifiers.number_of_modifiers() == 2 && matches!(key.as_bytes(), [b'1'..=b'9' | b'-' | b'=']),
         50.. if cfg!(target_os = "macos") && !matches!(key, "," | "/" | "-" | "=" | "\\") => false,
         _ => letter_shortcut(modifiers),
     };
@@ -1259,13 +1411,13 @@ impl Render for Page {
                 let staged = next.or_else(|| {
                     stage::expect_single_frame();
                     text::private::LIVE.set(None);
-                    let scene = stage_frame(bounds, window, cx)?;
+                    let (scene, source) = stage_frame(bounds, window, cx)?;
                     let private_page = text::private::LIVE.take();
                     #[cfg(feature = "capture")]
                     let private_page = private_page.filter(|_| !CAPTURING.get());
-                    let is_still = private_page.is_none() && !window.is_a11y_active() && scene.is_still();
+                    let is_still = private_page.is_none() && scene.is_still();
                     let steps = is_still.then(|| Rc::new(stage::Steps::new(&scene, scale, cx)));
-                    Some(Shown { window: handle, view: window.current_view(), bounds, viewport, scale, scene, private_page, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
+                    Some(Shown { source, window: handle, view: window.current_view(), bounds, viewport, scale, scene, private_page, steps, is_marked: stage::SHOWS_DAMAGE.get(), waits: false })
                 });
                 let Some(shown) = staged else {
                     if !window.is_visible() {
@@ -2575,7 +2727,7 @@ mod step_tests;
 mod touch_tests;
 
 #[cfg(all(test, feature = "capture"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::TestAppContext;
 
@@ -3089,7 +3241,7 @@ mod tests {
         static PEAK_HELD_PICTURES: Cell<usize> = const { Cell::new(0) };
     }
 
-    fn open_page(document: &str, scale: f64, is_still: bool, is_inactive: bool) -> u64 {
+    pub(crate) fn open_page(document: &str, scale: f64, is_still: bool, is_inactive: bool) -> u64 {
         open_page_with(document, scale, if is_still { 4 } else { 0 } | if is_inactive { 64 } else { 0 })
     }
 
@@ -3519,10 +3671,10 @@ mod tests {
             [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)], [Received::Key(",", 18)]]
         );
         assert_eq!(
-            received(&["ctrl-alt-1", "ctrl-alt-2", "ctrl-alt-3", "ctrl-alt-4", "ctrl-alt-5", "ctrl-alt-6", "ctrl-alt-7", "ctrl-alt-8", "ctrl-alt-9", "ctrl-alt--"]),
-            ["1", "2", "3", "4", "5", "6", "7", "8", "9", "-"].map(|key| [Received::Key(key, 22)])
+            received(&["ctrl-alt-1", "ctrl-alt-2", "ctrl-alt-3", "ctrl-alt-4", "ctrl-alt-5", "ctrl-alt-6", "ctrl-alt-7", "ctrl-alt-8", "ctrl-alt-9", "ctrl-alt--", "ctrl-alt-="]),
+            ["1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "="].map(|key| [Received::Key(key, 22)])
         );
-        assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-0", "ctrl-alt-=", "ctrl-alt-shift-2", "ctrl-alt-."]).iter().all(Vec::is_empty));
+        assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-0", "ctrl-alt-shift-2", "ctrl-alt-."]).iter().all(Vec::is_empty));
         assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
     }
 
@@ -3983,6 +4135,15 @@ mod tests {
         let composed = Keystroke { modifiers: Modifiers::control(), key: "f13".into(), key_char: Some("語".into()) };
         cx.update_window(handle.into(), |_, window, cx| window.dispatch_keystroke(composed, cx)).unwrap();
         assert_eq!(TYPED.take(), [(0, 7)], "an input method writes into the offered field");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let modifiers = Modifiers { alt: true, ..Modifiers::control() };
+            let keystroke = Keystroke { modifiers, key: "=".into(), key_char: Some("~".into()) };
+            let event = gpui::PlatformInput::KeyDown(KeyDownEvent { keystroke, is_held: false, prefer_character_input: true });
+            let result = cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+            assert!(result.propagate, "the system types the AltGr character into the field");
+            assert!(RECEIVED.take().is_empty(), "the window gets no key");
+        }
         field::reset();
     }
 

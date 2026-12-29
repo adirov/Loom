@@ -1,5 +1,7 @@
 use crate::binary::Constants;
 use crate::builtins::spans::rich;
+pub(crate) mod attributes;
+pub use attributes::{SpanFields, span_plan};
 mod markdown;
 use crate::model::{StringId, TableRange, Value};
 use crate::values::{Arena, COLLECTION_LIMIT, DYNAMIC, Error, Result, STRING_BYTES, Values};

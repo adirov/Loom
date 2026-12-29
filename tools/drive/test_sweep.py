@@ -46,6 +46,54 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(sweep.documents(root, None, argparse.Namespace(list=None, changed="HEAD")),
                              [("packages/PrivateCallScreen/Sources/Loom/call.peer.loom", short / "call.peer.loom")])
 
+    def test_changed_telegram_engine_pin_selects_all_host_screens(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in ("first", "second"):
+                file = root / f"packages/{name}/Sources/{name}/Loom/{name}.loom"
+                file.parent.mkdir(parents=True)
+                file.write_text('Text("Title")', encoding="utf-8")
+            git = self.prepare_git(root)
+            for path in ("packages/Loom", "submodules/telegram-ios"):
+                (root / path).mkdir(parents=True)
+                git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{path}")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "--no-gpg-sign", "-qm", "engine pins")
+            args = argparse.Namespace(list=None, changed="HEAD")
+
+            def selected(host=True):
+                return [name for name, _ in sweep.documents(root, host, args)]
+
+            self.assertEqual(selected(), [])
+            git("update-index", "--cacheinfo", f"160000,{'2' * 40},submodules/telegram-ios")
+            self.assertEqual(selected(), [])
+            git("update-index", "--cacheinfo", f"160000,{'2' * 40},packages/Loom")
+            self.assertEqual(selected(), ["first", "second"])
+            self.assertEqual(selected(False), [])
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "--no-gpg-sign", "-qm", "new engine pin")
+            self.assertEqual(selected(), [])
+            args.changed = "HEAD~1"
+            self.assertEqual(selected(), ["first", "second"])
+            args.list = "second"
+            self.assertEqual(selected(), ["second"])
+
+    def test_changed_telegram_engine_directory_children_are_not_a_gitlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            paths = [root / name for name in ("packages/Loom/README.md", "packages/LoomExtra/README.md",
+                                              "packages/Example/Sources/Example/Loom/window.loom")]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("original", encoding="utf-8")
+            self.prepare_git(root)
+            args = argparse.Namespace(list=None, changed="HEAD")
+            for path in paths[:2]:
+                path.write_text("changed", encoding="utf-8")
+                self.assertEqual(sweep.documents(root, True, args), [])
+            paths[2].write_text('Text("Title")', encoding="utf-8")
+            self.assertEqual(sweep.documents(root, True, args), [("window", paths[2])])
+
     def test_changed_telegram_theme_selects_all_host_screens(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

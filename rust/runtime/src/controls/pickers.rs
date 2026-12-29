@@ -59,7 +59,7 @@ pub fn time_key(code: u16, shift: bool, busy: bool, enabled: bool) -> TimeKey {
 pub struct TimePicker {
     pub time: TimeValue,
     pub focused: Option<usize>,
-    replaces: bool,
+    pub replaces: bool,
 }
 
 impl TimePicker {
@@ -330,14 +330,26 @@ impl ColorPicker {
         Ok(())
     }
 
-    pub(crate) fn show_rgb(&mut self, next: u32, codec: &impl ColorComponents) {
-        if self.shown != Some(next) {
-            if self.shown.is_none() || next != codec.pack(self.color) {
-                self.color = codec.unpack(next);
-            }
-            self.shown = Some(next);
-        }
+    pub fn restore(color: Hsv, shown: Option<u32>, part: Option<ColorPart>) -> Self {
+        Self { color, shown, part }
     }
+
+    pub fn tracking(&self) -> (Option<u32>, Option<ColorPart>) {
+        (self.shown, self.part)
+    }
+
+    pub fn show_rgb(&mut self, next: u32, codec: &impl ColorComponents) -> bool {
+        if self.shown == Some(next) {
+            return false;
+        }
+        let read = self.shown.is_none() || next != codec.pack(self.color);
+        if read {
+            self.color = codec.unpack(next);
+        }
+        self.shown = Some(next);
+        read
+    }
+
     pub fn press(
         &mut self,
         point: Point,

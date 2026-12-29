@@ -1,6 +1,12 @@
 #ifndef LOOM_SHOWN_TEXT_H
 #define LOOM_SHOWN_TEXT_H
 #include "loom_scroll.h"
+typedef struct { LoomControlRect frame, bounds; bool concealed; } LoomInlinePlacement;
+typedef struct { bool all, partial; } LoomInlineVisibility;
+LoomInlinePlacement loom_inline_place(LoomControlRect rect, double dx, double dy, LoomControlRect bounds, bool first, bool spoiler, bool revealed);
+bool loom_inline_concealed(LoomControlRect frame, LoomControlRect spoiler);
+LoomInlineVisibility loom_inline_visibility(LoomControlRect bounds, LoomControlRect visible);
+bool loom_inline_intersects(LoomControlRect frame, LoomControlRect visible);
 typedef struct { intptr_t start, end; } LoomShownRange;
 typedef struct { intptr_t start, length; LoomControlRect box; intptr_t line; } LoomShownGlyph;
 typedef struct { uint8_t generation[16]; intptr_t index, start, length; } LoomFindMatch;

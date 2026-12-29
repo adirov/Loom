@@ -3230,10 +3230,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                         if ([sub isKindOfClass:CAGradientLayer.class]
                             || [cls hasSuffix:@"LoomBorderLayer"]
                             || [cls hasSuffix:@"LoomBoxFillLayer"]
-                            || [cls hasSuffix:@"LoomWallpaperLayer"]
-                            || [cls hasSuffix:@"LoomShimmerLayer"]
-                            || [cls hasSuffix:@"LoomShimmerBandLayer"]
-                            || [cls hasSuffix:@"LoomShimmerOutsideLayer"]) {
+                            || [cls hasSuffix:@"LoomWallpaperLayer"]) {
                             dirty = YES;
                             break;
                         }
@@ -3245,10 +3242,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                             if (![sub isKindOfClass:CAGradientLayer.class]
                                 && ![cls hasSuffix:@"LoomBorderLayer"]
                                 && ![cls hasSuffix:@"LoomBoxFillLayer"]
-                                && ![cls hasSuffix:@"LoomWallpaperLayer"]
-                                && ![cls hasSuffix:@"LoomShimmerLayer"]
-                                && ![cls hasSuffix:@"LoomShimmerBandLayer"]
-                                && ![cls hasSuffix:@"LoomShimmerOutsideLayer"]) {
+                                && ![cls hasSuffix:@"LoomWallpaperLayer"]) {
                                 [keep addObject:sub];
                             }
                         }

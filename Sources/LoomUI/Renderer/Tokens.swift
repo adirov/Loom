@@ -130,6 +130,11 @@ final class TokenList {
 
     func suits(_ e: Element, width: CGFloat) -> Bool { width == self.width && e.rightToLeft == mirrored && e.style.steps == source }
 
+    func removedIndices(in e: Element) -> [Int] {
+        guard !removed.isEmpty, source == e.style.steps else { return [] }
+        return tokens.indices.filter { removed.contains(tokens[$0].part) }
+    }
+
     func overflow(_ e: Element) -> CGFloat { max(0, height + e.style.padding.vertical - e.frame.height) }
 
     func origin(_ e: Element) -> CGPoint {

@@ -343,6 +343,23 @@ fn a_kept_item_matches_a_fresh_walk_after_its_condition_changes() {
 }
 
 #[test]
+fn replay_of_a_complete_scene_reuses_each_retained_row_once() {
+    let bytes = hex_bytes(MOVES_PAGE);
+    let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));
+    for shown in [&mut kept, &mut fresh] {
+        shown.draw(0.);
+        assert_eq!(shown.scene.replayed_rows, 0);
+        shown.scene.repeat_rows();
+    }
+    let count = kept.scene.replayed_rows;
+    assert!(count > 0);
+    assert_eq!(fresh.scene.replayed_rows, 0);
+    kept.scene.repeat_rows();
+    assert_eq!(kept.scene.replayed_rows, count * 2);
+    assert_scenes_match(&kept.scene, &fresh.scene, "whole frame");
+}
+
+#[test]
 fn rows_that_only_move_in_their_list_are_kept() {
     let bytes = hex_bytes(MOVES_PAGE);
     let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));

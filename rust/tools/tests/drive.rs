@@ -351,11 +351,13 @@ fn contrast_uses_the_composited_theme_behind_text() {
     let source = r#"VStack { Button("Save") { emit("saved") }.id("save") }"#;
     let dark = drive("dark", source, r#"{"theme":"dark"}"#).unwrap();
     let light = drive("light", source, r#"{"theme":"light"}"#).unwrap();
-    let notices = dark[0].field("findings").as_list().unwrap();
-    assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].string("rule"), Some("contrast"));
-    assert_eq!(notices[0].string("detail"), Some("3.46 below 4.5"));
-    assert!(light[0].field("findings").as_list().unwrap().is_empty());
+    for (reply, detail) in [(dark, "3.46 below 4.5"), (light, "4.13 below 4.5")] {
+        let notices = reply[0].field("findings").as_list().unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].string("rule"), Some("contrast"));
+        assert_eq!(notices[0].string("element"), Some("@0.0.0"));
+        assert_eq!(notices[0].string("detail"), Some(detail));
+    }
 }
 #[test]
 fn the_focus_stays_on_its_element_when_rows_before_it_go() {

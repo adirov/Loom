@@ -39,17 +39,6 @@ final class ResidualMotionTests: XCTestCase {
         XCTAssertEqual([move.moves, move.changesHeight, move.changesWidth], [false, false, true])
     }
 
-    func testAnUnfinishedMoveKeepsItsRemainingTime() throws {
-        let half = try XCTUnwrap(LoomResidualRest(progress: 0.75, duration: 0.4, speed: 1, elapsed: 0.1))
-        XCTAssertEqual(half.left, 0.25)
-        XCTAssertEqual(half.curve.kind, .timing("easeOut"))
-        XCTAssertEqual(half.curve.duration, 0.3, accuracy: 1e-12)
-        XCTAssertEqual(try XCTUnwrap(LoomResidualRest(progress: 0, duration: 0.4, speed: 2, elapsed: 0.05)).curve.duration, 0.15, accuracy: 1e-12)
-        XCTAssertEqual(LoomResidualRest(progress: 0, duration: 0.4, speed: 0, elapsed: 0)?.curve.duration, 0.4)
-        XCTAssertEqual(LoomResidualRest(progress: 0.9, duration: 0.4, speed: 1, elapsed: 0.399)?.curve.duration, 0.02)
-        XCTAssertNil(LoomResidualRest(progress: 0.9996, duration: 0.4, speed: 1, elapsed: 0.39))
-    }
-
     func testAMoveThatHasNotStartedHasNoElapsedTime() {
         XCTAssertEqual(LoomResidualMotion.elapsed(since: 0, now: 12), 0)
         XCTAssertEqual(LoomResidualMotion.elapsed(since: 10, now: 12), 2)

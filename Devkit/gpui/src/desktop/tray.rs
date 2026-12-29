@@ -301,20 +301,35 @@ fn has_tray(connection: &Connection) -> bool {
     registered.ok().and_then(|value| bool::try_from(value).ok()).unwrap_or(false)
 }
 
-fn changes(message: &Message) -> &'static [u32] {
+fn changes(message: &Message, watcher_owner: &mut String) -> &'static [u32] {
     let header = message.header();
     if message.message_type() != Type::Signal {
         return &[];
     }
+    let sender = header.sender().map(|name| name.as_str());
+    let path = header.path().map(|p| p.as_str());
     match (header.interface().map(|name| name.as_str()), header.member().map(|name| name.as_str())) {
-        (Some(WATCHER), Some("StatusNotifierHostRegistered")) => &[APPEARED],
-        (Some(WATCHER), Some("StatusNotifierHostUnregistered")) => &[LEFT],
-        (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if header.sender().is_some_and(|name| name.as_str() == "org.freedesktop.DBus") => {
-            match message.body().deserialize::<(String, String, String)>() {
-                Ok((name, _, new)) if name == WATCHER && new.is_empty() => &[LOST],
-                Ok((name, _, _)) if name == WATCHER => &[LOST, APPEARED],
-                _ => &[],
+        (Some(WATCHER), Some("StatusNotifierHostRegistered"))
+            if !watcher_owner.is_empty() && sender == Some(watcher_owner.as_str()) && path == Some(WATCHER_PATH) =>
+        {
+            &[APPEARED]
+        }
+        (Some(WATCHER), Some("StatusNotifierHostUnregistered"))
+            if !watcher_owner.is_empty() && sender == Some(watcher_owner.as_str()) && path == Some(WATCHER_PATH) =>
+        {
+            &[LEFT]
+        }
+        (Some("org.freedesktop.DBus"), Some("NameOwnerChanged"))
+            if sender == Some("org.freedesktop.DBus") && path == Some("/org/freedesktop/DBus") =>
+        {
+            let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
+                return &[];
+            };
+            if name != WATCHER || old != watcher_owner.as_str() || old == new {
+                return &[];
             }
+            *watcher_owner = new;
+            if watcher_owner.is_empty() { &[LOST] } else { &[LOST, APPEARED] }
         }
         _ => &[],
     }
@@ -387,6 +402,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
+    let mut watcher_owner = bus.get_name_owner(WATCHER.try_into()?).map(|name| name.to_string()).unwrap_or_default();
     let entry = Tray { connection: connection.clone(), event, name: None, place: Place::default(), names: 0, revision: 0, staged: Vec::new(), shown: Content::default() };
     let spawn = |task: Box<dyn FnOnce() + Send + 'static>| {
         thread::Builder::new().name("loom-tray".into()).spawn(task).map(|_| ())
@@ -394,7 +410,7 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     start(&TRAY, entry, spawn, move || {
         for message in messages {
             let Ok(message) = message else { break };
-            for change in changes(&message) {
+            for change in changes(&message, &mut watcher_owner) {
                 let has_tray = *change != LOST && has_tray(&connection);
                 if change_place(|place| place.hears(*change, has_tray)) == Some(true) {
                     event(*change, 0);
@@ -760,5 +776,81 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok((true, CLOSED, 0)));
         assert!(SLOT.lock().unwrap().is_some());
+    }
+
+    fn host_signal(member: &str, path: &str, sender: Option<&str>) -> Message {
+        let builder = Message::signal(path, WATCHER, member).unwrap();
+        let builder = match sender {
+            Some(sender) => builder.sender(sender).unwrap(),
+            None => builder,
+        };
+        builder.build(&()).unwrap()
+    }
+
+    fn owner_changed(path: &str, sender: Option<&str>, name: &str, old: &str, new: &str) -> Message {
+        let builder = Message::signal(path, "org.freedesktop.DBus", "NameOwnerChanged").unwrap();
+        let builder = match sender {
+            Some(sender) => builder.sender(sender).unwrap(),
+            None => builder,
+        };
+        builder.build(&(name, old, new)).unwrap()
+    }
+
+    #[test]
+    fn host_signals_require_matching_watcher_owner_and_path() {
+        for (member, expected) in [("StatusNotifierHostRegistered", &[APPEARED][..]), ("StatusNotifierHostUnregistered", &[LEFT][..])] {
+            let mut empty = String::new();
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.5")), &mut empty), &[]);
+            assert_eq!(empty, "");
+
+            let mut owner = ":1.5".to_owned();
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.9")), &mut owner), &[]);
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, None), &mut owner), &[]);
+            assert_eq!(changes(&host_signal(member, "/other", Some(":1.5")), &mut owner), &[]);
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.5")), &mut owner), expected);
+            assert_eq!(owner, ":1.5");
+        }
+    }
+
+    #[test]
+    fn spoofed_and_wrong_service_owner_changes_are_ignored() {
+        let mut owner = ":1.5".to_owned();
+        assert_eq!(changes(&owner_changed("/other", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ""), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some(":1.9"), WATCHER, ":1.5", ""), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", None, WATCHER, ":1.5", ""), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "org.other.Watcher", ":1.5", ""), &mut owner), &[]);
+        assert_eq!(owner, ":1.5");
+    }
+
+    #[test]
+    fn stale_and_duplicate_owner_changes_are_ignored() {
+        let mut owner = ":1.5".to_owned();
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ""), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.6"), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.5"), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ":1.6"), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ":1.5"), &mut owner), &[]);
+        assert_eq!(owner, ":1.5");
+
+        let mut empty = String::new();
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ""), &mut empty), &[]);
+        assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn genuine_owner_changes_update_watcher_owner() {
+        let mut owner = String::new();
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ":1.5"), &mut owner), &[LOST, APPEARED]);
+        assert_eq!(owner, ":1.5");
+        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.5")), &mut owner), &[APPEARED]);
+
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ":1.6"), &mut owner), &[LOST, APPEARED]);
+        assert_eq!(owner, ":1.6");
+        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.5")), &mut owner), &[]);
+        assert_eq!(changes(&host_signal("StatusNotifierHostUnregistered", WATCHER_PATH, Some(":1.6")), &mut owner), &[LEFT]);
+
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.6", ""), &mut owner), &[LOST]);
+        assert_eq!(owner, "");
+        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.6")), &mut owner), &[]);
     }
 }

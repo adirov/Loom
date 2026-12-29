@@ -43,12 +43,6 @@ extension LoomLayer {
         surface = s
         return s
     }
-
-    func consumeHostChange() -> Bool {
-        guard let s = surface, s.hostChanged else { return false }
-        s.hostChanged = false
-        return true
-    }
 }
 
 extension LoomSurfaceValues {

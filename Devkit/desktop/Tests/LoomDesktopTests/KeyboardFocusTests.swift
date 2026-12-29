@@ -517,11 +517,13 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             let screen = try open("""
             state tab = 0
             Segments(titles: ["One", "Two", "Three"], binding: $tab).onChange { emit("pick", newValue) }
+            on key(name) { emit("shortcut", name) }
             """, rightToLeft: rightToLeft)
             let forward = rightToLeft ? "left" : "right", back = rightToLeft ? "right" : "left"
             XCTAssertEqual(press(screen, "tab", back), [], "\(rightToLeft)")
             XCTAssertEqual(press(screen, forward, forward, forward), ["pick 1", "pick 2"], "\(rightToLeft)")
             XCTAssertEqual(press(screen, back), ["pick 1"], "\(rightToLeft)")
+            XCTAssertEqual(press(screen, "up"), ["shortcut up"])
         }
     }
 

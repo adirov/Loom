@@ -436,6 +436,10 @@ pub fn begin(window: &Window, now: f64) {
     TREE.with_borrow_mut(|tree| tree.begin(active, screen_reader, scale, now));
 }
 
+pub fn is_behind(window: &Window) -> bool {
+    TREE.with_borrow(|tree| tree.active != window.is_a11y_active())
+}
+
 pub fn withdraw(window: &mut Window, cx: &mut App) {
     if window.is_a11y_active() {
         TREE.with_borrow_mut(Tree::forget);

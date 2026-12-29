@@ -85,8 +85,7 @@ extension Painter {
 
     func imageMask(_ fields: [String: Value]?) -> ElementMask? {
         guard let fields, let name = fields["image"]?.asString else { return nil }
-        let art = images.picture(name).map { Images.Art.bitmap($0, scale: 1) } ?? images.themeArt(name)
-        switch art {
+        switch images.maskArt(name) {
         case let .bitmap(id, scale)?:
             let assetScale = fields["assetScale"]?.asPictureScale.map(Double.init) ?? scale
             let size = CGSize(width: Double(loom_image_width(id)) / assetScale, height: Double(loom_image_height(id)) / assetScale)

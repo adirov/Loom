@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct MetalGlassVibrant {
@@ -61,84 +62,10 @@ public struct MetalGlassVibrant {
     }
 
     public func parameters(canvas: CGSize, scale: Double, gamma: Double) -> [Float] {
-        var p = [Float](repeating: 0, count: 76)
-        for k in 0..<20 { p[k] = Float(matrix[k]) }
-        p[20] = Float(clamp > 0 ? pow(clamp, 1 / gamma) : 0)
-        p[21] = Float(glow ? Self.layerOpacity(opacity) : opacity)
-        p[22] = Float(scale)
-        func put(_ i: Int, _ r: CGRect) {
-            p[i] = Float(r.minX)
-            p[i + 1] = Float(r.minY)
-            p[i + 2] = Float(r.width)
-            p[i + 3] = Float(r.height)
-        }
-        if let (r, rad) = shape {
-            put(24, r)
-            p[28] = Float(rad)
-            p[29] = 1
-        }
-        if let r = mask {
-            put(32, r)
-            p[36] = 1
-        }
-        if let (r, rad) = clip {
-            put(40, r)
-            p[44] = Float(rad)
-            p[45] = 1
-        }
-        if let (r, rad) = knock {
-            put(48, r)
-            p[52] = Float(rad)
-            p[53] = 1
-        }
-        if let (c, side) = boxShadow {
-            let g = MetalGlassPress.littleGlowShadow(side: side)
-            p[56] = 1
-            p[57] = Float(c.x)
-            p[58] = Float(c.y)
-            p[59] = Float(side / 2)
-            p[60] = Float(g.sigma)
-            p[61] = Float(g.amplitude)
-            if let base = shadowBaseSide, base > 0 {
-                let pitch = pow(2, (log2(base / 2 / 8)).rounded(.up))
-                p[70] = Float(pitch * side / base)
-                if let k = shadowTable { p[73] = Float(k + 1) }
-            }
-        }
-        if offscreen8 { p[62] = 1 }
-        if floors { p[74] = 1 }
-        if let stretch {
-            p[37] = Float(stretch.width)
-            p[38] = Float(stretch.height)
-        }
-        p[46] = 1
-        p[47] = 1
-        if glow {
-            p[69] = direct ? 2 : 1
-            p[71] = Float(Self.glowDitherScale)
-        }
-        if glow, direct, boxShadow != nil {
-            let hpx = (canvas.height * scale).rounded()
-            p[63] = 1
-            p[66] = Float((canvas.width * scale).rounded())
-            p[67] = Float(hpx)
-            p[68] = Float(hpx)
-        } else if glow, let (c, side) = boxShadow, let (clip, _) = clip {
-            let hpx = (canvas.height * scale).rounded()
-            let e = Self.glowShadowExtent * side + Self.glowShadowExtentBias
-            let x0 = max((clip.minX * scale).rounded(.down) - 1, ((c.x - e) * scale).rounded(.down))
-            let x1 = min((clip.maxX * scale).rounded(.up) + 1, ((c.x + e) * scale).rounded(.up))
-            let yd0 = max((clip.minY * scale).rounded(.down) - 1, ((c.y - e) * scale).rounded(.down))
-            let yd1 = min((clip.maxY * scale).rounded(.up) + 1, ((c.y + e) * scale).rounded(.up))
-            p[63] = 1
-            p[64] = Float(x0)
-            p[65] = Float(hpx - yd1)
-            p[66] = Float(x1)
-            p[67] = Float(hpx - yd0)
-            p[68] = Float(hpx)
-        }
-        if glow && !direct { p[47] = 2 }
-        return p
+        var w = GlassProgramWords(uniformCapacity: 64)
+        w.vibrant(self)
+        w.canvas(canvas, scale: scale, gamma: gamma)
+        return w.uniforms(LOOM_GLASS_VIBRANT, count: 76)
     }
 
     public static let visibleGlow = 1e-4

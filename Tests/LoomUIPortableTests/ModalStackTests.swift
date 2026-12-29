@@ -9,12 +9,10 @@ final class ModalStackTests: XCTestCase {
         weak var window: Window?
         var isClosing = false
         var passive = false
-        var dimAlpha: CGFloat?
         var blocksInput: Bool { !isClosing && !passive }
 
-        init(_ window: Window?, dim: CGFloat? = nil) {
+        init(_ window: Window?) {
             self.window = window
-            dimAlpha = dim
         }
     }
 
@@ -103,22 +101,6 @@ final class ModalStackTests: XCTestCase {
         upper.isClosing = true
         XCTAssertTrue(stack.receivesInput(lower))
         XCTAssertFalse(stack.receivesInput(Sheet(window)))
-    }
-
-    func testOnlyTheLastOpenDimmingSheetOwnsTheDim() {
-        let window = Window(), other = Window()
-        var stack = ModalStack<Sheet>()
-        let lower = Sheet(window, dim: 0.6), upper = Sheet(window, dim: 0.3), clear = Sheet(window), elsewhere = Sheet(other, dim: 0.5)
-        for sheet in [lower, upper, clear, elsewhere] { stack.push(sheet) }
-        XCTAssertTrue(stack.dimOwner(in: window) === upper)
-        XCTAssertTrue(stack.dimOwner(in: window, except: upper) === lower)
-        XCTAssertTrue(stack.dimOwner(in: other) === elsewhere)
-        XCTAssertNil(stack.dimOwner(in: other, except: elsewhere))
-        XCTAssertNil(stack.dimOwner(in: nil))
-        upper.isClosing = true
-        XCTAssertTrue(stack.dimOwner(in: window) === lower)
-        lower.dimAlpha = nil
-        XCTAssertNil(stack.dimOwner(in: window))
     }
 
     func testBothDimsTogetherKeepTheOpacityOfTheLowerSheet() {

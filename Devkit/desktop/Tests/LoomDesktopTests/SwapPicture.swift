@@ -14,7 +14,11 @@ enum SwapPicture {
 
     static func taken(of view: String, _ steps: Options.Step...) throws -> TestPNG.Picture {
         let screen = try Screen(document: LoomCompiler.compile("state on = false\non turn() { on = true }\nZStack { \(view) }.fillWidth().fillHeight().background(\"#ffffff\")"), title: "", size: size, state: [:])
-        screen.painter.art = art
+        screen.images.wear(icons: nil, pictures: { name in
+            guard name == "old" || name == "new" else { return nil }
+            let pixels: [UInt8] = (0..<1600).flatMap { name == "old" ? [255, 0, 0, 255] : (10..<30).contains($0 % 40) ? [0, 0, 128, 128] : [0, 0, 0, 0] }
+            return (pixels, 40, 1)
+        })
         Desktop.draw = { screen.frame(size, scale: $0, time: Desktop.ahead) }
         defer { Desktop.draw = nil }
         return try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"], steps: steps)))

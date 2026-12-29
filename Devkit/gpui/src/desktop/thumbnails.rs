@@ -58,7 +58,13 @@ impl Jobs {
                 }
                 early.then_some(id).into_iter().collect()
             }
-            Event::Refused(serial) => self.asked.remove(serial).into_iter().collect(),
+            Event::Refused(serial) => {
+                let id = self.asked.remove(serial);
+                if self.asked.is_empty() {
+                    self.early.clear();
+                }
+                id.into_iter().collect()
+            }
             Event::Finished(handle) => {
                 let id = self.running.remove(handle);
                 if id.is_none() && !self.asked.is_empty() && self.early.len() < COUNT_LIMIT {
@@ -75,25 +81,39 @@ impl Jobs {
 
     fn cancel(&mut self, id: u32) -> Option<u32> {
         self.asked.retain(|_, asked| *asked != id);
+        if self.asked.is_empty() {
+            self.early.clear();
+        }
         let handle = self.running.iter().find(|(_, running)| **running == id).map(|(handle, _)| *handle)?;
         self.running.remove(&handle);
         Some(handle)
     }
 }
 
-fn parse(message: &Message) -> Option<Event> {
+fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
+    !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
+}
+
+fn parse(message: &Message, owner: &mut String) -> Option<Event> {
     let header = message.header();
-    match message.message_type() {
-        Type::MethodReturn => {
+    let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
+    let kind = message.message_type();
+    match kind {
+        Type::MethodReturn if is_genuine(kind, sender, owner) => {
             let serial = header.reply_serial()?;
             Some(message.body().deserialize().map_or(Event::Refused(serial), |handle| Event::Accepted(serial, handle)))
         }
-        Type::Error => header.reply_serial().map(Event::Refused),
-        Type::Signal => match header.member()?.as_str() {
-            "Finished" => message.body().deserialize().ok().map(Event::Finished),
-            "NameOwnerChanged" if header.sender()?.as_str() == BUS => {
-                let (name, old, _): (String, String, String) = message.body().deserialize().ok()?;
-                (name == SERVICE && !old.is_empty()).then_some(Event::Lost)
+        Type::Error if is_genuine(kind, sender, owner) => header.reply_serial().map(Event::Refused),
+        Type::Signal => match (header.interface()?.as_str(), header.member()?.as_str()) {
+            (SERVICE, "Finished") if is_genuine(kind, sender, owner) => message.body().deserialize().ok().map(Event::Finished),
+            (BUS, "NameOwnerChanged") if sender == BUS => {
+                let (name, _, new): (String, String, String) = message.body().deserialize().ok()?;
+                if name != SERVICE {
+                    return None;
+                }
+                let lost = !owner.is_empty() && *owner != new;
+                *owner = new;
+                lost.then_some(Event::Lost)
             }
             _ => None,
         },
@@ -111,11 +131,16 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
+    let mut owner = match bus.get_name_owner(SERVICE.try_into()?) {
+        Ok(name) => name.to_string(),
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
     *lock() = Some(Thumbnails { connection, jobs: Jobs::default() });
     let spawned = thread::Builder::new().name("loom-thumbnails".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
-            if let Some(event) = parse(&message) {
+            if let Some(event) = parse(&message, &mut owner) {
                 let ids = lock().as_mut().map(|thumbnails| thumbnails.jobs.receive(&event)).unwrap_or_default();
                 ids.into_iter().for_each(|id| finished(id));
             }
@@ -235,22 +260,118 @@ mod tests {
         assert!(jobs.running.is_empty());
     }
 
-    fn signal(sender: &'static str, member: &'static str) -> zbus::message::Builder<'static> {
-        Message::signal(PATH, SERVICE, member).unwrap().sender(sender).unwrap()
+    #[test]
+    fn a_refused_last_job_clears_early_finishes() {
+        let mut jobs = asked(&[(5, 1), (6, 2)]);
+        assert!(jobs.receive(&Event::Finished(40)).is_empty());
+        assert_eq!(jobs.receive(&Event::Refused(serial(5))), [1]);
+        assert_eq!(jobs.early, [40]);
+        assert_eq!(jobs.receive(&Event::Accepted(serial(6), 40)), [2]);
+        assert!(jobs.early.is_empty() && jobs.running.is_empty());
+        jobs.asked.insert(serial(7), 3);
+        assert!(jobs.receive(&Event::Finished(41)).is_empty());
+        assert_eq!(jobs.receive(&Event::Refused(serial(7))), [3]);
+        assert!(jobs.early.is_empty());
+        jobs.asked.insert(serial(8), 4);
+        assert!(jobs.receive(&Event::Accepted(serial(8), 41)).is_empty());
+        assert_eq!(jobs.running.get(&41), Some(&4));
+    }
+
+    #[test]
+    fn a_cancelled_last_job_clears_early_finishes() {
+        let mut jobs = asked(&[(5, 1), (6, 2)]);
+        assert!(jobs.receive(&Event::Finished(40)).is_empty());
+        assert_eq!(jobs.cancel(1), None);
+        assert_eq!(jobs.early, [40]);
+        assert_eq!(jobs.receive(&Event::Accepted(serial(6), 40)), [2]);
+        assert!(jobs.early.is_empty() && jobs.running.is_empty());
+        jobs.asked.insert(serial(7), 3);
+        assert!(jobs.receive(&Event::Finished(41)).is_empty());
+        assert_eq!(jobs.cancel(3), None);
+        assert!(jobs.early.is_empty());
+        jobs.asked.insert(serial(8), 4);
+        assert!(jobs.receive(&Event::Accepted(serial(8), 41)).is_empty());
+        assert_eq!(jobs.running.get(&41), Some(&4));
+    }
+
+    fn signal(sender: &'static str, interface: &'static str, member: &'static str) -> zbus::message::Builder<'static> {
+        Message::signal(PATH, interface, member).unwrap().sender(sender).unwrap()
     }
 
     #[test]
     fn messages_of_the_wrong_shape_are_refused() {
-        assert_eq!(parse(&signal(":1.2", "Finished").build(&(7u32,)).unwrap()), Some(Event::Finished(7)));
-        assert_eq!(parse(&signal(":1.2", "Finished").build(&("7",)).unwrap()), None);
-        assert_eq!(parse(&signal(":1.2", "Ready").build(&(7u32,)).unwrap()), None);
-        assert_eq!(parse(&signal(BUS, "NameOwnerChanged").build(&(SERVICE, ":1.2", "")).unwrap()), Some(Event::Lost));
-        assert_eq!(parse(&signal(BUS, "NameOwnerChanged").build(&(SERVICE, "", ":1.2")).unwrap()), None);
-        assert_eq!(parse(&signal(":1.9", "NameOwnerChanged").build(&(SERVICE, ":1.2", "")).unwrap()), None);
+        let mut owner = ":1.2".to_owned();
+        assert_eq!(parse(&signal(":1.2", SERVICE, "Finished").build(&(7u32,)).unwrap(), &mut owner), Some(Event::Finished(7)));
+        assert_eq!(parse(&signal(":1.2", SERVICE, "Finished").build(&("7",)).unwrap(), &mut owner), None);
+        assert_eq!(parse(&signal(":1.2", SERVICE, "Ready").build(&(7u32,)).unwrap(), &mut owner), None);
+        assert_eq!(parse(&signal(BUS, BUS, "NameOwnerChanged").build(&(SERVICE, ":1.2", "")).unwrap(), &mut owner), Some(Event::Lost));
+        assert_eq!(owner, "");
+        assert_eq!(parse(&signal(BUS, BUS, "NameOwnerChanged").build(&(SERVICE, "", ":1.2")).unwrap(), &mut owner), None);
+        assert_eq!(owner, ":1.2");
+        assert_eq!(parse(&signal(":1.9", BUS, "NameOwnerChanged").build(&(SERVICE, ":1.2", "")).unwrap(), &mut owner), None);
+        assert_eq!(owner, ":1.2");
         let call = Message::method_call(PATH, "Queue").unwrap().build(&()).unwrap();
         let number = call.primary_header().serial_num();
-        assert_eq!(parse(&Message::method_return(&call.header()).unwrap().build(&(9u32,)).unwrap()), Some(Event::Accepted(number, 9)));
-        assert_eq!(parse(&Message::method_return(&call.header()).unwrap().build(&("9",)).unwrap()), Some(Event::Refused(number)));
+        assert_eq!(
+            parse(&Message::method_return(&call.header()).unwrap().sender(":1.2").unwrap().build(&(9u32,)).unwrap(), &mut owner),
+            Some(Event::Accepted(number, 9))
+        );
+        assert_eq!(
+            parse(&Message::method_return(&call.header()).unwrap().sender(":1.2").unwrap().build(&("9",)).unwrap(), &mut owner),
+            Some(Event::Refused(number))
+        );
+    }
+
+    #[test]
+    fn only_the_service_and_bus_errors_are_accepted() {
+        let call = Message::method_call(PATH, "Queue").unwrap().build(&()).unwrap();
+        let serial = call.primary_header().serial_num();
+        let reply = |sender: &str| Message::method_return(&call.header()).unwrap().sender(sender).unwrap().build(&(9u32,)).unwrap();
+        let error = |sender: &str| {
+            Message::error(&call.header(), "org.freedesktop.DBus.Error.NoReply").unwrap().sender(sender).unwrap().build(&"").unwrap()
+        };
+        let finished = |sender: &'static str| signal(sender, SERVICE, "Finished").build(&(9u32,)).unwrap();
+        let owner_changed = |sender: &'static str, old: &str, new: &str| signal(sender, BUS, "NameOwnerChanged").build(&(SERVICE, old, new)).unwrap();
+
+        let mut owner = ":1.2".to_owned();
+        assert_eq!(parse(&reply(":1.9"), &mut owner), None);
+        assert_eq!(parse(&reply(BUS), &mut owner), None);
+        assert_eq!(parse(&Message::method_return(&call.header()).unwrap().build(&(9u32,)).unwrap(), &mut owner), None);
+        assert_eq!(parse(&finished(":1.9"), &mut owner), None);
+        assert_eq!(parse(&finished(BUS), &mut owner), None);
+        assert_eq!(parse(&Message::signal(PATH, SERVICE, "Finished").unwrap().build(&(9u32,)).unwrap(), &mut owner), None);
+        assert_eq!(parse(&error(":1.9"), &mut owner), None);
+        assert_eq!(parse(&Message::error(&call.header(), "org.freedesktop.DBus.Error.NoReply").unwrap().build(&"").unwrap(), &mut owner), None);
+        assert_eq!(parse(&signal(BUS, SERVICE, "NameOwnerChanged").build(&(SERVICE, ":1.2", "")).unwrap(), &mut owner), None);
+        assert_eq!(parse(&signal(BUS, BUS, "NameOwnerChanged").build(&("org.other.Service", ":1.2", "")).unwrap(), &mut owner), None);
+        assert_eq!(owner, ":1.2");
+
+        assert_eq!(parse(&reply(":1.2"), &mut owner), Some(Event::Accepted(serial, 9)));
+        assert_eq!(parse(&finished(":1.2"), &mut owner), Some(Event::Finished(9)));
+        assert_eq!(parse(&error(":1.2"), &mut owner), Some(Event::Refused(serial)));
+        assert_eq!(parse(&error(BUS), &mut owner), Some(Event::Refused(serial)));
+
+        assert_eq!(parse(&owner_changed(BUS, ":1.2", ""), &mut owner), Some(Event::Lost));
+        assert_eq!(owner, "");
+        assert_eq!(parse(&reply(":1.2"), &mut owner), None);
+        assert_eq!(parse(&finished(":1.2"), &mut owner), None);
+        assert_eq!(parse(&error(":1.2"), &mut owner), None);
+        assert_eq!(parse(&error(BUS), &mut owner), Some(Event::Refused(serial)));
+
+        assert_eq!(parse(&owner_changed(BUS, "", ":1.5"), &mut owner), None);
+        assert_eq!(owner, ":1.5");
+        assert_eq!(parse(&reply(":1.5"), &mut owner), Some(Event::Accepted(serial, 9)));
+        assert_eq!(parse(&finished(":1.5"), &mut owner), Some(Event::Finished(9)));
+
+        assert_eq!(parse(&owner_changed(BUS, ":1.5", ":1.6"), &mut owner), Some(Event::Lost));
+        assert_eq!(owner, ":1.6");
+        assert_eq!(parse(&reply(":1.5"), &mut owner), None);
+        assert_eq!(parse(&finished(":1.5"), &mut owner), None);
+        assert_eq!(parse(&reply(":1.6"), &mut owner), Some(Event::Accepted(serial, 9)));
+        assert_eq!(parse(&finished(":1.6"), &mut owner), Some(Event::Finished(9)));
+
+        assert_eq!(parse(&owner_changed(BUS, ":1.4", ":1.6"), &mut owner), None);
+        assert_eq!(owner, ":1.6");
     }
 
     #[test]

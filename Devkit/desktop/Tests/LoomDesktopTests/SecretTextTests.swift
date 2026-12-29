@@ -31,7 +31,8 @@ final class SecretTextTests: DesktopTextTestCase {
         let type = screen.type, paragraphs = type.shaper.paragraphs
         return (Array(type.blocks.keys) + type.layouts.keys).contains { $0.spans.contains { $0.text == text } }
             || type.splits.values.joined().contains { $0.spans.contains { $0.text == text } }
-            || (Array(paragraphs.known.keys) + paragraphs.kept.keys).contains { $0.text == text }
+            || loom_paragraphs_contains(paragraphs, text, false)
+            || loom_paragraphs_contains(paragraphs, text, true)
     }
 
     private func set(_ screen: Screen, _ text: String?, at time: Double = 0) {

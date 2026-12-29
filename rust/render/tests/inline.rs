@@ -178,3 +178,29 @@ fn ordered_marks_match_a_full_scan_across_gaps() {
         assert!(probes <= lines.len());
     }
 }
+
+#[test]
+fn inline_images_share_the_swift_frame_and_pixel_alignment() {
+    let band = Band { origin: [0., 0.], ascent: 12.6, descent: 3.1 };
+    let cell = band.placement(10.3, 29.6, true, None, 15.7);
+    assert_eq!([cell.x, cell.y, cell.width, cell.height], [9., -15., 24., 20.]);
+    let picture = cell.inline_picture(15.5, 11.);
+    for (scale, x, y) in [(1., 13., -10.), (1.5, 38. / 3., -10.), (2., 13., -9.5)] {
+        let placed = picture.on_pixels(scale);
+        assert_eq!([placed.x, placed.y, placed.width, placed.height], [x, y, 15.5, 11.]);
+    }
+}
+
+#[test]
+fn inline_fragments_keep_the_baseline_and_floor_horizontal_offsets_separately() {
+    let band = Band { origin: [-1.25, 30.75], ascent: 12.6, descent: 3.1 };
+    let cell = band.placement(1.75, 20., true, None, 16.);
+    assert_eq!([cell.x, cell.y, cell.width, cell.height], [-2., 15.75, 24., 20.]);
+    for (height, expected) in [(None, 10.), (Some(7.), 7.)] {
+        let p = band.placement(1.75, 20., false, height, 8.);
+        assert_eq!(p.width, 18.25);
+        assert_eq!(p.height, expected);
+        assert_eq!(p.x, 0.875);
+        assert_eq!(p.y, 26.75 - expected / 2.);
+    }
+}

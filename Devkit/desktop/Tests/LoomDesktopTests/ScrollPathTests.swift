@@ -227,7 +227,7 @@ final class ScrollPathTests: XCTestCase {
         page.down(CGPoint(x: 50, y: 10), button: 0, clicks: 1, modifiers: 0)
         page.move(CGPoint(x: 50, y: 50), held: true)
         for time in [1, 2] { page.frame(Self.size, scale: 1, time: Double(time)) }
-        XCTAssertEqual(page.hostedPage?.pictureClip("a"), CGRect(x: 0, y: 0, width: 100, height: 120))
+        XCTAssertEqual(page.hostedPage?.pictureClip("a", inPage: true), CGRect(x: 0, y: 0, width: 100, height: 120))
     }
 
     func testAPictureIsAskedForInItsNewSizeOnlyWhereThePathShowsIt() throws {

@@ -59,6 +59,7 @@ package extension TextMeasurer {
         guard let rows = request.rows(), let leaf = Element.detached(rows, vectors: [], contentOnly: kind != 6) else { return nil }
         let item = leaf.element, limit = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
         defer { withExtendedLifetime(leaf.ancestors) {} }
+        if let area { item.frame = area }
         switch kind {
         case 0, 22:
             var out = LoomRustPacket.size(measureText(item, maxWidth: limit))
@@ -72,8 +73,7 @@ package extension TextMeasurer {
             let baseline = item.kind == .textField ? fieldBaseline(item, height: limit) : firstBaseline(item)
             return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) }
         case 25:
-            guard let area, let ranges, ranges.count.isMultiple(of: 2), let host = self as? LoomHostLinkMeasurer else { return nil }
-            item.frame = area
+            guard area != nil, let ranges, ranges.count.isMultiple(of: 2), let host = self as? LoomHostLinkMeasurer else { return nil }
             return LoomRustPacket(.list(host.hostedLetters(item, ranges))).bytes
         case 20, 26:
             guard let area, let host = self as? LoomHostLinkMeasurer else { return nil }

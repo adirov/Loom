@@ -1155,6 +1155,12 @@ final class HostTests: ScreenTestCase {
         XCTAssertEqual(values[2], 160)
     }
 
+    private func pictures(_ screen: Screen, _ names: [String]) throws -> [String: CGRect] {
+        screen.images.wear(icons: nil, pictures: { ([UInt8(names.firstIndex(of: $0) ?? 0), 0, 0, 255], 1, 1) })
+        let drawn = try paintedImages(names) { XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", temporaryFile(".png").path]))) }
+        return Dictionary(drawn.map { ($0.name, $0.rect) }, uniquingKeysWith: { _, next in next })
+    }
+
     func testAPictureInTextFollowsTheAlignmentOfItsLine() throws {
         let screen = try make("""
         VStack {
@@ -1163,10 +1169,7 @@ final class HostTests: ScreenTestCase {
             }
         }
         """)
-        var pictures: [String: CGRect] = [:]
-        screen.draw { name, _, rect in pictures[name] = rect; return true }
-        let shot = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
+        let pictures = try pictures(screen, ["start", "center", "end"])
         XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 1.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2 + 1, accuracy: 1)
         XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width + 0.5, accuracy: 1)
@@ -1215,11 +1218,8 @@ final class HostTests: ScreenTestCase {
             }
             HStack { Text(spans: [["image": "fit", "text": "*"]]).firstLineIndent(40); Text(spans: [["image": "next", "text": "*"]]); Spacer() }.spacing(0)
         }
-        """)
-        var pictures: [String: CGRect] = [:]
-        screen.draw { name, canvas, rect in pictures[name] = canvas.t.bounds(rect); return true }
-        let shot = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
+        """, size: CGSize(width: size.width, height: 200))
+        let pictures = try pictures(screen, ["start1", "start2", "center1", "center2", "end1", "end2", "fit", "next"])
         XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 41.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 1.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 21 + size.width / 2, accuracy: 1)

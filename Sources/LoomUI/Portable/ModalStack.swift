@@ -5,7 +5,6 @@ protocol ModalStackMember: AnyObject {
     var window: Window? { get }
     var isClosing: Bool { get }
     var blocksInput: Bool { get }
-    var dimAlpha: CGFloat? { get }
 }
 
 struct ModalStack<Modal: AnyObject> {
@@ -38,10 +37,6 @@ struct ModalStack<Modal: AnyObject> {
 extension ModalStack where Modal: ModalStackMember {
     func receivesInput(_ modal: Modal) -> Bool {
         last(where: { $0.window === modal.window && $0.blocksInput }) === modal
-    }
-
-    func dimOwner(in window: Modal.Window?, except excluded: Modal? = nil) -> Modal? {
-        last(where: { $0 !== excluded && $0.window === window && !$0.isClosing && $0.dimAlpha != nil })
     }
 }
 

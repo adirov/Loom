@@ -247,13 +247,29 @@ fn a_border_the_host_cannot_paint_does_not_erase_the_page() {
 VStack {
     Rect().frame(width: 20, height: 10).fill("#ff0000")
     Rect().frame(width: 20, height: 10).fill("#00ff00").border("#1199ff", 2, dash: [6, 4])
+    if shown { Rect().frame(width: 38, height: 38).border("#1199FF", 2, dash: [6, 4]).id("stressProbe") }
     Rect().frame(width: 20, height: 10).fill("#0000ff")
 }"##;
-    shown(source, |nodes| {
+    let page = motion_tests::test_page(source);
+    let id = open();
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    for (on, paths) in [(false, 0), (true, 2), (false, 1)] {
+        if on { motion_tests::hosted(page); }
+        let packet = motion_tests::packet(Some(on), None);
+        assert_eq!(step(page, Some(&packet), Output::Host).state, crate::DONE);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+        let presenter = state.lock().unwrap();
+        let nodes = &presenter.previous.nodes;
         for color in [[1., 0., 0., 1.], [0., 1., 0., 1.], [0., 0., 1., 1.]] {
             assert!(nodes.iter().any(|(_, n)| n.style.color == color));
         }
-    });
+        assert_eq!(nodes.iter().filter(|(_, n)| n.style.kind == 20).count(), paths);
+        assert!(presenter.reason.is_empty(), "a recovered border left a surface failure");
+        assert_eq!(presenter.failures.len(), usize::from(paths == 0));
+        drop(presenter);
+        assert_eq!(present(id.id, page, 2., 0, accept), Some(0));
+    }
+    assert!(crate::free(id.id) && crate::free(page));
 }
 
 #[test]
@@ -278,6 +294,7 @@ VStack {
         let sink: super::Sink = if reject { reject_green } else { accept };
         assert_eq!(present(id.id, page, 2., 0, sink), Some(1));
         let shown = colors();
+        assert_eq!(state.lock().unwrap().failures.len(), usize::from(reject));
         assert!(shown.contains(&[1., 0., 0., 1.]) && shown.contains(&[0., 0., 1., 1.]));
         assert_eq!(shown.contains(&[0., 1., 0., 1.]), on && !reject);
     }

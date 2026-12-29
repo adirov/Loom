@@ -245,6 +245,12 @@ final class ReorderTests: ScreenTestCase {
             drop(screen, 100, 110)
             XCTAssertEqual(events, [])
             XCTAssertEqual(column(screen), order)
+            screen.change(0) { $0.set("busy", .bool(false)) }
+            settle(screen)
+            press(screen, 100, 20)
+            release(screen, 100, 20)
+            XCTAssertEqual(events, [name == "busy" ? "tap a" : "tap d"])
+            events = []
         }
     }
 
@@ -258,6 +264,29 @@ final class ReorderTests: ScreenTestCase {
         XCTAssertEqual(screen.reorder?.position(at: time + 1), CGPoint(x: 105, y: 0))
         drop(screen, 130, 30)
         XCTAssertEqual(events, ["move 0 2"])
+    }
+
+    func testChipsKeepTheirWidthsWhenAnActionMovesThem() throws {
+        let screen = try open("""
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                for chip in [["id": "a", "width": 30], ["id": "b", "width": 60], ["id": "c", "width": 90]] key chip.id {
+                    Rect().frame(width: chip.width, height: 40).id(chip.id)
+                }.onMove { emit("move", from, to) }
+            }
+            Spacer()
+        }.frame(width: 200)
+        """)
+        let points = [10, 55, 65, 85, 95, 175].map { CGPoint(x: $0, y: 20) }
+        XCTAssertEqual(ids(screen, points), "abbbcc")
+        let chip = try XCTUnwrap(screen.hit(points[0]) { $0.style.id == "a" }?.element)
+        screen.moveRow(of: chip, by: 1)
+        settle(screen)
+        XCTAssertEqual(events, ["move 0 1"])
+        XCTAssertEqual(ids(screen, points), "bbaacc")
+        XCTAssertNil(screen.move(chip, to: 2))
+        settle(screen)
+        XCTAssertEqual(ids(screen, points), "bbccca")
     }
 
     func testAChipDragsToTheLeftInARightToLeftLine() throws {

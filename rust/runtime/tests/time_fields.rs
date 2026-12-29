@@ -179,10 +179,18 @@ fn a_click_digits_tab_and_arrows_edit_the_time_of_the_page() {
     };
     let part = |page: &Page<'_>, row| fields(page, row).items.iter().position(|field| field.is_focused);
 
+    let idle = |page: &Page<'_>| {
+        let view = page.snapshot().unwrap();
+        assert_eq!(view.display.drawing().unwrap().next_wake(), None);
+        assert!(!view.moves_on);
+        assert_eq!(page.motion_schedule(), (false, f64::INFINITY));
+    };
+    idle(&page);
     assert_eq!(click(&mut page, 0, None), Outcome { left: true, ..Outcome::default() });
     assert!(!page.types_time());
     assert!(click(&mut page, 0, Some(1)).handled);
     assert!(page.types_time());
+    idle(&page);
     assert_eq!(part(&page, 0), Some(1));
     let picker = page.snapshot().unwrap().access[0].instance as usize;
     let typed = type_into(&mut page, Typed::Text("3"));
@@ -190,6 +198,7 @@ fn a_click_digits_tab_and_arrows_edit_the_time_of_the_page() {
     assert_eq!(part(&page, 0), Some(1));
     type_into(&mut page, Typed::Text("7"));
     assert_eq!((shown(&page), part(&page, 0)), (time("9 37"), Some(0)));
+    idle(&page);
     assert_eq!(type_into(&mut page, Typed::Text("x")), Outcome::default());
     assert_eq!(type_into(&mut page, Typed::Paste("12")), Outcome::default());
     type_into(&mut page, Typed::Text("2"));
@@ -207,8 +216,14 @@ fn a_click_digits_tab_and_arrows_edit_the_time_of_the_page() {
     tab(&mut page, true);
     assert_eq!((part(&page, 0), part(&page, 1)), (None, Some(0)));
     assert!(key(&mut page, escape).left);
+    idle(&page);
     assert!(!page.types_time());
     assert_eq!(type_into(&mut page, Typed::Text("4")), Outcome::default());
+    let revision = page.snapshot().unwrap().revision;
+    for now in [0.016, 1., 60.] {
+        let frame = page.step(&[], &[], Surface { now, ..surface() }, &mut Host).unwrap();
+        assert_eq!(frame.revision, revision);
+    }
     set(&mut page, OFF, true);
     assert_eq!(click(&mut page, 0, Some(1)), Outcome { left: true, ..Outcome::default() });
     assert_eq!(shown(&page), time("23 37"));

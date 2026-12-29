@@ -29,6 +29,16 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(LoomTimeValue(.null), LoomTimeValue(hours: 0, minutes: 0))
     }
 
+    func testCopiesKeepIndependentPendingDigits() {
+        var original = editing(LoomTimeValue(hours: 9, minutes: 5, seconds: 0))
+        XCTAssertEqual(original.typeText("1")?.hours, 1)
+        var copy = original
+        XCTAssertTrue(copy.select(2))
+        XCTAssertEqual(copy.typeText("7")?.seconds, 7)
+        XCTAssertEqual(original.typeText("8"), LoomTimeValue(hours: 18, minutes: 5, seconds: 0))
+        XCTAssertEqual(copy.time.hours, 1)
+    }
+
     func testTwoDigitsFillAFieldAndMoveOn() {
         var state = editing(LoomTimeValue(hours: 9, minutes: 5))
         type([1, 7], in: &state)

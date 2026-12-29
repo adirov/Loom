@@ -132,11 +132,8 @@ fn nested_argument(s: &str) -> Option<(&str, &str)> {
 
 impl<'a> Color<'a> {
     pub(crate) fn parse(s: &'a str) -> Option<Self> {
-        if !fits(s) || s.is_empty() {
+        if !fits(s) || matches!(s, "" | "clear" | "none") {
             return None;
-        }
-        if s == "clear" || s == "none" {
-            return Some(Self::Rgba(0));
         }
         if let Some((l, r)) = s.split_once('|') {
             if r.contains('|') {
@@ -145,6 +142,14 @@ impl<'a> Color<'a> {
             return Some(Self::Pair(Box::new((Self::side(l)?, Self::side(r)?))));
         }
         Self::side(s)
+    }
+    pub(crate) fn or_clear(s: &'a str) -> Option<Self> {
+        if matches!(s, "clear" | "none") { Some(Self::Rgba(0)) } else { Self::parse(s) }
+    }
+    pub(crate) fn named(values: Values<'a>, value: Value) -> Result<Option<&'a str>> {
+        let Value::String(id) = value else { return Ok(None) };
+        let name = values.string(id)?;
+        Ok(Self::parse(name).is_some().then_some(name))
     }
     fn side(s: &'a str) -> Option<Self> {
         if let Some((kind, body)) = prefix(s, "mix(")
@@ -499,7 +504,7 @@ pub(super) fn call(
     let arg = |i: usize| args.get(i).copied().unwrap_or(Null);
     let operand = |value| -> Result<Option<Color<'_>>> {
         Ok(if let String(id) = value {
-            Color::parse(v.string(id)?)
+            Color::or_clear(v.string(id)?)
         } else {
             None
         })
@@ -619,7 +624,7 @@ pub(crate) fn canonical_str(
     if !clear && (s == "clear" || s == "none") {
         return Ok(Value::Null);
     }
-    let Some(color) = Color::parse(s) else {
+    let Some(color) = Color::or_clear(s) else {
         return Ok(Value::Null);
     };
     if let Color::Token(token) = color {
@@ -647,7 +652,7 @@ pub(crate) fn canonical(
     if !clear && (s == "clear" || s == "none") {
         return Ok(Value::Null);
     }
-    let Some(color) = Color::parse(s) else {
+    let Some(color) = Color::or_clear(s) else {
         return Ok(Value::Null);
     };
     if let Color::Token(token) = color {

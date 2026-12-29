@@ -1,7 +1,7 @@
-#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 
+#if LOOM_PORTABLE
 #if canImport(CoreText)
 extension LoomCoreTextBackend {
     static func shaped(_ input: NSAttributedString) -> NSAttributedString {
@@ -58,12 +58,19 @@ extension LoomTypesetter {
 }
 #endif
 
+#endif
+
 extension LoomCoreTextBackend {
     struct Style {
         private var fields: [NSAttributedString.Key: Any]
         private(set) var plain = true
 
-        init(font: LoomFont) { fields = [.font: font] }
+        init(font: LoomFont) {
+            fields = [.font: font]
+            #if !LOOM_PORTABLE
+            fields[LoomCoreTextBackend.fromContextKey] = true
+            #endif
+        }
 
         var font: LoomFont? { LoomFont.attribute(fields[.font]) }
 
@@ -75,6 +82,9 @@ extension LoomCoreTextBackend {
 
         mutating func setInk(_ index: Int?, color: LoomColor?) {
             plain = false
+            #if !LOOM_PORTABLE
+            fields.removeValue(forKey: LoomCoreTextBackend.fromContextKey)
+            #endif
             fields[LoomCoreTextBackend.colorKey] = color
             fields[LoomCoreTextBackend.inkKey] = index
         }
@@ -97,7 +107,14 @@ extension LoomCoreTextBackend {
             return LoomTypesetter.line(LoomSpanStorage(string: "…", attributes: token))
         }
     }
+}
 
+extension NSMutableAttributedString {
+    func replaceFields(_ fields: [NSAttributedString.Key: Any], _ range: NSRange) { setAttributes(fields, range: range) }
+}
+
+#if LOOM_PORTABLE
+extension LoomCoreTextBackend {
     static func foregroundColor(_ fields: [NSAttributedString.Key: Any]) -> LoomColor? { LoomColor.attribute(fields[colorKey]) }
 
     static func wordRange(_ text: String, at index: Int) -> NSRange {
@@ -112,7 +129,6 @@ extension NSMutableAttributedString {
         addAttribute(LoomCoreTextBackend.colorKey, value: color, range: range)
     }
 
-    func replaceFields(_ fields: [NSAttributedString.Key: Any], _ range: NSRange) { setAttributes(fields, range: range) }
     func useNativeColors() {}
 }
 
@@ -128,7 +144,10 @@ extension LoomCoreTextBackend.Label {
         let range = NSRange(location: start, length: end - start)
         return storage.attributedSubstring(from: range).isEqual(to: previous.storage.attributedSubstring(from: range))
     }
+}
+#endif
 
+extension LoomCoreTextBackend.Label {
     func collectInks(_ used: inout Set<Int>, limit: Int) {
         var range = NSRange()
         while NSMaxRange(range) < length {
@@ -138,7 +157,7 @@ extension LoomCoreTextBackend.Label {
 
     var decorationFlags: (strikethrough: Bool, underline: Bool) {
         func marks(_ key: NSAttributedString.Key) -> Bool {
-            #if canImport(CoreText)
+            #if !LOOM_PORTABLE || canImport(CoreText)
             var range = NSRange()
             while NSMaxRange(range) < length {
                 if storage.attribute(key, at: NSMaxRange(range), effectiveRange: &range) != nil { return true }
@@ -151,4 +170,3 @@ extension LoomCoreTextBackend.Label {
         return (marks(.strikethroughStyle), marks(.underlineStyle))
     }
 }
-#endif

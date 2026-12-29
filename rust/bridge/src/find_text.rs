@@ -67,16 +67,13 @@ pub fn visible(glyphs: &[Glyph], start: isize, length: isize, join: bool) -> Vec
                 .then_with(|| a.rect.x.total_cmp(&b.rect.x))
         });
         found.dedup_by(|next, previous| {
-            let r = &mut previous.rect;
-            let s = next.rect;
-            if next.line != previous.line || s.x > r.x + r.width + 0.5 {
+            if next.line != previous.line {
                 return false;
             }
-            let bottom = (r.y + r.height).max(s.y + s.height);
-            r.y = r.y.min(s.y);
-            r.height = bottom - r.y;
-            r.width = r.width.max(s.x + s.width - r.x);
-            true
+            let mut rect = previous.rect.into();
+            let joined = loom_runtime::controls::selection_geometry::join(&mut rect, next.rect.into());
+            previous.rect = rect.into();
+            joined
         });
     }
     found

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub max_nodes: usize,
@@ -94,6 +95,10 @@ impl<'a> Floats<'a> {
 
     pub fn bytes(&self) -> &[u8] {
         self.0.as_flattened()
+    }
+
+    pub fn from_values(values: &[[u8; 4]]) -> Floats<'_> {
+        Floats(Cow::Borrowed(values))
     }
 
     pub fn push(&mut self, value: f32) {
@@ -275,6 +280,12 @@ pub fn digest(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
+pub fn word_digest(bytes: &[u8]) -> u64 {
+    let (words, rest) = bytes.split_at(bytes.len() / 8 * 8);
+    let step = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    rest.iter().fold(mixed(0xcbf2_9ce4_8422_2325, words), step)
+}
+
 fn is_place(value: f32) -> bool {
     value.abs() < 1e7
 }
@@ -423,7 +434,30 @@ impl<'a> Picture<'a> {
     pub fn encode(&self) -> Vec<u8> {
         let floats = self.points.len() + self.transforms.len() + self.dashes.len();
         let nodes = self.nodes.len() + self.clip_nodes.len();
-        let mut writer = Writer(Vec::with_capacity(64 + self.verbs.len() + floats * 4 + nodes * 32));
+        let output = Vec::with_capacity(64 + self.verbs.len() + floats * 4 + nodes * 32);
+        self.write(self.clip_nodes.iter().copied(), self.nodes.iter().copied(), output)
+    }
+
+    pub fn encode_nodes<Nodes>(&self, clip_nodes: Nodes, nodes: Nodes, output: &mut [u8]) -> usize
+    where
+        Nodes: ExactSizeIterator<Item = Node> + Clone,
+    {
+        self.write(clip_nodes, nodes, Filled { output, at: 0 }).at
+    }
+
+    pub fn measure_nodes<Nodes>(&self, clip_nodes: Nodes, nodes: Nodes) -> (usize, u64)
+    where
+        Nodes: ExactSizeIterator<Item = Node> + Clone,
+    {
+        self.write(clip_nodes, nodes, Digest::default()).finish()
+    }
+
+    fn write<Nodes, Output>(&self, clip_nodes: Nodes, nodes: Nodes, output: Output) -> Output
+    where
+        Nodes: ExactSizeIterator<Item = Node> + Clone,
+        Output: Sink,
+    {
+        let mut writer = Writer(output);
         writer.byte(0);
         for value in [self.width, self.height].iter().chain(&self.view_box) {
             writer.float(*value);
@@ -431,13 +465,13 @@ impl<'a> Picture<'a> {
         writer.byte(self.align);
         writer.byte(self.is_slice.into());
         writer.count(self.verbs.len());
-        writer.0.extend_from_slice(&self.verbs);
+        writer.0.put(&self.verbs);
         writer.floats(&self.points);
         writer.floats(&self.transforms);
         if self.effects.is_empty() {
             writer.floats(&self.dashes);
         } else {
-            writer.floats(&self.dashes.iter().chain(vector_effect::pack(&self.effects, &self.nodes)).collect());
+            writer.floats(&self.dashes.iter().chain(vector_effect::pack(&self.effects, nodes.clone())).collect());
         }
         writer.count(self.gradients.len());
         for gradient in self.gradients.iter() {
@@ -450,7 +484,7 @@ impl<'a> Picture<'a> {
             writer.count(gradient.stops.len());
             for (offset, color) in &gradient.stops {
                 writer.float(*offset);
-                writer.0.extend_from_slice(&color.to_be_bytes());
+                writer.0.put(&color.to_be_bytes());
             }
         }
         writer.count(self.clips.len());
@@ -460,8 +494,8 @@ impl<'a> Picture<'a> {
             writer.index(clip.start);
             writer.index(clip.end);
         }
-        writer.nodes(&self.clip_nodes);
-        writer.nodes(&self.nodes);
+        writer.nodes(clip_nodes);
+        writer.nodes(nodes);
         writer.0
     }
 
@@ -472,10 +506,47 @@ impl<'a> Picture<'a> {
     }
 
     pub fn read(bytes: &'a [u8], at: &mut usize, limits: &Limits) -> Result<Self, Error> {
+        let picture = Self::read_unchecked(bytes, at, limits)?;
+        match picture.validate(limits) {
+            Ok(()) => Ok(picture),
+            Err(problem) => Err(Error { message: format!("vector: {problem}").into(), offset: *at }),
+        }
+    }
+
+    pub fn read_unchecked(bytes: &'a [u8], at: &mut usize, limits: &Limits) -> Result<Self, Error> {
         let mut reader = Reader { bytes, at: *at };
         let picture = reader.picture(limits)?;
         *at = reader.at;
         Ok(picture)
+    }
+
+    pub fn paint_server_words(bytes: &[u8], at: usize, limits: &Limits, mut put: impl FnMut(u32)) -> Result<(), Error> {
+        let mut reader = Reader { bytes, at };
+        reader.floats(limits.max_nodes * limits.max_dash)?;
+        for _ in 0..reader.count(limits.max_gradients)? {
+            let gradient = reader.gradient()?;
+            let count = reader.count(limits.max_stops)?;
+            let flags = u32::from(gradient.is_radial) | u32::from(gradient.is_user_space) << 1;
+            put(flags | u32::from(gradient.spread) << 2);
+            put(gradient.transform as u32);
+            put(count as u32);
+            for value in gradient.coordinates() {
+                put(value.to_bits());
+            }
+            for _ in 0..count {
+                let (offset, color) = reader.stop()?;
+                put(offset.to_bits());
+                put(color);
+            }
+        }
+        for _ in 0..reader.count(limits.max_clips)? {
+            let clip = reader.clip(limits)?;
+            put(clip.is_user_space.into());
+            put(clip.transform as u32);
+            put(clip.start as u32);
+            put(clip.end as u32);
+        }
+        Ok(())
     }
 }
 
@@ -539,20 +610,104 @@ impl Kept {
     }
 }
 
-struct Writer(Vec<u8>);
+trait Sink {
+    fn put(&mut self, bytes: &[u8]);
+}
 
-impl Writer {
+impl Sink for Vec<u8> {
+    #[inline]
+    fn put(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+struct Filled<'a> {
+    output: &'a mut [u8],
+    at: usize,
+}
+
+impl Sink for Filled<'_> {
+    #[inline]
+    fn put(&mut self, bytes: &[u8]) {
+        let end = self.at + bytes.len();
+        if let Some(place) = self.output.get_mut(self.at..end) {
+            place.copy_from_slice(bytes);
+        }
+        self.at = end;
+    }
+}
+
+struct Digest {
+    length: usize,
+    hash: u64,
+    kept: [u8; 256],
+    at: usize,
+}
+
+impl Default for Digest {
+    fn default() -> Self {
+        Self { length: 0, hash: 0xcbf2_9ce4_8422_2325, kept: [0; 256], at: 0 }
+    }
+}
+
+impl Digest {
+    fn finish(mut self) -> (usize, u64) {
+        self.flush();
+        let step = |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        (self.length, self.kept[..self.at].iter().fold(self.hash, step))
+    }
+
+    fn flush(&mut self) {
+        let end = self.at / 8 * 8;
+        self.hash = mixed(self.hash, &self.kept[..end]);
+        self.kept.copy_within(end..self.at, 0);
+        self.at -= end;
+    }
+
+    #[cold]
+    fn long<'a>(&mut self, bytes: &'a [u8]) -> &'a [u8] {
+        self.flush();
+        let (first, bytes) = bytes.split_at(((8 - self.at) % 8).min(bytes.len()));
+        self.put(first);
+        self.flush();
+        let (words, rest) = bytes.split_at(bytes.len() / 8 * 8);
+        self.hash = mixed(self.hash, words);
+        self.length += words.len();
+        rest
+    }
+}
+
+fn mixed(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.as_chunks().0.iter().fold(hash, |hash, word| {
+        let hash = (hash ^ u64::from_le_bytes(*word)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash ^ hash >> 32
+    })
+}
+
+impl Sink for Digest {
+    #[inline]
+    fn put(&mut self, bytes: &[u8]) {
+        let bytes = if self.at + bytes.len() > self.kept.len() { self.long(bytes) } else { bytes };
+        self.kept[self.at..][..bytes.len()].copy_from_slice(bytes);
+        self.at += bytes.len();
+        self.length += bytes.len();
+    }
+}
+
+struct Writer<Output>(Output);
+
+impl<Output: Sink> Writer<Output> {
     fn byte(&mut self, value: u8) {
-        self.0.push(value);
+        self.0.put(&[value]);
     }
 
     fn count(&mut self, value: usize) {
         let mut value = value;
         while value >= 0x80 {
-            self.0.push(value as u8 | 0x80);
+            self.byte(value as u8 | 0x80);
             value >>= 7;
         }
-        self.0.push(value as u8);
+        self.byte(value as u8);
     }
 
     fn index(&mut self, value: i32) {
@@ -564,12 +719,12 @@ impl Writer {
     }
 
     fn float(&mut self, value: f32) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.0.put(&value.to_le_bytes());
     }
 
     fn floats(&mut self, values: &Floats) {
         self.count(values.len());
-        self.0.extend_from_slice(values.bytes());
+        self.0.put(values.bytes());
     }
 
     fn paint(&mut self, paint: Paint) {
@@ -577,7 +732,7 @@ impl Writer {
             Paint::None => self.byte(0),
             Paint::Color(color) => {
                 self.byte(1);
-                self.0.extend_from_slice(&color.to_be_bytes());
+                self.0.put(&color.to_be_bytes());
             }
             Paint::Current => self.byte(2),
             Paint::Gradient(index) => {
@@ -587,7 +742,7 @@ impl Writer {
         }
     }
 
-    fn nodes(&mut self, nodes: &[Node]) {
+    fn nodes(&mut self, nodes: impl ExactSizeIterator<Item = Node>) {
         self.count(nodes.len());
         for (index, node) in (0i64..).zip(nodes) {
             self.byte(u8::from(node.is_group) | u8::from(node.is_even_odd) << 1);
@@ -680,6 +835,9 @@ impl<'a> Reader<'a> {
                 return Ok(result);
             }
             shift += 7;
+            if shift > 63 {
+                return self.fail("varint too long");
+            }
         }
     }
 
@@ -725,39 +883,57 @@ impl<'a> Reader<'a> {
         picture.points = self.floats(limits.max_points * 2)?;
         picture.transforms = self.floats((limits.max_nodes + limits.max_gradients + limits.max_clips) * 6)?;
         picture.dashes = self.floats(limits.max_nodes * limits.max_dash)?;
+        self.paint_servers(&mut picture, limits)?;
+        picture.clip_nodes = self.nodes(limits)?.into();
+        picture.nodes = self.nodes(limits)?.into();
+        vector_effect::unpack(&mut picture);
+        Ok(picture)
+    }
+
+    fn paint_servers(&mut self, picture: &mut Picture, limits: &Limits) -> Result<(), Error> {
         for _ in 0..self.count(limits.max_gradients)? {
-            let flags = self.byte()?;
-            let mut gradient = Gradient {
-                is_radial: flags & 1 != 0,
-                is_user_space: flags & 2 != 0,
-                spread: flags >> 2,
-                transform: self.reference()?,
-                coordinates: [0.0; 6],
-                stops: Vec::new(),
-            };
-            for place in 0..gradient.coordinates().len() {
-                gradient.coordinates[place] = self.float()?;
-            }
-            for _ in 0..self.count(limits.max_stops)? {
-                gradient.stops.push((self.float()?, self.color()?));
+            let mut gradient = self.gradient()?;
+            let count = self.count(limits.max_stops)?;
+            gradient.stops.reserve_exact(count.min((self.bytes.len() - self.at) / 8));
+            for _ in 0..count {
+                gradient.stops.push(self.stop()?);
             }
             picture.gradients.to_mut().push(gradient);
         }
         for _ in 0..self.count(limits.max_clips)? {
-            picture.clips.to_mut().push(Clip {
-                is_user_space: self.byte()? != 0,
-                transform: self.reference()?,
-                start: self.count(limits.max_nodes)? as i32,
-                end: self.count(limits.max_nodes)? as i32,
-            });
+            let clip = self.clip(limits)?;
+            picture.clips.to_mut().push(clip);
         }
-        picture.clip_nodes = self.nodes(limits)?.into();
-        picture.nodes = self.nodes(limits)?.into();
-        vector_effect::unpack(&mut picture);
-        match picture.validate(limits) {
-            Ok(()) => Ok(picture),
-            Err(problem) => self.fail(format!("vector: {problem}")),
+        Ok(())
+    }
+
+    fn gradient(&mut self) -> Result<Gradient, Error> {
+        let flags = self.byte()?;
+        let mut gradient = Gradient {
+            is_radial: flags & 1 != 0,
+            is_user_space: flags & 2 != 0,
+            spread: flags >> 2,
+            transform: self.reference()?,
+            coordinates: [0.0; 6],
+            stops: Vec::new(),
+        };
+        for place in 0..gradient.coordinates().len() {
+            gradient.coordinates[place] = self.float()?;
         }
+        Ok(gradient)
+    }
+
+    fn stop(&mut self) -> Result<(f32, u32), Error> {
+        Ok((self.float()?, self.color()?))
+    }
+
+    fn clip(&mut self, limits: &Limits) -> Result<Clip, Error> {
+        Ok(Clip {
+            is_user_space: self.byte()? != 0,
+            transform: self.reference()?,
+            start: self.count(limits.max_nodes)? as i32,
+            end: self.count(limits.max_nodes)? as i32,
+        })
     }
 
     fn nodes(&mut self, limits: &Limits) -> Result<Vec<Node>, Error> {

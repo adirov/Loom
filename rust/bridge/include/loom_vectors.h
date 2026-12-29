@@ -35,4 +35,17 @@ bool loom_vector_table_contains(uint64_t table, const uint8_t *_Nonnull bytes, s
 bool loom_vector_table_is_valid_name(const uint8_t *_Nonnull name, size_t length);
 LoomBridgeAnswer loom_vector_table_encode(const uint8_t *_Nonnull input, size_t length);
 
+typedef struct { size_t max_nodes, max_points, max_stops, max_depth, max_gradients, max_clips, max_dash, max_source_bytes, max_use_depth; } LoomVectorLimits;
+typedef struct { size_t start, count; } LoomVectorPart;
+typedef struct { LoomVectorPart verbs, points, transforms, dashes; size_t clip_nodes, nodes, gradients, clips, effects, words, end; uint64_t digest; float width, height, view_box[4]; uint32_t state; uint8_t align; bool is_slice; } LoomVectorHead;
+typedef struct { bool is_group, is_even_odd; uint8_t cap, join, fill_kind, stroke_kind; int32_t end, transform, clip, verb_start, verb_count, point_start, dash_start, dash_count, effect; uint32_t fill, stroke; float opacity, fill_opacity, stroke_opacity, stroke_width, miter, dash_offset; } LoomVectorNode;
+typedef struct { size_t length; uint64_t digest; uint32_t state; } LoomVectorEncoded;
+
+LoomVectorHead loom_vector_open(const uint8_t *_Nonnull bytes, size_t length, size_t start, LoomVectorLimits limits, bool is_checked, LoomVectorNode *_Nonnull nodes, size_t count);
+uint32_t loom_vector_words(const uint8_t *_Nonnull bytes, size_t length, size_t start, LoomVectorHead head, LoomVectorLimits limits, uint32_t *_Nonnull output, size_t count);
+uint32_t loom_vector_floats(const uint8_t *_Nonnull bytes, size_t length, size_t start, float *_Nonnull output, size_t count);
+LoomVectorEncoded loom_vector_encode(LoomVectorHead head, const uint8_t *_Nonnull verbs, const float *_Nonnull points, const float *_Nonnull transforms, const float *_Nonnull dashes, const LoomVectorNode *_Nonnull nodes, const uint32_t *_Nonnull words, uint8_t *_Nonnull output, size_t length, size_t start);
+LoomBridgeAnswer loom_vector_refusal(const uint8_t *_Nonnull bytes, size_t length, size_t start, LoomVectorLimits limits, bool is_checked);
+LoomBridgeAnswer loom_vector_problem(LoomVectorHead head, const uint8_t *_Nonnull verbs, const float *_Nonnull points, const float *_Nonnull transforms, const float *_Nonnull dashes, const LoomVectorNode *_Nonnull nodes, const uint32_t *_Nonnull words, LoomVectorLimits limits);
+
 #endif

@@ -1,4 +1,46 @@
+import CLoomBridge
 import Foundation
+
+public enum TextEditorMenuPolicy {
+    public static let maxSpellingGuesses = loom_editor_guess_count(.max)
+
+    public struct SelectionState: Equatable {
+        public let range: NSRange
+        public let updatesTypingAttributes: Bool
+    }
+
+    public static func allowsCommand(_ selectorName: String, isEditable: Bool, textLength: Int, isSpeaking: Bool) -> Bool? {
+        var name = selectorName
+        let answer = name.withUTF8 { loom_editor_allows($0.baseAddress, $0.count, isEditable, textLength, isSpeaking) }
+        return answer < 0 ? nil : answer > 0
+    }
+
+    public static func cappedGuesses<T>(_ guesses: [T]) -> [T] {
+        Array(guesses.prefix(loom_editor_guess_count(guesses.count)))
+    }
+
+    public static func isValidLookUpWord(_ text: String) -> Bool {
+        var word = text
+        return word.withUTF8 { loom_editor_valid_lookup($0.baseAddress, $0.count) }
+    }
+
+    public static func mappedRunRange(start: Int, prefixTransformedUTF16Count: Int) -> NSRange {
+        NSRange(location: start, length: loom_editor_run_end(start, prefixTransformedUTF16Count) - start)
+    }
+
+    public static func sortedReplacementIndices(ranges: [NSRange], inside target: NSRange) -> [Int] {
+        let pairs = ranges.flatMap { [$0.location, $0.length] }
+        var order = [UInt32](repeating: 0, count: ranges.count)
+        let count = loom_editor_replacement_order(pairs, ranges.count, target.location, target.length, &order)
+        return order.prefix(count).map(Int.init)
+    }
+
+    public static func adjustedSelection(initial: NSRange, scope: NSRange, applied: [LoomTextCheckingSession.AppliedSubstitution]) -> SelectionState {
+        let edits = applied.flatMap { [$0.range.location, $0.range.length, $0.replacementLength] }
+        let chosen = loom_editor_selection(initial.location, initial.length, scope.location, scope.length, edits, applied.count)
+        return SelectionState(range: NSRange(location: chosen.start, length: chosen.end - chosen.start), updatesTypingAttributes: chosen.updateTyping)
+    }
+}
 
 struct TextEditorSpellingChoice: Equatable {
     let range: NSRange

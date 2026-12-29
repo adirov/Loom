@@ -388,7 +388,6 @@ impl super::batch::Scene<'_> {
                     })
             })
         })
-        .filter(|h| !self.targets[h.instance as usize].control.busy)
     }
 }
 

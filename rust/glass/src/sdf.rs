@@ -12,7 +12,7 @@ pub const PAIR_LIMIT: usize = 1_000_000;
 pub const CACHED_FIELDS: usize = 16;
 pub const CACHED_FIELD_PIXELS: usize = 1 << 24;
 
-const MARGIN_TABLE: [(f64, f64); 9] = [
+pub const MARGIN_TABLE: [(f64, f64); 9] = [
     (0.0, 8.890357668551713),
     (1.0 / 6.0, 8.890357668551713),
     (31.0 / 96.0, 13.50482282025848),
@@ -24,7 +24,7 @@ const MARGIN_TABLE: [(f64, f64); 9] = [
     (1.0, 37.90279930729474),
 ];
 
-const DARK_MARGIN_TABLE: [(f64, f64); 22] = [
+pub const DARK_MARGIN_TABLE: [(f64, f64); 22] = [
     (79.397, 8.890357668551713),
     (80.0, 9.108050347595269),
     (84.0, 10.55233872163963),
@@ -146,10 +146,18 @@ pub fn half_bits(x: f32) -> u16 {
 
 pub fn halves(values: &[f32]) -> Vec<u8> {
     let mut out = vec![0u8; values.len() * 2];
+    halves_into(values, &mut out);
+    out
+}
+
+pub fn halves_into(values: &[f32], out: &mut [u8]) -> bool {
+    if values.len().checked_mul(2) != Some(out.len()) {
+        return false;
+    }
     for (&x, dst) in values.iter().zip(out.chunks_exact_mut(2)) {
         dst.copy_from_slice(&half_bits(x).to_le_bytes());
     }
-    out
+    true
 }
 
 pub fn fillable(steps: &[Step], scale: f64) -> bool {

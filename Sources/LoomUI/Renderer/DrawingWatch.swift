@@ -12,25 +12,23 @@ public final class DrawingWatch {
 
     func sample(_ e: Element, _ frame: CGRect, _ alpha: Double) {
         guard samples.count < 512 else { return }
-        var id = e.style.id
-        if id.isEmpty {
-            var owner = e.parent
-            while let current = owner, current.style.id.isEmpty { owner = current.parent }
-            id = "@\(owner?.style.id ?? "").\(e.node).\(e.kind)"
-        }
+        var owner = e.parent
+        while e.style.id.isEmpty, let current = owner, current.style.id.isEmpty { owner = current.parent }
+        let id = e.style.id.isEmpty ? "@\(owner?.style.id ?? "").\(e.node).\(e.kind)" : e.style.id
         samples[id] = [frame.minX, frame.minY, frame.width, frame.height, alpha]
     }
     #endif
 
     public init() {}
 
-    func begin(at time: Double) {
+    func begin(at time: Double, playing: [(Element, Value)] = []) {
         #if LOOM_CAPTURE
         samples.removeAll(keepingCapacity: true)
         #endif
         due = Set(asked.filter { $0.value <= time + 0.002 }.keys)
         self.time = time
         asked.removeAll(keepingCapacity: true)
+        for (element, _) in playing { asked[ObjectIdentifier(element)] = time }
     }
 
     func end() { time = nil }

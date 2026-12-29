@@ -93,17 +93,88 @@ impl FrameGrid {
     }
 
     fn known_index(&self, x: f64) -> Option<usize> {
+        self.times().index_of(x)
+    }
+
+    pub fn link_steps(&self, from: f64, to: f64, rate: f64) -> Option<i64> {
+        self.times().steps_between(self.known_index(from)?, self.known_index(to)?, rate)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FrameTimes<'a> {
+    pub origin: f64,
+    pub period: f64,
+    pub callback_window: f64,
+    pub start_offset: f64,
+    pub known: &'a [f64],
+    pub link_times: &'a [f64],
+    pub live: bool,
+}
+
+impl FrameTimes<'_> {
+    fn index_of(&self, x: f64) -> Option<usize> {
         let tolerance = crate::swift_min(5e-4, self.period / 4.0);
         let lo = prefix_end(self.known.len(), |i| self.known[i] < x - tolerance);
         (lo < self.known.len() && (self.known[lo] - x).abs() < tolerance).then_some(lo)
     }
 
     pub fn link_steps(&self, from: f64, to: f64, rate: f64) -> Option<i64> {
+        self.steps_between(self.index_of(from)?, self.index_of(to)?, rate)
+    }
+
+    fn steps_between(&self, a: usize, b: usize, rate: f64) -> Option<i64> {
         if self.link_times.len() != self.known.len() {
             return None;
         }
-        let (a, b) = (self.known_index(from)?, self.known_index(to)?);
         Some(((self.link_times[b] - self.link_times[a]) * rate).floor() as i64)
+    }
+
+    pub fn target(&self, t: f64, frames: i64) -> f64 {
+        let j = ((t - self.callback_window - self.origin) / self.period).ceil() + 1.0;
+        let mut t0 = self.origin + (j + frames as f64) * self.period;
+        if !self.known.is_empty() {
+            let lo = prefix_end(self.known.len(), |i| self.known[i] < t0);
+            let predicted = t0;
+            for i in [lo as i64 - 1, lo as i64] {
+                if i >= 0
+                    && (i as usize) < self.known.len()
+                    && (self.known[i as usize] - t0).abs() < self.period / 2.0
+                {
+                    t0 = self.known[i as usize];
+                }
+            }
+            if self.live && t0 == predicted && lo < self.known.len() {
+                t0 = self.known[lo];
+            }
+        }
+        t0 + self.start_offset
+    }
+
+    pub fn delivered(&self, target: f64) -> bool {
+        self.live && self.known.last().is_some_and(|&last| target <= last + 1e-6)
+    }
+}
+
+impl FrameGrid {
+    pub fn times(&self) -> FrameTimes<'_> {
+        FrameTimes {
+            origin: self.origin,
+            period: self.period,
+            callback_window: self.callback_window,
+            start_offset: self.start_offset,
+            known: &self.known,
+            link_times: &self.link_times,
+            live: self.live,
+        }
+    }
+
+    pub fn target(&self, t: f64, frames: i64) -> f64 {
+        self.times().target(t, frames)
+    }
+
+    pub fn delivered(&self, target: f64) -> bool {
+        self.times().delivered(target)
     }
 
     pub fn frame_after(&self, t: f64) -> f64 {
@@ -155,27 +226,6 @@ impl FrameGrid {
         }
     }
 
-    pub fn target(&self, t: f64, frames: i64) -> f64 {
-        let j = ((t - self.callback_window - self.origin) / self.period).ceil() + 1.0;
-        let mut t0 = self.origin + (j + frames as f64) * self.period;
-        if !self.known.is_empty() {
-            let lo = prefix_end(self.known.len(), |i| self.known[i] < t0);
-            let predicted = t0;
-            for i in [lo as i64 - 1, lo as i64] {
-                if i >= 0
-                    && (i as usize) < self.known.len()
-                    && (self.known[i as usize] - t0).abs() < self.period / 2.0
-                {
-                    t0 = self.known[i as usize];
-                }
-            }
-            if self.live && t0 == predicted && lo < self.known.len() {
-                t0 = self.known[lo];
-            }
-        }
-        t0 + self.start_offset
-    }
-
     pub fn delivered_target(&self, t: f64, frames: i64) -> f64 {
         let u0 = self.origin
             + (((t - self.callback_window - self.origin) / self.period).ceil() + 1.0) * self.period;
@@ -190,10 +240,6 @@ impl FrameGrid {
         self.known[self.known.len() - 1]
             + (at - self.known.len() as i64 + 1) as f64 * self.period
             + self.start_offset
-    }
-
-    pub fn delivered(&self, target: f64) -> bool {
-        self.live && self.known.last().is_some_and(|&last| target <= last + 1e-6)
     }
 
     pub fn last_target(&self, not_after: f64) -> Option<f64> {

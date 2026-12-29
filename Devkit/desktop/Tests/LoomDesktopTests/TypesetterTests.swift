@@ -349,6 +349,20 @@ final class TypesetterTests: TypesetterTestCase {
         XCTAssertEqual(block("a\0b").end(0), 3)
     }
 
+    func testParagraphByteOffsetsKeepEmbeddedNulsAndMultibyteCuts() throws {
+        let text = "é\0👩🏽‍💻\n\n五e\u{301}\n"
+        XCTAssertEqual(lines(block(text, editing: true), text), ["é\0👩🏽‍💻", "", "五e\u{301}", ""])
+        let long = String(repeating: "汉字👩🏽‍💻é", count: 8)
+        let boundaries = Set(long.indices.map { long[..<$0].utf8.count } + [long.utf8.count])
+        for truncation in [Typesetter.Truncation.start, .middle, .end] {
+            let shortened = block(long, width: 120, limit: 1, truncation)
+            let cut = try XCTUnwrap(shortened.cut)
+            XCTAssertTrue(boundaries.contains(cut.lowerBound))
+            XCTAssertTrue(boundaries.contains(cut.upperBound))
+            XCTAssertFalse(cut.isEmpty)
+        }
+    }
+
     func testAZeroWidthLabelDoesNotSplitComposedCharacters() {
         let text = "A👨🏽‍💻e\u{301}🇬🇧B"
         let collapsed = block(text, width: 0)
@@ -467,12 +481,11 @@ final class TypesetterTests: TypesetterTestCase {
         let bold = Face(family: Palette.system, size: 14, weight: 700), old = "The part that is there"
         func stream(_ end: String) { _ = type.block(.init(spans: [Span(text: old, face: face), Span(text: end, face: bold)], width: 200)) }
         stream(" and")
-        for index in 0..<HostTextShaper.capacity { _ = type.shaper.clusters(of: "\(index)", style: type.shaper.style(face)) }
+        for index in 0..<loom_paragraphs_capacity() { _ = type.shaper.clusters(of: "\(index)", style: type.shaper.style(face)) }
         for _ in 0..<8 { type.sweep() }
         stream(" and more")
-        let shaped = Set(type.shaper.paragraphs.known.keys.map(\.text))
-        XCTAssertTrue(shaped.contains(" and more"))
-        XCTAssertFalse(shaped.contains(old))
+        XCTAssertTrue(loom_paragraphs_contains(type.shaper.paragraphs, " and more", false))
+        XCTAssertFalse(loom_paragraphs_contains(type.shaper.paragraphs, old, false))
     }
 
     func testAStreamedTextIsForgottenWhenItIsGone() {
@@ -500,7 +513,7 @@ final class TypesetterTests: TypesetterTestCase {
         let shaper = HostTextShaper(), style = shaper.style(face)
         let first = shaper.clusters(of: "shared text\nsecond", style: style)
         XCTAssertEqual(first.map { $0.range.length }.reduce(0, +), 18)
-        for index in 0..<(HostTextShaper.capacity * 2) { _ = shaper.clusters(of: "\(index)", style: style) }
+        for index in 0..<(loom_paragraphs_capacity() * 2) { _ = shaper.clusters(of: "\(index)", style: style) }
         XCTAssertEqual(shaper.clusters(of: "shared text\nsecond", style: style), first)
         XCTAssertEqual(shaper.lineBreaks(in: "a b\nc"), [2, 4, 5])
     }

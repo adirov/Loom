@@ -72,7 +72,7 @@ package struct LoomRustPlace {
     package func request(deferred: Bool, holdsPull: Bool = false) -> Value? {
         let bounce = holdsPull ? 0 : bounce
         guard let distance = distance(deferred: deferred).map({ CGFloat(loom_slide_request($0, bounce)) }), distance != 0 else { return nil }
-        return .list([.int(instance), .double(Double(distance))])
+        return .list([.int(instance), .double(Double(distance))] + (holdsPull && element?.kind == .scroll ? [.double(Double(offset.y))] : []))
     }
 
     package mutating func align(to lists: @autoclosure () -> [Element], shift: CGFloat, settled _: () -> Void) -> Bool {

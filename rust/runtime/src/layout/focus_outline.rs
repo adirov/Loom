@@ -557,11 +557,17 @@ impl PageLayout {
             scene.wake = Some(scene.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
         if scene.focused_field_seen
-            && let Some(FocusOutline::Field { active, .. }) = &self.outline
+            && let Some(FocusOutline::Field { active, instance }) = &self.outline
             && let Some(now) = self.movers.time
             && let Some(delay) = active.wake(now)
         {
-            scene.wake = Some(scene.wake.map_or(delay, |wake| wake.min(delay)));
+            if self.answers.is_paused && self.element(*instance as usize)
+                .is_some_and(|e| matches!(self.layout.tree.n(e).kind, Element::TextField | Element::SearchField))
+            {
+                scene.field_wake = Some(delay);
+            } else {
+                scene.wake = Some(scene.wake.map_or(delay, |wake| wake.min(delay)));
+            }
         }
         let Some(&FocusOutline::Ring {
             instance,

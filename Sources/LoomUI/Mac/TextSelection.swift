@@ -327,10 +327,10 @@ extension LoomView {
     func textActionCursorName(at p: CGPoint) -> String? { LoomPointerShape.textAction(textActionHit(at: p)?.cursor) }
 
     func elementCursorName(at p: CGPoint) -> String? {
-        guard Self.buttonPointer || pointerCensus.contains(.cursor), let (e, local) = hit(runtime.root, p, {
+        guard Self.buttonPointer || pointerCensus.contains(.cursor), let (e, _) = hit(runtime.root, p, {
             LoomPointerShape.belongs(to: $0, pointsAtButtons: Self.buttonPointer, isInteractive: isInteractive)
         }) else { return nil }
-        return LoomPointerShape.name(of: e, isOverStep: (e.renderObject as? StepSliderLayer)?.stepRects.contains { $0.contains(local) } == true)
+        return LoomPointerShape.name(of: e, isOverStep: false)
     }
 
     var selectedPart: (element: Element, range: NSRange, text: LoomCopiedText)? {

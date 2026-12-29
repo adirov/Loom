@@ -35,6 +35,7 @@ enum Shape {
         widths: Vec<f64>,
         labels: u64,
         offset: f64,
+        limit: Option<f64>,
     },
     Steps(Geometry),
 }
@@ -67,6 +68,7 @@ impl ChoiceInput {
                 widths: widths.clone(),
                 labels: labels.finish(),
                 offset: 0.,
+                limit: None,
             }
         } else {
             let values = session.values();
@@ -103,9 +105,11 @@ impl ChoiceInput {
         choices.get(index)
     }
 
-    pub(crate) fn scroll(&mut self, to: impl FnOnce(u32) -> f64) {
-        if let Shape::Titles { offset, .. } = &mut self.shape {
-            *offset = to(self.instance);
+    pub(crate) fn scroll(&mut self, viewport: impl FnOnce(u32) -> Option<(f64, f64)>) {
+        if let Shape::Titles { offset, limit, .. } = &mut self.shape {
+            let shown = viewport(self.instance);
+            *offset = shown.map_or(0., |(x, _)| x);
+            *limit = shown.map(|(_, max)| max);
         }
     }
 
@@ -153,11 +157,12 @@ impl ChoiceInput {
     }
 
     pub(super) fn turns(&self, distance: f64) -> bool {
-        let Shape::Titles { offset, .. } = self.shape else {
+        let Shape::Titles { style, offset, .. } = self.shape else {
             return false;
         };
         let mut state = Segments::default();
-        self.follow(&mut state);
+        state.layout.style = style;
+        state.layout.maximum = self.overflow();
         state.scroll_offset = offset;
         state.touch(Touch::Scroll(distance));
         state.scroll_offset != offset
@@ -178,6 +183,9 @@ impl ChoiceInput {
     }
 
     pub(super) fn overflow(&self) -> f64 {
+        if let Shape::Titles { limit: Some(limit), .. } = self.shape {
+            return limit;
+        }
         let mut state = Segments::default();
         self.follow(&mut state);
         state.layout.maximum

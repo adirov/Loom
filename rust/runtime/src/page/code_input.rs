@@ -119,7 +119,7 @@ impl Page<'_> {
                         let Some((next, submits)) = entry.move_focus(right) else { return Ok(outcome) };
                         entry.focused = Some(next);
                         self.show_code(instance, &entry, surface, host)?;
-                        if submits {
+                        if submits && is_open {
                             self.submit_code(instance, entry, surface, host, &mut outcome)?;
                         }
                     }

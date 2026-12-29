@@ -17,7 +17,7 @@ struct MetalGlassPathVerdicts<Path: Equatable> {
         return verdict(path, rect: rect, scale: scale, fill: false) {
             guard elements(path) <= MetalGlassPathSDF.elementLimit else { return false }
             let outline = steps(path, rect)
-            return MetalGlassPathSDF.exactSegments(outline, width: size.width, height: size.height) != nil || MetalGlassPathSDF.fillable(outline, scale: scale)
+            return MetalGlassPathSDF.buildable(outline, width: size.width, height: size.height, scale: scale)
         }
     }
 

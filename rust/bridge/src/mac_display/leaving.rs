@@ -244,14 +244,14 @@ impl<'a> Leaving<'a> {
         let mut taken: Option<Set<usize>> = None;
         let mut ordinal = 0;
         for (id, holder, mut part) in parts {
-            if part.is_new {
-                let taken = taken.get_or_insert_with(|| tree.places.iter().filter_map(|place| place.1).collect());
-                part.nodes.retain(|&at| taken.insert(at));
-            }
             let matched = former.matched.iter().filter(|matched| matched.0 == id);
             if !scene.exits.skipped.is_empty() {
                 let skipped: Set<_> = matched.clone().filter(|matched| scene.exits.skipped.contains(&(id, matched.2))).map(|matched| matched.1).collect();
                 part.nodes.retain(|&at| !skipped.contains(&former.nodes[at].0));
+            }
+            if part.is_new {
+                let taken = taken.get_or_insert_with(|| tree.places.iter().filter_map(|place| place.1).collect());
+                part.nodes.retain(|&at| taken.insert(at));
             }
             tree.matched.extend(matched);
             tree.entered.extend(former.entered.iter().find(|entered| entered.0 == id && tree.entered.iter().all(|known| known.0 != id)));
@@ -290,10 +290,11 @@ impl Tree {
             let Some(back) = space(&spaces, |range| range.start < source.start && source.end <= range.end).inverse() else { continue };
             self.exits.push((source.id, start, end, back));
             self.entered.extend(source.entered.map(|pose| (source.id, pose)));
-            for (range, element) in &source.matched {
+            let lifted = source.lifted.iter().map(|&at| &scene.exits.sources[at]).map(|view| (view.start..view.end, view.element));
+            for (range, element) in source.matched.iter().cloned().chain(lifted) {
                 let (Some(&start), Some(&end)) = (marks.get(range.start), marks.get(range.end)) else { continue };
                 let nodes = self.nodes[start as usize..end as usize].iter();
-                self.matched.extend(nodes.map(|(id, _)| (source.id, *id, *element)));
+                self.matched.extend(nodes.map(|(id, _)| (source.id, *id, element)));
             }
         }
     }

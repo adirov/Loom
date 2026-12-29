@@ -44,6 +44,7 @@ mod code_digits;
 pub use code_digits::{CodeFieldDigit, CodeFieldSample};
 pub(crate) use code_digits::DecimalCharacters;
 mod color_picker;
+pub use color_picker::RGB as PickerRGB;
 mod radial;
 mod remembered;
 pub(crate) use remembered::View;

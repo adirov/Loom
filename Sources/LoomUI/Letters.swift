@@ -52,7 +52,6 @@ public final class LoomLetters {
         let hosted = box.key.host != nil
         let scale = max(1, rawScale)
         guard let atlas = LoomGlyphAtlas.make(box: box, color: color, bounds: bounds, scale: rawScale, inset: inset, align: align, space: space, limit: LoomLetters.maxLetters) else { return nil }
-        let at = atlas.at
         let container = LetterLayer()
         container.frame = bounds
         container.contentsScale = scale
@@ -60,29 +59,23 @@ public final class LoomLetters {
             for fill in fills {
                 let layer = LetterLayer()
                 layer.contentsScale = scale
-                layer.frame = fill.rect.offsetBy(dx: at.x, dy: at.y)
+                layer.frame = fill.rect.offsetBy(dx: atlas.at.x, dy: atlas.at.y)
                 layer.backgroundColor = fill.color
                 container.addSublayer(layer)
             }
         }
         if hosted { addFills(box.backgroundFills) }
-        var frames: [CGRect] = []
-        var layers: [LetterLayer] = []
-        frames.reserveCapacity(atlas.glyphs.count)
-        layers.reserveCapacity(atlas.glyphs.count)
-        for g in atlas.glyphs {
-            let l = LetterLayer()
-            l.contents = atlas.image
-            l.contentsScale = scale
-            l.contentsRect = g.cell
-            l.frame = g.frame
-            container.addSublayer(l)
-            frames.append(g.frame)
-            layers.append(l)
+        frames = atlas.glyphs.map(\.frame)
+        layers = atlas.glyphs.map { glyph in
+            let layer = LetterLayer()
+            layer.contents = atlas.image
+            layer.contentsScale = scale
+            layer.contentsRect = glyph.cell
+            layer.frame = glyph.frame
+            container.addSublayer(layer)
+            return layer
         }
         if hosted { addFills(box.fills) }
-        self.frames = frames
-        self.layers = layers
         self.container = container
         self.box = box.serial
         self.color = color

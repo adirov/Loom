@@ -357,6 +357,54 @@ final class MetalGlassControlsTests: XCTestCase {
         XCTAssertEqual(Double(st.rect.maxX), Double(hi), accuracy: 0.05)
     }
 
+    func testPressReplaysEveryDragWhenTheFrameGridArrives() {
+        var grid = MetalGlassSegmentedLens.FrameGrid(origin: 0, period: 0.01)
+        for k in 1...12 { grid.noteFrame(target: Double(k) / 100, timestamp: Double(k - 1) / 100) }
+        func trace(grid: MetalGlassSegmentedLens.FrameGrid?) -> MetalGlassPress {
+            var press = MetalGlassPress(width: 128, height: 36)
+            press.frameGrid = grid
+            press.press(at: .zero, time: 0)
+            for k in 1...4100 {
+                press.drag(to: CGPoint(x: Double(k % 60), y: 7), time: Double(k) / 100000)
+            }
+            press.endPress(at: press.pointer, time: 0.045)
+            return press
+        }
+        let waiting = trace(grid: nil), expected = trace(grid: grid)
+        var replay = waiting
+        replay.follow(grid)
+        XCTAssertNotEqual(waiting.scale.startTime, replay.scale.startTime)
+        XCTAssertEqual(replay.scale, expected.scale)
+        for k in 0...120 { XCTAssertEqual(replay.state(at: Double(k) / 300), expected.state(at: Double(k) / 300)) }
+        XCTAssertNil(waiting.frameGrid)
+    }
+
+    func testLongPressDropsOnlyItsOwnCopyAndSkipsTheNextLift() {
+        var held = MetalGlassPress(width: 230, height: 36)
+        held.releaseCutoff = MetalGlassPress.releaseCutoff(width: 230)
+        held.press(at: .zero, time: 0)
+        var copy = held
+        copy.endPress(at: .zero, time: 0.41)
+        XCTAssertTrue(held.pressed)
+        XCTAssertTrue(copy.droppedOnRelease)
+        XCTAssertTrue(copy.nextPressUnanimated)
+        copy.press(at: .zero, time: 0.42)
+        XCTAssertFalse(copy.nextPressUnanimated)
+        XCTAssertEqual(copy.scale.value(at: 0.42), held.pressedScale)
+        XCTAssertFalse(held.droppedOnRelease)
+    }
+
+    func testSegmentQueriesRespectEditedFramesAndLabelCount() {
+        var layout = MetalGlassSegmentedLayout(labels: ["a", "b"], advances: [12, 14, 16], size: .extraLarge)
+        layout.pillFrames[1] = CGRect(x: 55, y: 6, width: 39, height: 22)
+        layout.controlSize.width = 120
+        layout.textWidths[1] = 15
+        XCTAssertEqual(layout.pressedFrame(1, selected: 0), CGRect(x: 56, y: 6, width: 40, height: 22))
+        XCTAssertEqual(layout.slotFrame(1).maxX, 120)
+        XCTAssertEqual(layout.labelTextBox(1).minX, 67)
+        XCTAssertEqual(layout.segment(atX: 56), 1)
+    }
+
     func testPressGlowLevelsAndScale() {
         XCTAssertEqual(MetalGlassPress.pressedScale(width: 44, height: 44), 1 + 2.5 / 44, accuracy: 1e-12)
         XCTAssertEqual(MetalGlassPress.glowLevels(width: 151.5).little, 0.1132, accuracy: 1e-12)

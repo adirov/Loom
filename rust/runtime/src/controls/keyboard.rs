@@ -67,6 +67,7 @@ pub enum KeyResult {
     Clear,
     Activate,
     Adjust(i32),
+    Select(bool),
 }
 
 pub fn focused_key(key: &str, control: Control) -> KeyResult {
@@ -104,6 +105,9 @@ pub fn focused_key(key: &str, control: Control) -> KeyResult {
             } else {
                 KeyResult::Adjust(if key == "up" { 1 } else { -1 })
             }
+        }
+        "left" | "right" if control.kind == Kind::Segments => {
+            if control.busy || control.disabled { KeyResult::Consume } else { KeyResult::Select(key == "right") }
         }
         "left" | "right" if control.busy => KeyResult::Consume,
         _ => KeyResult::Pass,
@@ -358,11 +362,18 @@ pub fn reveal_delta(
             viewport.x + viewport.width,
         )
     } else {
+        let top = top.max(0.);
+        let bottom = viewport.height - bottom.max(0.);
+        let (top, bottom) = if top < bottom {
+            (top, bottom)
+        } else {
+            (0., viewport.height)
+        };
         (
             frame.y,
             frame.y + frame.height,
             viewport.y + top,
-            viewport.y + viewport.height - bottom,
+            viewport.y + bottom,
         )
     };
     if start < low {
@@ -377,6 +388,30 @@ pub fn reveal_delta(
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn vertical_reveal_falls_back_to_full_viewport_when_insets_leave_no_room() {
+        let viewport = crate::model::Frame {
+            width: 100.,
+            height: 100.,
+            ..Default::default()
+        };
+        let frame = crate::model::Frame {
+            y: 55.,
+            height: 10.,
+            ..Default::default()
+        };
+
+        assert_eq!(reveal_delta(frame, viewport, false, 60., 50.), None);
+
+        let frame = crate::model::Frame {
+            y: 95.,
+            height: 10.,
+            ..Default::default()
+        };
+        assert_eq!(reveal_delta(frame, viewport, false, 60., 50.), Some(13.));
+    }
+
     #[test]
     fn return_activates_and_escape_clears() {
         let button = Control {

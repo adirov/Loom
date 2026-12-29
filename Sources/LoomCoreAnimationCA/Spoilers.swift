@@ -136,46 +136,6 @@ public enum SpoilerDust {
     }
 }
 
-public class LoomNearestLayer: LoomActionlessCALayer {
-    public override init() {
-        super.init()
-        magnificationFilter = .nearest
-        minificationFilter = .nearest
-    }
-
-    public override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    public required init?(coder: NSCoder) { fatalError() }
-}
-
-public final class LoomShimmerCornerMask: LoomNearestLayer {}
-
-public final class LoomShimmerOutsideLayer: LoomNearestLayer {}
-
-public enum LoomShimmerAnimations {
-    public static func make(vertical: Bool, travel: CGFloat, duration: Double, isStatic: Bool, groupDuration: Double) -> CAAnimation {
-        let a = CABasicAnimation(vertical ? "position.y" : "position.x", from: 0, to: travel, seconds: duration, curve: .init(name: .easeOut))
-        a.isAdditive = true
-        let made: CAAnimation
-        if isStatic {
-            let g = CAAnimationGroup()
-            g.animations = [a]
-            g.duration = groupDuration
-            g.repeatCount = .infinity
-            made = g
-        } else {
-            a.fillMode = .forwards
-            a.repeatCount = .infinity
-            a.beginTime = 1
-            made = a
-        }
-        made.isRemovedOnCompletion = false
-        return made
-    }
-}
-
 package final class LoomShimmerMask: LoomActionlessGradient {
     package static let animationKey = "textShimmer"
 

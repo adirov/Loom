@@ -32,7 +32,9 @@ VStack {
     .unwrap();
     let summary = json::parse(result.lines().last().unwrap()).unwrap();
     assert_eq!(summary.integer("actions"), Some(3), "{result}");
-    assert_eq!(summary.integer("findings"), Some(0), "{result}");
+    assert_eq!(summary.integer("findings"), Some(3), "{result}");
+    let contrasts = result.matches("contrast 4.13 below 4.5").count();
+    assert_eq!(contrasts, 3, "{result}");
     assert!(!result.contains("ambiguous"), "{result}");
     fs::remove_dir_all(root).unwrap();
 }

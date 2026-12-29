@@ -436,12 +436,12 @@ package final class LoomRustSession {
     package private(set) var failure: Error? {
         didSet { if let error = failure as? LoomPageFailure, error.isLimit { page?.exceeded = actionError ?? String(describing: error) } }
     }
-    package func access(_ page: UInt64, revision: UInt64, part: UInt32, command: UInt32, arguments: [Value]) -> Bool {
+    package func access(_ page: UInt64, revision: UInt64, part: UInt32, command: UInt32, arguments: [Value], reply: ((inout LoomRustReader) -> Void)? = nil) -> Bool {
         guard let handle, handle.id == page else { return false }
         let previous = runtime?.observedPageState, bytes = LoomRustPacket(.list(arguments)).bytes
         do {
-            var reply = try LoomRustReader(handle.use { loom_page_accessibility_action($0, revision, part, command, bytes, bytes.count) }.bytes())
-            return deliver(&reply, previous, [], nil) != nil
+            var reader = try LoomRustReader(handle.use { loom_page_accessibility_action($0, revision, part, command, bytes, bytes.count) }.bytes())
+            return deliver(&reader, previous, [], reply) != nil
         } catch { failure = error; return false }
     }
 

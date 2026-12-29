@@ -5,7 +5,8 @@ import LoomCore
 import XCTest
 
 final class AccessibilityHostStub: LoomAccessibilityHost {
-    let runtime: LoomRuntime
+    private let session: LoomLayoutSession
+    private(set) lazy var runtime = session.runtime
     var trust = LoomTrust.app
     var readsSensitive = false
     var natives: Set<String> = []
@@ -15,7 +16,7 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
     var shown: LoomShownControl?
 
     init(_ source: String) throws {
-        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        session = LoomLayoutSession(document: try LoomCompiler.compile("""
         state on = true
         state v = 0.5
         state pick = 1
@@ -23,7 +24,6 @@ final class AccessibilityHostStub: LoomAccessibilityHost {
         state chosen = ""
         \(source)
         """), measurer: FixedTextMeasurer(text: CGSize(width: 20, height: 12)), trust: .app)
-        runtime = session.runtime
         _ = session.layout(in: CGSize(width: 400, height: 400))
     }
 

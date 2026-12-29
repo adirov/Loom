@@ -118,7 +118,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var contentResiduals: [ObjectIdentifier: CGFloat] = [:]
     var restingRows = LoomRestingRows()
     var scrolls: [ObjectIdentifier: Element] = [:]
-    var rigidListRows = false
     var textSystem: TextSystem?
     var pointerTransforms: LoomPointerTransforms?
     var scrollerInsets = NSEdgeInsets()

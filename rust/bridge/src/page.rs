@@ -25,7 +25,7 @@ pub(crate) mod selection;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
-    access::AccessHost,
+    access::{AccessHost, TextLink},
     controls::field_style::FieldHost,
     display::{Exits, Grid},
     hashing::Map,
@@ -47,6 +47,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 struct ScrollPlaces {
+    anchor_shifts: HashMap<InstanceId, f64>,
     row_generation: u64,
     revision: u64,
     range: std::ops::Range<u32>,
@@ -129,7 +130,10 @@ impl LivePage {
 
     fn present(&mut self, revision: u64, success: bool) -> Option<()> {
         if self.page.snapshot().ok()?.revision != revision { return None }
-        if success { self.presented = Some(revision); }
+        if success {
+            if self.presented == Some(revision) { self.page.repeat_rows(); }
+            self.presented = Some(revision);
+        }
         Some(())
     }
 }
@@ -1087,6 +1091,14 @@ impl TextHost for Measurements {
             self.presses[index] = Some(spot);
         }
         None
+    }
+
+    fn link_frames(&mut self, spot: TextSpot, links: &[TextLink], session: &Session<'_>) -> Vec<Option<loom_runtime::model::Frame>> {
+        let asker = self.hosted.as_ref().map(|host| &host.asker);
+        let mut shown = Spoken(false, asker).hosted_links(session, spot.instance, spot.inner).into_iter().peekable();
+        links.iter().map(|link| {
+            shown.next_if(|(label, target, _)| *label == link.text && *target == link.target).map(|(_, _, frame)| frame)
+        }).collect()
     }
 
     fn media_time(&mut self) -> Option<f64> {
@@ -2078,6 +2090,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.floats(&[due])?;
         let instances = snapshot.session.instances();
         let revision = snapshot.session.revision();
+        live.scrolls.anchor_shifts.clear();
         let scan = if live.scrolls.revision == revision {
             live.scrolls.range.clone()
         } else {
@@ -2101,6 +2114,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
                 continue;
             }
             let offset = layout.tree.offset(e);
+            if let Some(scroll) = layout.tree.scroll(e).filter(|s| s.anchor_shift != 0.) {
+                live.scrolls.anchor_shifts.insert(instance.identity, scroll.anchor_shift);
+            }
             let content = layout.tree.content(e);
             let frame = layout.tree.n(e).frame;
             if instance.kind == Element::TokenField as u8 && content.height <= frame.height {

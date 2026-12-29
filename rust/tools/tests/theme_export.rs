@@ -77,7 +77,7 @@ fn malformed_entries_preserve_existing_skip_and_default_semantics() {
     assert_eq!(fonts.len(), 3);
     assert_eq!(
         ["good", "tiny", "huge"].map(|name| fonts[name].0),
-        [14., 1., 200.]
+        [14., 0.5, 900.]
     );
     assert!(!decoded.is_dark);
     assert!(decode(&parse(r#"{"colors":{}}"#)).unwrap().fonts.is_none());

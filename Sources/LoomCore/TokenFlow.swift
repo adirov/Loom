@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public enum LoomTokenFlow {
@@ -12,23 +13,20 @@ public enum LoomTokenFlow {
 
     public static func layout<Widths: Collection>(widths: Widths, width: CGFloat, heightOnly: Bool = false)
         -> (origins: [CGPoint], end: CGPoint, contentHeight: CGFloat) where Widths.Element == CGFloat {
-        var point = spacing
+        var point = spacing, height = minimumHeight
         var origins: [CGPoint] = []
         if !heightOnly { origins.reserveCapacity(widths.count) }
         var iterator = widths.makeIterator()
         var next = iterator.next()
         while let w = next {
             if !heightOnly { origins.append(point) }
-            point.x += w + spacing.x
             next = iterator.next()
-            let nextWidth = next ?? min(minimumInputWidth, width / 3)
-            if width - (point.x + nextWidth + spacing.x) < spacing.x {
-                point.x = spacing.x
-                point.y += tokenHeight + spacing.y
-                if heightOnly && point.y + tokenHeight + spacing.y >= maximumHeight { break }
-            }
+            let step = loom_token_advance(point.x, point.y, w, Double(next ?? 0), next != nil, width)
+            point = CGPoint(x: step.x, y: step.y)
+            height = CGFloat(step.height)
+            if heightOnly && height >= maximumHeight { break }
         }
-        return (origins, point, max(point.y + tokenHeight + spacing.y, minimumHeight))
+        return (origins, point, height)
     }
 
     public static func read(_ value: Value) -> [(id: Int, title: String)] {
@@ -57,12 +55,13 @@ public enum LoomTokenFlow {
     }
 
     public static func knob(content: CGFloat, visible: CGSize, offset: CGFloat) -> CGRect? {
-        guard content > visible.height else { return nil }
-        let track = visible.height - 6
-        let length = (track * visible.height / content).rounded()
-        let progress = offset / (content - visible.height)
-        return CGRect(x: visible.width - 9, y: offset + 3 + ((track - length) * progress).rounded(), width: 6, height: length)
+        let knob = loom_token_knob(.init(offset: offset, content: content, width: visible.width, height: visible.height))
+        return knob.width == 0 ? nil : knob.tokenRect
     }
+}
+
+extension LoomControlRect {
+    package var tokenRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
 public struct LoomTokenHit<Token> {

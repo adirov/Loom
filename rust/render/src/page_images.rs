@@ -127,6 +127,12 @@ pub struct PageImages {
     pub grouped: Vec<u32>,
 }
 
+pub enum ImageTransition {
+    Page,
+    Immediate,
+    Hosted(String, f32),
+}
+
 impl PageImages {
     pub fn forget(&mut self) {
         self.revision = None;
@@ -180,7 +186,7 @@ impl PageImages {
         parent: Affine,
         mut resolve: impl FnMut(&mut ImageRequest<'_>, Option<u32>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, _| None, |_, request, instance| {
+        self.prepare_kept(snapshot, parent, &[], &mut (), |_, _| None, |_, _| None, |_, _, _| ImageTransition::Page, |_, request, instance| {
             Ok(resolve(request, instance)?.map(|asset| (asset, None)))
         })
     }
@@ -193,6 +199,7 @@ impl PageImages {
         source: &mut C,
         mut keep: impl FnMut(&mut C, u32) -> Option<u32>,
         leaving: impl Fn(&C, u32) -> Option<LeavingPicture>,
+        mut transition: impl FnMut(&mut C, &ImageRequest<'_>, u32) -> ImageTransition,
         mut resolve: impl FnMut(&mut C, &mut ImageRequest<'_>, Option<u32>) -> Result<Option<(ImageAsset, Option<u32>)>, Error>,
     ) -> Result<bool, Error> {
         self.keeps = false;
@@ -308,7 +315,7 @@ impl PageImages {
                         shape: crate::list::BoxShape { frame: bounds, ..Default::default() },
                         placement: crate::placement::Placement::parse(mode).unwrap_or_default(),
                         sampling: Default::default(),
-                        mode: mode.into(),
+                        mode: "\x1fmask".into(),
                         tint_rgba: Some(0xffffffff),
                         current_rgba: 0xffffffff,
                         accent_rgba: crate::runtime::packed(snapshot.layout.theme.token("accent"), 1.),
@@ -443,6 +450,23 @@ impl PageImages {
             if before.is_some() {
                 self.fresh.push(command);
             }
+            if let Some((name, part)) = snapshot.display.drawing().and_then(|scene| scene.sprite_images.get(&layer.element)) {
+                let mut request = named(snapshot, name);
+                request.shape.frame = layer.frame;
+                request.original_colors = true;
+                let Some((asset, _)) = resolve(source, &mut request, Some(layer.instance))? else {
+                    self.instances.push((layer.instance, None));
+                    return Ok(());
+                };
+                if used == self.drawings.len() { self.drawings.push(ImageDrawing::default()); }
+                let drawing = &mut self.drawings[used];
+                drawing.prepare_region(asset.handle, asset.size, *part, layer.frame)?;
+                total += drawing.list().commands.len();
+                if total > MAX_COMMANDS { return Err(Error::Limit); }
+                self.instances.push((layer.instance, Some(used)));
+                used += 1;
+                return Ok(());
+            }
             let icons = snapshot.display.drawing().map_or(&[][..], |scene| scene.control_icons(layer.element));
             if !icons.is_empty() {
                 let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
@@ -491,7 +515,13 @@ impl PageImages {
             if request.shape.radii != [0.; 4] && !request.placement.clips() {
                 self.uncut.insert(layer.instance);
             }
-            if let Some((old, tint, progress)) = snapshot.layout.image_fade(layer.element) {
+            let swap = transition(source, &request, layer.element);
+            let fade = match &swap {
+                ImageTransition::Page => snapshot.layout.image_fade(layer.element),
+                ImageTransition::Immediate => None,
+                ImageTransition::Hosted(old, progress) => Some((old.as_str(), None, *progress)),
+            };
+            if let Some((old, tint, progress)) = fade {
                 let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 if used == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());

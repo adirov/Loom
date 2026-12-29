@@ -99,7 +99,7 @@ impl Seat {
 impl Turns {
     fn begin(&mut self) {
         if self.gestures.len() == TURN_LIMIT {
-            self.gestures.pop_front();
+            self.gestures.remove(usize::from(self.claimed));
         }
         self.gestures.push_back(0.);
     }
@@ -770,5 +770,68 @@ mod tests {
         desktop.sync();
         assert_eq!(desktop.takes(TouchPhase::Started), None);
         assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -1.)));
+    }
+
+    #[test]
+    fn an_overflow_keeps_the_claimed_gesture_and_drops_the_oldest_waiting_one() {
+        let mut desktop = Desktop::start();
+        desktop.begin();
+        desktop.turn(10);
+        desktop.sync();
+        assert_eq!(desktop.takes(TouchPhase::Started), None);
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -10.)));
+        desktop.turn(4);
+        for clockwise in 2..=TURN_LIMIT + 1 {
+            desktop.end(0);
+            desktop.begin();
+            desktop.turn(clockwise as i32 * 10);
+        }
+        desktop.read();
+        desktop.shell.catch_up().unwrap();
+        assert_eq!(desktop.shell.state.turns.gestures.len(), TURN_LIMIT);
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Moved, -4.)));
+        assert_eq!(desktop.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
+        for clockwise in 3..=TURN_LIMIT + 1 {
+            assert_eq!(desktop.takes(TouchPhase::Started), None);
+            assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -(clockwise as f32 * 10.))));
+            assert_eq!(desktop.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
+        }
+        assert!(desktop.shell.state.turns.gestures.is_empty());
+    }
+
+    #[test]
+    fn an_overflow_keeps_an_unstarted_claimed_gesture_and_drops_old_unclaimed_ones() {
+        let mut desktop = Desktop::start();
+        desktop.begin();
+        desktop.turn(10);
+        desktop.sync();
+        assert_eq!(desktop.takes(TouchPhase::Started), None);
+        for clockwise in 2..=TURN_LIMIT + 1 {
+            desktop.end(0);
+            desktop.begin();
+            desktop.turn(clockwise as i32 * 10);
+        }
+        desktop.read();
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -10.)));
+        assert_eq!(desktop.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
+        assert_eq!(desktop.takes(TouchPhase::Started), None);
+        assert_eq!(desktop.takes(TouchPhase::Moved), Some((TouchPhase::Started, -30.)));
+        assert_eq!(desktop.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
+
+        let mut unclaimed = Desktop::start();
+        for clockwise in 1..=TURN_LIMIT + 1 {
+            unclaimed.begin();
+            unclaimed.turn(clockwise as i32 * 10);
+            unclaimed.end(0);
+        }
+        unclaimed.read();
+        unclaimed.shell.catch_up().unwrap();
+        assert_eq!(unclaimed.shell.state.turns.gestures.len(), TURN_LIMIT);
+        for clockwise in 2..=TURN_LIMIT + 1 {
+            assert_eq!(unclaimed.takes(TouchPhase::Started), None);
+            assert_eq!(unclaimed.takes(TouchPhase::Moved), Some((TouchPhase::Started, -(clockwise as f32 * 10.))));
+            assert_eq!(unclaimed.takes(TouchPhase::Ended), Some((TouchPhase::Ended, 0.)));
+        }
+        assert!(unclaimed.shell.state.turns.gestures.is_empty());
     }
 }

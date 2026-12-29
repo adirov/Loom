@@ -40,8 +40,8 @@ open class RowDrag {
         return index == drag.hole ? nil : index
     }
 
-    public func moveHole(to index: Int) -> Bool {
-        guard runtime.moveRow(loop, from: drag.hole, to: index) else { return false }
+    public func moveHole(to index: Int, tellsPage: Bool = true) -> Bool {
+        guard runtime.moveRow(loop, from: drag.hole, to: index, tellsPage: tellsPage) else { return false }
         drag.moveHole(to: index)
         order = loop.displayOrder
         return true

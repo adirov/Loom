@@ -104,11 +104,13 @@ fn completion(message: &Message, prompt: &str, owner: &str) -> Option<Option<boo
     }
     let header = message.header();
     let sender = header.sender().map(|name| name.as_str());
+    let interface = header.interface().map(|name| name.as_str());
+    let path = header.path().map(|p| p.as_str());
     match header.member().map(|name| name.as_str()) {
-        Some("Completed") if sender == Some(owner) && header.path().is_some_and(|path| path.as_str() == prompt) => {
+        Some("Completed") if interface == Some(PROMPT) && sender == Some(owner) && path == Some(prompt) => {
             Some(message.body().deserialize::<(bool, Value)>().ok().map(|(dismissed, _)| !dismissed))
         }
-        Some("NameOwnerChanged") if sender == Some(BUS) => {
+        Some("NameOwnerChanged") if interface == Some(BUS) && sender == Some(BUS) && path == Some("/org/freedesktop/DBus") => {
             message.body().deserialize::<(String, String, String)>().ok().filter(|(name, old, _)| name == SERVICE && old == owner).map(|_| None)
         }
         _ => None,
@@ -242,22 +244,167 @@ mod tests {
         Message::signal(path, PROMPT, member).unwrap().sender(sender).unwrap().build(&(dismissed, Value::from(""))).unwrap()
     }
 
+    fn completed_signal(path: &str, interface: &str, sender: &str, dismissed: bool) -> Message {
+        Message::signal(path, interface, "Completed").unwrap().sender(sender).unwrap().build(&(dismissed, Value::from(""))).unwrap()
+    }
+
+    fn owner_changed_signal(path: &str, interface: &str, sender: &str, name: &str) -> Message {
+        Message::signal(path, interface, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, ":1.5", "")).unwrap()
+    }
+
+    fn push_aligned(out: &mut Vec<u8>, align: usize) {
+        let rem = out.len() % align;
+        if rem != 0 {
+            out.resize(out.len() + (align - rem), 0);
+        }
+    }
+
+    fn push_header_field(fields: &mut Vec<u8>, code: u8, sig: u8, value: &str) {
+        push_aligned(fields, 8);
+        fields.push(code);
+        fields.push(1);
+        fields.push(sig);
+        fields.push(0);
+        if sig == b'g' {
+            fields.push(u8::try_from(value.len()).unwrap());
+        } else {
+            fields.extend_from_slice(&u32::try_from(value.len()).unwrap().to_le_bytes());
+        }
+        fields.extend_from_slice(value.as_bytes());
+        fields.push(0);
+    }
+
+    fn raw_signal_bytes(path: Option<&str>, interface: Option<&str>, member: &str, sender: &str, body_sig: &str, body: &[u8]) -> Vec<u8> {
+        let mut fields = Vec::new();
+        if let Some(path) = path {
+            push_header_field(&mut fields, 1, b'o', path);
+        }
+        if let Some(interface) = interface {
+            push_header_field(&mut fields, 2, b's', interface);
+        }
+        push_header_field(&mut fields, 3, b's', member);
+        push_header_field(&mut fields, 7, b's', sender);
+        if !body_sig.is_empty() {
+            push_header_field(&mut fields, 8, b'g', body_sig);
+        }
+        let mut message = Vec::with_capacity(16 + fields.len() + 8 + body.len());
+        message.extend_from_slice(&[b'l', 4, 0, 1]);
+        message.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        message.extend_from_slice(&1u32.to_le_bytes());
+        message.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
+        message.extend_from_slice(&fields);
+        push_aligned(&mut message, 8);
+        message.extend_from_slice(body);
+        message
+    }
+
+    fn raw_hello_reply(reply_serial: u32, unique_name: &str) -> Vec<u8> {
+        let mut fields = Vec::new();
+        fields.extend_from_slice(&[5, 1, b'u', 0]);
+        fields.extend_from_slice(&reply_serial.to_le_bytes());
+        push_header_field(&mut fields, 8, b'g', "s");
+        let mut body = Vec::new();
+        body.extend_from_slice(&u32::try_from(unique_name.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(unique_name.as_bytes());
+        body.push(0);
+        let mut message = Vec::with_capacity(16 + fields.len() + 8 + body.len());
+        message.extend_from_slice(&[b'l', 2, 0, 1]);
+        message.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        message.extend_from_slice(&1u32.to_le_bytes());
+        message.extend_from_slice(&u32::try_from(fields.len()).unwrap().to_le_bytes());
+        message.extend_from_slice(&fields);
+        push_aligned(&mut message, 8);
+        message.extend_from_slice(&body);
+        message
+    }
+
+    fn parse_raw_signals(messages: Vec<Vec<u8>>) -> Vec<Message> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let count = messages.len();
+        let writer = std::thread::spawn(move || {
+            let mut reader = BufReader::new(server.try_clone().unwrap());
+            let mut writer = server;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    return;
+                }
+                let command = line.trim_start_matches('\0');
+                if command.starts_with("AUTH") {
+                    writer.write_all(b"OK 00000000000000000000000000000001\r\n").unwrap();
+                } else if command.starts_with("NEGOTIATE_UNIX_FD") {
+                    writer.write_all(b"ERROR\r\n").unwrap();
+                } else if command.starts_with("BEGIN") {
+                    break;
+                }
+            }
+            let mut prefix = [0u8; 16];
+            reader.read_exact(&mut prefix).unwrap();
+            let body_len = u32::from_le_bytes(prefix[4..8].try_into().unwrap()) as usize;
+            let serial = u32::from_le_bytes(prefix[8..12].try_into().unwrap());
+            let fields_len = u32::from_le_bytes(prefix[12..16].try_into().unwrap()) as usize;
+            let pad = (8 - ((16 + fields_len) % 8)) % 8;
+            let mut rest = vec![0u8; fields_len + pad + body_len];
+            reader.read_exact(&mut rest).unwrap();
+            writer.write_all(&raw_hello_reply(serial, ":1.42")).unwrap();
+            writer.flush().unwrap();
+            ready_rx.recv().unwrap();
+            for message in messages {
+                writer.write_all(&message).unwrap();
+            }
+            writer.flush().unwrap();
+        });
+        let connection = Builder::async_io_unix_stream(client).build().unwrap();
+        let iterator = MessageIterator::from(&connection);
+        ready_tx.send(()).unwrap();
+        let parsed: Vec<Message> = iterator.take(count).map(Result::unwrap).collect();
+        writer.join().unwrap();
+        parsed
+    }
+
     #[test]
     fn only_the_answer_to_our_prompt_from_the_service_counts() {
         assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.5", false), "/prompt/1", ":1.5"), Some(Some(true)));
         assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.5", true), "/prompt/1", ":1.5"), Some(Some(false)));
         assert_eq!(completion(&signal("/prompt/2", "Completed", ":1.5", false), "/prompt/1", ":1.5"), None);
         assert_eq!(completion(&signal("/prompt/1", "Completed", ":1.6", false), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&completed_signal("/prompt/1", "org.example.Prompt", ":1.5", false), "/prompt/1", ":1.5"), None);
     }
 
     #[test]
     fn a_service_that_leaves_ends_the_wait() {
-        let left = |sender: &str, name: &str| {
-            Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, ":1.5", "")).unwrap()
-        };
-        assert_eq!(completion(&left(BUS, SERVICE), "/prompt/1", ":1.5"), Some(None));
-        assert_eq!(completion(&left(BUS, "org.example"), "/prompt/1", ":1.5"), None);
-        assert_eq!(completion(&left(":1.9", SERVICE), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&owner_changed_signal("/org/freedesktop/DBus", BUS, BUS, SERVICE), "/prompt/1", ":1.5"), Some(None));
+        assert_eq!(completion(&owner_changed_signal("/org/freedesktop/DBus", BUS, BUS, "org.example"), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&owner_changed_signal("/org/freedesktop/DBus", BUS, ":1.9", SERVICE), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&owner_changed_signal("/org/freedesktop/DBus", "org.example.Bus", BUS, SERVICE), "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&owner_changed_signal("/org/example/DBus", BUS, BUS, SERVICE), "/prompt/1", ":1.5"), None);
+    }
+
+    #[test]
+    fn signals_with_missing_interface_or_path_are_ignored() {
+        let completed_template = completed_signal("/prompt/1", PROMPT, ":1.5", false);
+        let owner_template = owner_changed_signal("/org/freedesktop/DBus", BUS, BUS, SERVICE);
+        let completed_body = completed_template.body();
+        let owner_body = owner_template.body();
+        let messages = parse_raw_signals(vec![
+            raw_signal_bytes(Some("/prompt/1"), Some(PROMPT), "Completed", ":1.5", "bv", completed_body.data()),
+            raw_signal_bytes(Some("/prompt/1"), None, "Completed", ":1.5", "bv", completed_body.data()),
+            raw_signal_bytes(Some("/org/freedesktop/DBus"), Some(BUS), "NameOwnerChanged", BUS, "sss", owner_body.data()),
+            raw_signal_bytes(Some("/org/freedesktop/DBus"), None, "NameOwnerChanged", BUS, "sss", owner_body.data()),
+            raw_signal_bytes(None, Some(BUS), "NameOwnerChanged", BUS, "sss", owner_body.data()),
+        ]);
+        assert_eq!(messages[1].header().interface(), None);
+        assert_eq!(messages[3].header().interface(), None);
+        assert_eq!(messages[4].header().path(), None);
+
+        assert_eq!(completion(&messages[0], "/prompt/1", ":1.5"), Some(Some(true)));
+        assert_eq!(completion(&messages[1], "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&messages[2], "/prompt/1", ":1.5"), Some(None));
+        assert_eq!(completion(&messages[3], "/prompt/1", ":1.5"), None);
+        assert_eq!(completion(&messages[4], "/prompt/1", ":1.5"), None);
     }
 
     #[test]

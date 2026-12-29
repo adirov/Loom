@@ -5,6 +5,7 @@ use super::{Fields, Record, Row, Screen, Value, dispatch, missing, open, rows, s
 use crate::{
     arguments::{Arguments, OPTIONS},
     protocol::object,
+    runner::Fonts,
 };
 use std::collections::HashSet;
 
@@ -372,15 +373,23 @@ pub(in crate::runner) fn setup(parsed: &Arguments<'_>) -> Result<Record, String>
     Ok(setup)
 }
 
-pub fn command(args: &[String]) -> Result<String, String> {
-    if args.iter().any(|arg| {
+pub(crate) fn is_survey(args: &[String]) -> bool {
+    args.iter().any(|arg| {
         matches!(
             arg.split('=').next(),
             Some("--all" | "--list" | "--changed")
         )
-    }) {
+    })
+}
+
+pub fn command(args: &[String]) -> Result<String, String> {
+    if is_survey(args) {
         return survey::command(args);
     }
+    command_with_fonts(args, Fonts::Fixed)
+}
+
+pub(crate) fn command_with_fonts(args: &[String], fonts: Fonts) -> Result<String, String> {
     let mut options = OPTIONS.to_vec();
     options.extend([
         "--case",
@@ -401,7 +410,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
         &["--day", "--night", "--rtl", "--frames", "--reduced-motion"],
     )?;
     parsed.require("drive", 1..=1)?;
-    let mut config = parsed.runtime_environment()?;
+    let mut config = parsed.runtime_environment()?.measured_with(fonts);
     let file = crate::files::screen(config.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("cannot open {}", parsed.words[0]))?;
     let get = |k: &str| parsed.values.get(k).copied();

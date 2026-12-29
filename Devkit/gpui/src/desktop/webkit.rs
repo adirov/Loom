@@ -12,7 +12,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Mutex, MutexGuard, PoisonError,
-        mpsc::{Sender, channel},
+        mpsc::{Receiver, Sender, channel, sync_channel},
     },
     thread,
     time::Duration,
@@ -119,37 +119,98 @@ fn follow(mut stream: UnixStream, mut child: Child, event: Tell) {
             _ => break,
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    stop(&mut child);
     lock(&ENGINE).take();
     lock(&SHEETS).take();
     tell(event, Told::Ended, 0, String::new());
 }
 
-fn start(path: &str, event: Tell) -> io::Result<()> {
-    let (mut stream, other) = UnixStream::pair()?;
-    let mut child = Command::new(path).stdin(Stdio::from(OwnedFd::from(other))).stdout(Stdio::null()).spawn()?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    if let Err(error) = read(&mut stream) {
-        let _ = child.kill();
-        let _ = child.wait();
+type Sheets = Mutex<Option<HashMap<u32, Sheet>>>;
+type Engine = Mutex<Option<Sender<String>>>;
+type Task = Box<dyn FnOnce() + Send + 'static>;
+
+fn stop(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn write_commands<W: Write>(mut writer: W, commands: Receiver<String>) {
+    for command in commands {
+        let length = (command.len() as u32).to_le_bytes();
+        if writer.write_all(&length).and_then(|()| writer.write_all(command.as_bytes())).is_err() {
+            break;
+        }
+    }
+}
+
+fn start_with<S, C>(
+    slots: (&Sheets, &Engine),
+    stream: S,
+    mut child: C,
+    clone: impl FnOnce(&S) -> io::Result<S>,
+    mut spawn: impl FnMut(&'static str, Task) -> io::Result<()>,
+    cleanup: impl FnOnce(&mut C),
+    listen: impl FnOnce(S, C) + Send + 'static,
+) -> io::Result<()>
+where
+    S: Write + Send + 'static,
+    C: Send + 'static,
+{
+    let (sheets, engine) = slots;
+    let writer = match clone(&stream) {
+        Ok(writer) => writer,
+        Err(error) => {
+            cleanup(&mut child);
+            return Err(error);
+        }
+    };
+    let (send, commands) = channel::<String>();
+    if let Err(error) = spawn("loom-webkit-out", Box::new(move || write_commands(writer, commands))) {
+        cleanup(&mut child);
         return Err(error);
     }
-    stream.set_read_timeout(None)?;
-    let mut writer = stream.try_clone()?;
-    let (send, commands) = channel::<String>();
-    thread::Builder::new().name("loom-webkit-out".into()).spawn(move || {
-        for command in commands {
-            let length = (command.len() as u32).to_le_bytes();
-            if writer.write_all(&length).and_then(|()| writer.write_all(command.as_bytes())).is_err() {
-                break;
+    let (ready, gate) = sync_channel::<C>(1);
+    if let Err(error) = spawn(
+        "loom-webkit",
+        Box::new(move || {
+            if let Ok(child) = gate.recv() {
+                listen(stream, child);
             }
-        }
-    })?;
-    *lock(&SHEETS) = Some(HashMap::new());
-    *lock(&ENGINE) = Some(send);
-    thread::Builder::new().name("loom-webkit".into()).spawn(move || follow(stream, child, event))?;
+        }),
+    ) {
+        drop(send);
+        cleanup(&mut child);
+        return Err(error);
+    }
+    *lock(sheets) = Some(HashMap::new());
+    *lock(engine) = Some(send);
+    if let Err(send_error) = ready.send(child) {
+        lock(engine).take();
+        lock(sheets).take();
+        let mut child = send_error.0;
+        cleanup(&mut child);
+        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "reader exited before start"));
+    }
     Ok(())
+}
+
+fn start(path: &str, event: Tell) -> io::Result<()> {
+    let (mut stream, other) = UnixStream::pair()?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    let mut child = Command::new(path).stdin(Stdio::from(OwnedFd::from(other))).stdout(Stdio::null()).spawn()?;
+    if let Err(error) = read(&mut stream).and_then(|_| stream.set_read_timeout(None)) {
+        stop(&mut child);
+        return Err(error);
+    }
+    start_with(
+        (&SHEETS, &ENGINE),
+        stream,
+        child,
+        UnixStream::try_clone,
+        |name, task| thread::Builder::new().name(name.into()).spawn(task).map(|_| ()),
+        stop,
+        move |stream, child| follow(stream, child, event),
+    )
 }
 
 fn is_paste(down: bool, modifiers: Modifiers, key: &str) -> bool {
@@ -268,5 +329,189 @@ mod tests {
         assert!(start("/bin/true", told).is_err());
         assert!(start("/nowhere/loom-webkit", told).is_err());
         assert!(lock(&ENGINE).is_none());
+    }
+
+    #[test]
+    fn start_cleans_up_child_when_writer_clone_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let sheets: Sheets = Mutex::new(None);
+        let engine: Engine = Mutex::new(None);
+        let spawned = Arc::new(AtomicBool::new(false));
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let spawned_in = spawned.clone();
+        let cleaned_in = cleaned.clone();
+
+        let result = start_with(
+            (&sheets, &engine),
+            io::sink(),
+            (),
+            |_| Err(io::Error::new(io::ErrorKind::WouldBlock, "clone failed")),
+            |_, _| {
+                spawned_in.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+            |_| {
+                cleaned_in.store(true, Ordering::SeqCst);
+            },
+            |_, _| {},
+        );
+
+        assert!(result.is_err());
+        assert!(!spawned.load(Ordering::SeqCst));
+        assert!(cleaned.load(Ordering::SeqCst));
+        assert!(lock(&sheets).is_none());
+        assert!(lock(&engine).is_none());
+    }
+
+    #[test]
+    fn start_cleans_up_child_when_writer_spawn_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let sheets: Sheets = Mutex::new(None);
+        let engine: Engine = Mutex::new(None);
+        let mut names = Vec::new();
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleaned_in = cleaned.clone();
+
+        let result = start_with(
+            (&sheets, &engine),
+            io::sink(),
+            (),
+            |_| Ok(io::sink()),
+            |name, _| {
+                names.push(name);
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "writer spawn failed"))
+            },
+            |_| {
+                cleaned_in.store(true, Ordering::SeqCst);
+            },
+            |_, _| {},
+        );
+
+        assert!(result.is_err());
+        assert_eq!(names, vec!["loom-webkit-out"]);
+        assert!(cleaned.load(Ordering::SeqCst));
+        assert!(lock(&sheets).is_none());
+        assert!(lock(&engine).is_none());
+    }
+
+    #[test]
+    fn start_rolls_back_and_closes_writer_when_reader_spawn_fails() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let sheets: Sheets = Mutex::new(None);
+        let engine: Engine = Mutex::new(None);
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleaned_in = cleaned.clone();
+        let (writer_started_tx, writer_started_rx) = channel();
+        let (writer_done_tx, writer_done_rx) = channel();
+        let mut names = Vec::new();
+
+        let result = start_with(
+            (&sheets, &engine),
+            io::sink(),
+            (),
+            |_| Ok(io::sink()),
+            |name, task| {
+                names.push(name);
+                if name == "loom-webkit-out" {
+                    let started_tx = writer_started_tx.clone();
+                    let done_tx = writer_done_tx.clone();
+                    thread::spawn(move || {
+                        started_tx.send(()).unwrap();
+                        task();
+                        done_tx.send(()).unwrap();
+                    });
+                    writer_started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Ok(())
+                } else {
+                    assert!(writer_done_rx.try_recv().is_err());
+                    drop(task);
+                    Err(io::Error::new(io::ErrorKind::WouldBlock, "reader spawn failed"))
+                }
+            },
+            |_| {
+                cleaned_in.store(true, Ordering::SeqCst);
+            },
+            |_, _| {},
+        );
+
+        assert!(result.is_err());
+        assert_eq!(names, vec!["loom-webkit-out", "loom-webkit"]);
+        assert!(cleaned.load(Ordering::SeqCst));
+        assert!(lock(&sheets).is_none());
+        assert!(lock(&engine).is_none());
+        assert_eq!(writer_done_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
+
+    #[test]
+    fn start_installs_both_slots_before_reader_runs() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        static TEST_SHEETS: Sheets = Mutex::new(None);
+        static TEST_ENGINE: Engine = Mutex::new(None);
+        *lock(&TEST_SHEETS) = None;
+        *lock(&TEST_ENGINE) = None;
+
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleaned_in = cleaned.clone();
+        let (writer_done_tx, writer_done_rx) = channel();
+        let (reader_started_tx, reader_started_rx) = channel();
+        let (reader_done_tx, reader_done_rx) = channel();
+
+        let result = start_with(
+            (&TEST_SHEETS, &TEST_ENGINE),
+            io::sink(),
+            42u32,
+            |_| Ok(io::sink()),
+            |name, task| {
+                if name == "loom-webkit-out" {
+                    let done_tx = writer_done_tx.clone();
+                    thread::spawn(move || {
+                        task();
+                        done_tx.send(()).unwrap();
+                    });
+                    Ok(())
+                } else {
+                    let started_tx = reader_started_tx.clone();
+                    thread::spawn(move || {
+                        started_tx.send(()).unwrap();
+                        task();
+                    });
+                    reader_started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    thread::sleep(Duration::from_millis(20));
+                    Ok(())
+                }
+            },
+            |_| {
+                cleaned_in.store(true, Ordering::SeqCst);
+            },
+            move |_, child| {
+                let state = (lock(&TEST_SHEETS).is_some(), lock(&TEST_ENGINE).is_some(), child);
+                reader_done_tx.send(state).unwrap();
+            },
+        );
+
+        assert!(result.is_ok());
+        assert_eq!(reader_done_rx.recv_timeout(Duration::from_secs(5)), Ok((true, true, 42)));
+        assert!(!cleaned.load(Ordering::SeqCst));
+        assert!(lock(&TEST_SHEETS).is_some());
+        assert!(lock(&TEST_ENGINE).is_some());
+        lock(&TEST_ENGINE).take();
+        lock(&TEST_SHEETS).take();
+        assert_eq!(writer_done_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
     }
 }

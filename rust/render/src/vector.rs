@@ -201,6 +201,7 @@ impl<'a> VectorDrawing<'a> {
             }
             let &(_, parent, mut opacity, _) = stack.last().ok_or(Error::Group)?;
             let mut node = source.nodes[i];
+            let mut next = i + 1;
             let mut transform = affine(source, node.transform).then(parent);
             let mut groups = Groups::default();
             if node.clip >= 0 {
@@ -256,6 +257,7 @@ impl<'a> VectorDrawing<'a> {
                         fill,
                         opacity: fade,
                     } => {
+                        next = node.end as usize;
                         i = fill;
                         node = source.nodes[i];
                         opacity *= fade;
@@ -297,7 +299,7 @@ impl<'a> VectorDrawing<'a> {
             if !transform.is_finite() || !alpha.is_finite() {
                 return Err(Error::Geometry);
             }
-            i += 1;
+            i = next;
             if node.is_group {
                 stack.push((node.end as usize, transform, alpha, groups));
                 continue;

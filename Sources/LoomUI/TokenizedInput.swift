@@ -268,9 +268,11 @@ public final class LoomTokenizedView: LoomTokenInputHost {
 
     public func setTokens(_ list: [LoomInputToken], animated: Bool) {
         let previousScrollLimit = scrolling.limit
-        let removed = LoomTokenChange.removed(from: tokens, to: list)
-        if !removed.isEmpty { removeTokens(removed.map(\.id), animated: animated) }
-        let change = LoomTokenChange(from: tokens, to: list)
+        var change = LoomTokenChange(from: tokens, to: list)
+        if !change.removed.isEmpty {
+            removeTokens(change.removed.map(\.id), animated: animated)
+            change = LoomTokenChange(from: tokens, to: list)
+        }
         if !change.added.isEmpty { appendLayers(change.added) }
         if change.rearranged {
             let arrangement = LoomTokenArrangement(from: tokens, to: list, selected: selectedIndex)

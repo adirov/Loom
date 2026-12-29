@@ -20,6 +20,27 @@ final class ColorPickerStateTests: XCTestCase {
         XCTAssertEqual(geometry.knob(LoomHSV(hue: 1, saturation: 0, brightness: 1)).origin, CGPoint(x: 305, y: 37))
         XCTAssertEqual(geometry.pointer(1), CGRect(x: 36, y: 76, width: 12, height: 42))
         XCTAssertEqual(geometry.pointer(0), CGRect(x: 302, y: 76, width: 12, height: 42))
+        let triangles = LoomColorPickerGeometry.pointerTriangles(in: geometry.pointer(1))
+        XCTAssertEqual(triangles.flatMap { [$0.left, $0.right, $0.tip] }, [
+            CGPoint(x: 36.5, y: 76.5), CGPoint(x: 47.5, y: 76.5), CGPoint(x: 42, y: 82.5),
+            CGPoint(x: 36.5, y: 117.5), CGPoint(x: 47.5, y: 117.5), CGPoint(x: 42, y: 111.5)
+        ])
+    }
+
+    func testPartBoundariesAndCopyingAnActivePick() {
+        let layout = LoomColorPickerGeometry(size: size)
+        let point = CGPoint(x: 42, y: 82)
+        XCTAssertEqual(layout.part(at: point, pointer: .zero), .brightness)
+        XCTAssertEqual(layout.part(at: CGPoint(x: 308, y: 82), pointer: .zero), .color)
+        var first = picker("#ff0000")
+        XCTAssertEqual(layout.pick(.brightness, at: point, from: first.color), first.color)
+        XCTAssertEqual(first.press(at: point, in: size), "#ff0000")
+        var second = first
+        first.cancel()
+        XCTAssertNil(first.release())
+        XCTAssertEqual(second.drag(to: CGPoint(x: 175, y: 0), in: size), "#800000")
+        XCTAssertEqual(second.release(), "#800000")
+        XCTAssertEqual(first.color.hex, "#ff0000")
     }
 
     func testAPickerWithoutRoomForAPartPicksNothingThere() {

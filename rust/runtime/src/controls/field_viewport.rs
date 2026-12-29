@@ -3,6 +3,7 @@ use super::{
     field_display::FieldGeometry,
     field_geometry::{FieldBytes, FieldLayout, Placement, ShapedField},
     field_style::FieldMode,
+    text_drag::LONGEST_SCROLL,
 };
 use std::ops::RangeInclusive;
 
@@ -41,7 +42,7 @@ pub struct FieldViewport {
 
 impl FieldViewport {
     pub fn pull(&mut self, placement: &mut Placement, multiline: bool, by: Point) -> bool {
-        let moved = |offset: f64, by: f64, limit: f64| (offset + by.clamp(-24.0, 24.0)).min(limit).max(0.0);
+        let moved = |offset: f64, by: f64, limit: f64| (offset + by.clamp(-LONGEST_SCROLL, LONGEST_SCROLL)).min(limit).max(0.0);
         let before = (self.scroll, self.shift);
         let shown = before.0.min(placement.overflow);
         if multiline {

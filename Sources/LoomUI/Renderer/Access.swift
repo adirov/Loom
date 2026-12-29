@@ -58,6 +58,8 @@ public struct Access {
         var textAction: LoomTextActionHit?
         var panel: AnyObject?, owner: AnyObject?
         var hostedID: UInt64?, hostedInstance: UInt64?
+        var proxy: (name: String, page: UInt64)?
+        weak var proxyModel: AnyObject?
         var marksHost = false
         var act: ((Action, Double, String) -> Void)?
         var jump = 0.0

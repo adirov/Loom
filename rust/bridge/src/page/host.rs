@@ -971,6 +971,26 @@ pub(crate) mod tests {
             assert!(answer(request, Some(&w.0)));
             return;
         }
+        if kind == HOSTED_LINKS && host == 16 {
+            let is_closed = question.windows(6).any(|at| at == b"closed");
+            let links = if is_closed { [("One", "closed"), ("two", "locked")] } else { [("One", "first"), ("two", "second")] };
+            w.byte(6).unwrap();
+            w.count(2).unwrap();
+            for (x, (label, target)) in [0., 24.].into_iter().zip(links) {
+                w.byte(6).unwrap();
+                w.count(6).unwrap();
+                for text in [label, target] {
+                    w.byte(5).unwrap();
+                    w.string(text).unwrap();
+                }
+                for side in [x, 0., 16., 16.] {
+                    w.byte(4).unwrap();
+                    w.floats(&[side]).unwrap();
+                }
+            }
+            assert!(answer(request, Some(&w.0)));
+            return;
+        }
         let image_size = host == 15 && kind == BUILTIN && question.first() == Some(&IMAGE_SIZE);
         if !image_size && (!matches!(kind, TEXT | PICTURE | CONTROL) || host == 2) {
             return;

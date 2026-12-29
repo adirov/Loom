@@ -58,10 +58,12 @@ public extension LoomHostView {
 }
 
 @_spi(LoomDesktop) extension LoomView {
-    public var accessibilityRow: Element? {
+    public var accessibilityRowID: String? {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), policy.includes, policy.model != nil, !policy.id.isEmpty else { return nil }
-        return element(id: policy.id) ?? runtime.realizeRow(withId: policy.id)
+        return policy.id
     }
+
+    public var accessibilityRow: Element? { accessibilityRowID.flatMap { element(id: $0) ?? runtime.realizeRow(withId: $0) } }
 
     public func leavesOutAccessibilityRow() -> (Element) -> Bool {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), !policy.includes || policy.model == nil else { return { _ in false } }

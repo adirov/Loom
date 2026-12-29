@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 public struct MetalGlassPlan: Equatable {
@@ -73,13 +74,12 @@ public struct MetalGlassGroupLayout {
     public var rect: [Double]
 
     public init(boxes: [[Double]], spacing: Double, dark: Bool) {
-        let x0 = boxes.map { $0[0] }.min() ?? 0, y0 = boxes.map { $0[1] }.min() ?? 0
-        let x1 = boxes.map { $0[0] + $0[2] }.max() ?? 0, y1 = boxes.map { $0[1] + $0[3] }.max() ?? 0
-        let m = min(x1 - x0, y1 - y0)
-        clamp = MetalGlassPathSDF.groupClamp(m: m, spacing: spacing, dark: dark)
-        rects = boxes.map { MetalGlassPathSDF.groupImageRect(box: $0, m: m, spacing: spacing, dark: dark) }
-        let left = rects.map { $0[0] }.min() ?? 0, top = rects.map { $0[1] }.min() ?? 0
-        rect = [left, top, (rects.map { $0[0] + $0[2] }.max() ?? 0) - left, (rects.map { $0[1] + $0[3] }.max() ?? 0) - top]
+        let input = boxes.map { LoomGlassFieldRect($0) }
+        var output = [LoomGlassFieldRect](repeating: LoomGlassFieldRect(), count: boxes.count)
+        let group = loom_glass_field_layout(input, input.count, spacing, dark, &output, output.count)
+        clamp = group.clamp
+        rect = group.rect.box
+        rects = output.map(\.box)
     }
 }
 

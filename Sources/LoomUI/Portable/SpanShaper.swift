@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
@@ -71,17 +72,16 @@ struct LoomSpanStorage: Equatable {
     typealias Fields = [NSAttributedString.Key: Any]
     let string: String
     let length: Int
-    private(set) var spans: [(start: Int, fields: Fields)]
+    fileprivate(set) var spans: [(start: Int, fields: Fields)] = []
 
-    init(string: String, attributes: Fields) {
+    init(string: String, attributes: Fields? = nil) {
         self.string = string
         length = string.utf16.count
-        spans = string.isEmpty ? [] : [(0, attributes)]
+        if let attributes, length > 0 { spans = [(0, attributes)] }
     }
 
     init(parts: [(String, Fields)]) {
-        self.init(string: parts.map(\.0).joined(), attributes: [:])
-        spans = []
+        self.init(string: parts.map(\.0).joined())
         var start = 0
         for (text, fields) in parts where !text.isEmpty {
             spans.append((start, fields))
@@ -90,8 +90,8 @@ struct LoomSpanStorage: Equatable {
     }
 
     init(_ input: NSAttributedString) {
-        self.init(string: input.string, attributes: [:])
-        spans = []
+        string = input.string
+        length = input.length
         input.enumerateAttributes(in: NSRange(location: 0, length: length)) { fields, range, _ in
             spans.append((range.location, fields))
         }
@@ -102,21 +102,6 @@ struct LoomSpanStorage: Equatable {
         let end = i + 1 < spans.count ? spans[i + 1].start : length
         effectiveRange?.pointee = NSRange(location: spans[i].start, length: end - spans[i].start)
         return spans[i].fields[key]
-    }
-
-    private mutating func split(at offset: Int) -> Int {
-        let low = spans.prefixEnd { $0.start < offset }
-        if offset < length && (low == spans.count || spans[low].start != offset) {
-            spans.insert((offset, spans[low - 1].fields), at: low)
-        }
-        return low
-    }
-
-    mutating func addAttribute(_ key: NSAttributedString.Key, value: Any, range: NSRange) {
-        guard range.length > 0, range.location >= 0, range.length <= length - range.location else { return }
-        let start = split(at: range.location)
-        let end = split(at: NSMaxRange(range))
-        for i in start..<end { spans[i].fields[key] = value }
     }
 
     mutating func removeStrike() {
@@ -183,8 +168,37 @@ enum LoomSpanShaper {
         run.background == nil && run.image == nil && (allowsQuotes || run.quote == nil) && (native || !run.spoiler) && (native || !run.underline) && !run.badge && !run.block
     }
 
+    private static func plan(_ length: Int, _ marks: [LoomSpanFields]) -> ArraySlice<LoomSpanFields> {
+        var spans = Array(repeating: LoomSpanFields(), count: 2 * marks.count + 1)
+        let count = loom_span_plan(length, marks, marks.count, &spans, spans.count)
+        return spans.prefix(count)
+    }
+
+    static func hiding(_ ranges: [NSRange], in source: LoomSpanStorage) -> LoomSpanStorage {
+        var marks = ranges.map { LoomSpanFields(start: $0.location, length: $0.length, base: 0, font: 0, kern: 0, ink: 1, strike: 0, underline: 0) }
+        #if LOOM_PORTABLE && !canImport(CoreText)
+        for (i, span) in source.spans.enumerated().dropFirst() {
+            let end = i + 1 < source.spans.count ? source.spans[i + 1].start : source.length
+            marks.append(LoomSpanFields(start: span.start, length: end - span.start, base: i, font: 0, kern: 0, ink: 0, strike: 0, underline: 0))
+        }
+        var result = source
+        result.spans = plan(source.length, marks).map { span in
+            var fields = source.spans[span.base].fields
+            if span.ink != 0 { fields[.foregroundColor] = LoomColor.clear }
+            return (span.start, fields)
+        }
+        #else
+        let result = NSMutableAttributedString(attributedString: source)
+        for span in plan(source.length, marks) where span.ink != 0 {
+            result.applyForeground(.clear, in: NSRange(location: span.start, length: span.length))
+        }
+        #endif
+        return result
+    }
+
     static func attributed(_ rich: LoomRichText, font spec: FontSpec, color: ColorRef?, theme: LoomTheme, resolvesInk: Bool,
-                           nativeFont: LoomFont? = nil, nativeInk: LoomColor? = nil, nativeFaces: LoomCoreTextBackend.NativeFaces? = nil, allowsQuotes: Bool = false) -> Attributed? {
+                           nativeFont: LoomFont? = nil, nativeInk: LoomColor? = nil, nativeFaces: LoomCoreTextBackend.NativeFaces? = nil, allowsQuotes: Bool = false,
+                           quoteStrikes: Bool = false) -> Attributed? {
         let length = rich.string.utf16.count
         let baseFont = nativeFont ?? LoomTextMetrics.font(spec, theme: theme)
         var base: [NSAttributedString.Key: Any] = [.font: baseFont]
@@ -192,53 +206,63 @@ enum LoomSpanShaper {
         if rich.runs.isEmpty || (rich.runs.count == 1 && rich.runs[0].isPlain) {
             return Attributed(source: LoomSpanStorage(string: rich.string, attributes: base), links: [], emojis: [])
         }
-        #if LOOM_PORTABLE && !canImport(CoreText)
-        var out = LoomSpanStorage(string: rich.string, attributes: base)
-        #else
-        let out = NSMutableAttributedString(string: rich.string, attributes: base)
-        #endif
+        var marks: [LoomSpanFields] = [], values: [Any] = []
+        marks.reserveCapacity(rich.runs.count)
+        func slot(_ value: Any) -> Int {
+            values.append(value)
+            return values.count
+        }
         var links: [(range: NSRange, target: String)] = []
         var emojis: [(range: NSRange, id: String)] = []
         for run in rich.runs {
             guard supports(run, native: nativeFaces != nil, allowsQuotes: allowsQuotes) else { return nil }
             guard run.location >= 0, run.length > 0, run.length <= length - run.location else { continue }
-            let range = run.range
+            var mark = LoomSpanFields(start: run.location, length: run.length, base: 0, font: 0, kern: 0, ink: 0,
+                                      strike: run.strike && (quoteStrikes ? run.emoji == nil : nativeFaces == nil) ? 1 : 0, underline: run.underline ? 1 : 0)
             if let face = nativeFaces?.face(for: run) {
-                out.addAttribute(.font, value: face, range: range)
+                mark.font = slot(face)
             } else if run.weight != nil || run.mono || run.size != nil || run.code || run.rounded || run.italic || run.fontName != nil {
                 let variant = spec.applying(run) { $0.size ?? baseFont.pointSize }
                 var font = LoomTextMetrics.font(variant, theme: theme)
-                if let name = run.fontName, let named = LoomFont.named(name, size: font.pointSize) {
-                    font = named
-                }
-                if run.rounded, #available(macOS 10.15, *), let rounded = font.loomRounded(size: font.pointSize) {
-                    font = rounded
-                }
-                if run.italic {
-                    font = font.italicized()
-                }
-                if font !== baseFont { out.addAttribute(.font, value: font, range: range) }
+                if let name = run.fontName { font = LoomFont.named(name, size: font.pointSize) ?? font }
+                if run.rounded, #available(macOS 10.15, *) { font = font.loomRounded(size: font.pointSize) ?? font }
+                if run.italic { font = font.italicized() }
+                if font !== baseFont { mark.font = slot(font) }
             }
-            if let kern = run.kern { out.addAttribute(.kern, value: Double(kern), range: range) }
+            if let kern = run.kern { mark.kern = slot(Double(kern)) }
             if let id = run.emoji {
-                emojis.append((range, id))
-                if resolvesInk { out.addAttribute(.foregroundColor, value: LoomTextInk.value(.clear), range: range) }
-            } else if let target = run.link {
-                LoomMarkdown.appendLink(target, range: range, to: &links)
-                if resolvesInk, let ink = nativeFaces?.ink(run.color ?? .token("link")) {
-                    out.addAttribute(.foregroundColor, value: LoomTextInk.value(ink), range: range)
-                } else if resolvesInk {
-                    let ink = run.color.map { theme.color($0, default: "accent") } ?? theme.color(.token("link"), default: "accent")
-                    out.addAttribute(.foregroundColor, value: LoomTextInk.value(ink), range: range)
+                emojis.append((run.range, id))
+                if resolvesInk { mark.ink = slot(LoomTextInk.value(.clear)) }
+            } else {
+                if let target = run.link { LoomMarkdown.appendLink(target, range: run.range, to: &links) }
+                if resolvesInk, let ref = run.color ?? (run.link == nil ? nil : .token("link")) {
+                    let ink = nativeFaces?.ink(ref) ?? theme.color(ref, default: run.link == nil ? "text" : "accent")
+                    mark.ink = slot(LoomTextInk.value(ink))
                 }
-            } else if resolvesInk, let ink = nativeFaces?.ink(run.color) {
-                out.addAttribute(.foregroundColor, value: LoomTextInk.value(ink), range: range)
-            } else if let ink = run.color, resolvesInk {
-                out.addAttribute(.foregroundColor, value: LoomTextInk.value(theme.color(ink, default: "text")), range: range)
             }
-            if run.strike, nativeFaces == nil { out.addAttribute(.strikethroughStyle, value: LoomTextInk.singleLine, range: range) }
-            if run.underline { out.addAttribute(.underlineStyle, value: LoomTextInk.singleLine, range: range) }
+            marks.append(mark)
         }
+        if marks.isEmpty {
+            return Attributed(source: LoomSpanStorage(string: rich.string, attributes: base), links: links, emojis: emojis)
+        }
+        let spans = plan(length, marks)
+        guard !spans.isEmpty else { return nil }
+        func fields(_ span: LoomSpanFields) -> [NSAttributedString.Key: Any] {
+            var fields = base
+            if span.font != 0 { fields[.font] = values[span.font - 1] }
+            if span.kern != 0 { fields[.kern] = values[span.kern - 1] }
+            if span.ink != 0 { fields[.foregroundColor] = values[span.ink - 1] }
+            if span.strike != 0 { fields[.strikethroughStyle] = quoteStrikes ? true : LoomTextInk.singleLine as Any }
+            if span.underline != 0 { fields[.underlineStyle] = LoomTextInk.singleLine }
+            return fields
+        }
+        #if LOOM_PORTABLE && !canImport(CoreText)
+        var out = LoomSpanStorage(string: rich.string)
+        out.spans = spans.map { ($0.start, fields($0)) }
+        #else
+        let out = NSMutableAttributedString(string: rich.string)
+        for span in spans { out.setAttributes(fields(span), range: NSRange(location: span.start, length: span.length)) }
+        #endif
         return Attributed(source: out, links: links, emojis: emojis)
     }
 }

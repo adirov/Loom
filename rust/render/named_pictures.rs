@@ -9,7 +9,7 @@ use loom_render::{
     Frame,
     geometry::Affine,
     list::{Error, Revision},
-    page_images::{ImageAsset, LeavingPicture, PageImages},
+    page_images::{ImageAsset, ImageTransition, LeavingPicture, PageImages},
     page_paint::ImageRequest,
     placement::Placement,
     runtime::{KeptRange, Size, Snapshot},
@@ -94,6 +94,33 @@ pub fn loom_host_page_borrowed_picture(id: u32, scale: f64, template: bool, host
 #[cfg(feature = "capture")]
 #[path = "hosted_frames.rs"]
 mod hosted_frames;
+
+type Relation = extern "C" fn(char_p::Raw, char_p::Raw) -> u8;
+thread_local! { static RELATION: Cell<Option<Relation>> = const { Cell::new(None) }; }
+
+#[ffi_export]
+pub fn loom_host_page_image_relation(ask: Option<Relation>) {
+    RELATION.set(ask);
+}
+
+fn same_content(old: &str, new: &str) -> Option<bool> {
+    let ask = RELATION.get()?;
+    let old = char_p::Box::try_from(old.to_owned()).ok()?;
+    let new = char_p::Box::try_from(new.to_owned()).ok()?;
+    match ask(old.as_ref().into(), new.as_ref().into()) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+struct HostedFade {
+    old: String,
+    next: String,
+    start: Option<f64>,
+    seen: u64,
+    time: f64,
+}
 
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
@@ -254,6 +281,7 @@ struct HostRequest {
     size: [f64; 2],
     scale: f64,
     current: u32,
+    slot: bool,
     answer: HostPicture,
     checked: Cell<Option<u64>>,
     registration: Cell<Option<Registration>>,
@@ -262,10 +290,10 @@ struct HostRequest {
 }
 
 impl HostRequest {
-    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, frame: u64, checked: Option<CheckedPicture>) -> Option<Self> {
+    fn answered(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32, slot: bool, frame: u64, checked: Option<CheckedPicture>) -> Option<Self> {
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = Self { name, mode, size, scale, current, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(frame) };
+        let mut request = Self { name, mode, size, scale, current, slot, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(frame) };
         let checked = checked.and_then(|mut seen| {
             if let Some(version) = seen.registration {
                 seen.registration = Some(version.current(request.name.as_ref())?);
@@ -301,7 +329,7 @@ impl HostRequest {
     fn query(&self) -> CheckedPicture {
         let [width, height] = self.size;
         let epoch = ASSET_EPOCH.get();
-        let image = RESOLVE.get().map(|resolve| {
+        let image = MEDIA.get().filter(|_| self.slot).or_else(|| RESOLVE.get()).map(|resolve| {
             resolve(self.name.as_ref().into(), self.mode.as_ref().into(), width, height, self.scale, self.current)
         }).unwrap_or_default();
         let registration = if image.registered && image.ticket == 0 && ASSET_EPOCH.get() == epoch {
@@ -350,6 +378,8 @@ pub struct NamedPictures {
     checked_answers: HashMap<Asked, CheckedPicture>,
     asked_slots: bool,
     fades: HashMap<u32, LeavingPicture>,
+    pub(crate) time: f64,
+    changes: HashMap<u64, HostedFade>,
     is_asked: bool,
     arrivals: u64,
     firsts: first_pictures::FirstPictures,
@@ -398,7 +428,7 @@ impl NamedPictures {
         seconds: f64,
         current: u32,
     ) -> HostPicture {
-        let image = if MEDIA.get().is_none() && RESOLVE.get().is_some() {
+        let image = if RESOLVE.get().is_some() {
             self.request(name, mode, [width, height], scale, current, true).map(|request| request.answer).unwrap_or_default()
         } else {
             slot_picture(name, mode, width, height, scale, seconds, current)
@@ -425,7 +455,7 @@ impl NamedPictures {
             return Some(known.clone());
         }
         let checked = self.checked_answers.remove(&key).or_else(|| self.asked.get(&key)?.registered());
-        let request = HostRequest::answered(name, mode, size, scale, current, self.frame, checked)?;
+        let request = HostRequest::answered(name, mode, size, scale, current, slot, self.frame, checked)?;
         if self.proof_appearance.is_some() {
             return Some(Rc::new(request));
         }
@@ -444,10 +474,18 @@ impl NamedPictures {
         self.arrivals
     }
 
+    pub fn forget_checks(&mut self) {
+        self.is_asked = false;
+        self.checked_answers.retain(|_, answer| answer.registration.is_some());
+        for request in self.asked.values() {
+            request.checked.set(None);
+        }
+    }
+
     pub fn has_arrived(&mut self) -> bool {
         self.checked_answers.retain(|_, answer| answer.registration.is_some());
-        if !self.pending_gray.is_empty()
-            && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
+        if self.changes.values().any(|change| change.start.is_some() && change.time != self.time)
+            || !self.pending_gray.is_empty() && self.pending_gray.iter().any(|&id| self.samples.gray(id).is_some())
         {
             self.pending_gray.clear();
             self.is_asked = false;
@@ -499,7 +537,7 @@ impl NamedPictures {
 
     /// A picture is taking the place of another one, so the next frame differs.
     pub fn is_fading(&self) -> bool {
-        !self.fades.is_empty()
+        !self.fades.is_empty() || self.changes.values().any(|change| change.start.is_some())
     }
 
     fn leaving(&self, handle: u32) -> Option<LeavingPicture> {
@@ -579,6 +617,53 @@ impl NamedPictures {
         Some(self.holds.len() as u32 - 1)
     }
 
+    fn transition(&mut self, page: &Snapshot<'_, '_>, request: &ImageRequest<'_>, element: u32) -> ImageTransition {
+        let key = request.identity.0;
+        let name = request.name.as_ref();
+        let change = self.changes.remove(&key).filter(|previous| {
+            previous.next == name || same_content(&previous.next, name) == Some(true)
+        });
+        let mut change = if let Some(change) = change {
+            change
+        } else {
+            let Some((old, _, _)) = page.layout.image_fade(element) else { return ImageTransition::Page };
+            match same_content(old, name) {
+                None => return ImageTransition::Page,
+                Some(true) => return ImageTransition::Immediate,
+                Some(false) => HostedFade {
+                    old: old.to_owned(), next: name.to_owned(), start: None, seen: self.frame, time: self.time,
+                },
+            }
+        };
+        if !page.layout.fades_hosted_image(element) {
+            return ImageTransition::Immediate;
+        }
+        let duration = page.layout.image_fade_duration(element);
+        let scale = page.layout.layout.scale;
+        let frame = request.shape.frame;
+        let size = request.asked.unwrap_or([frame.width, frame.height]);
+        let mut get = |id| self.request(id, &request.mode, size, scale, request.current_rgba, false).map(|r| r.answer);
+        let Some(previous) = get(&change.old).filter(|image| image.is_hosted && image.id != 0) else {
+            return ImageTransition::Immediate;
+        };
+        let Some(image) = get(name) else { return ImageTransition::Immediate };
+        let progress = match image.state() {
+            PictureState::Pending => 0.,
+            PictureState::Ready if image.id != previous.id => {
+                let elapsed = self.time - *change.start.get_or_insert(self.time);
+                if !elapsed.is_finite() || elapsed < 0. || elapsed >= duration { return ImageTransition::Immediate; }
+                (elapsed / duration) as f32
+            }
+            _ => return ImageTransition::Immediate,
+        };
+        change.seen = self.frame;
+        change.time = self.time;
+        if change.next != name { change.next = name.to_owned(); }
+        let answer = ImageTransition::Hosted(change.old.clone(), progress);
+        self.changes.insert(key, change);
+        answer
+    }
+
     fn resolve_row(
         &mut self,
         request: &mut ImageRequest<'_>,
@@ -618,7 +703,8 @@ impl NamedPictures {
             self.asked.retain(|_, request| request.used.get() == last);
         }
         self.grouped.clear();
-        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, Self::leaving, |pictures, request, instance| {
+        let is_new = rows.prepare_kept(page, Affine::IDENTITY, kept, self, Self::keep, Self::leaving,
+            |pictures, request, element| pictures.transition(page, request, element), |pictures, request, instance| {
             pictures.resolve_row(request, page, instance)
         })?;
         if is_new {
@@ -626,6 +712,7 @@ impl NamedPictures {
         }
         self.revision = Some(revision);
         self.is_asked = false;
+        self.changes.retain(|_, change| change.seen == self.frame);
         self.firsts.keep(self.frame, |identity| page.session.instances().iter().any(|instance| instance.identity == identity));
         Ok(())
     }
@@ -984,6 +1071,8 @@ impl NamedPictures {
         } else if let Some(host) = host.filter(|host| host.answer.id == id && host.answer.ticket == 0) {
             self.origin = Origin::Host(host);
         }
+        #[cfg(feature = "capture")]
+        crate::desktop::window::resolved_image(&request.name, id);
         if hosted || image.is_hosted || is_vector {
             self.grouped.push(id);
         }

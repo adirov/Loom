@@ -428,9 +428,8 @@ extension ModalHost {
     var blocksInput: Bool { ModalInteractionPolicy.blocksInput(isClosing: isClosing, preserveFocus: traits.preservesFocus) }
     var isTop: Bool { Self.stack.receivesInput(self) }
 
-    var dimAlpha: CGFloat? {
-        guard let alpha = traits.dimAlpha, ModalInteractionPolicy.showsDim(fullScreen: traits.fullScreen, hasEffect: surfaces.effect != nil, hasSuperview: isAttached, alpha: Double(alpha)) else { return nil }
-        return alpha
+    var backdrop: Value {
+        ["attached": .bool(isAttached), "full": .bool(traits.fullScreen), "blur": .bool(surfaces.effect != nil), "alpha": traits.dimAlpha.map { .double(Double($0)) } ?? .null]
     }
 
     static func isRootOfOverlay(_ view: View) -> Bool {
@@ -474,7 +473,6 @@ extension ModalHost {
     private func show(_ presentation: ModalPresentation<View>, in parent: View) {
         let window = parent.window
         let animated = presentation.animated
-        let dimmedBelow = Self.stack.dimOwner(in: window, except: self)
         Self.stack.push(self)
         let root = surfaces.root
         root.heldOpacity = 0
@@ -496,9 +494,7 @@ extension ModalHost {
             if let animation = entrance.effect { surfaces.effect?.play(animation, holds: false, completion: nil) }
             if entrance.grows { growContainer() }
         }
-        if dimAlpha != nil {
-            dimmedBelow?.setDim(visible: false, against: self, duration: animated ? 0.15 : 0)
-        }
+        handOverDim(in: window, closing: false, animated: animated)
         if animated, surfaces.view.hasLayer {
             surfaces.view.play(ModalEntrance.backdrop, holds: false) { [weak self] in self?.onAppear?() }
         } else {
@@ -616,10 +612,17 @@ extension ModalHost {
         insetContent(by: frame.size.height)
     }
 
-    private func setDim(visible: Bool, against other: Self, duration: Double) {
-        guard let alpha = dimAlpha, surfaces.view.hasLayer else { return }
-        let handover = duration > 0 ? other.dimAlpha.map { ModalDimHandover(of: alpha, against: $0, showing: visible) } : nil
-        paintDim(visible: visible, handover: handover, duration: duration)
+    private func handOverDim(in window: Window?, closing: Bool, animated: Bool) {
+        let modals = Self.stack.presented.filter { $0.window === window && (!$0.isClosing || $0 === self) }
+        LoomDocumentModal.syncBackdrops(modals.map(\.backdrop), changing: modals.firstIndex { $0 === self }, closing: closing, animated: animated, blur: { _, _ in }) { index, handover in
+            guard let upper = handover.dropFirst().first?.asDouble, let duration = handover.last?.asDouble else { return }
+            modals[index].setDim(visible: closing, against: CGFloat(upper), duration: duration)
+        }
+    }
+
+    private func setDim(visible: Bool, against upper: CGFloat, duration: Double) {
+        guard let alpha = traits.dimAlpha, surfaces.view.hasLayer else { return }
+        paintDim(visible: visible, handover: duration > 0 ? ModalDimHandover(of: alpha, against: upper, showing: visible) : nil, duration: duration)
     }
 
     private func morphCandidate() -> View? {
@@ -674,14 +677,11 @@ extension ModalHost {
     func dismiss(_ request: ModalClosing.Request = .common, flying: View? = nil, completion: (() -> Void)? = nil) {
         guard ModalInteractionPolicy.canStartClose(isClosing: isClosing) else { return }
         let window = self.window
-        let wasDimOwner = Self.stack.dimOwner(in: window) === self
         state.isClosing = true
         if traits.anchored { detachAnchor() }
         removeEventHandlers()
+        handOverDim(in: window, closing: true, animated: !request.skipsMotion)
         Self.stack.remove(self)
-        if wasDimOwner, let below = Self.stack.dimOwner(in: window, except: self) {
-            below.setDim(visible: true, against: self, duration: ModalInteractionPolicy.dimReturnDuration(isNoneDelayed: request.skipsMotion))
-        }
         let root = surfaces.root
         let below = traits.contentBelow ? surfaces.content : nil
         let finish: () -> Void = { [weak self, weak root, weak below] in

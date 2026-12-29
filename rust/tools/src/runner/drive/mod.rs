@@ -21,7 +21,9 @@ use crate::{
 pub use command::survey::command as survey;
 pub use inspector::command as inspect;
 pub use command::{Request, command, run};
+pub(crate) use command::{command_with_fonts, is_survey};
 use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries};
+use loom_runtime::display::Ink;
 use loom_runtime::model::Frame;
 use loom_runtime::number::parse_double;
 pub use query::{command as query, tool as query_tool};
@@ -186,6 +188,17 @@ fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
         .property(i, key)
         .map(|v| v.text())
         .unwrap_or_default()
+}
+
+fn foreground(screen: &Screen<'_>, index: usize) -> (usize, Ink) {
+    let page = &screen.viewport.page;
+    screen
+        .ancestors(index)
+        .find_map(|owner| {
+            let ink = page.paint(page.element(owner)?).foreground;
+            (!ink.is_none()).then_some((owner, ink))
+        })
+        .unwrap_or((index, Ink::NONE))
 }
 
 fn kind_of(screen: &Screen<'_>, i: usize) -> Option<NodeKind> {

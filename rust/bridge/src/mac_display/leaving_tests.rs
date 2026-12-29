@@ -377,3 +377,87 @@ fn a_view_that_leaves_stays_on_its_side_of_a_cut_out() {
         }
     }
 }
+
+fn block(inner: &str, dress: &str, exit: &str) -> Shown {
+    page(&format!(r#"ZStack {{ if shown {{ ZStack {{ {} {inner} }}.padding(10){dress}{exit} }} }}"#, red("33")))
+}
+
+fn holders_of(shown: &Shown, view: f64) -> Vec<u64> {
+    let [view] = shown.colored(view).try_into().unwrap();
+    let holders = shown.holders();
+    shown.path(view).into_iter().filter(|id| holders.iter().any(|holder| holder.0 == *id)).collect()
+}
+
+const LIFTS: &str = r#".transition("|fade/2/linear+blur8+lift")"#;
+
+#[test]
+fn a_view_that_lifts_with_a_blur_leaves_by_itself_above_the_block_that_leaves() {
+    let view = red("ff");
+    for exit in ["|fade/1/linear", "|slideLeft/1/linear", "|shrink/1/linear"] {
+        for dress in ["", ".clip()", ".cornerRadius(6)", ".opacity(0.5)"] {
+            for inner in [format!("{view}{LIFTS}"), format!("ZStack {{ {view}{LIFTS} }}.clip()"), format!(r#"ZStack {{ {view}{LIFTS} }}.transition("|fade/3/linear")"#)] {
+                let shown = block(&inner, dress, &format!(r#".transition("{exit}")"#));
+                shown.set(1., false);
+                shown.at(1.5);
+                let ([own], [around]) = (holders_of(&shown, 1.).try_into().unwrap(), holders_of(&shown, 0.2).try_into().unwrap());
+                let case = format!("{exit} {dress} {inner}");
+                let holders = shown.holders();
+                let at = |id| holders.iter().position(|holder| holder.0 == id).unwrap();
+                assert!(holders.len() == 2 && at(around) < at(own), "{case}");
+                assert!((holders[at(own)].1.style.color[3] - 0.75).abs() < 1e-6, "{case}");
+                assert!(shown.tree(|node, _| node(own).children.iter().any(|&id| node(id).style.kind == 8)), "{case}");
+                shown.at(2.5);
+                assert_eq!((shown.colored(0.2).len(), shown.colored(1.).len()), (0, 1), "{case}");
+                shown.at(3.5);
+                assert_eq!((shown.colored(1.).len(), shown.holders().len()), (0, 0), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_view_that_cannot_lift_leaves_with_its_block() {
+    let (view, fade) = (red("ff"), r#".transition("|fade/1/linear")"#);
+    let sharp = format!(r#"{view}.transition("|fade/2/linear+lift")"#);
+    let still = format!(r#"{view}.transition("|fade/2/linear+blur8")"#);
+    for inner in [&sharp, &still] {
+        let shown = block(inner, "", fade);
+        shown.set(1., false);
+        shown.at(1.5);
+        assert_eq!((holders_of(&shown, 1.), shown.holders().len()), (holders_of(&shown, 0.2), 1), "{inner}");
+    }
+    for exit in ["", r#".transition("|none")"#] {
+        let shown = block(&format!("{view}{LIFTS}"), "", exit);
+        shown.set(1., false);
+        shown.at(1.5);
+        assert_eq!((shown.colored(1.).len(), shown.holders().len()), (0, 0), "{exit}");
+    }
+}
+
+#[test]
+fn a_view_that_lifts_out_of_a_block_takes_the_views_that_lift_inside_it() {
+    let inner = format!("ZStack {{ {} {}{LIFTS} }}{LIFTS}", red("66"), red("ff"));
+    let shown = block(&inner, "", r#".transition("|fade/1/linear")"#);
+    shown.set(1., false);
+    shown.at(1.5);
+    assert_eq!((holders_of(&shown, 1.), shown.holders().len()), (holders_of(&shown, 0.4), 2));
+    assert_ne!(holders_of(&shown, 1.), holders_of(&shown, 0.2));
+}
+
+#[test]
+fn a_view_that_lifted_goes_on_like_its_block_when_the_block_comes_back() {
+    let shown = block(&format!("{}{LIFTS}", red("ff")), ".clip()", r#".transition("|fade/1/linear")"#);
+    let copies = |shown: &Shown| (shown.colored(0.2).len(), shown.colored(1.).len(), shown.holders().len());
+    for start in [1., 4.] {
+        shown.set(start, false);
+        shown.at(start + 0.5);
+        assert_eq!(copies(&shown), (1, 1, 2));
+        shown.set(start + 0.5, true);
+        shown.at(start + 0.6);
+        assert_eq!(copies(&shown), (2, 2, 2));
+        shown.at(start + 1.5);
+        assert_eq!(copies(&shown), (1, 2, 1));
+        shown.at(start + 2.5);
+        assert_eq!(copies(&shown), (1, 1, 0));
+    }
+}

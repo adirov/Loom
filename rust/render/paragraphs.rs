@@ -253,18 +253,6 @@ impl Paragraphs {
         self.lookup_bytes(source, face.family.as_bytes(), Style::new(face, kern), remember, make)
     }
 
-    fn paragraph(
-        &mut self,
-        source: &str,
-        face: Face<'_>,
-        kern: f32,
-        remember: bool,
-    ) -> Rc<[Cluster]> {
-        self.lookup(source, face, kern, remember, || {
-            text::batch::shape(source, face, kern)
-        })
-    }
-
     pub fn joined(&mut self, source: &str, spans: &[Span<'_>]) -> Result<Rc<[Cluster]>, Error> {
         let first = spans.first().ok_or(Error::Index)?;
         if spans.iter().any(|s| !valid_face(s.face) || !s.kern.is_finite()) {
@@ -304,8 +292,14 @@ impl Paragraphs {
         if source.len() > 1 << 20 {
             return Err(Error::Limit);
         }
+        Ok(Self::split(source, |line| {
+            self.lookup(line, face, kern, remember, || text::batch::shape(line, face, kern))
+        }))
+    }
+
+    fn split(source: &str, mut paragraph: impl FnMut(&str) -> Rc<[Cluster]>) -> Rc<[Cluster]> {
         if source.is_empty() {
-            return Ok(Rc::default());
+            return Rc::default();
         }
         let mut start = 0;
         let mut location = 0;
@@ -316,11 +310,11 @@ impl Paragraphs {
             }
             let line = &source[start..newline];
             if !line.is_empty() {
-                let clusters = self.paragraph(line, face, kern, remember);
+                let clusters = paragraph(line);
                 append(&mut result, &clusters, location);
                 location += line.encode_utf16().count() as u32;
             }
-            let space = self.paragraph(" ", face, kern, remember);
+            let space = paragraph(" ");
             result.push(Cluster {
                 start: location,
                 length: 1,
@@ -331,13 +325,13 @@ impl Paragraphs {
             start = newline + 1;
         }
         if start == 0 {
-            return Ok(self.paragraph(source, face, kern, remember));
+            return paragraph(source);
         }
         if start < source.len() {
-            let last = self.paragraph(&source[start..], face, kern, remember);
+            let last = paragraph(&source[start..]);
             append(&mut result, &last, location);
         }
-        Ok(result.into())
+        result.into()
     }
 }
 
@@ -346,6 +340,153 @@ fn append(result: &mut Vec<Cluster>, line: &[Cluster], offset: u32) {
         start: c.start + offset,
         ..*c
     }));
+}
+
+use safer_ffi::{layout::Opaque, prelude::*};
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoomParagraphLine {
+    start: usize,
+    end: usize,
+    cut_start: usize,
+    cut_end: usize,
+    has_cut: bool,
+}
+
+#[ffi_export]
+pub fn loom_paragraphs_project(source: char_p::Ref<'_>, mut lines: c_slice::Mut<'_, LoomParagraphLine>) {
+    let source = source.to_str();
+    let mut cursor = loom_render::text::Utf16Cursor::new(source);
+    for line in lines.iter_mut() {
+        line.start = cursor.byte(line.start);
+        if line.has_cut {
+            line.cut_start = cursor.byte(line.cut_start);
+            line.cut_end = cursor.byte(line.cut_end).max(line.cut_start);
+        }
+        let end = cursor.byte(line.end).max(line.start);
+        line.end = loom_render::text::line_end(source, line.start, end);
+    }
+}
+
+#[derive(Default)]
+pub struct HostParagraphs {
+    paragraphs: Paragraphs,
+    pending: Option<(Rc<[Cluster]>, bool)>,
+    last: Option<std::rc::Weak<[Cluster]>>,
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Default)]
+pub struct LoomParagraphResult {
+    pub count: usize,
+    pub reused: bool,
+    pub retained: bool,
+}
+
+#[ffi_export]
+pub fn loom_paragraphs_open() -> repr_c::Box<Opaque<HostParagraphs>> {
+    Box::new(HostParagraphs::default()).into()
+}
+
+#[ffi_export]
+pub fn loom_paragraphs_close(_cache: repr_c::Box<Opaque<HostParagraphs>>) {}
+
+#[ffi_export]
+pub fn loom_paragraphs_shape(
+    cache: &mut Opaque<HostParagraphs>,
+    source: char_p::Ref<'_>,
+    family: char_p::Ref<'_>,
+    size: f32,
+    weight: f32,
+    flags: u32,
+    kern: f32,
+    tags: char_p::Ref<'_>,
+    remember: bool,
+) -> LoomParagraphResult {
+    cache.pending = None;
+    let previous = cache.last.take();
+    let source = source.to_str();
+    if source.len() > u32::MAX as usize {
+        return LoomParagraphResult::default();
+    }
+    let face = Face {
+        family: family.to_str(),
+        size,
+        weight,
+        flags,
+        color: 0,
+    };
+    let mut borrowed = None;
+    let clusters = Paragraphs::split(source, |line| {
+        let mut shape = || {
+            borrowed.get_or_insert_with(|| {
+                let started = text::loom_ink_begin();
+                if !tags.to_str().is_empty() {
+                    text::loom_text_features(flags >> 16, tags);
+                }
+                started
+            });
+            text::batch::owned_clusters(line, face, kern, !remember)
+        };
+        if remember {
+            cache.paragraphs.lookup(line, face, kern, true, shape)
+        } else {
+            shape()
+        }
+    });
+    if borrowed == Some(true) {
+        text::loom_ink_end();
+    }
+    let count = clusters.len();
+    let retained = remember && Rc::strong_count(&clusters) > 1;
+    let reused = retained && previous.as_ref().and_then(std::rc::Weak::upgrade)
+        .is_some_and(|last| Rc::ptr_eq(&last, &clusters));
+    if reused {
+        cache.last = previous;
+    } else if count > 0 {
+        cache.pending = Some((clusters, retained));
+    }
+    LoomParagraphResult { count, reused, retained }
+}
+
+#[ffi_export]
+pub fn loom_paragraphs_read(
+    cache: &mut Opaque<HostParagraphs>,
+    mut output: c_slice::Mut<'_, Cluster>,
+) -> bool {
+    let Some((clusters, retained)) = cache.pending.take() else { return false };
+    if clusters.len() != output.len() {
+        return false;
+    }
+    output.copy_from_slice(&clusters);
+    cache.last = retained.then(|| Rc::downgrade(&clusters));
+    true
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_paragraphs_contains(cache: &Opaque<HostParagraphs>, source: char_p::Ref<'_>, previous: bool) -> bool {
+    let generation = if previous { &cache.paragraphs.kept } else { &cache.paragraphs.known };
+    let matches = |entry: &Entry| entry.source.as_ref() == source.to_str();
+    generation.entries.values().any(|bucket| match bucket {
+        Bucket::One(entry) => matches(entry),
+        Bucket::Many(entries) => entries.iter().any(matches),
+    })
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_paragraphs_capacity() -> usize {
+    CAPACITY
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_paragraphs_count(cache: &Opaque<HostParagraphs>) -> usize {
+    cache.paragraphs.known.count
 }
 
 #[cfg(all(test, feature = "capture"))]

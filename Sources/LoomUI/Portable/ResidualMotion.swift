@@ -40,15 +40,3 @@ struct LoomResidualMotion: Equatable {
         path?.hasPrefix("position") == true || path?.hasPrefix("bounds") == true
     }
 }
-
-struct LoomResidualRest: Equatable {
-    let left: CGFloat
-    let curve: LoomCurve
-
-    init?(progress: Double, duration: Double, speed: Float, elapsed: Double) {
-        let left = 1 - progress
-        guard left > 0.0005 else { return nil }
-        self.left = CGFloat(left)
-        curve = LoomCurve(kind: .timing("easeOut"), duration: max(0.02, duration / (speed == 0 ? 1 : Double(speed)) - elapsed), delay: 0)
-    }
-}

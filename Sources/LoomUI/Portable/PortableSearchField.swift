@@ -129,7 +129,7 @@ open class LoomSearchFieldBase {
             applyEditorString("")
             return
         }
-        let next = LoomSearchFieldText.query(LoomSearchChromeState.trimmed(LoomSingleLine.joined(raw) ?? raw))
+        let next = LoomSearchFieldText.query(LoomSingleLine.joined(raw) ?? raw)
         guard next != text, let field else { return }
         text = next
         field.onText?(next)

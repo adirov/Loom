@@ -6104,6 +6104,223 @@ fn only_a_symbol_with_its_own_style_names_a_fallback() {
     }
 }
 
+mod step_slider {
+    use super::{Frame, Room, Size, Trust, compiled, packed};
+    use loom_render::{
+        geometry::Affine,
+        page_images::{ImageAsset, PageImages},
+        step_fills::{Label, StepFills},
+    };
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+
+    fn draw(page: &Page<'_>) -> StepFills {
+        let snapshot = page.snapshot().unwrap();
+        let mut images = PageImages::default();
+        images.prepare(&snapshot, Affine::IDENTITY, |request| {
+            assert!(request.optional);
+            let (handle, width, height) = match request.name.as_ref() {
+                "sun" => (1, 16., 16.),
+                "moon" => (2, 12., 12.),
+                "star" => (3, 12., 10.),
+                "missing" => return Ok(None),
+                name => panic!("{name}"),
+            };
+            Ok(Some(ImageAsset { handle, size: Size { width, height }, tint: None, time: 0., grows: 1., viewport: None }))
+        }).unwrap();
+        let mut items = Vec::new();
+        StepFills::prepare_pictured(&mut items, &snapshot, &images, |_, text, size, _| {
+            let width = match text {
+                "A" => f64::from(size),
+                "Caption" => 81.,
+                "5GB" => 28.,
+                "16GB" | "32GB" => 34.,
+                "No Limit" => 100.,
+                _ => 30.,
+            };
+            Ok(Label { block: text.as_bytes()[0] as u32, width, height: 14., ascent: 11. })
+        }).unwrap();
+        assert_eq!(items.len(), 1);
+        items.pop().unwrap().1
+    }
+
+    fn slider(steps: &str, width: f64, height: f64, extra: &str) -> StepFills {
+        let bytes = compiled(&format!("StepSlider(value: 1, steps: {steps}).padding(h: 14, v: 12).fillWidth(){extra}"));
+        let surface = Surface { viewport: Size { width, height }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let frame = snapshot.display.drawing().unwrap().commands.iter().find_map(|command| {
+            if let Step::Control { frame, .. } = command.step { Some(frame) } else { None }
+        }).unwrap();
+        assert_eq!(frame, Frame { x: 0., y: 0., width, height });
+        let drawing = draw(&page);
+        let list = drawing.list();
+        let color = |key| packed(snapshot.layout.theme.token(key), 1.);
+        if extra.is_empty() {
+            assert_eq!(list.quads[0].color, color("accent"));
+            assert_eq!(list.quads[1].color, color("secondary"));
+        }
+        assert_eq!(list.quads[2].color, color("card"));
+        assert_eq!(list.quads.last().unwrap().border_color, color("separator"));
+        drawing
+    }
+
+    #[test]
+    fn track_dots_and_thumb_share_the_step_centers_and_colors() {
+        let choices = r#"["1h", "1d", "1w", "Never"]"#;
+        for tint in ["", r##".tint("#112233").offTint("#445566")"##] {
+            let drawing = slider(choices, 400., 70., tint);
+            let list = drawing.list();
+            let q = list.quads;
+            assert_eq!(q.len(), 11);
+            let (accent, gray) = (q[0].color, q[1].color);
+            assert_ne!(accent, gray);
+            if !tint.is_empty() {
+                assert_eq!((accent, gray), (0x112233ff, 0x445566ff));
+            }
+            assert_eq!(q[0].shape.frame, Frame { x: 30., y: 46., width: 113., height: 2. });
+            assert_eq!(q[1].shape.frame, Frame { x: 143., y: 46., width: 226., height: 2. });
+            for (i, color) in [accent, accent, gray, gray].into_iter().enumerate() {
+                let x = 30. + 113. * i as f64;
+                assert_eq!(q[2 + i].shape.frame, Frame { x: x - 5., y: 42., width: 10., height: 10. });
+                assert_eq!(q[6 + i].shape.frame, Frame { x: x - 2., y: 45., width: 4., height: 4. });
+                assert_eq!(q[6 + i].color, color);
+            }
+            assert_eq!(q[10].shape.frame, Frame { x: 127., y: 37., width: 32., height: 20. });
+            assert_eq!(list.text.len(), 4);
+            assert!(list.text[0].x >= 14. && list.text[3].x + 30. <= 386.);
+            assert_eq!(list.text[0].baseline + 3., 27.);
+        }
+        let drawing = slider(r#"[["label":"11"], ["label":"12"], ["label":"13"]], markers: [11, 15]"#, 400., 40., "");
+        let list = drawing.list();
+        assert_eq!(list.text.len(), 2);
+        assert_eq!((list.text[0].x, list.text[1].x), (14., 371.));
+        assert_eq!(list.quads[0].shape.frame.y, 19.);
+        assert!(list.quads[0].shape.frame.x - 16. >= 14. + 11. + 12.);
+        let gray = list.quads[1].shape.frame;
+        assert!(gray.x + gray.width + 16. <= 371. - 12.);
+        assert_eq!(list.quads.last().unwrap().shape.frame.y + 10., 20.);
+    }
+
+    #[test]
+    fn right_to_left_keeps_titles_readable_and_reverses_asymmetric_padding() {
+        let bytes = compiled(r#"StepSlider(value: 1, steps: ["One", "Two", "Three", "Four"])
+            .padding(leading: 60, top: 12, bottom: 12, trailing: 20).fillWidth()"#);
+        let surface = Surface { viewport: Size { width: 400., height: 70. }, right_to_left: true, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let drawing = draw(&page);
+        let list = drawing.list();
+        assert_eq!(list.text.len(), 4);
+        assert!(list.text.iter().all(|t| t.scale == 1.));
+        assert!(list.text.windows(2).all(|pair| pair[0].x > pair[1].x));
+        let (accent, gray) = (list.quads[0].shape.frame, list.quads[1].shape.frame);
+        assert_eq!(gray.x, 36.);
+        assert_eq!(400. - accent.x - accent.width, 76.);
+    }
+
+    #[test]
+    fn title_picture_color_and_scale_edits_invalidate_the_cached_slider() {
+        let bytes = compiled(r##"
+state items = ["One", "Two"]
+state ink = "#112233"
+StepSlider(value: 0, steps: items).fillWidth().tint(ink)
+"##);
+        let mut surface = Surface { viewport: Size { width: 400., height: 70. }, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut cache = PageImages::default();
+        let mut refresh = |page: &Page<'_>| {
+            let frame = page.snapshot().unwrap();
+            assert!(cache.prepare(&frame, Affine::IDENTITY, |_| Ok(None)).unwrap());
+            assert!(!cache.prepare(&frame, Affine::IDENTITY, |_| panic!()).unwrap());
+        };
+        refresh(&page);
+        let icon = Input::Record(&[("title", Input::Text("One")), ("image", Input::Text("sun"))]);
+        let plain = [Input::Text("One"), Input::Text("Three")];
+        let pictured = [icon, Input::Text("Three")];
+        let edits = [
+            Event::Set(SlotId(0), Input::List(&plain)),
+            Event::Set(SlotId(0), Input::List(&pictured)),
+            Event::Set(SlotId(1), Input::Text("#445566")),
+        ];
+        for edit in edits {
+            page.step(&[edit], &[], surface, &mut Room).unwrap();
+            refresh(&page);
+        }
+        surface.grid.backing = 2.;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        refresh(&page);
+        let drawing = draw(&page);
+        assert_eq!(drawing.list().pictures[0].handle, 1);
+        assert_eq!(drawing.list().quads[0].color, 0x445566ff);
+    }
+
+    #[test]
+    fn returning_titles_replace_an_empty_draw_list() {
+        let bytes = compiled("state items = [\"1h\", \"1d\"]\nStepSlider(value: 0, steps: items).fillWidth()");
+        let surface = Surface { viewport: Size { width: 400., height: 70. }, ..Default::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        assert_eq!(draw(&page).list().text.len(), 2);
+        for items in [&[][..], &[Input::Text("1h"), Input::Text("1d")][..]] {
+            let event = Event::Set(SlotId(0), Input::List(items));
+            page.step(&[event], &[], surface, &mut Room).unwrap();
+            let drawing = draw(&page);
+            let list = drawing.list();
+            assert_eq!(list.text.len(), items.len());
+            assert!(list.text.iter().all(|text| text.opacity == 1. && text.tint.is_some()));
+        }
+    }
+
+    #[test]
+    fn pictures_follow_their_own_title_and_never_a_caption() {
+        let caption = slider(r#"[["title":"Caption", "image":"sun"]]"#, 400., 70., "");
+        let list = caption.list();
+        assert_eq!(list.text.len(), 1);
+        assert_eq!((list.text[0].x, list.text[0].baseline - 11.), (160., 12.));
+        assert!(list.pictures.is_empty());
+        let drawing = slider(r#"["One", ["title":"Two","image":"sun"], "Three", ["title":"Four","image":"moon"]]"#, 400., 70., "");
+        let list = drawing.list();
+        assert_eq!(list.text.len(), 4);
+        assert_eq!(list.pictures.len(), 2);
+        for (i, step, handle, size) in [(0, 1, 1, 16.), (1, 3, 2, 12.)] {
+            let icon = list.pictures[i];
+            assert_eq!(icon.handle, handle);
+            let frame = icon.shape.frame;
+            assert_eq!((frame.width, frame.height), (size, size));
+            assert_eq!(frame.x + size + 2., f64::from(list.text[step].x));
+        }
+        let missing = slider(r#"[["title":"One", "image":"missing"], "Two", "Three", "Four"]"#, 400., 70., "");
+        assert!(missing.list().pictures.is_empty());
+        assert_eq!(missing.list().text[0].x, 16.);
+    }
+
+    #[test]
+    fn a_long_end_title_displaces_or_hides_its_neighbour_with_its_picture() {
+        for width in [480., 330., 290., 250.] {
+            let drawing = slider(r#"["5GB", "16GB", "32GB", "No Limit"]"#, width, 70., "");
+            let text = drawing.list().text;
+            assert_eq!(text[0].x, if width == 290. { 17. } else { 16. });
+            assert_eq!(f64::from(text.last().unwrap().x) + 100., width - 14.);
+            for pair in text.windows(2) {
+                let width = if pair[0].block == u32::from(b'5') { 28. } else { 34. };
+                assert!(pair[0].x + width <= pair[1].x);
+            }
+        }
+        let steps = r#"[["title":"5GB","image":"star"], ["title":"16GB","image":"star"],
+            ["title":"32GB","image":"star"], ["title":"No Limit","image":"star"]]"#;
+        let drawing = slider(steps, 290., 70., "");
+        let list = drawing.list();
+        assert_eq!(list.text.iter().map(|t| t.block as u8).collect::<Vec<_>>(), b"51N");
+        assert_eq!(list.pictures.len(), 3);
+        for (title, picture) in list.text.iter().zip(list.pictures) {
+            assert_eq!(picture.shape.frame.x + 14., f64::from(title.x));
+        }
+    }
+}
+
 #[test]
 fn a_held_step_slider_draws_its_thumb_under_the_finger() {
     use loom_render::step_fills::{Label, StepFills};

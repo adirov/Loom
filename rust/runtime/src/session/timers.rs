@@ -32,6 +32,12 @@ pub(super) struct Timers {
     entries: BTreeMap<u64, Timer>,
 }
 
+impl Timers {
+    pub(super) fn scheduled_as(&self, other: &Self) -> bool {
+        self.sequence == other.sequence && self.entries.len() == other.entries.len()
+    }
+}
+
 impl Session<'_> {
     pub fn timers(&self) -> impl ExactSizeIterator<Item = (u64, u8, Option<&str>)> {
         self.frame.timers.entries.iter().map(|(&id, t)| (id, t.kind, t.key.as_deref()))

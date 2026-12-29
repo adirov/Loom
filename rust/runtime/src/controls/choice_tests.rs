@@ -789,3 +789,121 @@ fn tab_then_arrows_choose_the_neighbouring_segment() {
         assert_eq!(test.state()[HELD], "0");
     }
 }
+
+#[test]
+fn a_pending_click_is_superseded_only_by_a_step_that_changes_the_value() {
+    use super::{ChoiceInput, Effects, Shape, Steps};
+    use crate::{controls::step_slider::Geometry, identity::InstanceId};
+    let id = InstanceId(1);
+    let g = Geometry::new(Size { width: 400., height: 70. }, 4, Default::default(), true, &[], 1.);
+    let choice = ChoiceInput { instance: 0, current: 1., shape: Shape::Steps(g) };
+    let effects = Effects { calm: false, glass: false };
+    for clicked in [1, 2, 3] {
+        let mut steps = Steps::default();
+        assert_eq!(steps.wake(10.), None);
+        let point = Point { x: g.center(clicked), y: g.thumb(0.).y + 10. };
+        assert!(steps.press(id, &choice, point, effects, 10.));
+        steps.release(id, Some(&choice), effects, 10.);
+        if clicked == 1 {
+            assert!(steps.is_empty());
+            continue;
+        }
+        assert_eq!(steps.0[0].waiting, Some((clicked, 10. + 0.42)));
+        let mut reports = Vec::new();
+        steps.report(10.41, |_, i| reports.push(i));
+        assert!(reports.is_empty());
+        let next = steps.step(id, 1).unwrap();
+        assert_eq!(next, (clicked == 2).then_some(3));
+        reports.extend(next);
+        for at in [10.42, 12.] {
+            steps.report(at, |_, i| reports.push(i));
+        }
+        assert_eq!(reports, [3]);
+        steps.follow(12., effects, |_, _| Some(&choice));
+        assert_eq!(steps.wake(12.), None);
+    }
+}
+
+#[test]
+fn reducing_motion_mid_drag_or_on_release_only_stops_that_thumbs_animation() {
+    use super::{ChoiceInput, Effects, Shape, Steps};
+    use crate::{controls::step_slider::Geometry, identity::InstanceId};
+    let id = InstanceId(1);
+    let g = Geometry::new(Size { width: 400., height: 70. }, 4, Default::default(), true, &[], 1.);
+    let choice = ChoiceInput { instance: 0, current: 0., shape: Shape::Steps(g) };
+    let normal = Effects { calm: false, glass: true };
+    let reduced = Effects { calm: true, glass: true };
+    let point = |index| Point { x: g.center(index), y: g.thumb(0.).y + 10. };
+    for dragging in [true, false] {
+        let mut steps = Steps::default();
+        let other = InstanceId(2);
+        assert!(steps.press(other, &choice, point(1), normal, 10.));
+        assert!(steps.press(id, &choice, point(2), normal, 10.));
+        let lifted = steps.thumb(id).unwrap().lens_pose(&g, None);
+        assert!(lifted.lifted);
+        assert_eq!(lifted.frame, Geometry::lifted(g.thumb(2.)));
+        assert_eq!((lifted.frame.width, lifted.frame.height), (46., 28.));
+        assert!(steps.thumb(id).unwrap().settle(10.).is_some());
+        assert!(steps.looks(10.)[1].1.glass.is_some());
+        if dragging {
+            for i in [2, 3] {
+                steps.drag(id, &choice, point(i), reduced, 10.1);
+                assert!(steps.looks(10.1)[1].1.glass.is_none());
+                assert_eq!(steps.thumb(id).unwrap().current, i);
+                assert!(steps.thumb(id).unwrap().tracking());
+            }
+        }
+        steps.release(id, Some(&choice), reduced, 10.1);
+        let target = if dragging { 3 } else { 2 };
+        assert_eq!(steps.0[1].waiting, Some((target, 10.1 + 0.42)));
+        let s = steps.thumb(id).unwrap();
+        assert_eq!(s.current, target);
+        assert!(!s.lifted() && s.settle(10.1).is_none());
+        assert_eq!(s.lens_pose(&g, None).frame, g.thumb(target as f64));
+        assert!(steps.looks(10.1)[1].1.glass.is_none());
+        steps.follow(10.1, normal, |key, _| (key == other).then_some(&choice));
+        assert!(steps.thumb(id).is_none());
+        assert!(steps.looks(10.1)[0].1.glass.is_some());
+        assert!(steps.thumb(other).unwrap().settle(10.1).is_some());
+        steps.report(12., |_, _| panic!());
+    }
+}
+
+#[test]
+fn a_settled_slider_has_no_pending_frame_or_timer() {
+    let mut test = Test::new(false);
+    test.click(160., 124.);
+    test.wait(0.5);
+    assert_eq!(test.state()[STEP], "3");
+    assert!(!test.wait(2.));
+    assert_eq!(test.thumb(), None);
+    assert_eq!(test.page.motion_schedule(), (false, f64::INFINITY));
+    assert_eq!(test.page.snapshot().unwrap().display.drawing().unwrap().next_wake(), None);
+}
+
+#[test]
+fn disabling_a_held_slider_or_briefly_making_it_busy_cancels_the_press() {
+    for rtl in [false, true] {
+        let mut test = Test::new(rtl);
+        test.press(160., 124.);
+        assert!(test.thumb().is_some());
+        test.busy(true);
+        test.busy(false);
+        test.release(160., 124., false);
+        test.wait(1.);
+        assert_eq!(test.state()[STEP], "0");
+        test.click(160., 124.);
+        test.wait(1.);
+        assert_eq!(test.state()[STEP], "3");
+
+        test.press(90., 164.);
+        test.set(OFF, true);
+        test.release(90., 164., false);
+        test.set(OFF, false);
+        test.wait(1.);
+        assert_eq!(test.state()[MARK], "0");
+        test.click(90., 164.);
+        test.wait(1.);
+        assert_eq!(test.state()[MARK], "2");
+    }
+}

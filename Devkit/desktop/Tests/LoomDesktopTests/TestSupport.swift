@@ -20,6 +20,11 @@ struct Drawn: Equatable {
 }
 
 extension Screen {
+    var replayedRows: Int {
+        guard var read = hostedPage?.observe([.string("rowReplay")]), let count = read.count() else { XCTFail("Missing row counts"); return 0 }
+        return count
+    }
+
     func click(_ p: CGPoint, to end: CGPoint? = nil, moving: Bool = false, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
         down(p, button: button, clicks: clicks, modifiers: modifiers)
         if moving, let end { move(end, held: true) }

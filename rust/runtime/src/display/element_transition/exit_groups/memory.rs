@@ -56,6 +56,10 @@ impl Memory {
         true
     }
 
+    pub(super) fn source(&self, e: u32) -> usize {
+        self.known.get(e as usize).map_or(usize::MAX, |known| known.source as usize)
+    }
+
     pub(super) fn stir(&mut self, page: &PageLayout) {
         self.stirs = self.stirs.wrapping_add(1).max(1);
         for mut e in page.movers.gliding() {

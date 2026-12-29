@@ -17,6 +17,7 @@ final class Reorder: RowDrag {
     private let scrollPaths: ScrollPaths?
     private let pressedContent: Affine
     private var pointer: CGPoint?
+    private var isMovedByPage = false
     private var settling: Slide?
     private var gapSliding: Slide?
     private var cornersSliding: Slide?
@@ -72,6 +73,7 @@ final class Reorder: RowDrag {
             before[ObjectIdentifier(other)] = (other.link, CGPoint(x: at.x + shift.x, y: at.y + shift.y))
         }
         let gap = gapSlide(at: time), corners = cornersSlide(at: time), old = slot.origin
+        isMovedByPage = screen.rustHoldsRow
         guard shift(to: index, in: screen) else { return }
         let pace = Pace(slideCurve, from: time), new = slot.origin
         slides = [:]
@@ -85,10 +87,10 @@ final class Reorder: RowDrag {
         cornersSliding = slide(from: CGPoint(x: new.x + corners.x, y: new.y + corners.y), to: old, Pace(Self.cornersCurve, from: time))
     }
 
-    private func shift(to index: Int, in screen: Screen) -> Bool {
+    private func shift(to index: Int, in screen: Screen, tellsPage: Bool = true) -> Bool {
         let follows = screen.rustMovesList
         let offsets = follows ? [] : Screen.chain(container).compactMap { $0.kind.isScroll ? ($0, $0.scrollOffset, $0.sticksToBottom) : nil }
-        guard moveHole(to: index) else { return false }
+        guard moveHole(to: index, tellsPage: tellsPage) else { return false }
         if follows { screen.wakeHostedPage() } else { screen.relayout() }
         for (e, offset, sticks) in offsets {
             e.scrollOffset = offset
@@ -98,7 +100,7 @@ final class Reorder: RowDrag {
     }
 
     func revert(in screen: Screen) {
-        if drag.hasMoved, reconcile(in: screen) { _ = shift(to: drag.from, in: screen) }
+        if drag.hasMoved, reconcile(in: screen) { _ = shift(to: drag.from, in: screen, tellsPage: !isMovedByPage) }
     }
 
     func drop(at time: Double) -> Double {

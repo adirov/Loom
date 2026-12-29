@@ -5,7 +5,9 @@ mod aseprite;
 mod asset_values;
 mod audio;
 mod border;
+mod time_picker;
 mod charts;
+mod color_picker;
 mod compiler;
 mod editor_history;
 mod grid_path;
@@ -38,6 +40,7 @@ mod wire_bytes;
 mod svg;
 mod vectors;
 mod tile_gids;
+mod tab_lens;
 mod terrain_particles;
 
 #[doc(hidden)]

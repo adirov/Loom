@@ -371,6 +371,97 @@ pub(super) fn kerning(request: &TextRequest<'_>) -> f32 {
         .clamp(-100., 100.) as f32
 }
 
+type MediaSource = extern "C" fn(u64, u32, u32, u32, char_p::Raw, f64, f64, f64, f64, bool);
+type MediaFrame = (u32, Frame, u32);
+
+thread_local! {
+    static MEDIA: std::cell::Cell<Option<MediaSource>> = const { std::cell::Cell::new(None) };
+    static ANSWERS: std::cell::RefCell<Vec<Option<MediaFrame>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[ffi_export]
+pub fn loom_host_page_inline_media(source: Option<MediaSource>) {
+    MEDIA.set(source);
+}
+
+#[ffi_export]
+pub fn loom_host_page_inline_reply(index: u32, handle: u32, x: f64, y: f64, width: f64, height: f64) {
+    let frame = Frame { x, y, width, height };
+    if ![x, y, width, height].into_iter().all(f64::is_finite) || width < 0. || height < 0. { return; }
+    ANSWERS.with_borrow_mut(|frames| {
+        if let Some(slot) = frames.get_mut(index as usize) {
+            *slot = Some((handle, frame, if handle == 0 { 0 } else { crate::desktop::media::loom_image_stamp(handle) }));
+        }
+    });
+}
+
+pub(super) struct InlineMedia {
+    identity: u64,
+    tint: u32,
+    items: Vec<(char_p::Box, Frame, bool)>,
+    frames: Vec<Option<MediaFrame>>,
+}
+
+impl InlineMedia {
+    fn ask(&self, source: MediaSource) -> Vec<Option<MediaFrame>> {
+        let count = self.items.len();
+        let previous = ANSWERS.replace(vec![None; count]);
+        for (index, (name, frame, covered)) in self.items.iter().enumerate() {
+            source(self.identity, self.tint, index as u32, count as u32, name.as_ref().into(),
+                   frame.x, frame.y, frame.width, frame.height, *covered);
+        }
+        ANSWERS.replace(previous)
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        MEDIA.get().is_none_or(|source| self.ask(source) != self.frames)
+    }
+
+    pub(super) fn resolve(
+        mounted: &mut Vec<Self>,
+        request: &TextRequest<'_>,
+        tint: u32,
+        pictures: &mut [loom_render::list::Picture],
+        requests: Vec<loom_render::page_paint::ImageRequest<'static>>,
+        resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+        output: &mut TextOutput<'_>,
+    ) -> Result<(), Error> {
+        if requests.len() != pictures.len() || requests.len() > loom_render::list::MAX_COMMANDS { return Err(Error::Limit); }
+        let mut frames = vec![None; pictures.len()];
+        if let Some(source) = MEDIA.get().filter(|_| !pictures.is_empty()) {
+            let items = requests.iter().zip(pictures.iter()).map(|(image, picture)| {
+                let name = char_p::Box::try_from(image.name.to_string()).ok()?;
+                let frame = picture.shape.frame;
+                let item = Frame { x: frame.x - request.inner.x, y: frame.y - request.inner.y, ..frame };
+                Some((name, item, picture.opacity <= 0.))
+            }).collect::<Option<_>>();
+            if let Some(items) = items {
+                let mut media = Self { identity: request.identity.0, tint, items, frames: Vec::new() };
+                frames = media.ask(source);
+                media.frames = frames.clone();
+                mounted.push(media);
+            }
+        }
+        let missing = requests.into_iter().zip(&frames).filter_map(|(request, frame)| frame.is_none().then_some(request)).collect();
+        let mut answers = loom_render::page_images::PageImages::resolve_inline(missing, resolve)?.into_iter();
+        for (picture, frame) in pictures.iter_mut().zip(frames) {
+            if let Some((handle, frame, _)) = frame {
+                if handle == 0 { continue; }
+                picture.handle = handle;
+                picture.tint = None;
+                picture.image = Frame { x: frame.x + request.inner.x, y: frame.y + request.inner.y, ..frame };
+                picture.shape.frame = picture.image;
+            } else if let Some(Some(asset)) = answers.next() {
+                (picture.handle, picture.tint) = (asset.handle, asset.tint);
+            } else {
+                continue;
+            }
+            if picture.opacity > 0. { output.emoji(*picture)?; }
+        }
+        Ok(())
+    }
+}
+
 type EmojiAsk = extern "C" fn(char_p::Raw, u64);
 thread_local! {
     static EMOJI: std::cell::Cell<Option<EmojiAsk>> = const { std::cell::Cell::new(None) };
@@ -895,7 +986,7 @@ fn words_take_the_family_that_the_host_names_for_their_weight() {
             .prepare_layers(&snapshot, |_, field, request, output| {
                 let mut theme = snapshot.layout.theme.clone();
                 let (block, spans) = desktop_rows::shape(
-                    &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., |_| Ok(()), |_, _| Ok(()),
+                    &mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), |_| Ok(()), |_, _| Ok(()),
                 )?;
                 families.extend(spans.iter().map(|span| span.face.family.to_owned()));
                 widths.push(block.measured_line(0, false)?.width);

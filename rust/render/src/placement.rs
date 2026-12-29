@@ -227,6 +227,22 @@ impl ImageDrawing {
         self.append(bitmap, mode, source, place, scale, viewport)
     }
 
+    pub(crate) fn prepare_region(&mut self, handle: u32, size: Size, part: Frame, frame: Frame) -> Result<(), Error> {
+        self.clear();
+        if !frame_ok(part) || part.width <= 0. || part.height <= 0. || part.x < 0. || part.y < 0.
+            || part.x + part.width > size.width || part.y + part.height > size.height
+        {
+            return Ok(());
+        }
+        let (x, y) = (frame.width / part.width, frame.height / part.height);
+        let image = Frame { x: frame.x - part.x * x, y: frame.y - part.y * y, width: size.width * x, height: size.height * y };
+        if !frame_ok(image) { return Ok(()); }
+        self.sampling = crate::sampling::Sampling::Nearest;
+        self.pictures.push(Picture { handle, time: 0., shape: BoxShape { frame, ..Default::default() }, image, tint: None, opacity: 1., grows: 0. });
+        self.commands.push(Command::Picture(0));
+        self.list().validate()
+    }
+
     pub(crate) fn set_time(&mut self, handle: u32, time: f64) -> bool {
         let mut found = false;
         for picture in &mut self.pictures {

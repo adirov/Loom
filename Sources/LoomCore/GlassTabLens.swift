@@ -1,37 +1,36 @@
+import CLoomBridge
 import Foundation
 
 public struct GlassTabLens {
-    public static let lift = 16.0
-
+    public static let lift = loom_tab_lift()
     public let rect: CGRect
     public let size: CGSize
-    public let fullHeight: Double
-    public let optics: Double
-    public let progress: Double
+    private let appearance: LoomTabAppearance
 
     public init(rect: CGRect, size: CGSize, optics: Double, progress: Double) {
         self.rect = rect
         self.size = size
-        self.optics = min(1, max(0, optics))
-        self.progress = min(1, max(0, progress))
-        fullHeight = Double(size.height) + Self.lift * (1 - self.progress)
+        appearance = loom_tab_appearance(Double(size.height), optics, progress)
     }
 
-    public var iconOpacity: Double { min(1, 4 * optics) }
-    public var magnification: Double { 1 + 0.16 * progress }
-    public var innerShadow: (drop: Double, blur: Double, opacity: Double) { (7 * optics, 3 * optics, 0.06 * optics) }
+    public var optics: Double { appearance.optics }
+    public var progress: Double { appearance.progress }
+    public var fullHeight: Double { appearance.height }
+    public var iconOpacity: Double { appearance.opacity }
+    public var magnification: Double { appearance.magnification }
+    public var innerShadow: (drop: Double, blur: Double, opacity: Double) { (appearance.drop, appearance.blur, appearance.shadow) }
 
     public static func wholePixels(_ rect: CGRect, scale: Double) -> [Int] {
-        func first(_ v: CGFloat) -> Int { Int((Double(v) * scale - 0.5 - 1e-6).rounded(.up)) }
-        return [first(rect.minX), first(rect.minY), first(rect.maxX), first(rect.maxY)]
+        let p = loom_tab_pixels(.init(rect), scale)
+        return [p.x, p.y, p.width, p.height]
     }
 
     public func missedEdges(scale: Double, origin: [Int], size: [Int]) -> [[Int]] {
-        let p = Self.wholePixels(rect, scale: scale)
-        let x0 = p[0] - origin[0], y0 = p[1] - origin[1], x1 = p[2] - origin[0], y1 = p[3] - origin[1]
-        let left = max(0, x0 - 1), top = max(0, y0 - 1), right = min(size[0], x1 + 1), bottom = min(size[1], y1 + 1)
-        return [[left, top, x0 - left, bottom - top], [x1, top, right - x1, bottom - top], [left, top, right - left, y0 - top], [left, y1, right - left, bottom - y1]]
-            .filter { $0[0] >= 0 && $0[1] >= 0 && $0[2] > 0 && $0[3] > 0 && $0[0] + $0[2] <= size[0] && $0[1] + $0[3] <= size[1] }
+        guard origin.count >= 2, size.count >= 2 else { return [] }
+        let bounds = LoomTabPixels(x: origin[0], y: origin[1], width: size[0], height: size[1])
+        var edges = [LoomTabPixels](repeating: .init(), count: 4)
+        let count = loom_tab_edges(.init(rect), scale, bounds, &edges, 4)
+        return edges.prefix(count).map { [$0.x, $0.y, $0.width, $0.height] }
     }
 
     private func mix(_ from: Double, _ to: Double) -> Double { from + (to - from) * optics }

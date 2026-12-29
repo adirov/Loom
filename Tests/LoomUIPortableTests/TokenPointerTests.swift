@@ -85,49 +85,18 @@ final class TokenPointerTests: XCTestCase {
         XCTAssertNil(press.release(hit(10), enabled: true))
     }
 
-    private func scroll(content: CGFloat = 186) -> LoomTokenScroll {
-        var scroll = LoomTokenScroll(size: CGSize(width: 340, height: 108))
-        scroll.content = content
-        return scroll
-    }
-
-    func testTheOffsetStaysInsideTheTokens() {
-        var tall = scroll()
-        XCTAssertTrue(tall.overflows)
-        XCTAssertEqual(tall.limit, 78)
-        XCTAssertFalse(tall.move(to: -20))
-        XCTAssertTrue(tall.move(to: 500))
-        XCTAssertEqual(tall.bounds, CGRect(x: 0, y: 78, width: 340, height: 108))
-        XCTAssertFalse(tall.move(to: 78), "nothing moves at the end")
-        tall.content = 134
-        XCTAssertTrue(tall.move(to: tall.offset), "a shorter field pulls the offset back")
-        XCTAssertEqual(tall.offset, 26)
-    }
-
-    func testAFieldThatFitsDoesNotScrollAndHasNoKnob() {
-        var short = scroll(content: 108)
-        XCTAssertFalse(short.overflows)
-        XCTAssertFalse(short.move(to: 40))
-        XCTAssertNil(short.knob)
-        XCTAssertNotNil(scroll().knob)
-        XCTAssertFalse(LoomTokenScroll(size: CGSize(width: 340, height: 30)).overflows, "an empty field is one row")
-    }
-
-    func testAWheelNotchMovesTenPointsAndATrackpadItsOwnDistance() {
-        var tall = scroll()
-        _ = tall.move(to: 40)
-        XCTAssertEqual(tall.wheelTarget(-3, precise: true), 43)
-        XCTAssertEqual(tall.wheelTarget(-3, precise: false), 70)
-        XCTAssertEqual(tall.wheelTarget(1, precise: false), 30)
-    }
-
-    func testRectsFollowTheFieldAndTheOffset() {
-        var tall = scroll()
-        _ = tall.move(to: 20)
-        let field = CGRect(x: 10, y: 50, width: 340, height: 108)
-        XCTAssertEqual(tall.hostRect(first.frame, in: field), CGRect(x: 15, y: 34, width: 60, height: 22))
-        XCTAssertEqual(tall.visibleRect(first.frame, in: field), CGRect(x: 15, y: 50, width: 60, height: 6), "only the part inside the field is spoken")
-        _ = tall.move(to: 30)
-        XCTAssertNil(tall.visibleRect(first.frame, in: field))
+    func testKeyboardSelectionAndCaretUseTheBridgedIndices() {
+        let start = NSRange(location: 0, length: 0)
+        let left = LoomTokenStep(.left, enabled: true, text: start, selected: nil, count: 2, removesAtStart: false)
+        XCTAssertTrue(left.handled)
+        XCTAssertEqual(left.action, .select(1))
+        XCTAssertEqual(LoomTokenStep.afterRemoving(1, count: 1), .edit)
+        var caret = LoomTokenCaret()
+        let text = NSRange(location: 0, length: 3)
+        caret.moved(from: start, to: text)
+        XCTAssertEqual(caret.character(in: text, focused: true, length: 3), NSRange(location: 2, length: 1))
+        let edit = LoomTokenStep(.deleteBackward, enabled: true, text: text, selected: 1, count: 2, removesAtStart: false)
+        XCTAssertFalse(edit.handled)
+        XCTAssertEqual(edit.action, .select(nil))
     }
 }

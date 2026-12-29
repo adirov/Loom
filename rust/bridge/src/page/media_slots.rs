@@ -13,6 +13,7 @@ struct Ancestry {
     raised: bool,
     own: [f64; 2],
     opacity: f64,
+    media_scale: Option<f64>,
     path_scale: Option<f64>,
     path_opacity: Option<f64>,
     shift: [f64; 2],
@@ -125,7 +126,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
         let parent = instances.get(i)?;
         let props = parent.properties.slice(session.properties())?;
         let (mut clips, mut corners, mut path, mut radius) = (false, Value::Null, Value::Null, 0.);
-        let mut opacity = 1.;
+        let (mut opacity, mut scale) = (1., 1.);
         for p in props {
             if found.host.is_some() && !matches!(p.key, 58 | 69 | 73 | 78 | 97 | 201 | 237 | 259) { continue }
             let number = || values.double(p.value);
@@ -151,7 +152,11 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
                     if path != Value::Null && ["stroke", "outline"].into_iter().any(is_drawn) { return None }
                 }
                 78 if p.value != Value::Null => return None,
-                46 | 146 | 147 => found.unsupported |= number() != Some(1.),
+                46 => match number() {
+                    Some(value) if value.is_finite() && value >= 0. => scale = value,
+                    _ => found.unsupported = true,
+                },
+                146 | 147 => found.unsupported |= number() != Some(1.),
                 47 | 77 => found.unsupported |= number() != Some(0.),
                 host::KEYFRAMES_KEY => match p.value {
                     Value::Null => {}
@@ -182,6 +187,7 @@ fn ancestry_within(page: &Snapshot<'_, '_>, at: usize, presented: &[Input<'_>]) 
             next = parent.parent.map(|n| n as usize);
             continue;
         }
+        if scale != 1. { *found.media_scale.get_or_insert(1.) *= scale; }
         let (inside, mut shown) = (found.shift, opacity);
         if let Some(e) = page.layout.element(i) {
             shown = page.layout.moving_opacity(e).unwrap_or(opacity);
@@ -361,10 +367,11 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         Some((owner, side)) => Some((owner, side, page.unposed_frame(owner).ok()?)),
         None => None,
     };
+    let local = found.host.as_ref().filter(|_| found.matrices.is_empty() && cube.is_none() && found.path_scale.is_none()).map(|host| host.owner);
     let inspect = |page: &mut Page<'_>, index| {
         if !found.matrices.is_empty() || cube.is_some() && index == at as u32 { page.unposed_frame(index).ok() }
         else if found.path_scale.is_some() { page.scroll_frame(index, None).ok()? }
-        else { page.inspected_frame(index).ok() }
+        else { page.inspected_frame_in(index, local).ok() }
     };
     let mut frame = inspect(page, at as u32)?;
     let layout = page.snapshot().ok()?.layout;
@@ -375,14 +382,22 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         found.shift[0] += offset.x;
         found.shift[1] += offset.y;
     }
-    let scale = found.path_scale.filter(|_| found.matrices.is_empty()).unwrap_or(1.);
+    let path_scale = found.path_scale.filter(|_| found.matrices.is_empty()).unwrap_or(1.);
+    let keeps_bounds = media && !found.unsupported && !found.moves && found.matrices.is_empty() && cube.is_none() && path_scale >= 0.;
+    let scale = if keeps_bounds { path_scale * found.media_scale.unwrap_or(1.) } else { path_scale };
+    found.unsupported |= found.media_scale.is_some();
     frame.x += found.shift[0] + pad.leading * scale;
     frame.y += found.shift[1] + pad.top * scale;
     frame.width = (frame.width - pad.horizontal() * scale).max(0.);
     frame.height = (frame.height - pad.vertical() * scale).max(0.);
-    let layer_scale = if controls && scale > 0. { scale } else { 1. };
+    let layer_scale = if keeps_bounds || controls && scale > 0. { scale } else { 1. };
     if layer_scale != 1. {
-        let (width, height) = (frame.width / layer_scale, frame.height / layer_scale);
+        let (width, height) = if keeps_bounds {
+            let content = pad.placed(layout.layout.tree.n(element).frame);
+            (content.width, content.height)
+        } else {
+            (frame.width / layer_scale, frame.height / layer_scale)
+        };
         frame.x += (frame.width - width) * 0.5;
         frame.y += (frame.height - height) * 0.5;
         (frame.width, frame.height) = (width, height);
@@ -407,7 +422,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     let mut clips = found.clips.iter().map(|clip| inspect(page, clip.owner)).collect::<Option<Vec<_>>>()?;
     let mut origin = match &found.host {
         Some(host) => {
-            let frame = inspect(page, host.owner)?;
+            let frame = if local.is_some() { Default::default() } else { inspect(page, host.owner)? };
             [frame.x + found.shift[0] - host.inside[0], frame.y + found.shift[1] - host.inside[1]]
         }
         None => [0., 0.],
@@ -637,6 +652,52 @@ fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
         assert_eq!(bytes[65] & 128 != 0, offset != 0);
         if offset != 0 { assert_eq!(component(74), 0.25); }
     }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_scaled_media_layer_keeps_its_drawing_bounds_even_at_zero() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"state half = true
+        ZStack(alignment: .topLeading) {
+            Media("card").frame(width: 40, height: 24).padding(h: 4)
+                .scale(half ? 0.5 : 0.0).anchor(.topLeading)
+        }.fillWidth().fillHeight()"#);
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let changes = |since| queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(since), Input::Bool(true)]).unwrap();
+    let mut cursor = 0;
+    for (half, scale, x, y) in [(true, 0.5, -4., -6.), (false, 0., -12., -12.), (true, 0.5, -4., -6.)] {
+        assert_eq!(step(id, Some(&packet(Some(half), None)), Output::Advance).state, crate::DONE);
+        let b = changes(cursor);
+        cursor = i64::from_le_bytes(b[..8].try_into().unwrap());
+        assert_eq!(changes(cursor).len(), 16);
+        let slot = &b[24..];
+        let number = |i: usize| f64::from_le_bytes(slot[i..i + 8].try_into().unwrap());
+        assert_eq!([21, 29, 37, 45].map(number), [x, y, 32., 24.]);
+        assert_ne!(slot[61] & 128, 0);
+        assert_eq!(number(78), scale);
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_media_scale_composes_with_the_parent_scroll_path() {
+    use super::{Output, motion_tests::{packet, test_page}, queries, step};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Media("part").frame(width: 20, height: 40).scale(0.5).anchor(.topLeading)
+        }.frame(width: 40, height: 40).offset(y: 100)
+            .scrollPath(offset: 0, at: [0, 200], y: [100, 20], scale: [1, 0.5], opacity: [1, 0.25])
+    }.fillWidth().fillHeight()"#);
+    queries::query(id, &[Input::Text("scrollPathPage"), Input::Int(200)]).unwrap();
+    assert_eq!(step(id, Some(&packet(None, None)), Output::Advance).state, crate::DONE);
+    let kinds = [Input::Int(Kind::Media as i64)];
+    let slot = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true)]).unwrap();
+    let number = |i: usize| f64::from_le_bytes(slot[i..i + 8].try_into().unwrap());
+    assert_eq!([45, 53, 61, 69, 94, 102].map(number), [-7.5, 5., 20., 40., 0.25, 0.25]);
+    let flat = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+    let number = |i: usize| f64::from_le_bytes(flat[i..i + 8].try_into().unwrap());
+    assert_eq!([25, 33, 41, 49].map(number), [0., 20., 5., 10.]);
     assert!(crate::free(id));
 }
 

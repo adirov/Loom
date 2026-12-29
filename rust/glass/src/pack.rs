@@ -32,26 +32,33 @@ impl Variant {
 }
 
 pub fn shadow_vibrancy_contribution(i: &Inputs) -> f64 {
-    if i.num(Number::ShadowOpacity) <= 0.0 {
-        0.0
-    } else {
-        i.num(Number::ShadowVibrancyContribution)
-    }
+    shadow_vibrancy(
+        i.num(Number::ShadowOpacity),
+        i.num(Number::ShadowVibrancyContribution),
+    )
+}
+
+pub fn shadow_vibrancy(opacity: f64, contribution: f64) -> f64 {
+    if opacity <= 0.0 { 0.0 } else { contribution }
 }
 
 pub fn blur_fill_opacities(i: &Inputs) -> (f64, f64, f64) {
-    let mut lighten = clamp01(i.num(Number::BlurFillLightenOpacity));
-    let mut darken = clamp01(i.num(Number::BlurFillDarkenOpacity));
+    normalized_fill(
+        i.num(Number::BlurFillLightenOpacity),
+        i.num(Number::BlurFillDarkenOpacity),
+        i.num(Number::BlurFillNormalOpacity),
+    )
+}
+
+pub fn normalized_fill(lighten: f64, darken: f64, normal: f64) -> (f64, f64, f64) {
+    let mut lighten = clamp01(lighten);
+    let mut darken = clamp01(darken);
     let sum = lighten + darken;
     if sum > 1.0 {
         lighten /= sum;
         darken /= sum;
     }
-    (
-        lighten,
-        darken,
-        clamp01(i.num(Number::BlurFillNormalOpacity)),
-    )
+    (lighten, darken, clamp01(normal))
 }
 
 fn blur_fill_enabled(i: &Inputs) -> bool {
@@ -80,7 +87,10 @@ pub fn flags(i: &Inputs) -> Variant {
 }
 
 pub fn hdr_factor(i: &Inputs, headroom: f64) -> f64 {
-    let max = i.num(Number::MaxHeadroom);
+    hdr_scale(i.num(Number::MaxHeadroom), headroom)
+}
+
+pub fn hdr_scale(max: f64, headroom: f64) -> f64 {
     if max.is_nan() || max <= 1.0000001 {
         return 1.0;
     }

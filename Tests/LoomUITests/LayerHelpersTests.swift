@@ -215,25 +215,4 @@ final class LayerHelpersTests: XCTestCase {
             }
         }
     }
-
-    func testPaintedCellRestoresTheSnapshotWithoutImplicitActions() {
-        let source = LoomLayer()
-        source.position = CGPoint(x: 13, y: -5)
-        source.bounds = CGRect(x: 3, y: 4, width: 32, height: 11)
-        let cell = LoomPaintedCell(source)
-        source.bounds = .zero
-        source.position = .zero
-        let target = LoomLayer()
-        target.animating = true
-        target.curve = .spring(response: 0.4, bounce: 0)
-        LoomLayerTransaction.begin()
-        defer { LoomLayerTransaction.commit() }
-        LoomLayerTransaction.actionsDisabled = false
-        cell.place(target, radius: 8)
-        XCTAssertEqual(target.bounds, CGRect(x: 3, y: 4, width: 32, height: 11))
-        XCTAssertEqual(target.position, CGPoint(x: 13, y: -5))
-        XCTAssertEqual(target.cornerRadius, 5.5)
-        XCTAssertTrue(target.animationKeys()?.isEmpty ?? true)
-        XCTAssertFalse(LoomLayerTransaction.actionsDisabled)
-    }
 }

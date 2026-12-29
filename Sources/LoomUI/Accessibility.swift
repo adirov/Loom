@@ -34,11 +34,7 @@ extension LoomView: LoomAccessibilityHost {
     func secretText(_ e: Element) -> String? { textSystem.secretText(for: e.style.secretText, format: e.style.secretFormat) }
 
     func shownControl(_ e: Element) -> LoomShownControl? {
-        guard rustPage?.isLive != true else { return nil }
-        switch e.renderObject {
-        case let layer as StepSliderLayer: return .step(layer.current)
-        default: return nil
-        }
+        nil
     }
 }
 

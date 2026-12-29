@@ -32,9 +32,8 @@ struct TabLens {
     }
 
     mutating func look(at time: Double) -> Look {
-        springs.start(until: time)
-        let plain = springs.frame(at: time, grid: nil), shown = springs.flexed(plain, at: time, grid: nil)
-        return Look(frame: shown, size: plain.size, optics: springs.optics(at: time, grid: nil), lift: springs.progress(at: time, grid: nil), moves: !springs.isSettled(at: time))
+        let p = springs.presentation(at: time)
+        return Look(frame: p.frame, size: p.size, optics: p.optics, lift: p.lift, moves: p.moves)
     }
 }
 

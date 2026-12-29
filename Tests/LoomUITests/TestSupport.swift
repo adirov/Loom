@@ -81,13 +81,11 @@ extension LoomUITestCase {
 }
 
 class StepSliderTestCase: LoomUITestCase {
-    var reducesMotion: Bool { false }
-
     override func setUp() {
         super.setUp()
-        let (lens, motion, reduces) = (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion, reducesMotion)
-        (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = ({ false }, { reduces })
-        addTeardownBlock { (LoomControlLens.enabled, LoomStepSliderMotion.reduceMotion) = (lens, motion) }
+        let lens = LoomControlLens.enabled
+        LoomControlLens.enabled = { false }
+        addTeardownBlock { LoomControlLens.enabled = lens }
     }
 }
 

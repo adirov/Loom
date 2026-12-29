@@ -2,15 +2,10 @@ import CLoomHost
 import Foundation
 import LoomCore
 
-enum KeyboardFocus {
-    static func stops(at e: Element) -> Bool {
-        !e.style.disabled && (Field.takes(e) || e.kind == .timePicker || e.isInteractive)
-    }
-}
-
 extension Screen {
     func tabStops(keeping current: Element?, fieldsOnly: Bool = false) -> [Element] {
-        LoomFocusTraversal.order(in: runtime, keeping: current) { !fieldsOnly && KeyboardFocus.stops(at: $0) }.filter { $0 === current || KeyboardFocus.stops(at: $0) }
+        func stops(_ e: Element) -> Bool { !e.style.disabled && (Field.takes(e) || e.kind == .timePicker || e.isInteractive) }
+        return LoomFocusTraversal.order(in: runtime, keeping: current) { !fieldsOnly && stops($0) }.filter { $0 === current || stops($0) }
     }
 
     var focusRing: (frame: CGRect, radius: CGFloat)? {
@@ -38,12 +33,14 @@ extension Screen {
 
     public func endsOwnStep() -> Bool { cancelDrag() || closeSwipes() || operate("escape") }
 
-    func takesFocusedKey(_ name: String) -> Bool { focused.map { LoomFocusedControlKey.action(for: name, on: $0) != nil || $0.kind == .segments && ["left", "right"].contains(name) } == true }
-
     func operate(_ name: String, modifiers: UInt32 = 0) -> Bool {
         guard let e = focused, hostHasFocus else { return nestedScreens.contains { $0.operate(name, modifiers: modifiers) } }
         #if LOOM_PORTABLE && !os(Android)
-        if drawsRustPage { guard takesFocusedKey(name) else { return false }; if name == "escape" || !isBusy(e) { rustKey(name, modifiers: modifiers, window: nil) }; return true }
+        if drawsRustPage {
+            guard let takes = hostedPage?.focusTakes(name) else { return true }
+            if takes { rustKey(name, modifiers: modifiers, window: nil, reserved: true) }
+            return takes
+        }
         #endif
         if e.kind == .segments, name == "left" || name == "right" {
             chooseSegment(e, right: name == "right")

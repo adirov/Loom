@@ -21,11 +21,9 @@ extension LoomView {
         for section in liveSections.live { section.view.needsLayout = true }
     }
 
-    func registerLayoutDirection() {
+    func registerLiveView() {
         LoomView.liveViews.insert(self)
-        guard isRightToLeftLayout else { return }
-        layoutEngine.rightToLeft = true
-        syncEnvironmentDirection()
+        applyLayoutDirection()
     }
 
     func syncEnvironmentDirection() {

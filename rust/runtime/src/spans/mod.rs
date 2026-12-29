@@ -5,6 +5,7 @@ pub(crate) mod ranges;
 pub(crate) mod rich;
 use crate::binary::Constants;
 use crate::model::{StringId, Value};
+use crate::span_storage::attributes::{Attribute, Events};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 use loom_text_tools::{TextEdits, TextMark};
 use std::collections::BTreeMap;
@@ -42,20 +43,7 @@ fn excluded(name: &str) -> bool {
     matches!(name, "offset" | "length" | "replacement" | "text")
 }
 
-#[derive(Default)]
-struct Style {
-    base: Option<(StringId, Value)>,
-    marks: BTreeMap<usize, (StringId, Value)>,
-}
-
-impl Style {
-    fn current(&self) -> Option<(StringId, Value)> {
-        self.marks
-            .last_key_value()
-            .map(|(_, &item)| item)
-            .or(self.base)
-    }
-}
+type Style = Attribute<(StringId, Value)>;
 
 fn styles(
     v: Values<'_>,
@@ -71,20 +59,17 @@ fn styles(
         for (&key, &item) in keys.iter().zip(values) {
             let name = v.string(key)?;
             if !excluded(name) {
-                fields.entry(name).or_default().base = Some((key, item));
+                fields.entry(name).or_default().replace((key, item));
             }
         }
     }
-    let mut events = Vec::new();
+    let mut events = Events::default();
     let mut spoiler_key = None;
     for (index, range) in ranges.iter().enumerate() {
         let Some(range) = range else { continue };
         let first = points.partition_point(|&p| p < range.start);
         let end = points.partition_point(|&p| p <= range.end) - 1;
-        if first < end {
-            events.push((first, true, index));
-            events.push((end, false, index))
-        }
+        events.mark(first, end, index);
         if merged
             && range.end > points[points.len() - 2]
             && v.truth(v.lookup(Value::Record(records[index]), "spoiler")?)?
@@ -98,8 +83,7 @@ fn styles(
             }
         }
     }
-    events.sort_unstable();
-    let mut events = events.into_iter().peekable();
+    let mut events = events.sorted().peekable();
     let mut out = Vec::with_capacity(points.len() - 1);
     let mut value_nodes = 1usize;
     for i in 0..points.len() - 1 {
@@ -113,24 +97,21 @@ fn styles(
                 if add {
                     let field = fields.entry(name).or_default();
                     if points.len() == 2 {
-                        field.base = Some((key, item));
+                        field.replace((key, item));
                     } else {
-                        field.marks.insert(index, (key, item));
+                        field.add(index, (key, item));
                     }
-                } else if let Some(field) = fields.get_mut(name) {
-                    field.marks.remove(&index);
-                    if field.marks.is_empty() && field.base.is_none() {
-                        fields.remove(name);
-                    }
+                } else if let Some(field) = fields.get_mut(name)
+                    && field.remove(index)
+                {
+                    fields.remove(name);
                 }
             }
         }
         if i + 2 == points.len()
             && let Some(key) = spoiler_key
         {
-            let field = fields.entry("spoiler").or_default();
-            field.base = Some((key, Value::Bool(true)));
-            field.marks.clear();
+            fields.entry("spoiler").or_default().replace((key, Value::Bool(true)));
         }
         value_nodes += fields.len() + 2;
         if value_nodes > 1 << 20 {

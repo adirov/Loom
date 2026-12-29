@@ -1,6 +1,10 @@
 pub mod figure;
 pub mod glyph_mask;
+pub mod letters;
+pub mod line_fit;
+pub mod line_metrics;
 pub mod paint;
+pub mod stack;
 
 use crate::{
     TableRange,
@@ -13,6 +17,53 @@ pub use loom_runtime::{
     values::Values,
 };
 
+pub struct Utf16Cursor<'a> {
+    text: &'a str,
+    units: usize,
+    bytes: usize,
+    ascii: bool,
+}
+
+impl<'a> Utf16Cursor<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self { text, units: 0, bytes: 0, ascii: text.is_ascii() }
+    }
+
+    pub fn byte(&mut self, offset: usize) -> usize {
+        if self.ascii {
+            self.bytes = offset.min(self.text.len());
+            self.units = self.bytes;
+            return self.bytes;
+        }
+        if offset < self.units {
+            self.bytes = 0;
+            self.units = 0;
+        }
+        if self.units < offset {
+            for ch in self.text[self.bytes..].chars() {
+                let next = self.units + ch.len_utf16();
+                if next > offset {
+                    break;
+                }
+                self.bytes += ch.len_utf8();
+                self.units = next;
+                if next == offset {
+                    break;
+                }
+            }
+        }
+        self.bytes
+    }
+}
+
+pub fn line_end(text: &str, start: usize, end: usize) -> usize {
+    if end > start && text.as_bytes().get(end - 1) == Some(&b'\n') {
+        end - 1
+    } else {
+        end
+    }
+}
+
 pub fn for_each_run(
     source: &str,
     runs: &[SpanRun],
@@ -21,21 +72,24 @@ pub fn for_each_run(
     if source.len() > 1 << 20 || runs.len() > crate::list::MAX_COMMANDS {
         return Err(Error::Limit);
     }
-    let mut units = 0u32;
-    let mut bytes = 0u32;
-    let mut chars = source.chars();
+    if runs.is_empty() && !source.is_empty() {
+        return visit(
+            TableRange {
+                start: 0,
+                count: source.len() as u32,
+            },
+            Value::Null,
+        );
+    }
+    let mut cursor = Utf16Cursor::new(source);
     for run in runs {
-        if run.location != units {
+        if run.location as usize != cursor.units {
             return Err(Error::Index);
         }
-        let end = units.checked_add(run.length).ok_or(Error::Index)?;
-        let start = bytes;
-        while units < end {
-            let ch = chars.next().ok_or(Error::Index)?;
-            units += ch.len_utf16() as u32;
-            bytes += ch.len_utf8() as u32;
-        }
-        if units != end {
+        let end = run.location.checked_add(run.length).ok_or(Error::Index)? as usize;
+        let start = cursor.bytes as u32;
+        let bytes = cursor.byte(end) as u32;
+        if cursor.units != end {
             return Err(Error::Index);
         }
         visit(
@@ -46,15 +100,7 @@ pub fn for_each_run(
             run.attributes,
         )?;
     }
-    if runs.is_empty() && !source.is_empty() {
-        visit(
-            TableRange {
-                start: 0,
-                count: source.len() as u32,
-            },
-            Value::Null,
-        )?;
-    } else if bytes as usize != source.len() {
+    if cursor.bytes != source.len() {
         return Err(Error::Index);
     }
     Ok(())

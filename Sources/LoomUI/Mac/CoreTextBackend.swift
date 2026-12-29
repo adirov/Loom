@@ -52,13 +52,9 @@ extension TextSystem {
     }
 
     public static func shapeAttributedText(_ text: NSAttributedString, maxWidth: CGFloat, alignment: AttributedTextAlignment, lineLimit: Int? = nil, truncation: CTLineTruncationType = .end, mode: LoomTextLineMode = .standard, vouchedKeys: Set<String> = []) -> LoomHostTextLayout? {
-        let shaped = mode == .textView
-            ? (text.length > 0 && maxWidth.isFinite && maxWidth > 0 && LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) != nil
-                ? LoomCoreTextBackend.shapeTextView(LoomCoreTextBackend.Label(storage: text), width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation) : nil)
-            : LoomCoreTextBackend.stacked(text, width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode)
-        guard let shaped else { return nil }
-        return LoomHostTextLayout(lines: shaped.lines, origins: shaped.origins, size: shaped.size, lineHeight: shaped.lineHeight,
-                                  string: text, paletteIdentity: 0, supported: true, vouchedKeys: vouchedKeys)
+        let label = LoomCoreTextBackend.Label(storage: text)
+        guard mode != .textView || (maxWidth.isFinite && maxWidth > 0 && label.firstFont != nil) else { return nil }
+        return label.host(label.stacked(width: maxWidth, lineLimit: lineLimit, alignment: alignment, truncation: truncation, mode: mode), vouchedKeys: vouchedKeys)
     }
 }
 
@@ -323,95 +319,12 @@ extension LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend {
-    struct Style {
-        private static let fromContext = kCTForegroundColorFromContextAttributeName as NSString
-        private var fields: NSDictionary
-
-        init(font: LoomFont) {
-            fields = [NSAttributedString.Key.font: font, Self.fromContext: true]
-        }
-
-        mutating func apply(_ key: TextKey, font: LoomFont) {
-            guard key.kern != 0 || key.strike || key.underline else { return }
-            let next = NSMutableDictionary(dictionary: fields)
-            LoomCoreTextBackend.applyDecorations(key, font: font) { next[$0] = $1 }
-            fields = next
-        }
-
-        var font: LoomFont? { LoomFont.attribute(fields[NSAttributedString.Key.font]) }
-
-        var plain: Bool { fields.count == 2 && fields[Self.fromContext] != nil }
-
-        func label(_ text: String) -> Label {
-            Label(storage: CFAttributedStringCreate(nil, text as CFString, fields))
-        }
-
-        func text(_ string: String) -> NSMutableAttributedString {
-            let text = NSMutableAttributedString(string: string)
-            CFAttributedStringSetAttributes(text, CFRange(location: 0, length: text.length), fields, true)
-            return text
-        }
-
-        mutating func setInk(_ index: Int?, color: CGColor?) {
-            let next = NSMutableDictionary(dictionary: fields)
-            next[Self.fromContext] = nil
-            next[LoomCoreTextBackend.colorKey] = color
-            next[LoomCoreTextBackend.inkKey] = index
-            fields = next
-        }
-
-        var hidden: CFDictionary {
-            var style = self
-            style.setInk(nil, color: .clear)
-            return CFAttributedStringGetAttributes(style.text(" "), 0, nil)
-        }
-
-        var truncationToken: CTLine {
-            let token = NSMutableDictionary(dictionary: fields)
-            token[LoomCoreTextBackend.truncationTokenKey] = true
-            return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, "…" as CFString, token))
-        }
-    }
-
-}
-
-extension LoomCoreTextBackend.Label {
-    func collectInks(_ used: inout Set<Int>, limit: Int) {
-        let key = LoomCoreTextBackend.inkKey.rawValue as CFString
-        var run = CFRange(location: 0, length: 0)
-        while run.location + run.length < length {
-            let value = CFAttributedStringGetAttribute(storage, run.location + run.length, key, &run)
-            if let index = (value as? NSNumber)?.intValue, index < limit { used.insert(index) }
-        }
-    }
-}
-
-extension LoomCoreTextBackend.Label {
-    var decorationFlags: (strikethrough: Bool, underline: Bool) {
-        let strikethroughKey = NSAttributedString.Key.strikethroughStyle.rawValue as NSString
-        let underlineKey = NSAttributedString.Key.underlineStyle.rawValue as NSString
-        var strikethrough = false
-        var underline = false
-        let length = storage.length
-        var location = 0
-        while location < length, !(strikethrough && underline) {
-            var range = CFRange(location: 0, length: 0)
-            let attributes = CFAttributedStringGetAttributes(storage, location, &range) as NSDictionary
-            if !strikethrough, attributes[strikethroughKey] != nil { strikethrough = true }
-            if !underline, attributes[underlineKey] != nil { underline = true }
-            location = max(location + 1, range.location + range.length)
-        }
-        return (strikethrough, underline)
-    }
+    static let fromContextKey = NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String)
 }
 
 extension NSMutableAttributedString {
     func applyForeground(_ color: LoomColor, in range: NSRange) {
         recolor(color.native, range)
-    }
-
-    func replaceFields(_ fields: CFDictionary, _ range: NSRange) {
-        CFAttributedStringSetAttributes(self, CFRange(location: range.location, length: range.length), fields, true)
     }
 
     func recolor(_ color: Any, _ range: NSRange) {

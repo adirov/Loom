@@ -336,3 +336,35 @@ fn bound_text_wins_and_cleared_query_is_reported() {
     assert_eq!(state.text("", ""), TextChange::None);
     assert_eq!(state.text("bob", "bob"), TextChange::None);
 }
+
+#[test]
+fn id_changes_match_membership_across_the_small_list_boundary() {
+    let mut diff = Difference::default();
+    for size in [0, 1, 32, SMALL_LIST, SMALL_LIST + 1, 137] {
+        let ids: Vec<_> = (0..size).map(|i| (i as i64 * 73) % 149 - 75).collect();
+        assert!(Difference::removed_ids(&ids, &ids).is_empty());
+        assert!(Difference::removed_ids(&ids, &[ids.as_slice(), &[91]].concat()).is_empty());
+        let mut reversed = ids.clone();
+        reversed.reverse();
+        diff.update_ids(&ids, &reversed, ids == reversed);
+        assert_eq!(diff.rearranged, size > 1);
+        assert!(diff.added.is_empty() && diff.removed.is_empty());
+        let mut duplicates = reversed.clone();
+        duplicates.extend([i64::MAX, i64::MAX]);
+        diff.update_ids(&ids, &duplicates, duplicates.starts_with(&ids));
+        assert_eq!(diff.added, [size, size + 1]);
+        assert!(!diff.rearranged);
+        let mut next = vec![i64::MIN];
+        next.extend(ids.iter().step_by(2).copied());
+        next.push(i64::MIN);
+        for (old, new) in [(&duplicates, &next), (&next, &duplicates)] {
+            let missing = |a: &[i64], b: &[i64]| a.iter().enumerate()
+                .filter_map(|(i, id)| (!b.contains(id)).then_some(i)).collect::<Vec<_>>();
+            diff.update_ids(old, new, new.starts_with(old));
+            assert_eq!(diff.added, missing(new, old));
+            assert_eq!(diff.removed, missing(old, new));
+            assert_eq!(Difference::removed_ids(old, new), diff.removed);
+            assert!(!diff.rearranged);
+        }
+    }
+}

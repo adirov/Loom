@@ -117,9 +117,7 @@ final class CacheTests: XCTestCase {
         func images() throws -> [CGImage] {
             let spinner = try XCTUnwrap(SpinnerLayer.frames(key, color: color))
             let still = try XCTUnwrap(LoomWallpaperGradient.still(size: size, colors: colors, phase: 0))
-            let transition = LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 1, duration: 0.5)
-            XCTAssertFalse(transition.isEmpty)
-            return spinner + [still] + transition
+            return spinner + [still]
         }
         let first = try images()
         XCTAssertTrue(zip(first, try images()).allSatisfy { $0 === $1 })

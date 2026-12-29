@@ -1,0 +1,9 @@
+state rows = []
+HStack(spacing: 0) {
+    ScrollView { List(spacing: 0) { for i in rows key i {
+        VStack { Rect().frame(width: 24, height: 40).id("part").pressScale(0.92).onTap {} }.frame(width: 100).id("m\(i)")
+    } } }.frame(width: 100, height: 90).id("left")
+    ScrollView { List(spacing: 0) { for i in rows key i {
+        VStack { Rect().frame(width: 24, height: 40).id("part").pressScale(0.92).onTap {} }.frame(width: 100).id("m\(i)")
+    } } }.frame(width: 100, height: 90).id("right")
+}

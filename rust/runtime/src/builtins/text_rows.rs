@@ -499,9 +499,8 @@ fn is_number_separator(text: &str) -> bool {
 
 fn visual_order(pieces: &[Piece<'_>], base_rtl: bool, has_rtl: bool) -> (Vec<usize>, Vec<u8>) {
     let n = pieces.len();
-    let mut order: Vec<usize> = (0..n).collect();
     if !has_rtl || n == 0 {
-        return (order, vec![0; n]);
+        return ((0..n).collect(), vec![0; n]);
     }
     let base_dir = if base_rtl { Bidi::R } else { Bidi::L };
     let base_level = u8::from(base_rtl);
@@ -572,21 +571,8 @@ fn visual_order(pieces: &[Piece<'_>], base_rtl: bool, has_rtl: bool) -> (Vec<usi
             break;
         }
     }
-    let max_level = levels.iter().copied().max().unwrap_or(0);
-    for level in (1..=max_level).rev() {
-        let mut i = 0;
-        while i < n {
-            if levels[order[i]] < level {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < n && levels[order[i]] >= level {
-                i += 1;
-            }
-            order[start..i].reverse();
-        }
-    }
+    let mut order = vec![0; n];
+    crate::layout::text::visual_order(&levels, &mut order);
     (order, levels)
 }
 

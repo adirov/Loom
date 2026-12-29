@@ -1,0 +1,33 @@
+state fill = nil
+state text = ""
+
+on paint(value) { fill = value }
+
+component Block() { ZStack { Spacer() }.frame(width: 100, height: 40) }
+component Row() { ZStack { Rect().fill("#204060").frame(width: 20, height: 20) }.frame(width: 100, height: 40) }
+
+VStack(spacing: 0, alignment: .leading) {
+    ZStack(alignment: .topLeading) {
+        ZStack { Text("A") }.frame(width: 40, height: 40).margin(leading: 20, top: 20)
+            .hoverColor("clear").pressColor("clear").pressOpacity(1).pressScale(1).onTap { text = "avatar" }.id("avatar")
+    }.frame(width: 100, height: 80)
+        .hoverColor("clear").pressColor("clear").pressOpacity(1).pressScale(1).onTap { text = "cover" }.id("cover")
+    Block().background(fill)
+    ZStack {
+        if text == "" { Block().background(fill).aboveNatives() }
+        TextField("Name", text: $text).frame(width: 100, height: 40).id("field")
+    }
+    ZStack(alignment: .topLeading) {
+        ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).id("scroll")
+        ZStack { Spacer() }.frame(width: 100, height: 100).background(fill)
+    }
+    ZStack { Block().hoverColor(fill) }.hoverColor("#00ff00").id("outer")
+    Row().pressColor(fill).onTap { text = "press" }.id("press")
+    Row().hoverColor(fill).onTap { text = "hover" }.id("hover")
+    Row().ripple(fill).onTap { text = "ripple" }.id("ripple")
+    Button("Go").frame(width: 100, height: 40).pressColor(fill).id("button")
+    HStack { Text("Name").pressTint(fill).id("tinted") }.frame(width: 100, height: 40).onTap { text = "tint" }
+    Block().preventsCapture()
+    Block().backface(true)
+    Button("Go").frame(width: 100, height: 40).hoverColor(fill).id("own")
+}

@@ -2,6 +2,16 @@
 @testable import LoomRenderer
 import LoomCore
 import XCTest
+import CLoomHost
+
+func paintedImages(_ names: [String], _ draw: () throws -> Void) rethrows -> [Drawn] {
+    for (index, name) in names.enumerated() { loom_host_watch_image(UInt32(index + 1), name) }
+    defer { loom_host_watch_image(0, "") }
+    try draw()
+    return (0..<UInt32.max).lazy.map(loom_host_painted_image).prefix { $0.tag != 0 }.map {
+        Drawn(name: names[Int($0.tag) - 1], alpha: $0.alpha, rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height))
+    }
+}
 
 final class ContentTransitionTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
@@ -296,19 +306,16 @@ final class ContentTransitionTests: DesktopTextTestCase {
     }
 
     private func layers(_ screen: Screen, at time: Double) -> [Drawn] {
-        var layers: [Drawn] = []
-        screen.draw { name, canvas, rect in
-            layers.append(Drawn(name: name, alpha: (canvas.alpha * 100).rounded() / 100, rect: CGRect(origin: .zero, size: rect.size)))
-            return true
-        }
-        screen.frame(screen.initialSize, scale: 1, time: time)
-        return layers
+        paintedImages(["a", "b", "wide", "tall"]) { screen.frame(screen.initialSize, scale: 1, time: time) }
+            .map { Drawn(name: $0.name, alpha: ($0.alpha * 100).rounded() / 100, rect: CGRect(origin: .zero, size: $0.rect.size)) }
     }
 
     private func image(repeated: Bool = false) throws -> Screen {
         let image = #"Image(on ? "b" : "a").crossfade(0.3, hosted: true).frame(width: 20, height: 20)"#
         let view = repeated ? "VStack { \(image) }.replicate(2, x: 30)" : image
-        return try make("state on = false\nVStack { \(view) }")
+        let screen = try make("state on = false\nVStack { \(view) }")
+        screen.images.wear(icons: nil, pictures: { ($0 == "a" ? [255, 0, 0, 255] : [0, 0, 255, 255], 1, 1) })
+        return screen
     }
 
     func testAnImageFadesToItsNewName() throws {

@@ -5,8 +5,6 @@ import XCTest
 @testable import LoomUI
 
 final class SliderDirectionTests: StepSliderTestCase {
-    override var reducesMotion: Bool { true }
-
     private func view(_ source: String, rtl: Bool) throws -> LoomView {
         let view = try loomView(source, width: 400, height: 200, encoded: true)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
@@ -133,12 +131,8 @@ final class SliderDirectionTests: StepSliderTestCase {
         }.frame(width: 400)
         """, rtl: true)
         let e = try XCTUnwrap(view.element(id: "slider"))
-        let layer = try XCTUnwrap(e.renderObject as? StepSliderLayer)
-        XCTAssertEqual(layer.transform.m11, -1)
-        XCTAssertEqual(layer.titleLayers.count, 4)
-        XCTAssertTrue(layer.titleLayers.allSatisfy { $0.transform.m11 == -1 }, "titles are flipped back so they read normally")
-        let g = try XCTUnwrap(layer.geometry)
-        let physical = view.rect(of: e).width - g.center(0)
+        XCTAssertTrue(e.style.flipsForRightToLeft)
+        let physical = view.rect(of: e).width - 30
         view.mouseDown(with: mouse(.leftMouseDown, view, e, x: physical))
         view.mouseUp(with: mouse(.leftMouseUp, view, e, x: physical))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
@@ -149,20 +143,6 @@ final class SliderDirectionTests: StepSliderTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         view.updateNow()
         XCTAssertEqual(view.runtime.value(of: "v"), .int(1), "left steps towards the last step")
-    }
-
-    func testUnevenPaddingOfAStepSliderFollowsRightToLeft() throws {
-        let view = try view("""
-        state v = 1
-        VStack {
-            StepSlider(value: v, steps: ["1h", "1d", "1w"]).padding(leading: 60, top: 12, bottom: 12, trailing: 20).fillWidth().onChange { v = newValue }.id("slider")
-        }.frame(width: 400)
-        """, rtl: true)
-        let layer = try XCTUnwrap(view.element(id: "slider")?.renderObject as? StepSliderLayer)
-        let superlayer = try XCTUnwrap(layer.superlayer)
-        let line = layer.convert(layer.accentLine.frame, to: superlayer)
-        XCTAssertEqual(line.minX - layer.frame.minX, 36, accuracy: 0.001)
-        XCTAssertEqual(layer.frame.maxX - line.maxX, 76, accuracy: 0.001)
     }
 }
 

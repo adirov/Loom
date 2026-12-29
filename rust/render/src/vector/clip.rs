@@ -145,13 +145,19 @@ impl<'a> Clips<'a> {
         let mut node = self.source.nodes[index];
         let mut opacity = 1.;
         while node.is_group {
-            index += 1;
-            if node.effect >= 0
-                || index == node.end as usize
-                || self.source.nodes[index].end != node.end
-            {
-                return Ok(None);
+            if node.effect >= 0 { return Ok(None); }
+            let mut child = None;
+            let mut next = index + 1;
+            while next < node.end as usize {
+                self.remaining = self.remaining.checked_sub(1).ok_or(Error::Limit)?;
+                let item = self.source.nodes[next];
+                let empty = item.is_group && item.effect < 0 && item.end as usize == next + 1;
+                let clipped = self.source.clips.get(item.clip as usize).is_some_and(|clip| clip.start == clip.end);
+                if !empty && !clipped && child.replace(next).is_some() { return Ok(None); }
+                next = item.end as usize;
             }
+            let Some(only) = child else { return Ok(None) };
+            index = only;
             opacity *= f64::from(node.opacity);
             node = self.source.nodes[index];
             at = affine(self.source, node.transform).then(at);

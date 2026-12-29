@@ -1,4 +1,4 @@
-use super::{Changes, Clipboard, Contents, FORMAT_LIMIT, PATIENCE, TRANSFER_TIME, locked};
+use super::{Changes, Clipboard, Contents, FORMAT_LIMIT, PATIENCE, TRANSFER_TIME, fits_within, locked};
 use crate::desktop::selection::{self, Answers, Owned};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -39,6 +39,14 @@ struct Peer {
     connection: RustConnection,
     window: Window,
     atoms: Atoms,
+}
+
+fn read_within(bytes_after: u32, limit: usize, incr: Atom, take: impl FnOnce() -> Option<(Atom, Vec<u8>)>) -> Option<Vec<u8>> {
+    if bytes_after as usize > limit {
+        return None;
+    }
+    let (kind, value) = take()?;
+    (kind != incr && value.len() <= limit).then_some(value)
 }
 
 struct Desktop {
@@ -96,7 +104,7 @@ impl Peer {
         let take = || connection.get_property(true, self.window, property, AtomEnum::ANY, 0, u32::MAX / 4).ok()?.reply().ok();
         let found = connection.get_property(false, self.window, property, AtomEnum::ANY, 0, 0).ok()?.reply().ok()?;
         if found.type_ != self.atoms.INCR {
-            return if found.bytes_after as usize <= limit { Some(take()?.value) } else { None };
+            return read_within(found.bytes_after, limit, self.atoms.INCR, || take().map(|reply| (reply.type_, reply.value)));
         }
         take()?;
         let mut received = Vec::new();
@@ -112,7 +120,7 @@ impl Peer {
             if chunk.is_empty() {
                 return Some(received);
             }
-            if received.len() + chunk.len() > limit {
+            if !fits_within(received.len(), chunk.len(), limit) {
                 return None;
             }
             received.extend(chunk);
@@ -270,7 +278,7 @@ pub fn connect(changes: Changes) -> Option<Box<dyn Clipboard>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Changes, PATIENCE, Peer, connect};
+    use super::{Changes, PATIENCE, Peer, connect, read_within};
     use safer_ffi::prelude::char_p;
     use std::{
         env, fs,
@@ -353,6 +361,24 @@ mod tests {
             }
         });
         text
+    }
+
+    #[test]
+    fn non_incr_read_rejects_post_probe_growth() {
+        let (incr, string) = (10, 31);
+        assert_eq!(read_within(4, 8, incr, || Some((string, vec![1; 8]))), Some(vec![1; 8]));
+        assert_eq!(read_within(4, 8, incr, || Some((string, vec![1; 9]))), None);
+        assert_eq!(read_within(9, 8, incr, || panic!("probe already exceeded limit")), None);
+        assert_eq!(read_within(4, 8, incr, || None), None);
+        assert_eq!(read_within(0, 0, incr, || Some((string, Vec::new()))), Some(Vec::new()));
+        assert_eq!(read_within(0, 0, incr, || Some((string, vec![1]))), None);
+    }
+
+    #[test]
+    fn non_incr_read_rejects_incr_race() {
+        let (incr, string) = (10, 31);
+        assert_eq!(read_within(4, 8, incr, || Some((incr, vec![4, 0, 0, 0]))), None);
+        assert_eq!(read_within(4, 8, incr, || Some((string, vec![4, 0, 0, 0]))), Some(vec![4, 0, 0, 0]));
     }
 
     #[test]

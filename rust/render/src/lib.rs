@@ -30,6 +30,7 @@ pub mod placement;
 pub mod planes;
 pub mod quote_bar;
 pub mod radial;
+pub mod recovery;
 pub mod runtime;
 pub mod sampling;
 pub mod stroke;

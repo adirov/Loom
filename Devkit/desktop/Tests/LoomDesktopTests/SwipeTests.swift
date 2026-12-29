@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomUI
 import XCTest
 
@@ -243,24 +243,20 @@ final class SwipeTests: ScreenTestCase {
         }
         """.write(to: file, atomically: true, encoding: .utf8)
         let screen = try Screen(Options([file.path, "--icons", icons.path, "--size", "300x200"]))
-        var drawn = CGRect.null
         now = 0
         screen.clock.uptime = { [unowned self] in self.now }
-        screen.draw { name, canvas, rect in
-            if name == "pin" { drawn = canvas.t.bounds(rect) }
-            return true
-        }
+        func drawn() throws -> CGRect { var r = screen.hostedPage?.observe([.string("rowIcon"), .string("pin")]); return try XCTUnwrap(r?.rect()) }
         pass(screen, 0)
         swipe(screen, 125, by: -100)
         pass(screen, 3)
-        let rest = drawn
+        let rest = try drawn()
         XCTAssertFalse(rest.isNull)
         screen.change(0) { $0.set("gone", .bool(true)) }
         pass(screen, 0)
         pass(screen, 0.5)
-        XCTAssertEqual(drawn.minY, rest.minY - 50, accuracy: 0.5)
+        XCTAssertEqual(try drawn().minY, rest.minY - 50, accuracy: 0.5)
         pass(screen, 1)
-        XCTAssertEqual(drawn.minY, rest.minY - 100, accuracy: 0.5)
+        XCTAssertEqual(try drawn().minY, rest.minY - 100, accuracy: 0.5)
     }
 
     func testASwipeShowsTheOptionsAndAClickRunsOneOnce() throws {
@@ -530,7 +526,8 @@ final class SwipeTests: ScreenTestCase {
         """)
         let p = CGPoint(x: 150, y: 25)
         screen.scroll(p, dx: 0, dy: -30, precise: true)
-        XCTAssertEqual(screen.scrollRouter.lockedAxis, .vertical)
+        var axis = screen.hostedPage?.observe([.string("wheelAxis")])
+        XCTAssertEqual(axis?.text(), "vertical")
 
         now += 0.01
         screen.cancelScroll()

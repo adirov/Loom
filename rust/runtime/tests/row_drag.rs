@@ -260,7 +260,7 @@ fn a_row_dragged_past_the_edge_shows_the_scroll_bar() {
     let bytes = bytes(include_str!("fixtures/row-drag-lazy.txt").trim());
     let mut list = Dragged::open(&bytes, 200., 220.);
     list.hold(50., 180.);
-    for (y, wait, shows) in [(190., 0., false), (210., 0., true), (190., 0.5, true), (191., 1., false)] {
+    for (y, wait, shows) in [(190., 0., false), (210., 0., true), (190., 0., true), (190., 0.5, true), (191., 1., false)] {
         list.wait(wait);
         list.drag(50., y);
         let snapshot = list.page.snapshot().unwrap();

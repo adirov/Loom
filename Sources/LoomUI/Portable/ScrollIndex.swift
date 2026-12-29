@@ -2,36 +2,25 @@ import Foundation
 import LoomCore
 
 struct LoomScrollIndex {
-    private struct Found { weak var element: Element? }
-    private var found: [String: Found] = [:]
-    private var missing: Set<String> = []
-    private var generation = -1, firstGeneration = -1
-    private weak var cachedFirst: Element?
+    private var found: [String?: ElementLink] = [:], missing: Set<String?> = []
+    private var generation = -1
     var live: ((String?) -> Element?)?
 
     mutating func reset() { self = LoomScrollIndex() }
+    mutating func first(in runtime: LoomRuntime) -> Element? { scroll(id: nil, in: runtime, committed: true) }
 
-    mutating func first(in runtime: LoomRuntime) -> Element? {
-        if let live { return live(nil) }
-        if firstGeneration == runtime.scrollTargetGeneration { return cachedFirst }
-        var followsLayout = false
-        let scroll = Self.find(in: runtime.root, id: nil, followsLayout: &followsLayout)
-        cachedFirst = scroll; firstGeneration = followsLayout ? -1 : runtime.scrollTargetGeneration
-        return scroll
-    }
-
-    mutating func scroll(id: String, in runtime: LoomRuntime, committed: Bool) -> Element? {
+    mutating func scroll(id: String?, in runtime: LoomRuntime, committed: Bool) -> Element? {
         if let live { return live(id) }
         if generation != runtime.scrollTargetGeneration {
             found.removeAll(keepingCapacity: true); missing.removeAll(keepingCapacity: true)
             generation = runtime.scrollTargetGeneration
-        } else if let known = found[id] {
-            if let element = known.element, element.style.id == id { return element }
-        } else if missing.contains(id) { return nil }
+        } else if let element = found[id]?.element, id == nil || element.style.id == id { return element }
+        else if missing.contains(id) { return nil }
         var followsLayout = false
         let scroll = Self.find(in: runtime.root, id: id, followsLayout: &followsLayout)
-        if followsLayout { return scroll }
-        if let scroll { found[id] = Found(element: scroll) } else if committed { missing.insert(id) }
+        if !followsLayout {
+            if let scroll { found[id] = scroll.link } else if committed { missing.insert(id) }
+        }
         return scroll
     }
 

@@ -29,16 +29,14 @@ impl Probe {
     fn read(&mut self, source: &str, remember: bool, count: usize) -> Rc<[Cluster]> {
         self.cache.lookup(source, face(), 0., remember, || {
             self.calls += 1;
-            vec![
-                Cluster {
-                    start: 0,
+            (0..count)
+                .map(|index| Cluster {
+                    start: index as u32,
                     length: 1,
                     advance: 10.,
-                    color: false
-                };
-                count
-            ]
-            .into()
+                    color: false,
+                })
+                .collect()
         })
     }
 }
@@ -61,7 +59,12 @@ fn utf8_and_every_cluster_are_charged() {
     let budget = "яa".len() + 2 * SWIFT_CLUSTER_STRIDE;
     for (limit, calls) in [(budget, 1), (budget - 1, 2)] {
         let mut p = Probe::new(limit);
-        assert_eq!(p.read("яa", true, 2), p.read("яa", true, 2));
+        let first = p.read("яa", true, 2);
+        assert_eq!(first.as_ref(), &[
+            Cluster { start: 0, length: 1, advance: 10., color: false },
+            Cluster { start: 1, length: 1, advance: 10., color: false },
+        ]);
+        assert_eq!(p.read("яa", true, 2), first);
         assert_eq!(p.calls, calls);
     }
 }
@@ -212,4 +215,84 @@ fn split_lines_keep_utf16_offsets_and_crlf_pairs() {
             );
         }
     }
+}
+
+#[test]
+fn the_host_reuses_only_a_successfully_read_paragraph() {
+    fn shape(cache: &mut Opaque<HostParagraphs>, remember: bool) -> LoomParagraphResult {
+        loom_paragraphs_shape(
+            cache,
+            c"hello".into(),
+            c".SystemUIFont".into(),
+            14.,
+            400.,
+            0,
+            0.,
+            c"".into(),
+            remember,
+        )
+    }
+
+    let mut cache = loom_paragraphs_open();
+    let first = shape(&mut cache, true);
+    assert!(first.count > 0 && first.retained && !first.reused);
+    assert!(!shape(&mut cache, true).reused);
+    assert!(!loom_paragraphs_read(&mut cache, [].as_mut_slice().into()));
+    assert!(!shape(&mut cache, true).reused);
+    let mut output = vec![Cluster::default(); first.count];
+    assert!(loom_paragraphs_read(&mut cache, output.as_mut_slice().into()));
+    assert!(shape(&mut cache, true).reused);
+    let private = shape(&mut cache, false);
+    assert!(!private.retained && !private.reused);
+    let mut other = vec![Cluster::default(); private.count];
+    assert!(loom_paragraphs_read(&mut cache, other.as_mut_slice().into()));
+    assert_eq!(output, other);
+    assert!(!shape(&mut cache, true).reused);
+    loom_paragraphs_close(cache);
+}
+
+#[test]
+fn private_paragraphs_skip_both_generations_and_clear_cluster_scratch() {
+    let borrowed = text::loom_ink_begin();
+    let mut cache = loom_paragraphs_open();
+    cache.paragraphs.lookup("hello", face(), 0., true, Rc::default);
+    for previous in [false, true] {
+        if previous {
+            cache.paragraphs.kept = std::mem::take(&mut cache.paragraphs.known);
+        }
+        let result = loom_paragraphs_shape(
+            &mut cache, c"hello".into(), c".SystemUIFont".into(), 14., 400., 0, 0., c"".into(), false,
+        );
+        assert!(result.count > 0 && !result.retained && !result.reused);
+        assert_eq!(text::loom_text_cluster(0), Cluster::default());
+        let mut output = vec![Cluster::default(); result.count];
+        assert!(loom_paragraphs_read(&mut cache, output.as_mut_slice().into()));
+        assert_eq!(output.iter().map(|c| c.length).sum::<u32>(), 5);
+        assert_eq!(loom_paragraphs_contains(&cache, c"hello".into(), false), !previous);
+        assert_eq!(loom_paragraphs_contains(&cache, c"hello".into(), true), previous);
+    }
+    loom_paragraphs_close(cache);
+    if borrowed {
+        text::loom_ink_end();
+    }
+}
+
+#[test]
+fn projected_lines_and_cuts_count_utf8_and_drop_only_the_final_lf() {
+    let line = |start, end| LoomParagraphLine { start, end, ..Default::default() };
+    let cut = |start, end, cut_start, cut_end| LoomParagraphLine {
+        start, end, cut_start, cut_end, has_cut: true,
+    };
+    let mut rows = [
+        cut(0, 7, 2, 4), line(7, 8), cut(8, 10, 8, 9), line(10, 10), cut(1, 3, 1, 2),
+    ];
+    loom_paragraphs_project(c"a😀e\u{301}\r\n\n漢\n".into(), rows.as_mut_slice().into());
+    assert_eq!(
+        rows,
+        [cut(0, 9, 1, 6), line(10, 10), cut(11, 14, 11, 14), line(15, 15), cut(1, 5, 1, 1)]
+    );
+
+    let mut rows = [line(0, 2), line(2, 3), cut(3, 20, 4, 20), line(8, 8)];
+    loom_paragraphs_project(c"a\n\nbcd\r".into(), rows.as_mut_slice().into());
+    assert_eq!(rows, [line(0, 1), line(2, 2), cut(3, 7, 4, 7), line(7, 7)]);
 }

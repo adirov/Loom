@@ -391,9 +391,10 @@ final class FlightRegistryTests: XCTestCase {
         """), context: context, frame: CGRect(x: 10, y: 15, width: 400, height: 60), trust: .app)
         let list = LoomView(document: try LoomCompiler.compile("""
         VStack { Rect().frame(width: 100, height: 30).flightTarget("send").id("existing") }.frame(width: 400, height: 200)
-        """), context: context, frame: CGRect(x: 0, y: 100, width: 400, height: 200), trust: .app)
+        """), context: context, frame: CGRect(x: 0, y: 100, width: 400, height: 200), trust: .app, layoutDirection: .leftToRight)
         viewWindow.root.addSubview(input)
         viewWindow.root.addSubview(list)
+        XCTAssertTrue(LoomView.flightViews(in: viewWindow).contains { $0 === list })
         input.updateNow()
         list.updateNow()
         let source = try XCTUnwrap(input.element(id: "field"))

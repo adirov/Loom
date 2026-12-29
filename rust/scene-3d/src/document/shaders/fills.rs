@@ -849,7 +849,7 @@ impl DocumentFills {
         } else {
             None
         };
-        if compiled.is_none() && (shader.name.as_ref() != "atlas" || atlas.is_none()) {
+        if compiled.is_none() && (shader.name.as_ref() != "atlas" || atlas.is_none() && pictures.shown[0].is_none()) {
             return None;
         }
         const RECORD_SIDE: f64 = 512.;
@@ -967,7 +967,7 @@ impl DocumentFills {
                     return None;
                 }
             }
-        } else if let Some(atlas) = atlas {
+        } else {
             let ink = shader.arguments[0];
             let tint = [ink[0] * ink[3], ink[1] * ink[3], ink[2] * ink[3], ink[3]];
             let density = [width as f32 / size32[0], height as f32 / size32[1]];
@@ -989,7 +989,10 @@ impl DocumentFills {
                                 quad.cell_rect[0] + u * quad.cell_rect[2],
                                 quad.cell_rect[1] + v * quad.cell_rect[3],
                             ];
-                            let texel = atlas.sample(uv);
+                            let texel = match atlas {
+                                Some(glyphs) => glyphs.sample(uv),
+                                None => sampled(shader, pictures, None, Image::Input0, uv, Detail::Level(0.)),
+                            };
                             let base = if tint[3] > 0. {
                                 tint.map(|ch| ch * texel[3])
                             } else {
@@ -1527,6 +1530,22 @@ mod tests {
         assert_eq!(&packed[16..20], &[0.0, 0.0, 4.0, 4.0]);
         assert_eq!(packed[24], 0.0);
         assert_eq!(atlas.sample([0.5, 0.5]), [1.0; 4]);
+    }
+
+    #[test]
+    fn an_instance_reads_the_asset_at_its_pixel_centers_without_a_glyph_sheet() {
+        use loom_runtime::display::{ShaderTexture, TextureFilter, TextureSource, TextureWrap};
+        let instance = ShaderInstance { key: None, values: [1., 0.5, 2., 1., 1., 0., 1., 0., 0., 0., 0.], cell: 0, glyph: None };
+        let input = ShaderTexture { source: TextureSource::Asset("icon".into()), wrap: TextureWrap::Clamp, filter: TextureFilter::Nearest };
+        let shader = SceneShader {
+            name: "atlas".into(), arguments: Default::default(), seconds: 0., moving: false, passes: Vec::new(),
+            blurs: Vec::new(), starts: Vec::new(), columns: 0, textures: [Some(input), None], instances: None, glyph_atlas: None,
+        };
+        let (packed, quads) = pack_instances(&[instance], None);
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 255];
+        let pictures = FillPictures { shown: [FillPicture::new(2, 1, &pixels, false), None], is_moving: false };
+        let frame = DocumentFills::draw_instances(&shader, &[], None, &packed, &quads, [2, 1], [2., 1.], None, &pictures, true).unwrap();
+        assert_eq!(frame.pixels[..], pixels);
     }
 
     #[test]

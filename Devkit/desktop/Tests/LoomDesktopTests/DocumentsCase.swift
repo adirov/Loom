@@ -131,12 +131,6 @@ class DocumentsCase: XCTestCase {
         return try Data(contentsOf: picture)
     }
 
-    func elementID(_ node: Access.Node) -> String? {
-        guard let owner = node.owner as? RustHostedPage else { return node.element.style.id }
-        var answer = node.hostedInstance.flatMap { owner.observe([.string("elementName"), .int(Int(truncatingIfNeeded: $0))]) }
-        return answer?.text()
-    }
-
     func place(_ id: String) throws -> CGRect {
         let document = try XCTUnwrap(Desktop.holder(of: id)), e = try element(id)
         return document.window(e).then(document.placement).bounds(CGRect(origin: .zero, size: e.frame.size))
@@ -147,4 +141,10 @@ class DocumentsCase: XCTestCase {
         card?.chrome?.runtime.root.forEachDescendant { if matches($0.style) { count += 1 } }
         return count
     }
+}
+
+func elementID(_ node: Access.Node) -> String? {
+    guard let owner = node.owner as? RustHostedPage else { return node.element.style.id }
+    var answer = node.hostedInstance.flatMap { owner.observe([.string("elementName"), .int(Int(truncatingIfNeeded: $0))]) }
+    return answer?.text()
 }

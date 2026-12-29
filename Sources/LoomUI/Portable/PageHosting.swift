@@ -37,19 +37,24 @@ public extension LoomView {
     func nextFocus(forward: Bool, from matches: (Element) -> Bool) -> Element? {
         guard LoomDocumentModal.allowsKeys(self) else { return nil }
         #if os(macOS) && !LOOM_PORTABLE
-        return rustPage?.nextFocus(forward: forward, from: matches)
+        let current = rustPage?.fieldIdentity(matching: matches)
         #else
-        guard let current = pageSlots.mounts.first(where: { matches($0.value.element) })?.key,
-              let next = nextTab(forward, .int(Int(truncatingIfNeeded: current))) else { return nil }
-        if let mount = pageSlots.mounts[next.id] { return mount.element }
-        guard var item = presentedPage?.observe([.string("inputTarget"), .int(next.index), next.identity]) else { return nil }
-        return readTarget(&item, node: next.node)
+        let current = pageSlots.mounts.first { matches($0.value.element) }?.key
         #endif
+        return current.flatMap { nextTab(.bool(forward), .int(Int(truncatingIfNeeded: $0)))?.element }
     }
-    internal func nextTab(_ forward: Bool, _ from: Value) -> (id: UInt64, identity: Value, index: Int, node: Int, scrolls: LoomRustReader)? {
-        guard var r = presentedPage?.observe([.string("tabStop"), .bool(forward), from]),
+    internal func nextTab(_ direction: Value, _ from: Value) -> (id: UInt64, element: Element, scrolls: LoomRustReader)? {
+        guard var r = presentedPage?.observe([.string("tabStop"), direction, from]),
               let item = r.integer(8), item != .max, let index = r.count(), let id = r.integer(8) else { return nil }
-        return (id, .int(Int(truncatingIfNeeded: id)), index, Int(item >> 32), r)
+        #if os(macOS) && !LOOM_PORTABLE
+        let mounted = rustPage?.fieldOwner(id)
+        #else
+        let mounted = pageSlots.mounts[id]?.element
+        #endif
+        if let mounted { return (id, mounted, r) }
+        guard var target = presentedPage?.observe([.string("inputTarget"), .int(index), .int(Int(truncatingIfNeeded: id))]),
+              let element = readTarget(&target, node: Int(item >> 32)) else { return nil }
+        return (id, element, r)
     }
     func isPageRoot(_ element: Element?) -> Bool { element === runtime.root }
     func dispatchLongPress(on element: Element, directInput: Bool) {

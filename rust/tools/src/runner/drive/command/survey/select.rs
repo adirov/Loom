@@ -57,7 +57,12 @@ fn git(root: &Path, argv: &[&str]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn changes(root: &Path, rev: &str, pages: &mut BTreeMap<String, PathBuf>) -> Result<(), String> {
+fn changes(
+    root: &Path,
+    rev: &str,
+    pages: &mut BTreeMap<String, PathBuf>,
+    host: bool,
+) -> Result<(), String> {
     let mut paths = git(
         root,
         &[
@@ -74,7 +79,11 @@ fn changes(root: &Path, rev: &str, pages: &mut BTreeMap<String, PathBuf>) -> Res
     paths.extend(git(root, &["ls-files", "-zo", "--exclude-standard"])?);
     if paths
         .iter()
-        .any(|s| s.contains("LoomTelegram/Resources/") || s.ends_with("/Localizable.strings"))
+        .any(|s| {
+            s.contains("LoomTelegram/Resources/")
+                || s.ends_with("/Localizable.strings")
+                || (host && s == "packages/Loom")
+        })
     {
         return Ok(());
     }
@@ -152,7 +161,7 @@ pub fn select(
             .collect();
     }
     if let Some(rev) = changed {
-        changes(root, rev, &mut pages)?
+        changes(root, rev, &mut pages, host)?
     }
     Ok(pages.into_iter().collect())
 }

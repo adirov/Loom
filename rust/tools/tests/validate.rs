@@ -146,6 +146,25 @@ fn contrast_follows_the_font_and_the_theme() {
 }
 
 #[test]
+fn contrast_uses_the_nearest_foreground_including_the_text_itself() {
+    let page = r##"VStack {
+    HStack { Text("Hidden").id("hidden") }
+    VStack {
+        Text("Readable").id("readable")
+        Text("White").color("#fff").id("white")
+    }.color("#000")
+}.color("#fff").background("#fff")"##;
+    let folder = Folder::new("validate-inherited-color", &[("row.loom", page)]);
+    assert_eq!(
+        folder.findings("row.loom"),
+        both(&[
+            "contrast | hidden | row.loom:2:14 | 1.00 below 4.5",
+            "contrast | white | row.loom:5:9 | 1.00 below 4.5",
+        ])
+    );
+}
+
+#[test]
 fn an_inset_moves_the_safe_area() {
     let folder = Folder::new("validate-field", &[("field.loom", FIELD)]);
     let at = "| field.loom:2:10 |";

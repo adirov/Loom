@@ -10,39 +10,16 @@ public enum LoomStepSliderMotion {
     package static let settle = LoomCurve(kind: .bezier(0.5, 1 + 0.4 / 3, 1, 1), duration: 0.35, delay: 0)
     public static let applyDelay: TimeInterval = 0.42
     package static let commitHold: TimeInterval = 1
-    package static let lensDuration: TimeInterval = 0.4
     public static let fade = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
-    package static let sampleTimes = (0...60).map { Double($0) / 60 }
-    fileprivate static let samples = sampleTimes.map { CGFloat(settle.progress(at: $0 * settle.duration)) }
 }
 
 public struct LoomStepSliderSettle: Equatable {
-    package struct DotTrack: Equatable {
-        package var passed: [Bool] = []
-        package var times: [Double] = [0]
-    }
-
     package let from: CGFloat
     package let to: CGFloat
     package let begin: TimeInterval
 
-    package var positions: [CGFloat] { LoomStepSliderMotion.samples.map { from + (to - from) * $0 } }
-
     package func position(at time: TimeInterval) -> CGFloat {
         from + (to - from) * CGFloat(LoomStepSliderMotion.settle.progress(at: time - begin))
-    }
-
-    package func dotTrack(_ index: Int) -> DotTrack? {
-        var track = DotTrack()
-        for (time, position) in zip(LoomStepSliderMotion.sampleTimes, positions) {
-            let passed = LoomStepSliderGeometry.isPassed(index, at: position)
-            guard track.passed.last != passed else { continue }
-            if !track.passed.isEmpty { track.times.append(time) }
-            track.passed.append(passed)
-        }
-        guard track.passed.count > 1 else { return nil }
-        track.times.append(1)
-        return track
     }
 }
 

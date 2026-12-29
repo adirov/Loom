@@ -99,6 +99,20 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(0, 10))
     }
 
+    func testReadOnlyMovementRejectsPartialSelectorsAndKeepsTheAnchor() {
+        let editor = GridEditor("one two")
+        editor.isEditable = false
+        editor.select(NSRange(3))
+        for name in ["moveRight", "moveRight:\0extra", "movepageUp:", "moveWordLeftAndModifySelection"] {
+            XCTAssertNil(editor.movement(for: name), name)
+        }
+        XCTAssertTrue(editor.send("moveToBeginningOfDocumentAndModifySelection:"))
+        XCTAssertEqual(editor.selection, NSRange(0, 3))
+        XCTAssertTrue(editor.send("moveToEndOfDocumentAndModifySelection:"))
+        XCTAssertEqual(editor.selection, NSRange(3, 4))
+        XCTAssertEqual(editor.string, "one two")
+    }
+
     func testVerticalMovementKeepsTheColumn() {
         let editor = GridEditor("abcdef\nab\nabcdef")
         editor.select(NSRange(4))

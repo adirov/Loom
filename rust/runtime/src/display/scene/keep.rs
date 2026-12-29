@@ -6,7 +6,7 @@ use crate::display::mask::MaskOperand;
 use crate::display::outline::{PathSource, Traces};
 use crate::display::theme::{Ink, Rgba};
 use crate::layout::page::PageLayout;
-use crate::layout::tree::bit;
+use crate::layout::tree::{Kind, NIL, Tree, bit};
 use crate::model::Frame;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +30,7 @@ impl Place {
 
 #[derive(Clone, Copy)]
 pub(super) struct SceneSeen {
+    rows: usize,
     pub element: u32,
     pub cmd_first: u32,
     pub cmd_end: u32,
@@ -61,6 +62,29 @@ pub(super) struct SceneSeen {
     pub place: [Place; 2],
 }
 
+impl SceneSeen {
+    fn empty(&self) -> bool {
+        self.cmd_first == self.cmd_end && self.loop_first == self.loop_end
+            && self.turn_first == self.turn_end && self.swap_first == self.swap_end
+            && self.nap_first == self.nap_end
+    }
+}
+
+pub(super) fn listing(tree: &Tree, element: u32) -> (bool, bool) {
+    let parent = |e| {
+        let mut id = tree.n(e).parent;
+        while id != NIL && matches!(tree.n(id).kind, Kind::Conditional | Kind::Bind | Kind::Group) {
+            id = tree.n(id).parent;
+        }
+        id
+    };
+    let owner = parent(element);
+    if owner == NIL { return (false, false); }
+    if tree.n(owner).kind == Kind::ForEach { return (true, false); }
+    let above = parent(owner);
+    (false, above != NIL && tree.n(above).kind == Kind::ForEach)
+}
+
 #[derive(Default)]
 pub(super) struct WrittenScene {
     pub commands: Vec<Command>,
@@ -78,6 +102,7 @@ pub(super) struct WrittenScene {
 
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
+    rows: usize,
     pub breaks: usize,
     pub wake: Option<f64>,
     pub cmd_first: u32,
@@ -88,33 +113,33 @@ pub(super) struct Mark {
     pub verb_first: u32,
     pub point_first: u32,
     pub mask_first: u32,
-    pub filters: usize,
-    pub matrices: usize,
-    pub glass_groups: usize,
-    pub glass: usize,
-    pub tabs: usize,
-    pub raised_switches: usize,
-    pub pixels: usize,
-    pub patterns: usize,
-    pub arts: usize,
-    pub letters: usize,
-    pub shaders: usize,
-    pub specks: usize,
-    pub missing: usize,
-    pub hscrolls: usize,
-    pub turn_origins: usize,
-    pub loops: usize,
-    pub fins: usize,
-    pub arcs: usize,
-    pub entering_media: usize,
-    pub unseen: usize,
-    pub moving_masks: usize,
-    pub sprite_notes: usize,
-    pub timer_events: usize,
-    pub waves_shown: usize,
-    pub scrubbers: usize,
-    pub icons: usize,
-    pub swaps: usize,
+    pub filters: u32,
+    pub matrices: u32,
+    pub glass_groups: u32,
+    pub glass: u32,
+    pub tabs: u32,
+    pub raised_switches: u32,
+    pub pixels: u32,
+    pub patterns: u32,
+    pub arts: u32,
+    pub letters: u32,
+    pub shaders: u32,
+    pub specks: u32,
+    pub missing: u32,
+    pub hscrolls: u32,
+    pub turn_origins: u32,
+    pub loops: u32,
+    pub fins: u32,
+    pub arcs: u32,
+    pub entering_media: u32,
+    pub unseen: u32,
+    pub moving_masks: u32,
+    pub sprite_notes: u32,
+    pub timer_events: u32,
+    pub waves_shown: u32,
+    pub scrubbers: u32,
+    pub icons: u32,
+    pub swaps: u32,
     pub restless: usize,
     pub naps: [u32; 2],
     pub guarded: bool,
@@ -161,10 +186,17 @@ fn shift_op(op: &mut Op, dx: f64, dy: f64) {
     frame.y += dy;
 }
 
+#[inline(always)]
+fn mark_len(length: usize) -> u32 {
+    debug_assert!(length <= u32::MAX as usize);
+    length as u32
+}
+
 impl Scene {
     pub(super) fn snapshot_mark(&self, movers: &Movers) -> Mark {
         let (verb_first, point_first) = self.traces.lens();
         Mark {
+            rows: self.retained_rows,
             breaks: self.breaks,
             wake: self.wake,
             cmd_first: self.commands.len() as u32,
@@ -175,33 +207,33 @@ impl Scene {
             verb_first,
             point_first,
             mask_first: self.masks.len() as u32,
-            filters: self.filters.len(),
-            matrices: self.matrices.len(),
-            glass_groups: self.glass_groups.len(),
-            glass: self.glass.len(),
-            tabs: self.tabs.len(),
-            raised_switches: self.raised_switches.len(),
-            pixels: self.pixels.len(),
-            patterns: self.patterns.len(),
-            arts: self.arts.len(),
-            letters: self.letters.len(),
-            shaders: self.shaders.len(),
-            specks: self.specks.len(),
-            missing: self.missing.len(),
-            hscrolls: self.hscrolls.len(),
-            turn_origins: self.turn_origins.len(),
-            loops: self.loops.len(),
-            fins: self.fins.len(),
-            arcs: self.arcs.len(),
-            entering_media: self.entering_media.len(),
-            unseen: self.exits.unseen.len(),
-            moving_masks: self.moving_masks.len(),
-            sprite_notes: self.sprite_notes.len(),
-            timer_events: self.timer_events.len(),
-            waves_shown: self.waves_shown.len(),
-            scrubbers: self.scrubbers.len(),
-            icons: self.icons.len(),
-            swaps: self.swaps.table.len(),
+            filters: mark_len(self.filters.len()),
+            matrices: mark_len(self.matrices.len()),
+            glass_groups: mark_len(self.glass_groups.len()),
+            glass: mark_len(self.glass.len()),
+            tabs: mark_len(self.tabs.len()),
+            raised_switches: mark_len(self.raised_switches.len()),
+            pixels: mark_len(self.pixels.len()),
+            patterns: mark_len(self.patterns.len()),
+            arts: mark_len(self.arts.len()),
+            letters: mark_len(self.letters.len()),
+            shaders: mark_len(self.shaders.len()),
+            specks: mark_len(self.specks.len()),
+            missing: mark_len(self.missing.len()),
+            hscrolls: mark_len(self.hscrolls.len()),
+            turn_origins: mark_len(self.turn_origins.len()),
+            loops: mark_len(self.loops.len()),
+            fins: mark_len(self.fins.len()),
+            arcs: mark_len(self.arcs.len()),
+            entering_media: mark_len(self.entering_media.len()),
+            unseen: mark_len(self.exits.unseen.len()),
+            moving_masks: mark_len(self.moving_masks.len()),
+            sprite_notes: mark_len(self.sprite_notes.len()),
+            timer_events: mark_len(self.timer_events.len()),
+            waves_shown: mark_len(self.waves_shown.len()),
+            scrubbers: mark_len(self.scrubbers.len()),
+            icons: mark_len(self.icons.len()),
+            swaps: mark_len(self.swaps.table.len()),
             restless: movers.restless,
             naps: movers.naps.count(),
             guarded: self.guarded,
@@ -231,36 +263,40 @@ impl Scene {
         content: [f64; 2],
         view: [f64; 4],
         place: [Place; 2],
+        row: bool,
     ) -> Option<u32> {
+        if row {
+            self.retained_rows = mark.rows + usize::from(self.last_spinner <= mark.breaks && self.commands.len() > mark.cmd_first as usize);
+        }
         if self.overflow || self.breaks != mark.breaks || movers.restless != mark.restless {
             return None;
         }
         let clean = self.wake == mark.wake
-            && self.fins.len() == mark.fins
-            && self.arcs.len() == mark.arcs
-            && self.filters.len() == mark.filters
-            && self.matrices.len() == mark.matrices
-            && self.glass_groups.len() == mark.glass_groups
-            && self.glass.len() == mark.glass
-            && self.tabs.len() == mark.tabs
-            && self.raised_switches.len() == mark.raised_switches
-            && self.pixels.len() == mark.pixels
-            && self.patterns.len() == mark.patterns
-            && self.arts.len() == mark.arts
-            && self.letters.len() == mark.letters
-            && self.shaders.len() == mark.shaders
-            && self.specks.len() == mark.specks
-            && self.missing.len() == mark.missing
-            && self.hscrolls.len() == mark.hscrolls
-            && self.entering_media.len() == mark.entering_media
-            && self.exits.unseen.len() == mark.unseen
-            && self.moving_masks.len() == mark.moving_masks
-            && self.sprite_notes.len() == mark.sprite_notes
-            && self.timer_events.len() == mark.timer_events
-            && self.waves_shown.len() == mark.waves_shown
-            && self.scrubbers.len() == mark.scrubbers
-            && self.icons.len() == mark.icons
-            && self.swaps.table[mark.swaps..].iter().all(|swap| swap.motion.is_none() && !swap.live)
+            && mark_len(self.fins.len()) == mark.fins
+            && mark_len(self.arcs.len()) == mark.arcs
+            && mark_len(self.filters.len()) == mark.filters
+            && mark_len(self.matrices.len()) == mark.matrices
+            && mark_len(self.glass_groups.len()) == mark.glass_groups
+            && mark_len(self.glass.len()) == mark.glass
+            && mark_len(self.tabs.len()) == mark.tabs
+            && mark_len(self.raised_switches.len()) == mark.raised_switches
+            && mark_len(self.pixels.len()) == mark.pixels
+            && mark_len(self.patterns.len()) == mark.patterns
+            && mark_len(self.arts.len()) == mark.arts
+            && mark_len(self.letters.len()) == mark.letters
+            && mark_len(self.shaders.len()) == mark.shaders
+            && mark_len(self.specks.len()) == mark.specks
+            && mark_len(self.missing.len()) == mark.missing
+            && mark_len(self.hscrolls.len()) == mark.hscrolls
+            && mark_len(self.entering_media.len()) == mark.entering_media
+            && mark_len(self.exits.unseen.len()) == mark.unseen
+            && mark_len(self.moving_masks.len()) == mark.moving_masks
+            && mark_len(self.sprite_notes.len()) == mark.sprite_notes
+            && mark_len(self.timer_events.len()) == mark.timer_events
+            && mark_len(self.waves_shown.len()) == mark.waves_shown
+            && mark_len(self.scrubbers.len()) == mark.scrubbers
+            && mark_len(self.icons.len()) == mark.icons
+            && self.swaps.table[mark.swaps as usize..].iter().all(|swap| swap.motion.is_none() && !swap.live)
             && self.guarded == mark.guarded
             && self.focused_field_seen == mark.focused_field_seen
             && self.is_pure_from(mark.cmd_first as usize);
@@ -268,9 +304,16 @@ impl Scene {
             self.breaks += 1;
             return None;
         }
+        if row && self.commands.len() == mark.cmd_first as usize
+            && self.loops.len() == mark.loops as usize && self.turn_origins.len() == mark.turn_origins as usize
+            && self.swaps.table.len() == mark.swaps as usize && mark.naps == movers.naps.count()
+        {
+            self.retained_rows = mark.rows + 1;
+        }
         let (verb_end, point_end) = self.traces.lens();
         let index = self.seen.len() as u32;
         self.seen.push(SceneSeen {
+            rows: self.retained_rows - mark.rows,
             element,
             cmd_first: mark.cmd_first,
             cmd_end: self.commands.len() as u32,
@@ -288,11 +331,11 @@ impl Scene {
             point_end,
             mask_first: mark.mask_first,
             mask_end: self.masks.len() as u32,
-            loop_first: mark.loops as u32,
+            loop_first: mark.loops,
             loop_end: self.loops.len() as u32,
-            turn_first: mark.turn_origins as u32,
+            turn_first: mark.turn_origins,
             turn_end: self.turn_origins.len() as u32,
-            swap_first: mark.swaps as u32,
+            swap_first: mark.swaps,
             swap_end: self.swaps.table.len() as u32,
             nap_first: mark.naps,
             nap_end: movers.naps.count(),
@@ -310,7 +353,16 @@ impl Scene {
         while self.pin_groups.pop_if(|group| group.0 >= at as usize).is_some() {}
         while self.raised_switches.pop_if(|switch| switch.command + 1 >= at).is_some() {}
         self.pure = 0..0;
-        while self.seen.pop_if(|seen| seen.cmd_end > at).is_some() {}
+        if self.seen.last().is_some_and(|seen| seen.cmd_end > at) {
+            let from = self.seen.partition_point(|seen| seen.cmd_end <= at);
+            if self.seen[from..].iter().all(SceneSeen::empty) {
+                for seen in &mut self.seen[from..] {
+                    (seen.cmd_first, seen.cmd_end) = (at, at);
+                }
+            } else {
+                self.seen.truncate(from);
+            }
+        }
         while self.exits.unseen.pop_if(|start| *start >= at as usize).is_some() {}
         while self.loops.pop_if(|known| known.0 >= at as usize).is_some() {}
         while self.fins.pop_if(|fins| fins.first + super::super::spinner::Fins::COUNT > at).is_some() {}
@@ -335,6 +387,11 @@ impl Scene {
             self.last.seen.clear();
         }
         self.clear();
+    }
+
+    pub(crate) fn repeat_rows(&mut self) {
+        self.replayed_rows = self.replayed_rows.saturating_add(self.retained_rows);
+        self.retained_rows += std::mem::take(&mut self.settling_rows);
     }
 
     pub fn kept_commands(&self) -> usize {
@@ -386,12 +443,19 @@ pub(super) fn keep_scene_subtree(
     let dx = content[0] - seen.content[0];
     let dy = content[1] - seen.content[1];
     let fits = |axis: usize| place[axis] != Place::Across && place[axis] == seen.place[axis];
-    let fits_x = fits(0) || dx == 0.0 && view[0] == seen.view[0] && view[2] == seen.view[2];
-    let fits_y = fits(1) || dy == 0.0 && view[1] == seen.view[1] && view[3] == seen.view[3];
-    let is_unlisted = seen.cmd_first == seen.cmd_end && !page.movers.naps.goes_on();
-    if !fits_x || !fits_y || is_unlisted {
-        return None;
+    let fits_x = fits(0) || view[0] == seen.view[0] && view[2] == seen.view[2];
+    let fits_y = fits(1) || view[1] == seen.view[1] && view[3] == seen.view[3];
+    if !fits_x || !fits_y { return None; }
+    if seen.empty() {
+        if seen.rows == 0 { return None; }
+        let index = into.seen.len() as u32;
+        let at = into.commands.len() as u32;
+        into.seen.push(SceneSeen { cmd_first: at, cmd_end: at, content, view, place, ..seen });
+        into.retained_rows += seen.rows;
+        into.replayed_rows = into.replayed_rows.saturating_add(seen.rows);
+        return Some(index);
     }
+    if seen.cmd_first == seen.cmd_end && !page.movers.naps.goes_on() { return None; }
     let loops = seen.loop_first as usize..seen.loop_end as usize;
     let turns = &into.last.turn_origins[seen.turn_first as usize..seen.turn_end as usize];
     let moves = dx != 0.0 || dy != 0.0;
@@ -552,9 +616,14 @@ pub(super) fn keep_scene_subtree(
     }
     let (verb_end, point_end) = into.traces.lens();
     into.kept += cmd_count;
-    into.kept_ranges.push(KeptRange { first: cmd_base, before: seen.cmd_first, count: cmd_count as u32 });
+    if cmd_count != 0 {
+        into.kept_ranges.push(KeptRange { first: cmd_base, before: seen.cmd_first, count: cmd_count as u32 });
+    }
     let index = into.seen.len() as u32;
+    into.retained_rows += seen.rows;
+    into.replayed_rows = into.replayed_rows.saturating_add(seen.rows);
     into.seen.push(SceneSeen {
+        rows: seen.rows,
         element: e,
         cmd_first: cmd_base,
         cmd_end: into.commands.len() as u32,

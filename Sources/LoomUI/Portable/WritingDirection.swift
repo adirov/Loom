@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -34,7 +35,7 @@ public enum LoomWritingDirection {
     }
 
     static func edge(of selection: NSRange, right: Bool, rightToLeft: Bool) -> Int {
-        right != rightToLeft ? NSMaxRange(selection) : selection.location
+        loom_editor_direction(selection.location, NSMaxRange(selection), right, rightToLeft, false).origin
     }
 }
 

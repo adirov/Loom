@@ -17,7 +17,7 @@ impl Page<'_> {
         let instances = self.session.instances();
         for (index, target) in targets.iter().enumerate() {
             let kind = instances.get(index).and_then(|node| Kind::from_code(node.kind));
-            let takes = matches!(kind, Some(Kind::TextField | Kind::SearchField | Kind::TimePicker | Kind::KeyEntry | Kind::CodeField));
+            let takes = matches!(kind, Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::KeyEntry | Kind::CodeField));
             let Some(e) = self.layout.element(index).filter(|_| takes && !target.control.disabled) else { continue };
             if self.layout.is_left_out(e, true) {
                 continue;

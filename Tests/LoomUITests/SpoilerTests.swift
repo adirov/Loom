@@ -299,12 +299,12 @@ final class SpoilerTests: XCTestCase {
         """)
         func layer(_ id: String) throws -> CALayer { try XCTUnwrap(view.element(id: id)?.renderObject as? CALayer) }
         func band(in layer: CALayer) -> CALayer? {
-            layer is LoomShimmerBandLayer ? layer : layer.sublayers?.lazy.compactMap { band(in: $0) }.first
+            layer.animation(forKey: "shimmer") != nil ? layer : layer.sublayers?.lazy.compactMap { band(in: $0) }.first
         }
         let animations = [
             try layer("shimmer").mask?.animation(forKey: LoomShimmerMask.animationKey),
             try layer("pending").mask?.animation(forKey: LoomPendingMask.animationKey),
-            try band(in: layer("skeleton"))?.animation(forKey: LoomShimmer.animationKey),
+            try band(in: layer("skeleton"))?.animation(forKey: "shimmer"),
         ]
         for animation in animations {
             XCTAssertFalse(try XCTUnwrap(animation).isRemovedOnCompletion)

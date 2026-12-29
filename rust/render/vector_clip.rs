@@ -606,6 +606,8 @@ pub(super) fn prepare<'a>(
             .map(f64::to_bits)
             .hash(&mut key);
     }
+    let unit = k * outer.magnitude();
+    unit.to_bits().hash(&mut key);
     stroke.trim.map(|t| t.map(f64::to_bits)).hash(&mut key);
     stroke.width.map(f64::to_bits).hash(&mut key);
     stroke.cap.map(|c| c as u8).hash(&mut key);
@@ -673,7 +675,7 @@ pub(super) fn prepare<'a>(
         points: &points,
         current: color,
         stroke,
-        unit: k,
+        unit,
         width,
         height,
         effects: VectorEffectBudget::new(VectorEffectBudget::WHOLE),

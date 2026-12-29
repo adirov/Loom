@@ -1,14 +1,21 @@
 use super::game_art::{image, integer, pictures, record};
-use super::{FRAME, Frame, Grid, Pen};
+use super::{Affine, Effect, FRAME, Frame, Grid, Op, Pen, Step};
 use crate::display::effects::Fields;
 use crate::model::Value;
 use loom_game::{self as game, SpriteAnimator, SpriteClip, SpriteSheet};
 use loom_scene_2d::Pixels;
+use std::sync::Arc;
+
+#[derive(Debug, PartialEq)]
+enum Atlas {
+    Embedded(Arc<Pixels>),
+    Image(Arc<str>),
+}
 
 #[derive(Debug, PartialEq)]
 pub(in crate::display) struct Sprite {
     name: String,
-    atlas: std::sync::Arc<Pixels>,
+    atlas: Atlas,
     sheet: SpriteSheet,
     clip: i64,
     automatic: bool,
@@ -127,9 +134,13 @@ impl Sprite {
         } else {
             0.
         };
+        let atlas = match fields.find("pixels").ok()? {
+            Some(Value::Null) | None if !sheet.image.is_empty() => Atlas::Image(sheet.image.as_str().into()),
+            _ => Atlas::Embedded(image(&fields)?.into()),
+        };
         Some(Self {
             name: name.to_owned(),
-            atlas: image(&fields)?.into(),
+            atlas,
             sheet,
             clip,
             automatic,
@@ -219,7 +230,21 @@ impl Sprite {
             pen.into.wake = Some(pen.into.wake.map_or(FRAME, |w| w.min(FRAME)));
         }
         let source = self.sheet.source_rect(track.animator.frame(&self.sheet));
-        pictures::sprite(frame, grid.density(), pen, id, &self.atlas, source, flip);
+        match &self.atlas {
+            Atlas::Embedded(pixels) => pictures::sprite(frame, grid.density(), pen, id, pixels, source, flip),
+            Atlas::Image(name) if source.width > 0 && source.height > 0 => {
+                let part = Frame { x: source.x as f64, y: source.y as f64, width: source.width as f64, height: source.height as f64 };
+                pen.into.breaks += 1;
+                pen.into.sprite_images.insert(pen.element, (name.clone(), part));
+                let level = pen.level();
+                if flip {
+                    pen.open(Effect::Transform(Affine::scaled(-1., 1.).then(Affine::moved(2. * frame.x + frame.width, 0.))));
+                }
+                pen.put(Step::Content(Op::Picture { frame, radius: 0. }));
+                pen.close(level);
+            }
+            Atlas::Image(_) => (),
+        }
     }
 }
 
@@ -262,11 +287,11 @@ mod tests {
         });
         Sprite {
             name: "tile".into(),
-            atlas: Pixels::new(
+            atlas: Atlas::Embedded(Pixels::new(
                 [4, 1],
                 vec![9, 8, 7, 255, 6, 5, 4, 255, 3, 2, 1, 255, 11, 12, 13, 255],
             )
-            .unwrap().into(),
+            .unwrap().into()),
             sheet: SpriteSheet::new("art", [2, 1], 2, vec![clip]),
             clip: 0,
             automatic: false,
@@ -288,6 +313,22 @@ mod tests {
             into: scene,
         };
         sprite.draw(frame, Grid::default(), InstanceId(id), Some(time), &mut pen);
+    }
+
+    #[test]
+    fn named_sheets_request_the_current_region_and_flip_at_the_sprite() {
+        let mut sprite = sprite();
+        sprite.atlas = Atlas::Image("tiles".into());
+        let mut scene = Scene::default();
+        draw(&sprite, &mut scene, 2, 0.);
+        let (name, part) = &scene.sprite_images[&0];
+        assert_eq!(&**name, "tiles");
+        assert_eq!((part.x, part.width), (0., 2.));
+        assert!(matches!(scene.commands[0].step, Step::Group { effect: Effect::Transform(_), .. }));
+        assert!(matches!(scene.commands[1].step, Step::Content(Op::Picture { .. })));
+        draw(&sprite, &mut scene, 2, 0.11);
+        assert_eq!(scene.sprite_images[&0].1.x, 2.);
+        assert!(scene.pixels.is_empty());
     }
 
     #[test]

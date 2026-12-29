@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 
 private typealias GU = MetalGlassUniforms
@@ -572,324 +573,99 @@ public struct MetalGlassColorMatrix: Equatable {
 
     public static let luma: [Double] = [0.2126, 0.7152, 0.0722]
 
-    struct Rows {
-        var first, second, third, fourth: SIMD8<Double>
-
-        init(_ first: SIMD8<Double>, _ second: SIMD8<Double>, _ third: SIMD8<Double>, _ fourth: SIMD8<Double> = SIMD8(0, 0, 0, 1, 0, 0, 0, 0)) {
-            (self.first, self.second, self.third, self.fourth) = (first, second, third, fourth)
-        }
-
-        private func mixed(_ row: SIMD8<Double>) -> SIMD8<Double> {
-            var out = SIMD8<Double>.zero
-            out += row[0] * first
-            out += row[1] * second
-            out += row[2] * third
-            out += row[3] * fourth
-            out[4] += row[4]
-            return out
-        }
-
-        func after(_ other: Rows) -> Rows {
-            Rows(mixed(other.first), mixed(other.second), mixed(other.third), mixed(other.fourth))
-        }
-    }
-
-    private static let rgbToYcc = Rows(SIMD8(0.2126, 0.7152, 0.0722, 0, 0, 0, 0, 0), SIMD8(-0.1146, -0.3854, 0.5, 0, 0.5, 0, 0, 0),
-                                       SIMD8(0.5, -0.4542, -0.0458, 0, 0.5, 0, 0, 0))
-    private static let yccToRgb = Rows(SIMD8(1, 0, 1.5748, 0, -0.7874, 0, 0, 0), SIMD8(1, -0.187324, -0.468124, 0, 0.327724, 0, 0, 0),
-                                       SIMD8(1, 1.8556, 0, 0, -0.9278, 0, 0, 0))
-
-    static func composite(white: Double, black: Double, saturation s: Double, fill: [Double]?) -> Rows {
-        let levels = Rows(SIMD8(white - black, 0, 0, 0, black, 0, 0, 0), SIMD8(0, 1, 0, 0, 0, 0, 0, 0), SIMD8(0, 0, 1, 0, 0, 0, 0, 0))
-        let grey = 0.5 - 0.5 * s
-        let sat = Rows(SIMD8(1, 0, 0, 0, 0, 0, 0, 0), SIMD8(0, s, 0, 0, grey, 0, 0, 0), SIMD8(0, 0, s, 0, grey, 0, 0, 0))
-        var t = rgbToYcc.after(levels).after(sat).after(yccToRgb)
-        if let f = fill, f.count >= 4 {
-            let a = f[3]
-            t.first *= 1 - a
-            t.second *= 1 - a
-            t.third *= 1 - a
-            t.first[4] += f[0] * a
-            t.second[4] += f[1] * a
-            t.third[4] += f[2] * a
-        }
-        return t
+    static func composite(white: Double, black: Double, saturation: Double, fill: [Double]?)
+        -> (first: SIMD8<Double>, second: SIMD8<Double>, third: SIMD8<Double>) {
+        var input = [white, black, saturation]
+        if let fill, fill.count >= 4 { input.append(contentsOf: fill.prefix(4)) }
+        var rows = [Double](repeating: 0, count: 24)
+        guard loom_glass_composite(input, input.count, &rows, 24) == LOOM_BRIDGE_DONE else { return (.zero, .zero, .zero) }
+        return (SIMD8(rows[0..<8]), SIMD8(rows[8..<16]), SIMD8(rows[16..<24]))
     }
 }
 
 public enum MetalGlassPacker {
-    static func clamp01(_ x: Double) -> Double { min(1, max(0, x)) }
-
     public static func shadowVibrancyContribution(_ i: MetalGlassInputs) -> Double {
-        i.num(.shadowOpacity) <= 0 ? 0 : i.num(.shadowVibrancyContribution)
+        loom_glass_shadow_vibrancy(i.num(.shadowOpacity), i.num(.shadowVibrancyContribution))
     }
 
     public static func blurFillOpacities(_ i: MetalGlassInputs) -> (lighten: Double, darken: Double, normal: Double) {
-        var l = clamp01(i.num(.blurFillLightenOpacity))
-        var d = clamp01(i.num(.blurFillDarkenOpacity))
-        let s = l + d
-        if s > 1 { l /= s; d /= s }
-        return (l, d, clamp01(i.num(.blurFillNormalOpacity)))
+        let v = loom_glass_blur_fill(i.num(.blurFillLightenOpacity), i.num(.blurFillDarkenOpacity), i.num(.blurFillNormalOpacity))
+        return (v.lighten, v.darken, v.normal)
     }
 
     public static func flags(_ i: MetalGlassInputs) -> MetalGlassVariant {
-        let e = i.num(.bleedOpacity) != 0 || i.num(.aberrationAmount) != 0 || shadowVibrancyContribution(i) != 0
-        let ops = [i.num(.blurOpacity0), i.num(.blurOpacity1), i.num(.blurOpacity2), i.num(.blurOpacity3)]
-        let r = i.num(.innerRefractionAmount) != 0 || i.num(.outerRefractionAmount) != 0
-            || (i.num(.blurRadius) != 0 && !(ops[0] == ops[1] && ops[1] == ops[2] && ops[2] == ops[3]))
-        let f = blurFillOpacities(i)
-        let fillEnabled = f.lighten > 0 || f.darken > 0 || f.normal > 0
-        let c = i.num(.ringShadowOpacity) != 0 || fillEnabled || i.num(.keyFillHighlightHeight) != 0
-        return MetalGlassVariant(c: c, r: r, e: e)
+        var w = GlassProgramWords(uniformCapacity: 96)
+        w.inputs(i)
+        let v = w.uniforms(LOOM_GLASS_FLAGS, count: 3)
+        return MetalGlassVariant(c: v[0] != 0, r: v[1] != 0, e: v[2] != 0)
     }
 
     public static func hdrFactor(_ i: MetalGlassInputs, headroom: Double) -> Double {
-        let mh = i.num(.maxHeadroom)
-        guard mh > 1.0000001 else { return 1 }
-        let h = min(headroom, mh)
-        return (h < 1 ? 0 : h - 1) / (mh - 1)
+        loom_glass_hdr_scale(i.num(.maxHeadroom), headroom)
     }
 
     public static func sdfArgs(_ e: MetalGlassElement) -> (arg: [Float], tr: [Float], arg2: [Float]) {
-        let s = sdf(e)
-        return ((0..<4).map { s.arg[$0] }, [1, 0, 0, 1], (0..<4).map { s.arg2[$0] })
-    }
-
-    private static func sdf(_ e: MetalGlassElement) -> (arg: SIMD4<Float>, arg2: SIMD4<Float>) {
-        let hw = e.frame[2] / 2, hh = e.frame[3] / 2
-        let r = min(max(0.01, e.cornerRadius), min(hw, hh))
-        let rr = e.continuous ? -r : r
-        func sm(_ h: Double) -> Double { rr < 0 ? clamp01((-1.528665 - h / rr) * -1.8915572) : 1 }
-        return (SIMD4(Float(hw), Float(hh), 4, Float(e.gradientOvalization)), SIMD4(Float(sm(hw)), Float(sm(hh)), Float(r), 0))
-    }
-
-    static func shadowFillAlpha(_ i: MetalGlassInputs, hdr: Double) -> Double {
-        let a = i.color("ShadowColorMatrixFillColor")?[3] ?? 0
-        let sdr = i.num(.sdrShadowOpacity)
-        return sdr > 0 ? a + sdr * (1 - hdr) : a
+        var w = GlassProgramWords(uniformCapacity: 9)
+        w.element(e)
+        let v = w.uniforms(LOOM_GLASS_SDF, count: 12)
+        return (Array(v[..<4]), Array(v[4..<8]), Array(v[8...]))
     }
 
     public static func pack(scene: MetalGlassScene, capture: MetalGlassCapture) -> [Float] {
-        let i = scene.inputs
-        var u = [Float](repeating: 0, count: GU.count)
-        func set(_ k: Int, _ v: Double) { u[k] = Float(v) }
-        let S = capture.texelsPerPoint
-        let K = S * 1.6
-        let hdr = hdrFactor(i, headroom: scene.renderOptions.headroom)
-
-        set(GU.displacement_mat + 0, S / Double(capture.width))
-        set(GU.displacement_mat + 1, 0)
-        set(GU.displacement_mat + 2, 0)
-        set(GU.displacement_mat + 3, S / Double(capture.height))
-        set(GU.inner_refraction_amount, i.num(.innerRefractionAmount))
-        set(GU.inner_refraction_inv_height, 1 / i.num(.innerRefractionHeight))
-        set(GU.outer_refraction_amount, i.num(.outerRefractionAmount))
-        set(GU.outer_refraction_inv_height, 1 / i.num(.outerRefractionHeight))
-        set(GU.refraction_threshold0, i.num(.refractionDistance0))
-        set(GU.refraction_threshold1, i.num(.refractionDistance1))
-        set(GU.blur_radius, i.num(.blurRadius) * K)
-        let bleedBlur = i.num(.bleedOpacity) > 0 ? 0.5 * i.num(.bleedBlurRadius) : 0
-        set(GU.edge_bleed_blur_radius, bleedBlur * K)
-        set(GU.edge_bleed_amount, i.num(.bleedAmount))
-        set(GU.edge_bleed_inv_height, 1 / i.num(.bleedHeight))
-        set(GU.shadow_amount, i.num(.shadowAmount))
-        set(GU.shadow_inv_height, 1 / i.num(.shadowHeight))
-        let so = i.shadowOffset ?? [0, 10]
-        set(GU.shadow_offset + 0, -so[0])
-        set(GU.shadow_offset + 1, -so[1])
-        let svc = shadowVibrancyContribution(i)
-        let shadowBlur = (i.num(.shadowOpacity) * svc) > 0 ? 0.5 * i.num(.shadowBlurRadius) : 0
-        set(GU.shadow_blur_radius, shadowBlur * K)
-        set(GU.shadow_inv_radius, 1 / i.num(.shadowRadius))
-
-        func place(_ m: MetalGlassColorMatrix.Rows, at base: Int) {
-            for (r, row) in [m.first, m.second, m.third].enumerated() {
-                for c in 0..<4 { set(base + r * 4 + c, row[c < 3 ? c : 4]) }
-            }
-        }
-        place(MetalGlassColorMatrix.composite(white: i.num(.faceColorMatrixWhite), black: i.num(.faceColorMatrixBlack),
-                                              saturation: i.num(.faceColorMatrixSaturation), fill: i.color("FaceColorMatrixFillColor")), at: GU.face_cm0)
-        place(MetalGlassColorMatrix.composite(white: i.num(.bleedColorMatrixWhite), black: i.num(.bleedColorMatrixBlack),
-                                              saturation: i.num(.bleedColorMatrixSaturation), fill: i.color("BleedColorMatrixFillColor")), at: GU.bleed_cm0)
-        let shade = shadowFillAlpha(i, hdr: hdr)
-        var shadow = i.color("ShadowColorMatrixFillColor") ?? [0, 0, 0, 0]
-        shadow[3] = shade
-        place(MetalGlassColorMatrix.composite(white: i.num(.shadowColorMatrixWhite), black: i.num(.shadowColorMatrixBlack),
-                                              saturation: i.num(.shadowColorMatrixSaturation), fill: shadow), at: GU.shadow_cm0)
-        set(GU.shadow_contribution, svc)
-        set(GU.shadow_face_opacity, shade)
-        set(GU.blur_alpha0 + 0, i.num(.blurOpacity0))
-        set(GU.blur_alpha0 + 1, i.num(.blurOpacity0) - i.num(.blurOpacity1))
-        set(GU.blur_alpha0 + 2, i.num(.blurOpacity1) - i.num(.blurOpacity2))
-        set(GU.blur_alpha0 + 3, i.num(.blurOpacity2) - i.num(.blurOpacity3))
-        set(GU.blur_dist0 + 0, i.num(.blurDistance0))
-        set(GU.blur_dist0 + 1, i.num(.blurDistance1))
-        set(GU.blur_dist0 + 2, i.num(.blurDistance2))
-        set(GU.blur_dist0 + 3, i.num(.blurDistance3))
-        set(GU.edge_bleed_dist0, i.num(.bleedDistance0))
-        set(GU.edge_bleed_dist1, i.num(.bleedDistance1))
-        set(GU.edge_bleed_opacity, clamp01(i.num(.bleedOpacity)))
-        set(GU.face_opacity, clamp01(i.num(.faceOpacity)))
-        let darken = i.num(.bleedDarkenBlend) != 0
-        set(GU.bleed_darken + 0, darken ? 1 : -1)
-        set(GU.bleed_darken + 1, darken ? 0 : 1)
-        set(GU.shadow_dist_offset, i.num(.shadowDistanceOffset))
-        set(GU.backdrop_clarity, i.num(.backdropClarity))
-        set(GU.shadow_opacity, clamp01(i.num(.shadowOpacity)))
-        set(GU.refraction_opacity, i.num(.refractionOpacity))
-        set(GU.holding_tone_opacity, i.num(.sdrHoldingToneEnabled) != 0 ? 1 - hdr : 0)
-        let g0 = i.num(.sdrGradientDistance0), g1 = i.num(.sdrGradientDistance1)
-        set(GU.sdr_shadow_dist0, g0)
-        set(GU.sdr_shadow_inv, abs(g1 - g0) < 1e-4 ? 10000 : 1 / (g1 - g0))
-        set(GU.ring_shadow_offset + 0, 0)
-        set(GU.ring_shadow_offset + 1, -i.num(.ringShadowOffset))
-        set(GU.ring_shadow_stroke_width, i.num(.ringShadowStrokeWidth))
-        set(GU.ring_shadow_radius, i.num(.ringShadowBlurRadius))
-        set(GU.ring_shadow_opacity, clamp01(i.num(.ringShadowOpacity)))
-        set(GU.ring_shadow_mask, i.num(.ringShadowMask))
-        let th = i.num(.keyFillHighlightAngle)
-        set(GU.key_fill_highlight_dir + 0, sin(th))
-        set(GU.key_fill_highlight_dir + 1, -cos(th))
-        set(GU.key_fill_highlight_height, i.num(.keyFillHighlightHeight))
-        let spread = i.num(.keyFillHighlightSpreadSDR) + (i.num(.keyFillHighlightSpread) - i.num(.keyFillHighlightSpreadSDR)) * hdr
-        set(GU.key_fill_highlight_spread, cos(spread))
-        let amt = i.num(.keyFillHighlightAmount)
-        set(GU.key_fill_highlight_amount, amt != 0 ? 1 / amt - 2 : 0)
-        let eo = i.num(.keyFillHighlightEffectOffset)
-        set(GU.key_fill_highlight_effect_offset, eo)
-        let bias = i.num(.keyFillHighlightColorBias)
-        set(GU.key_fill_highlight_color_bias, bias)
-        let f = blurFillOpacities(i)
-        let fillEnabled = f.lighten > 0 || f.darken > 0 || f.normal > 0
-        set(GU.blur_fill_blur_radius, fillEnabled ? i.num(.blurFillBlurRadius) * K : 0)
-        set(GU.blur_fill_lighten_opacity, f.lighten)
-        set(GU.blur_fill_darken_opacity, f.darken)
-        set(GU.blur_fill_normal_opacity, f.normal)
-        set(GU.aberration_amount, i.num(.aberrationAmount))
-        let phi = i.num(.aberrationAngle)
-        set(GU.aberration_dir + 0, cos(phi))
-        set(GU.aberration_dir + 1, sin(phi))
-        set(GU.inv_aberration_height, 1 / i.num(.aberrationHeight))
-        set(GU.aberration_offset, i.num(.aberrationOffset))
-        set(GU.sdr_white_value, i.num(.sdrHoldingToneWhite))
-        let clampIn = i.num(.clamp)
-        set(GU.clamp_limit, clampIn > 0 ? pow(clampIn, 1 / scene.renderOptions.targetGamma) : 0)
-        let maxLuma = i.num(.faceColorMatrixMaxLumaSDR) + (i.num(.faceColorMatrixMaxLuma) - i.num(.faceColorMatrixMaxLumaSDR)) * hdr
-        set(GU.face_color_matrix_max_luma_complement, 1 - clamp01(maxLuma))
-        set(GU.preserve_hue, i.num(.clampPreserveHue) != 0 ? 1 : 0)
-        set(GU.blur_fill_enabled, fillEnabled ? 1 : 0)
-        let h = i.num(.keyFillHighlightHeight)
-        set(GU.stroke_mode, (eo < 0 && abs(h + eo) < 0.001) ? 1 : 0)
-        set(GU.highlight_extension, eo < 0 ? 1 : 0)
-        set(GU.wants_highlight_bias_correction, bias != 0 ? 1 : 0)
-
-        let fl = flags(i)
-        set(GU.flag_c, fl.c ? 1 : 0)
-        set(GU.flag_r, fl.r ? 1 : 0)
-        set(GU.flag_e, fl.e ? 1 : 0)
-        set(GU.edr_scale, 1)
-
-        let e0 = scene.elements[0]
-        let s0 = sdf(e0)
-        for k in 0..<4 {
-            u[GU.sdf_arg + k] = s0.arg[k]
-            u[GU.sdf_arg2 + k] = s0.arg2[k]
-        }
-        set(GU.sdf_tr + 0, 1)
-        set(GU.sdf_tr + 3, 1)
-        set(GU.shape_center + 0, e0.frame[0] + e0.frame[2] / 2)
-        set(GU.shape_center + 1, e0.frame[1] + e0.frame[3] / 2)
-        set(GU.capture_origin + 0, capture.originPoints[0])
-        set(GU.capture_origin + 1, capture.originPoints[1])
-        set(GU.points_to_texels, S)
-        set(GU.device_scale, scene.scale)
-        let n = min(GU.maxElements, scene.elements.count)
-        if let X = scene.shapeTransform, X.count == 4, X[2] > 0, X[3] > 0, X[2] != 1 || X[3] != 1 {
-            for k in 0..<4 { set(GU.shape_xform + k, X[k]) }
-        }
-        set(GU.element_count, Double(n))
-        set(GU.smoothness, scene.smoothness)
-        for (i, e) in scene.elements.prefix(n).enumerated() {
-            var rest = e
-            if e.isStretched {
-                rest.frame[2] /= Double(e.stretch.width)
-                rest.frame[3] /= Double(e.stretch.height)
-            }
-            let a = sdf(rest)
-            let b = GU.elements + i * GU.elementStride
-            set(b + 0, e.frame[0] + e.frame[2] / 2)
-            set(b + 1, e.frame[1] + e.frame[3] / 2)
-            if e.isStretched {
-                set(b + 2, Double(e.stretch.width))
-                set(b + 3, Double(e.stretch.height))
-            }
-            for k in 0..<4 {
-                u[b + 4 + k] = a.arg[k]
-                u[b + 8 + k] = a.arg2[k]
-            }
-        }
-        set(GU.canvas_size + 0, scene.canvas[0])
-        set(GU.canvas_size + 1, scene.canvas[1])
-        set(GU.origin_px + 0, scene.originPx[0])
-        set(GU.origin_px + 1, scene.originPx[1])
-        for k in GU.face_cm0..<(GU.shadow_cm0 + 12) { u[k] = MetalGlassHalf.round(u[k]) }
-        for k in GU.blur_alpha0..<(GU.aberration_dir + 2) { u[k] = MetalGlassHalf.round(u[k]) }
-        return u
+        let elements = scene.elements.prefix(GU.maxElements)
+        var w = GlassProgramWords(uniformCapacity: 112 + elements.count * 9)
+        w.integer(elements.count)
+        for e in elements { w.element(e) }
+        w.inputs(scene.inputs)
+        w.components(scene.canvas, 2)
+        w.components(scene.originPx, 2)
+        w.number(scene.scale)
+        w.number(scene.smoothness)
+        w.number(scene.renderOptions.headroom)
+        w.number(scene.renderOptions.targetGamma)
+        w.optional(scene.shapeTransform?.count == 4 ? scene.shapeTransform : nil) { $0.numbers($1) }
+        w.components(capture.originPoints, 2)
+        w.integer(capture.width)
+        w.integer(capture.height)
+        w.number(capture.texelsPerPoint)
+        return w.uniforms(LOOM_GLASS_PANEL, count: GU.count)
     }
 }
 
 public enum MetalGlassTintPacker {
     public static func pack(_ t: MetalGlassTint, gamma: Double = 1, offscreen8: Bool = false) -> [Float] {
-        var v = [Float](repeating: 0, count: 36)
-        for k in 0..<min(20, t.matrix.count) { v[k] = Float(t.matrix[k]) }
-        v[20] = Float(t.clamp > 0 ? pow(t.clamp, 1 / gamma) : 0)
-        for k in 0..<3 {
-            v[22 + k] = Float(t.distances[min(k, t.distances.count - 1)])
-            v[25 + k] = Float(t.alphas[min(k, t.alphas.count - 1)])
-        }
-        v[28] = Float(t.fillOffset)
-        for k in 0..<4 { v[29 + k] = Float(t.bezier[k]) }
-        v[33] = offscreen8 ? 1 : 0
-        if offscreen8 { for k in 0...20 { v[k] = MetalGlassHalf.round(v[k]) } }
-        return v
+        var w = GlassProgramWords(uniformCapacity: 34)
+        w.tint(t)
+        w.number(gamma)
+        w.flag(offscreen8)
+        return w.uniforms(LOOM_GLASS_TINT, count: 36)
     }
 }
 
 public enum MetalGlassForegroundPacker {
     public static func pack(_ f: MetalGlassForeground, scale: Double, width: Int, height: Int) -> [Float] {
-        var v = [Float](repeating: 0, count: 22)
-        v[0] = Float(scale / Double(width)); v[3] = Float(scale / Double(height))
-        v[4] = Float(f.refractionAmount); v[5] = Float(1 / f.refractionHeight); v[6] = Float(f.refractionOffset)
-        v[7] = Float(f.aberrationAmount); v[8] = Float(1 / f.aberrationHeight); v[9] = Float(f.aberrationOffset)
-        v[10] = Float(cos(f.aberrationAngle)); v[11] = Float(sin(f.aberrationAngle))
-        v[12] = Float(f.edgeStart); v[13] = Float(f.edgeEnd)
-        v[14] = Float(min(1, max(0, f.edgeOpacityStart))); v[15] = Float(min(1, max(0, f.edgeOpacityEnd)))
-        v[16] = Float(cos(f.refractionAngle)); v[17] = Float(sin(f.refractionAngle))
-        return v
+        pack(f, scale: scale, width: width, height: height, aspect: nil)
+    }
+
+    static func values(_ f: MetalGlassForeground, scale: Double, width: Int, height: Int, aspect: Double?, content: CGRect?) -> [Float] {
+        var w = GlassProgramWords(uniformCapacity: 20)
+        w.foreground(f)
+        w.number(scale)
+        w.integer(width)
+        w.integer(height)
+        w.optional(content) { $0.rect($1) }
+        if content == nil { w.optional(aspect) { $0.number($1) } }
+        return w.uniforms(LOOM_GLASS_FOREGROUND, count: 22)
     }
 }
 
 public enum MetalGlassRimPacker {
     public static func pack(_ r: MetalGlassRim, effectOffset: Double = 0, gamma: Double = 1) -> [Float] {
-        var v = [Float](repeating: 0, count: 52)
-        for k in 0..<min(20, r.matrix.count) { v[k] = Float(r.matrix[k]) }
-        v[20] = Float(r.clamp > 0 ? pow(r.clamp, 1 / gamma) : 0)
-        v[21] = 0
-        let kH = r.keyHeight, kS = r.keySpread, kA = r.keyAngle
-        let fH = r.fillHeight, fS = r.fillSpread, fA = r.fillAngle
-        let dHS = r.diffuseHeightScale, dSS = r.diffuseSpreadScale, dAS = r.diffuseAmountScale
-        let P0 = [kH, cos(kS), 1 / r.keyAmount - 2, sin(kA)]
-        let P1 = [-cos(kA), fH, cos(fS), 1 / r.fillAmount - 2]
-        let P2 = [sin(fA), -cos(fA), r.curvature, effectOffset]
-        let P3 = [dHS * kH, cos(dSS * kS), 1 / (dAS * r.keyAmount) - 2, dHS * fH]
-        let P4 = [cos(dSS * fS), 1 / (dAS * r.fillAmount) - 2, 1, 0]
-        for (k, x) in (P0 + P1 + P2 + P3 + P4).enumerated() { v[22 + k] = Float(x) }
-        for k in 0..<4 {
-            v[42 + k] = Float(k < 3 ? r.keyColor[k] * r.keyColor[3] : r.keyColor[3])
-            v[46 + k] = Float(k < 3 ? r.fillColor[k] * r.fillColor[3] : r.fillColor[3])
-        }
-        v[50] = Float(r.opacity)
-        return v
+        var w = GlassProgramWords(uniformCapacity: 44)
+        w.rim(r)
+        w.number(effectOffset)
+        w.number(gamma)
+        return w.uniforms(LOOM_GLASS_RIM, count: 52)
     }
 }
 

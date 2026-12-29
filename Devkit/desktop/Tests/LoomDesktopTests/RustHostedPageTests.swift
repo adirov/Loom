@@ -22,7 +22,7 @@ struct HostedFrames {
     }
     private static let swiftFrames = Result { () throws -> [String: [Frame]] in
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/RustHostedPage.json.zst")
-        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 30733337))
+        let bytes = try XCTUnwrap(LoomZstandard.frames(Array(Data(contentsOf: url))[...], expected: 30966275))
         return try JSONDecoder().decode([String: [Frame]].self, from: Data(bytes))
     }
     private var frameIndex = 0
@@ -247,7 +247,10 @@ final class RustHostedPageTests: XCTestCase {
         XCTAssertEqual(screen.editorSession, session)
         screen.edit(0, session: session, range: nil, text: "文", selected: nil)
         screen.key("tab", modifiers: 0)
-        XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), session)
+        let second = try XCTUnwrap(screen.editorSession)
+        XCTAssertNotEqual(second, session)
+        screen.key("tab", modifiers: 1)
+        XCTAssertNotEqual(try XCTUnwrap(screen.editorSession), second)
         screen.edit(0, session: session, range: nil, text: "late", selected: nil)
         XCTAssertEqual(screen.runtime.value(of: "draft"), .string("a文b")); XCTAssertTrue(screen.drawsRustPage)
     }
@@ -387,6 +390,7 @@ final class RustHostedPageTests: XCTestCase {
     private func glide(_ dy: Double) -> Act { { _ = $0.glide(CGPoint(x: 150, y: 260), dx: 0, dy: dy) } }
     private func press(_ y: Double) -> Act { { $0.down(CGPoint(x: 150, y: y), button: 0, clicks: 1, modifiers: 0) } }
     private func release(_ y: Double) -> Act { { $0.up(CGPoint(x: 150, y: y), button: 0, clicks: 1, modifiers: 0) } }
+    private func tap(_ y: Double) -> [Act] { [press(y), release(y)] }
 
     private func beside(_ picture: Data) throws -> [UInt8] {
         let shown = try XCTUnwrap(TestPNG.decode(picture))
@@ -454,6 +458,16 @@ final class RustHostedPageTests: XCTestCase {
                 XCTAssertLessThanOrEqual(zip(a.rgba, b.rgba).map { abs(Int($0) - Int($1)) }.max() ?? 255, 1, "\(steps)", line: line)
             } else if !jumps { XCTAssertTrue(try rust.picture == swift.picture || movesBar && beside(rust.picture) == beside(swift.picture), "\(rows) \(steps)", line: line) }
         }
+    }
+
+    func testRowPartsAreScopedToTheListDuringPlacement() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../Tests/Fixtures/row-owners.loom")
+        let view = LoomView(document: try LoomCompiler.compile(String(contentsOf: source, encoding: .utf8)), frame: CGRect(x: 0, y: 0, width: 200, height: 90), trust: .app)
+        view.set("rows", .list((0..<60).map(Value.int)))
+        view.updateNow()
+        XCTAssertTrue(view.showsRustRows)
+        XCTAssertEqual(view.rowPart(key: .int(1), id: "part", within: "right")?.frame.minX, 138)
+        XCTAssertNil(view.rowPart(key: .int(1), id: "part"))
     }
 
     func testRowsStayBelowTheBarOfAWindowAndItsModalAsInSwift() throws {
@@ -643,9 +657,8 @@ final class RustHostedPageTests: XCTestCase {
             ScrollView(.horizontal, wheel: "horizontal") { HStack(spacing: 4) { for j in range(14) key j { Text("\\(j)").frame(width: 60, height: 50).background(last == j ? "#ff8800" : "#cce8cc").onTap { last = j; log = log + "s\\(j)," } } } }.frame(width: 280, height: 50)
         } else {
         """
-        let tap = [press(230), release(230)]
         for (first, back) in [(20.0, 30.0), (-5000, -30)] {
-            let acts = joined([wheel(0, at: 230, dx: first), wheel(0, at: 230, dx: back)], tap, [wheel(0, at: 230, dx: back / 3), lift], Array(repeating: rest, count: 30), tap, [rest])
+            let acts = joined([wheel(0, at: 230, dx: first), wheel(0, at: 230, dx: back)], tap(230), [wheel(0, at: 230, dx: back / 3), lift], Array(repeating: rest, count: 30), tap(230), [rest])
             try compareScrolling(acts, pictures: [2, 3, 4, 5, 6, 38], held: acts.count, special: special)
         }
     }
@@ -661,18 +674,16 @@ final class RustHostedPageTests: XCTestCase {
     }
 
     func testAPressWhileAListIsPulledLeavesItWhereItIs() throws {
-        let tap = [press(200), release(200)]
-        let top = joined([wheel(9), wheel(20)], tap, [lift, rest], tap, rests(6), [wheel(-300)], tap, [wheel(-20), rest])
-        let end = joined(Array(repeating: wheel(-350), count: 22), [wheel(-137), wheel(-20)], tap, [lift, rest], tap, rests(6), [wheel(300)], tap, [wheel(20), rest])
+        let top = joined([wheel(9), wheel(20)], tap(200), [lift, rest], tap(200), rests(6), [wheel(-300)], tap(200), [wheel(-20), rest])
+        let end = joined(Array(repeating: wheel(-350), count: 22), [wheel(-137), wheel(-20)], tap(200), [lift, rest], tap(200), rests(6), [wheel(300)], tap(200), [wheel(20), rest])
         for (acts, start) in [(top, 0), (end, 21)] { try compareScrolling(acts, pictures: [4, 6, 8, 10, 16].map { $0 + start }, held: acts.count) }
     }
 
     func testAPressAfterAJumpMeetsTheRowUnderItInRustAsInSwift() throws {
-        let tap = [press(200), release(200)]
         for height in ["24 + (i % 5) * 7", "20 + (i * 37 % 11) * 26"] {
-            let middle = joined([wheel(-4000)], tap, [wheel(-35)], tap, [rest, wheel(1500)], tap, [wheel(-70), rest])
+            let middle = joined([wheel(-4000)], tap(200), [wheel(-35)], tap(200), [rest, wheel(1500)], tap(200), [wheel(-70), rest])
             try compareScrolling(middle, pictures: [], held: middle.count, height: height, jumps: true)
-            let end = joined([wheel(-90000), rest], tap, [wheel(300)], tap, [wheel(-90)], tap, [rest])
+            let end = joined([wheel(-90000), rest], tap(200), [wheel(300)], tap(200), [wheel(-90)], tap(200), [rest])
             try compareScrolling(end, pictures: [], held: end.count, height: height, jumps: true)
         }
     }
@@ -703,10 +714,12 @@ final class RustHostedPageTests: XCTestCase {
     func testANotchOfTheWheelRollsAListInRustAsInSwift() throws {
         func notch(_ count: Double) -> Act { wheel(-120 * count, false) }
         func stopped(_ act: @escaping Act) -> Act { { $0.stopWheel(); act($0) } }
+        let read: Act = { $0.wakeForReading() }
         let runs: [[Act]] = [
             joined([notch(1)], rests(24), [press(200), release(200), rest]),
             joined([notch(2), rest, notch(1), rest, notch(1)], rests(24), [notch(3), rest, rest, notch(-1)], rests(24), [press(260), release(260), rest]),
             joined([notch(-1), rest, notch(100)], rests(24), [notch(2)], rests(24), [notch(-1)], rests(24)),
+            joined([notch(2)], Array(repeating: read, count: 24), [rest]),
             joined([notch(3)], rests(5), [stopped(press(200)), release(200)], rests(5), [notch(1)], rests(5), [stopped(wheel(-30)), wheel(-20)], rests(5)),
             joined([notch(3)], rests(5), [stopped { $0.key("pagedown", modifiers: 0) }], rests(120), [notch(1)], rests(5), [stopped { $0.cancelScroll() }], rests(5)),
         ]

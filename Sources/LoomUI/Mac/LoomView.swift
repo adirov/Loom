@@ -231,6 +231,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var boundFieldTexts: [ObjectIdentifier: String] = [:]
     private(set) var pressed: Element?
     public internal(set) var focused: Element?
+    var focusHandle: Value? { if let focused { rustPage?.keyIdentity(focused) } else { .null } }
     var focusAnnouncer: (LoomAccessibilityElement) -> Void = { NSAccessibility.post(element: $0, notification: .focusedUIElementChanged) }
     let focusRing: CALayer = {
         let l = CALayer()
@@ -250,11 +251,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         return layer.convert(convert(point, from: nil), from: content)
     }
-    private var knobGrab: CGPoint?, sliderPending: (id: ObjectIdentifier, fraction: Double)?, colorPickerTracking: Element?
+    private var knobGrab: CGPoint?, sliderPending: (id: ObjectIdentifier, fraction: Double)?
     var editedKeyFields: [LoomLayer] = []
     weak var keyEntryTracking: KeyEntryLayer?, tokenFieldTracking: LoomTokenizedView?, searchFieldTracking: LoomSearchField?
     var tokenFieldControls = 0, searchFieldControls = 0
-    private var stepSliderTracking: Element?
     private weak var hoveredSegments: SegmentsLayer?
     private(set) weak var hovered: Element?
     var dropSession: LoomDropSession?, dropRegistered = false
@@ -717,8 +717,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         forgetWarmRanges()
     }
 
-    private func canShapeInBackground(_ key: TextKey) -> Bool { !requiresMainThreadHostText || (key.host == nil && LoomHostText.id(key.spans) == nil) }
-
     func didBindLazyRowResources() { syncLazyRowHostTextPolicy() }
 
     public func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
@@ -895,7 +893,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         super.init(frame: frame)
         LoomAccessibilityDisplay.adopt(initialRuntime)
         adoptHostOptions(document.meta)
-        registerLayoutDirection()
+        registerLiveView()
         refreshTooltipDocument()
         renderer.hostView = self
         renderer.onMediaPlaybackEvent = { [weak self] element, event in self?.mediaPlaybackEvent(element, event) }
@@ -1323,10 +1321,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var result = flushRuntime()
         runtime.deferLazyForRust = wasDeferringLazy
         if !result.isEmpty { placedForInput = nil }
-        if let e = colorPickerTracking ?? stepSliderTracking, e.style.disabled || (runtime.hasBusy && e.isInBusySubtree) {
-            (e.renderObject as? ColorPickerLayer)?.cancelTracking()
-            (e.renderObject as? StepSliderLayer)?.cancelTracking()
-        }
         if let revealLists, reorderAnimation != nil || revealLists.differ(in: runtime) { recheckPendingMinimalReveal() }
         if var held = heldUpdate { heldUpdate = nil; held.merge(result); result = held }
         if runtime.mergeLazyRowRemovals(into: &result.removed) { result.needsLayout = true }
@@ -1475,7 +1469,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func rowRect(id: String) -> CGRect? { pageRect(id: id) }
 
-    public func rowElement(id: String, index _: Int) -> Element? { rustPage?.rowTree(id) }
+    public func rowElement(id: String, index: Int) -> Element? { rowTarget([.string("motionRow"), .string(id), .int(index)], inspect: true) }
 
     func traceSwift(_ reason: @autoclosure () -> String, _ caller: StaticString = #function) {
         #if DEBUG
@@ -2884,7 +2878,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             updateNow()
         }
         let p = convert(event.locationInWindow, from: nil)
-        if colorPickerMouseDown(p) || editorMouseDown(event, p) { return }
+        if editorMouseDown(event, p) { return }
         if rustPage?.hasJumps == true, let scroll = layerScrollTarget(at: p) { catchNavigation(scroll) }
         if !pageInput, let onHostPrimaryPointer, onHostPrimaryPointer(event, p) { return }
         pressHostedSubview(at: p)
@@ -2967,10 +2961,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             slide(e, local)
             return
         }
-        if e.kind == .stepSlider, let l: StepSliderLayer = pressLayer(e) {
-            if l.press(at: l.convert(p, from: content)) { stepSliderTracking = e }
-            return
-        }
         pressed = e
         windowPointerPress = WindowPointerPress(window: window, press: LoomPointerPress(on: e, from: event.locationInWindow, checksWindowHit: checksWindowPointer(e)))
         setPressed(e, true)
@@ -3026,10 +3016,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if keyEntryTracking == nil, textSelection.anchorElement == nil, pagePointer(6, event: event, extra: [.double(pressSlop * renderer.interfaceScale)]) != nil { return }
         prepareInput()
         if keyEntryMouseDragged(event) { return }
-        if let e = colorPickerTracking {
-            if let l = e.renderObject as? ColorPickerLayer, let hex = l.drag(to: l.convert(convert(event.locationInWindow, from: nil), from: content)) { nativeChanged(e, .string(hex)) }
-            return
-        }
         if !pageInput, let onHostPrimaryPointer, onHostPrimaryPointer(event, convert(event.locationInWindow, from: nil)) { return }
         if let hostedSubviewPress, hostedSubviewPress.isTracking {
             hostedSubviewPress.move(to: convert(event.locationInWindow, from: nil), in: self)
@@ -3058,10 +3044,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if let e = dragging, let l = e.renderObject as? CALayer {
             slide(e, sliderPoint(event.locationInWindow, in: l))
-            return
-        }
-        if let e = stepSliderTracking {
-            if let l = e.renderObject as? StepSliderLayer { l.drag(to: l.convert(p, from: content)) }
             return
         }
         if dragToggle(to: p) { return }
@@ -3097,11 +3079,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if edited { return }
         prepareInput()
-        if let e = colorPickerTracking {
-            colorPickerTracking = nil
-            if let l = e.renderObject as? ColorPickerLayer, let hex = l.release() { nativeChanged(e, .string(hex)) }
-            return
-        }
         if !pageInput, let onHostPrimaryPointer, onHostPrimaryPointer(event, convert(event.locationInWindow, from: nil)) { return }
         defer { if gestures.pinchMonitor != nil { endPinchRouting() } }
         hostedSubviewPress?.end(in: self)
@@ -3111,14 +3088,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         pressEnd(at: p)
         if layerScroll?.scrollerMouseUp(at: p) == true { return }
         endGlassPress(animated: true)
-        if let e = stepSliderTracking {
-            stepSliderTracking = nil
-            (e.renderObject as? StepSliderLayer)?.release { [weak self, weak e] index in
-                guard let self, let e, e.renderObject is StepSliderLayer else { return }
-                self.nativeChanged(e, .int(index))
-            }
-            return
-        }
         let heldSlider = dragging, heldLayer = sliderScrubLayer, grabbed = knobGrab != nil
         (knobGrab, dragging, sliderTrack, sliderScrubLayer) = (nil, nil, nil, nil)
         switch scrubState.finish(element: heldSlider, isBusy: isBusy, isAttached: isAttached, sameRow: { self.lazyRowKey(above: $0) == $1 }) {
@@ -3333,6 +3302,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     public func routeGameKey(_ event: NSEvent, down: Bool) {
+        guard !down || LoomDocumentModal.allowsKeys(self) else { return }
         if down, event.keyCode == 53 { releasePointerLock() }
         if plugins.contains(where: { down ? $0.keyDown(self, event: event) : $0.keyUp(self, event: event) }) { return }
         let name = LoomPlugins.keyName(event)
@@ -3353,13 +3323,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if event.keyCode == 53 { releasePointerLock() }
         if plugins.contains(where: { $0.keyDown(self, event: event) }) { return }
+        if rustDeferredLayout, focused != nil || event.keyCode == 48 { updateIfPending(); _ = rustPage?.tabRing() }
         let name = LoomView.keyName(event)
-        if routesKeys, let routed = name ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil), !focusTakesKey(routed),
+        if let name, focusTakesKey(name) { rustPage?.focusKey(name, repeats: event.isARepeat); return }
+        if routesKeys, let routed = name ?? (routesShortcutKeys ? LoomView.shortcutKeyName(event) : nil),
            handleTaking("key", [.string(routed), LoomView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)], directInput: (routesShortcutKeys || routed == "return" || routed == "space") && !event.isARepeat) { return }
-        if rustDeferredLayout, focused != nil || event.keyCode == 48 { updateIfPending(); _ = rustPage?.tabRing(refresh: true) }
         if focused == nil, layerScrollMotion.keyDown(event) { return }
         if event.keyCode == 48 { return moveFocus(forward: !event.modifierFlags.contains(.shift)) }
-        if let name, focusTakesKey(name) { rustPage?.focusKey(name, repeats: event.isARepeat); return }
         if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
     }
 
@@ -3518,105 +3488,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         swap(&fresh, &warm)
     }
 
-    private func warmTexts(_ fe: Element, around index: Int, viewportRows: Int) {
-        guard let row = fe.children.first else { return }
-        let id = ObjectIdentifier(fe)
-        var w = WarmState()
-        swap(&w, &warm)
-        defer { swap(&w, &warm) }
-        let slack = viewportRows / 2
-        let color = fe.effectiveForeground
-        let sameInputs = w.inputs[id].map { $0.row == ObjectIdentifier(row) && $0.version == textSystem.learnedVersion && $0.color == color } ?? false
-        if sameInputs, let range = w.ranges[id], let up = w.upTo[range], let down = w.downTo[range], up >= index + viewportRows * w.viewportsAhead(id) - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
-        let templates: [WarmTemplate]
-        if sameInputs, let cached = w.templates[id] {
-            templates = cached
-        } else {
-            let hasConditionals = runtime.rowTemplateHasConditionals(fe.node)
-            var found: [WarmTemplate] = []
-            var seen = Set<Int32>()
-            row.forEachDescendant { d in
-                guard d.locals.count == row.locals.count else { return }
-                guard !seen.contains(d.node) else { return }
-                if let x = runtime.spansExpr(of: d) {
-                    if let box = d.textLayout as? TextBox, box.wrapped, box.key.host == nil, box.width < .greatestFiniteMagnitude {
-                        textSystem.learn(d.node, box.width)
-                    }
-                    let widths = textSystem.learnedWidths(d.node)
-                    guard widths.count == 1, d.style.counter.isEmpty, d.style.secretText.isEmpty else { return }
-                    let colors = runtime.warmTextColors(of: d, in: row)
-                    guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
-                    seen.insert(d.node)
-                    found.append(WarmTemplate(node: d.node, expr: x, key: TextSystem.key(text: "", like: d), widths: widths, isSpans: true, colors: colors, inherited: (colors == nil ? d : fe).effectiveForeground ?? .token("text"), conditions: conditions))
-                    return
-                }
-                guard let x = runtime.textExpr(of: d) else { return }
-                let key = TextSystem.key(text: "", like: d)
-                guard canShapeInBackground(key) else { return }
-                guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
-                let colors = runtime.warmTextColors(of: d, in: row)
-                seen.insert(d.node)
-                found.append(WarmTemplate(node: d.node, expr: x, key: key, widths: textSystem.learnedWidths(d.node), isSpans: false, colors: colors, inherited: (colors == nil ? d : fe).effectiveForeground ?? .token("text"), conditions: conditions))
-            }
-            w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion, color)
-            w.templates[id] = found
-            templates = found
-        }
-        guard !templates.isEmpty else { return }
-        var signature: [CGFloat] = []
-        var nodes: [Int32] = []
-        for t in templates {
-            nodes.append(t.node)
-            signature += t.widths
-            signature.append(-1)
-        }
-        let rangeKey = WarmRangeKey(list: id, nodes: nodes, signature: signature, color: color)
-        if w.ranges[id] != rangeKey {
-            w.ranges[id] = rangeKey
-            let outdated = w.upTo.keys.filter { $0.list == id && $0.nodes == nodes && $0 != rangeKey }
-            for key in outdated {
-                w.upTo[key] = nil
-                w.downTo[key] = nil
-            }
-        }
-        let ahead = index + viewportRows * w.viewportsAhead(id)
-        let behind = max(0, index - viewportRows * 3)
-        let up = w.upTo[rangeKey] ?? index
-        let down = w.downTo[rangeKey] ?? index
-        var ranges: [Range<Int>] = []
-        if ahead > up { ranges.append(max(up, index)..<ahead) }
-        if behind < down { ranges.append(behind..<min(down, index)) }
-        guard !ranges.isEmpty else { return }
-        w.upTo[rangeKey] = max(up, ahead)
-        w.downTo[rangeKey] = min(down, behind)
-        var jobs: [([Value], [[Value]])] = []
-        for r in ranges { if let src = runtime.rowTextSources(fe, range: r) { jobs.append((src.slots, src.rows)) } }
-        let env = runtime.environment
-        let program = runtime.document.exprs
-        let text = textSystem
-        let generation = text.currentGeneration
-        warmQueue.async {
-            var keys: [(key: TextKey, widths: [CGFloat])] = []
-            var wrapped: [(key: TextKey, width: CGFloat)] = []
-            for (slots, rows) in jobs {
-                for locals in rows {
-                    var met: [PropValue: Bool] = [:]
-                    for t in templates {
-                        guard t.applies(slots, locals, env, program, met: &met) else { continue }
-                        guard let key = t.text(slots, locals, env, program) else { continue }
-                        if !t.isSpans {
-                            keys.append((key, t.widths))
-                        } else {
-                            for width in t.widths { wrapped.append((key, width)) }
-                        }
-                    }
-                }
-            }
-            text.warm(keys, generation: generation)
-            text.warmWrapped(wrapped, generation: generation)
-        }
-    }
-
     private var lazyGridMargin: CGFloat?
     public var lazyMargin: CGFloat = 1.5
     public var prewarmsListText: Bool = true
@@ -3691,9 +3562,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var fadesOffscreenListMoves = false
     var tracksListMoveRows: Bool { crossfadesListMoves || fadesOffscreenListMoves }
     public var listMoveBackdrop: String? { didSet { if listMoveBackdrop != oldValue { configureRowMoves() } } }
-    func configureRowMoves() { _ = runtime.pageSession?.request([.string("rowMoves"), .int(0), listMoveBackdrop.map(Value.string) ?? .null]) }
+    func configureRowMoves() { _ = runtime.pageSession?.request([.string("rowMoves"), .int(rigidListRows ? 4 : 0), listMoveBackdrop.map(Value.string) ?? .null]) }
 
-    public var rigidListRows: Bool { get { renderer.rigidListRows } set { renderer.rigidListRows = newValue } }
+    public var rigidListRows = false { didSet { if rigidListRows != oldValue { configureRowMoves() } } }
 
     private var prefetchScheduled = false, prefetchPending = false, prefetchSettled = false
     var hasPendingPrefetch: Bool { prefetchPending || prefetchScheduled }
@@ -3903,182 +3774,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if documentLiveScroll === s { reportLiveScrollStep(s, now: now) }
     }
 
-    private func settleLazyRows(prefetch: Bool = false, only: Element? = nil, excludingAnchors: Set<ObjectIdentifier> = []) -> [Element] {
-        var removed: [Element] = []
-        let alignment = minimalRevealAlignment.flatMap { $0.scroll === only ? $0 : nil }
-        (prefetchNear, prefetchPending) = (false, false)
-        let start = CACurrentMediaTime()
-        let deadline = prefetch ? start + prefetchSlice : nil
-        var speculative = 0
-        for round in 0..<32 {
-            if let deadline, round > 0, CACurrentMediaTime() > deadline {
-                prefetchPending = true
-                break
-            }
-            let t0 = CACurrentMediaTime()
-            var newlyRealized: [Element] = []
-            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative, newlyRealized: &newlyRealized) else { break }
-            let r = flushRuntime()
-            removed += r.removed
-            let t1 = CACurrentMediaTime()
-            let pins = alignment == nil ? capturePins(limit: 1, only: only, excluding: excludingAnchors) : []
-            syncRustPage(.update)
-            if rustPage?.adoptOpeningFrames() == true { placedForInput = runtime }
-            if applyPins(pins) { prefetchNear = true }
-            if let alignment, let target = alignment.nextOffset {
-                setAnchoredOffset(alignment.scroll, target)
-                prefetchNear = true
-            }
-            if placeHeldRows() { heldPositionMoved = true; prefetchNear = true }
-            if prefetch {
-                metrics.idleRealize += (t1 - t0) * 1000
-                metrics.idleLayout += (CACurrentMediaTime() - t1) * 1000
-            }
-        }
-        if lazyAppearances?.enabled == true { scheduleLazyAppearances() }
-        return removed
-    }
-
-    private func releaseOutdatedRows() -> [Element] {
-        guard !isLiveResizing, reorder == nil, pendingReveal == nil, heldRows.isEmpty else { return [] }
-        let lists = runtime.lazyForEaches.filter(OutdatedRows.mayRelease)
-        guard !lists.isEmpty else { return [] }
-        let selected = [focused, textSelection.element].compactMap { $0 }
-        var released = false
-        for rows in lists {
-            guard let list = rows.layoutParent, list.kind == .list, !list.isInactiveAlternative, rows.hiddenPage == nil, let (scroll, top) = rows.verticalListPlace,
-                  let layer = scroll.renderObject as? ScrollLayer, layer.revealFrom == nil, layer.activeTrail == nil else { continue }
-            let plan = OutdatedRows(viewport: scroll.frame.height, top: scroll.scrollOffset.y - top, margin: lazyMargin,
-                                    needsShaping: { self.textSystem.needsShaping($0) != nil },
-                                    isHeld: { row in row === rows.pinnedRow?.row || selected.contains { $0 === row || $0.isDescendant(of: row) } })
-            for index in plan.indices(in: rows) {
-                runtime.unrealize(rows, row: index)
-                released = true
-            }
-        }
-        return released ? flushRuntime().removed : []
-    }
-
-    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int, newlyRealized: inout [Element]) -> Bool {
-        var changed = false
-        let lists = runtime.lazyForEaches
-        if warm.ranges.count > lists.count || warm.inputs.count > lists.count {
-            let live = Set(lists.map { ObjectIdentifier($0) })
-            var w = WarmState()
-            swap(&w, &warm)
-            w.upTo = w.upTo.filter { live.contains($0.key.list) }
-            w.downTo = w.downTo.filter { live.contains($0.key.list) }
-            w.ranges = w.ranges.filter { live.contains($0.key) }
-            w.inputs = w.inputs.filter { live.contains($0.key) }
-            w.templates = w.templates.filter { live.contains($0.key) }
-            swap(&w, &warm)
-        }
-        for fe in lists {
-            guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount, !list.isInactiveAlternative else { continue }
-            if layoutEngine.holdsHiddenPages, fe.hiddenPage != nil { continue }
-            let horizontal = list.kind == .hlist
-            var offsetY = horizontal ? list.style.logicalPadding.leading : list.style.padding.top
-            var node = list
-            var scroller: Element?
-            while true {
-                offsetY += horizontal ? node.frame.minX : node.frame.minY
-                guard let parent = node.layoutParent else { break }
-                if parent.kind == (horizontal ? .hscroll : .scroll) { scroller = parent; break }
-                node = parent
-            }
-            let viewport = horizontal ? (scroller?.frame.width ?? bounds.width) : (scroller?.frame.height ?? bounds.height)
-            var top = (horizontal ? (scroller?.scrollOffset.x ?? 0) : (scroller?.scrollOffset.y ?? 0)) - offsetY
-            if horizontal, list.rightToLeft { top = list.frame.width - 2 * list.style.logicalPadding.leading - top - viewport }
-            let offsets = fe.rowOffsets
-            let grid = fe.isLazyGrid
-            let visibleTop = horizontal ? top : scroller.map { visibleOffsetY($0) - offsetY } ?? top
-            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly,
-               visibleTop + viewport * 2 >= 0, visibleTop <= (offsets.last ?? 0) + fe.rowHeightEstimate + viewport * 2,
-               let first = LoomRowSearch.nearest(atOrAfter: visibleTop, in: offsets) {
-                let rowsPerViewport = max(4, Int(viewport / max(1, fe.rowHeightEstimate)) * (fe.gridGeometry?.columns ?? 1))
-                warmTexts(fe, around: first, viewportRows: rowsPerViewport)
-            }
-            var pinned = -1
-            if !horizontal, fe.stickyRows != nil, let (r, _) = fe.stickyHeader(top: top + fe.stickyTopInset) {
-                pinned = r
-                if !fe.isLazyRowRealized(r), let created = runtime.realize(fe, row: r) { changed = true; prefetchNear = true; newlyRealized.append(created) }
-            }
-            var needed = LoomRowWindow(top: top, viewport: viewport, padding: lazyViewportPadding)
-            if !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
-                needed.cover(from: reach.lowerBound, to: reach.upperBound, origin: offsetY)
-            }
-            if prefetch, !horizontal, let l = scroller?.renderObject as? ScrollLayer, l.revealFrom != nil, !l.minimalRevealActive, !l.hasResiduals, !(l.content.animationKeys() ?? []).contains(where: { $0.hasPrefix(LoomRevealMotion.key) }) {
-                l.cancelReveal(keepMotion: true)
-            }
-            if !horizontal {
-                let alignedStart = minimalRevealAlignment.flatMap { $0.scroll === scroller ? $0.animationStart()?.offset : nil }
-                if let from = alignedStart ?? (scroller?.renderObject as? ScrollLayer)?.revealFrom?.y {
-                    needed.cover(from: from, to: from, origin: offsetY, margin: 0.25)
-                }
-            }
-            if !horizontal, let trail = (scroller?.renderObject as? ScrollLayer)?.activeTrail {
-                needed.cover(from: trail.lowerBound, to: trail.upperBound, origin: offsetY, margin: 0.25)
-            }
-            let first = fe.row(before: needed.lower)
-            if !heldRows.isEmpty, !horizontal, let scroller, let hold = heldRows[ObjectIdentifier(scroller)] ?? (scroller === scrollIndex.first(in: runtime) ? heldRows.first : nil),
-               hold.offset < 0, let r = hold.index, r < first, !fe.isLazyRowRealized(r), runtime.lazyIndex(of: hold.key, in: fe) == r,
-               let row = runtime.realize(fe, row: r) { newlyRealized.append(row); changed = true; prefetchNear = true }
-            var probe: Bool?
-            var probed = false
-            var i = first
-            while needed.findMissing(&i, in: fe, offsets: offsets) {
-                if probe == nil { probe = !fe.rowHeightList.contains(where: LoomRowGeometry.measured) }
-                if let created = runtime.realize(fe, row: i) { newlyRealized.append(created) }
-                changed = true
-                prefetchNear = true
-                if probe == true {
-                    probed = true
-                    break
-                }
-                i += 1
-            }
-            if probed { continue }
-            var budget = prefetch && !(rustPage?.isLive == true && layerScroll?.glide.owned == true && layerScroll?.glide.element === scroller) ? prefetchBudget : 0
-            let margin = grid ? (lazyGridMargin ?? lazyMargin) : lazyMargin
-            var ahead = LoomRowWindow(top: top, visibleTop: visibleTop, viewport: viewport, padding: margin)
-            if prefetch, !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
-                ahead.cover(from: reach.lowerBound, to: reach.upperBound, origin: offsetY, margin: 0.25)
-            }
-            if !prefetch, LoomRowWindow(top: top, viewport: viewport, padding: min(lazyRefill, margin)).misses(below: i, above: first - 1, in: fe, offsets: offsets) {
-                prefetchPending = true
-            }
-            let nearLo = top - renderer.keepMargin - viewport * 0.25, nearHi = top + viewport + renderer.keepMargin
-            func overBudget() -> Bool {
-                guard let deadline, speculative > 0, CACurrentMediaTime() > deadline else { return false }
-                prefetchPending = true
-                return true
-            }
-            let keep = needed.kept(viewports: grid ? min(lazyKeep, lazyGridKeep) : lazyKeep, slack: prefetch ? 0 : 0.5)
-            ahead.clamp(lower: offsets[fe.row(before: keep.lower)], upper: keep.upper)
-            var spread = LoomRowSpread(below: i, above: first - 1)
-            while budget > 0, let (row, isBelow) = spread.next(in: fe, offsets: offsets, within: ahead) {
-                if overBudget() { break }
-                if let created = runtime.realize(fe, row: row) { newlyRealized.append(created) }
-                budget -= 1
-                speculative += 1
-                changed = true
-                if isBelow ? offsets[row] <= nearHi || row + 1 < fe.renderedRange.upperBound : offsets[row] >= nearLo { prefetchNear = true }
-            }
-            let stale = staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: pinned, limit: prefetch ? prefetchBudget * 2 : 1)
-            if prefetch {
-                for k in stale.prefix(prefetchBudget * 2) {
-                    if overBudget() { break }
-                    runtime.unrealize(fe, row: k)
-                    speculative += 1
-                    changed = true
-                }
-            } else if !stale.isEmpty {
-                prefetchPending = true
-            }
-        }
-        return changed
-    }
-
     var spokenRowName: String {
         guard trust == .app, let policy = accessibilityRowProxyPolicy?(), let model = policy.model else { return "" }
         return policy.includes || [heldVirtualAccessibilityRowProxy, heldVisibleAccessibilityRowProxy].contains { $0?.matchesRowProxyModel(model, id: policy.id) == true } ? policy.id : ""
@@ -4093,7 +3788,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private var elementsInUse: [Element] {
-        [focusedInputElement, focused, pressed, dragging, stepSliderTracking, colorPickerTracking, reorder?.row, revealSession?.element,
+        [focusedInputElement, focused, pressed, dragging, reorder?.row, revealSession?.element,
          activeTextSearches > 0 && textSelection.hasSelection ? textSelection.element : nil].compactMap { $0 }
     }
 
@@ -4208,18 +3903,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func hitsColorPicker(_ p: CGPoint) -> Bool {
-        rustDeferredLayout ? rustPage?.fieldID(.colorPicker, at: p) != nil : colorPicker(at: p) != nil
-    }
-    private func colorPicker(at p: CGPoint) -> ColorPickerLayer? {
-        (renderer.colorPickersCount > 0 || rests(.colorPicker)) ? uncoveredControl(.colorPicker, at: p).flatMap(pressLayer) : nil
-    }
-
-    private func colorPickerMouseDown(_ p: CGPoint) -> Bool {
-        guard let l = colorPicker(at: p), let e = l.owner else { return false }
-        if e.style.disabled || isBusy(e) { l.cancelTracking(); return true }
-        colorPickerTracking = e
-        nativeChanged(e, .string(l.press(at: l.convert(p, from: content))))
-        return true
+        rustDeferredLayout && rustPage?.fieldID(.colorPicker, at: p) != nil
     }
 
     private func takeFocus(at point: CGPoint) {

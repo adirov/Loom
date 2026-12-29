@@ -415,9 +415,13 @@ def encode(name, parts):
 
 def compare_pictures():
     parts = [picture() for _ in range(40_000)] + [picture(True) for _ in range(40)]
-    compare("pictures from parts", [(b"w", data) for data in parts])
+    cases = [(b"w", data) for data in parts]
+    compare("pictures from parts", cases)
+    compare_recorded("pictures", cases)
     seeds = encode("pictures", parts)
-    compare("encoded pictures", [(b"v", data) for seed in seeds for data in (seed, seed + b"\0", *damaged(seed, 4 if len(seed) < 2000 else 40, 1))])
+    cases = [(b"v", data) for seed in seeds for data in (seed, seed + b"\0", *damaged(seed, 4 if len(seed) < 2000 else 40, 1))]
+    compare("encoded pictures", cases)
+    compare_recorded("encoded-pictures", cases)
 
 
 def compare_tables():

@@ -178,7 +178,7 @@ final class InlineEmojiTests: OpenStageTestCase {
     func testAPlayingEmojiTakesTheTintOfTheButtonBelowThePointer() throws {
         let view = try show(##"VStack { Button { Text { Span("W").emoji("play") }.font(size: 20).color("#00ff00").hoverTint("#ff0000") }.onTap {}.id("button") }.fillWidth().fillHeight()"##)
         let screen = try XCTUnwrap(view.surface as? Screen)
-        screen.painter.hoverContent = try XCTUnwrap(view.element(id: "button"))
+        screen.move(try middle(view, "button"), held: false)
         draw()
         XCTAssertEqual(source.media.map(\.tint), [LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1), LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)])
     }
@@ -252,7 +252,7 @@ final class InlineEmojiTests: OpenStageTestCase {
         view.runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0) } }
         let row = view.rect(of: try XCTUnwrap(texts.first))
         let change = {
-            XCTAssertGreaterThan(screen.painter.replayed, 0)
+            XCTAssertGreaterThan(screen.replayedRows, 0)
             media.layer.contents = Self.solid([0, 255, 0, 255])
         }
         let picture = try screenshot(after: [() -> Void](repeating: {}, count: 6) + [change])

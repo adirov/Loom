@@ -304,22 +304,24 @@ final class BusyModifierTests: LoomUITestCase {
         }.busy(pending)
         """)
         let steps = try XCTUnwrap(view.element(id: "steps"))
-        let layer = try XCTUnwrap(steps.renderObject as? StepSliderLayer)
-        var commits: [DispatchWorkItem] = []
-        layer.schedule = { commits.append($1) }
-        let geometry = try XCTUnwrap(layer.geometry)
-        let third = CGPoint(x: view.rect(of: steps).minX + geometry.center(2), y: view.rect(of: steps).minY + geometry.pressArea.midY)
+        let track = view.rect(of: steps)
+        let third = CGPoint(x: track.maxX - 30, y: track.midY + 12)
         let tabs = view.renderedFrame(try XCTUnwrap(view.element(id: "tabs")))
         for point in [third, CGPoint(x: tabs.maxX - tabs.width / 6, y: tabs.midY)] {
             view.mouseDown(with: event(view, .leftMouseDown, point))
-            XCTAssertTrue(layer.tracking || point != third)
+            if point == third { XCTAssertTrue(view.rustPress) }
             set(view, "pending", .bool(true))
             view.mouseUp(with: event(view, .leftMouseUp, point))
-            for work in commits where !work.isCancelled { work.perform() }
+            if point == third { RunLoop.current.run(until: Date().addingTimeInterval(0.6)) }
             set(view, "pending", .bool(false))
         }
         XCTAssertEqual(view.runtime.value(of: "step"), .int(0))
         XCTAssertEqual(view.runtime.value(of: "tab"), .int(0))
+        view.mouseDown(with: event(view, .leftMouseDown, third))
+        view.mouseUp(with: event(view, .leftMouseUp, third, pressure: 0))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        view.updateNow()
+        XCTAssertEqual(view.runtime.value(of: "step"), .int(2))
     }
 
     func testScriptedSelectAndMoveAreRefusedWhileBusy() throws {

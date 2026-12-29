@@ -131,8 +131,21 @@ impl Default for Pose {
     }
 }
 
+fn failure_reason(error: Error) -> &'static str {
+    match error {
+        Error::Effect | Error::SegmentsGlass => "unsupported effect",
+        Error::Geometry => "invalid geometry",
+        Error::Index => "invalid reference",
+        Error::Limit => "display limit",
+        Error::Group => "invalid group",
+        Error::Surface => "invalid surface",
+        Error::Resource => "unavailable resource",
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Omission {
+    scope: loom_render::recovery::Scope,
     at: usize,
     end: usize,
     element: u32,
@@ -166,6 +179,7 @@ pub struct Presenter {
     exits: exit_groups::Groups,
     swaps: swap_groups::Groups,
     samples: resources::Samples,
+    grouped_images: std::collections::HashSet<u32>,
     rows: [scene_batch::Rows; 2],
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
@@ -338,6 +352,7 @@ impl Presenter {
             self.swapped_media = batch.swapped_media;
         }
         if let Some(recovery) = batch.recovery { self.recovery = recovery; }
+        self.grouped_images = batch.grouped_images.into_inner();
         let mut effect_frames = batch.effect_frames;
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
         let turns = stage(|s| s.take_turns(is_refused));
@@ -505,6 +520,7 @@ struct Turn {
 }
 
 struct Batch<'a> {
+    grouped_images: std::cell::RefCell<std::collections::HashSet<u32>>,
     effect_frames: Vec<Arc<EffectFrames>>,
     vector_revision: Option<(u64, u64)>,
     kept: Option<scene_batch::KeptWalk<'a>>,
@@ -570,6 +586,7 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            grouped_images: Default::default(),
             effect_frames: Vec::new(),
             #[cfg(feature = "capture")]
             retrying: false,
@@ -928,6 +945,11 @@ impl<'a> Batch<'a> {
     }
 
     fn picture(&self, mut p: Picture, opacity: f64) -> Result<(), Error> {
+        #[cfg(feature = "capture")]
+        crate::desktop::window::painted_image(p.handle, p.image, opacity * f64::from(p.opacity));
+        if p.handle != 0 && (opacity != 1. || p.opacity != 1. || self.blend.is_some() || !stage(|s| s.can_play())) {
+            self.grouped_images.borrow_mut().insert(p.handle);
+        }
         if self.depth != 0 {
             let scale = stage(|s| f64::from(s.scale));
             p.shape = p.shape.clipped(&self.clips[..self.depth], scale);

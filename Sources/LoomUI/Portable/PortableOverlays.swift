@@ -40,14 +40,15 @@ extension LoomView {
 public extension LoomView {
     @discardableResult
     func releaseNativeControl(for element: Element) -> LoomNativeControl? {
-        let control = slots?.control(of: element)
-        return releaseNative(for: element) == nil ? nil : control
+        let item = pageSlot(element) ?? element
+        guard let control = slots?.control(of: item), releaseNative(for: item) != nil else { return nil }
+        return control
     }
 
     @discardableResult
     func adoptNative(_ control: LoomNativeControl, forElementId id: String) -> Bool {
         guard let slots else { return false }
-        let element = element(id: id)
+        let element = element(id: id).map { pageSlot($0) ?? $0 }
         slots.adopt(control, forElementId: id, element)
         guard let element else { return false }
         regain(element)

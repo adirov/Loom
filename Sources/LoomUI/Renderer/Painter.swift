@@ -169,6 +169,7 @@ public final class Painter {
     private var isSettled = true
     private var skipsContainers = false
     private var replays = false
+    var movingPictures: [UInt32: (Double) -> Double?] = [:]
     var reusesRows = true
     var reusesChildren = true
     var restsDirectly = true
@@ -314,9 +315,9 @@ public final class Painter {
         if let wait = refused(draw) { wait > 0 ? pace(wait) : again(1.0 / 60) }
     }
 
-    func refused(_ draw: @escaping (Double) -> Double?) -> Double? {
-        loom_part_begin()
-        let wait = draw(0), part = loom_part_end(wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
+    func refused(_ draw: @escaping (Double) -> Double?, picture: UInt32 = 0) -> Double? {
+        if picture == 0 { loom_part_begin() }
+        let wait = draw(0), part = loom_part_image(picture, wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
         guard let wait, part > 0 else { return wait }
         RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
         spoil()

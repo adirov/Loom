@@ -109,7 +109,7 @@ impl VectorEffectBudget {
     }
 }
 
-pub(crate) fn pack(effects: &[VectorEffect], nodes: &[Node]) -> Vec<f32> {
+pub(crate) fn pack(effects: &[VectorEffect], nodes: impl Iterator<Item = Node> + Clone) -> Vec<f32> {
     let mut out = vec![effects.len() as f32];
     for effect in effects {
         let flags = u8::from(effect.is_linear) | u8::from(effect.draws_source) << 1;
@@ -123,7 +123,7 @@ pub(crate) fn pack(effects: &[VectorEffect], nodes: &[Node]) -> Vec<f32> {
             out.extend([shadow.blur, high as f32, low as f32, kind.into()]);
         }
     }
-    let used = || nodes.iter().enumerate().filter(|(_, node)| node.effect >= 0);
+    let used = || nodes.clone().enumerate().filter(|(_, node)| node.effect >= 0);
     out.push(used().count() as f32);
     out.extend(used().flat_map(|(index, node)| [index as f32, node.effect as f32]));
     out.push(out.len() as f32);

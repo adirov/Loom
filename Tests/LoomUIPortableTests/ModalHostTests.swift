@@ -195,7 +195,8 @@ final class ModalHostTests: XCTestCase {
 
     private func present(_ traits: ModalTraits? = nil, size: CGSize = CGSize(width: 300, height: 200), appear: LoomModalAppear = .bottomToCenter, animated: Bool = false,
                          key: String? = nil, source: Surface? = nil, snapshot: (image: String, screenRect: CGRect)? = nil, overlay: Overlay? = nil,
-                         prepare: @escaping (Modal) -> Void = { _ in }) -> Modal {
+                         in host: Surface? = nil, prepare: @escaping (Modal) -> Void = { _ in }) -> Modal {
+        let parent = host ?? self.parent
         let presentation = ModalPresentation<Surface>(traits: traits ?? self.traits(), appear: appear, animated: animated, key: key,
                                                               source: source.map { source in { [weak source] in source } }, snapshot: snapshot)
         return Modal.present(presentation, in: parent, overlay: overlay) { [parent] traits in
@@ -301,7 +302,7 @@ final class ModalHostTests: XCTestCase {
     func testAVisualEffectIsTheRootAndHidesTheDim() {
         let modal = present(traits { $0.visualEffect = true }, appear: .animateBackground, animated: true)
         XCTAssertTrue(parent.children.last === modal.effect)
-        XCTAssertNil(modal.dimAlpha)
+        XCTAssertEqual(modal.backdrop, ["attached": true, "full": false, "blur": true, "alpha": 0.6])
         XCTAssertEqual(modal.effect.map(animations), [ModalLayerAnimation.fade(from: 0, to: 1, duration: 0.2)])
     }
 
@@ -316,6 +317,42 @@ final class ModalHostTests: XCTestCase {
         XCTAssertNil(first.handover)
         third.dismiss(.after(0))
         XCTAssertEqual(Array(first.log.suffix(2)), ["dim false 0.0", "dim true 0.0"])
+    }
+
+    func testOnlyTheLastOpenDimmingModalOfAWindowOwnsTheDim() {
+        let lower = present(), elsewhere = present(in: Surface(CGRect(x: 0, y: 0, width: 500, height: 400), window: Window()))
+        let upper = present(traits { $0.dimAlpha = 0.3 }, animated: true)
+        XCTAssertEqual(lower.log, ["dim false 0.15"])
+        XCTAssertEqual(lower.handover?.alphas.last ?? 0, 1 - 0.4 / 0.7, accuracy: 1e-12)
+        let clear = present(traits { $0.dimAlpha = nil }, animated: true)
+        clear.dismiss()
+        XCTAssertEqual(lower.log + upper.log, ["dim false 0.15"])
+        elsewhere.dismiss()
+        upper.dismiss()
+        XCTAssertEqual(lower.log, ["dim false 0.15", "dim true 0.25"])
+        XCTAssertEqual(lower.handover?.alphas.first ?? 0, 1 - 0.4 / 0.7, accuracy: 1e-12)
+        XCTAssertTrue(upper.isClosing)
+        _ = present(animated: true)
+        XCTAssertEqual(lower.log.count, 3)
+        XCTAssertEqual(elsewhere.log + upper.log, [])
+    }
+
+    func testAFullScreenModalAnEffectAndAnInvisibleDimLeaveTheDimBelow() {
+        let changes: [(inout ModalTraits) -> Void] = [{ $0.fullScreen = true }, { $0.visualEffect = true }, { $0.dimAlpha = 0 }, { $0.dimAlpha = 1 }]
+        for change in changes {
+            Modal.stack = ModalStack()
+            let below = present()
+            present(traits(change: change), animated: true).dismiss()
+            XCTAssertEqual(below.log, [])
+        }
+    }
+
+    func testTheDimHandoverTakesTheInstalledDurations() {
+        LoomDocumentModal.installLayoutTokens(["modalFade": 300, "modalDismiss": 375])
+        defer { LoomDocumentModal.installLayoutTokens([:]) }
+        let below = present()
+        present(animated: true).dismiss()
+        XCTAssertEqual(below.log, ["dim false 0.3", "dim true 0.375"])
     }
 
     func testAMorphReplacesTheEntranceAndHoldsItsSource() throws {

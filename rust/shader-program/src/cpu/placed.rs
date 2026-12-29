@@ -320,14 +320,25 @@ impl Placement<'_> {
         let scale = [w as f32 / self.size[0], h as f32 / self.size[1]];
         for q in quads {
             fragment.set_quad(&q);
-            let Some([xs, ys]) = q.bounds(w, h, scale) else { continue };
+            let Some([mut xs, mut ys]) = q.bounds(w, h, scale) else { continue };
+            let mut center = q.center;
+            if records && (0..2).all(|i| {
+                scale[i] < 1. && q.size[i].abs() >= 1. && q.size[i].abs() * scale[i] < 1.
+                    && (0.0..self.size[i]).contains(&center[i])
+            }) {
+                for (i, range) in [&mut xs, &mut ys].into_iter().enumerate() {
+                    let pixel = ((center[i] * scale[i]) as usize).clamp(range.start, range.end - 1);
+                    *range = pixel..pixel + 1;
+                    center[i] = (pixel as f32 + 0.5) / scale[i];
+                }
+            }
             let (c, s) = (q.angle.cos(), angle_sine(q.angle));
             for y in ys {
                 let py = (y as f32 + 0.5) / scale[1];
-                let dy = py - q.center[1];
+                let dy = py - center[1];
                 for x in xs.clone().step_by(N) {
                     let px: Lanes<N> = std::array::from_fn(|i| ((x + i) as f32 + 0.5) / scale[0]);
-                    let dx = px.map(|p| p - q.center[0]);
+                    let dx = px.map(|p| p - center[0]);
                     let u = dx.map(|d| (d * c + dy * s) / q.size[0] + 0.5);
                     let v = dx.map(|d| (dy * c - d * s) / q.size[1] + 0.5);
                     let mut mask = 0u32;

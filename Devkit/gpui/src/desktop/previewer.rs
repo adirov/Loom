@@ -26,19 +26,29 @@ fn lock() -> MutexGuard<'static, Option<Connection>> {
     PREVIEWER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn visibility(message: &Message) -> Option<bool> {
+fn is_genuine(sender: &str, owner: &str) -> bool {
+    !sender.is_empty() && sender == owner
+}
+
+fn visibility(message: &Message, owner: &mut String) -> Option<bool> {
     let header = message.header();
     if message.message_type() != Type::Signal {
         return None;
     }
-    match header.member()?.as_str() {
-        "PropertiesChanged" if header.path()?.as_str() == PATH => {
+    let sender = header.sender()?.as_str();
+    match (header.interface()?.as_str(), header.member()?.as_str()) {
+        (PROPERTIES, "PropertiesChanged") if header.path()?.as_str() == PATH && is_genuine(sender, owner) => {
             let (interface, changed, _): (String, HashMap<String, OwnedValue>, Vec<String>) = message.body().deserialize().ok()?;
             changed.get("Visible").filter(|_| interface == INTERFACE).and_then(|visible| visible.downcast_ref().ok())
         }
-        "NameOwnerChanged" if header.sender()?.as_str() == BUS => {
-            let (name, old, _): (String, String, String) = message.body().deserialize().ok()?;
-            (name == SERVICE && !old.is_empty()).then_some(false)
+        (BUS, "NameOwnerChanged") if sender == BUS => {
+            let (name, old, new): (String, String, String) = message.body().deserialize().ok()?;
+            if name != SERVICE || old != *owner || old == new {
+                return None;
+            }
+            let lost = !old.is_empty();
+            *owner = new;
+            lost.then_some(false)
         }
         _ => None,
     }
@@ -54,11 +64,16 @@ fn connect(connection: Connection, changed: extern "C" fn(bool)) -> zbus::Result
     for rule in &rules {
         bus.add_match_rule(rule.as_str().try_into()?)?;
     }
+    let mut owner = match bus.get_name_owner(SERVICE.try_into()?) {
+        Ok(name) => name.to_string(),
+        Err(zbus::fdo::Error::NameHasNoOwner(_)) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
     *lock() = Some(connection);
     thread::Builder::new().name("loom-previewer".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
-            if let Some(visible) = visibility(&message) {
+            if let Some(visible) = visibility(&message, &mut owner) {
                 changed(visible);
             }
         }
@@ -109,32 +124,77 @@ mod tests {
     use super::*;
     use zbus::zvariant::Value;
 
-    fn changed(path: &'static str, interface: &str, values: &[(&str, Value<'_>)]) -> Message {
+    fn changed(sender: Option<&'static str>, path: &'static str, signal_interface: &'static str, interface: &str, values: &[(&str, Value<'_>)]) -> Message {
         let values: HashMap<_, _> = values.iter().map(|(name, value)| (*name, value)).collect();
-        Message::signal(path, PROPERTIES, "PropertiesChanged").unwrap().sender(":1.4").unwrap().build(&(interface, values, Vec::<&str>::new())).unwrap()
+        let builder = Message::signal(path, signal_interface, "PropertiesChanged").unwrap();
+        let builder = match sender {
+            Some(sender) => builder.sender(sender).unwrap(),
+            None => builder,
+        };
+        builder.build(&(interface, values, Vec::<&str>::new())).unwrap()
     }
 
-    fn owner(sender: &'static str, name: &str, old: &str) -> Message {
-        Message::signal("/org/freedesktop/DBus", BUS, "NameOwnerChanged").unwrap().sender(sender).unwrap().build(&(name, old, "")).unwrap()
+    fn owner(sender: Option<&'static str>, signal_interface: &'static str, name: &str, old: &str, new: &str) -> Message {
+        let builder = Message::signal("/org/freedesktop/DBus", signal_interface, "NameOwnerChanged").unwrap();
+        let builder = match sender {
+            Some(sender) => builder.sender(sender).unwrap(),
+            None => builder,
+        };
+        builder.build(&(name, old, new)).unwrap()
     }
 
     #[test]
     fn the_window_of_the_previewer_is_followed() {
+        let mut current = ":1.4".to_owned();
         for visible in [true, false] {
-            assert_eq!(visibility(&changed(PATH, INTERFACE, &[("Visible", visible.into())])), Some(visible));
+            assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("Visible", visible.into())]), &mut current), Some(visible));
         }
-        assert_eq!(visibility(&changed(PATH, INTERFACE, &[("ParentHandle", "x11:0".into())])), None);
-        assert_eq!(visibility(&changed(PATH, INTERFACE, &[("Visible", "yes".into())])), None);
-        assert_eq!(visibility(&changed(PATH, "org.example.Other", &[("Visible", true.into())])), None);
-        assert_eq!(visibility(&changed("/org/example", INTERFACE, &[("Visible", true.into())])), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("ParentHandle", "x11:0".into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("Visible", "yes".into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, "org.example.Other", &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), "/org/example", PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.9"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(BUS), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(None, PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, INTERFACE, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, "org.example.Other", INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        let mut empty = String::new();
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut empty), None);
+        assert_eq!(empty, "");
     }
 
     #[test]
     fn a_previewer_that_ends_has_no_window() {
-        assert_eq!(visibility(&owner(BUS, SERVICE, ":1.4")), Some(false));
-        assert_eq!(visibility(&owner(BUS, SERVICE, "")), None);
-        assert_eq!(visibility(&owner(BUS, "org.example.Other", ":1.4")), None);
-        assert_eq!(visibility(&owner(":1.9", SERVICE, ":1.4")), None);
+        let mut current = ":1.4".to_owned();
+        assert_eq!(visibility(&owner(Some(BUS), BUS, "org.example.Other", ":1.4", ""), &mut current), None);
+        assert_eq!(visibility(&owner(Some(":1.9"), BUS, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(visibility(&owner(None, BUS, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(visibility(&owner(Some(BUS), PROPERTIES, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(visibility(&owner(Some(BUS), SERVICE, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(current, ":1.4");
+
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.4", ""), &mut current), Some(false));
+        assert_eq!(current, "");
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(current, "");
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, "", ":1.5"), &mut current), None);
+        assert_eq!(current, ":1.5");
+        assert_eq!(visibility(&changed(Some(":1.4"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.5"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), Some(true));
+
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.5", ":1.6"), &mut current), Some(false));
+        assert_eq!(current, ":1.6");
+        assert_eq!(visibility(&changed(Some(":1.5"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.6"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), Some(true));
+
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.4", ":1.6"), &mut current), None);
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.4", ""), &mut current), None);
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, "", ":1.5"), &mut current), None);
+        assert_eq!(visibility(&owner(Some(BUS), BUS, SERVICE, ":1.4", ":1.5"), &mut current), None);
+        assert_eq!(visibility(&changed(Some(":1.6"), PATH, PROPERTIES, INTERFACE, &[("Visible", true.into())]), &mut current), Some(true));
+        assert_eq!(current, ":1.6");
     }
 
     struct Stuck(std::sync::mpsc::Sender<()>);

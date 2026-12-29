@@ -329,25 +329,6 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertLessThan(alpha(8, 12), 255)
     }
 
-    func testWallpaperMorphEndsOnTheTargetPhase() {
-        let frames = LoomWallpaperGradient.frames(size: CGSize(width: 16, height: 8), colors: [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]], from: 0, to: 7, duration: 0.5)
-        XCTAssertEqual(frames.count, 15)
-        let target = LoomWallpaperGradient.image(size: CGSize(width: 16, height: 8), colors: [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]], positions: LoomWallpaperGradient.positions(7))
-        XCTAssertEqual(frames.last?.dataProvider?.data as Data?, target?.dataProvider?.data as Data?)
-        XCTAssertEqual(LoomWallpaperGradient.imageSize(CGSize(width: 240, height: 120)), CGSize(width: 16, height: 8))
-        XCTAssertEqual(LoomWallpaperGradient.positions(-1), LoomWallpaperGradient.positions(7))
-    }
-
-    func testWallpaperPhaseChangeShorterThanTwoFramesShowsTheNewPhase() {
-        let colors: [[Float]] = [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]]
-        let layer = LoomWallpaperLayer()
-        layer.frame = CGRect(x: 0, y: 0, width: 64, height: 32)
-        LoomWallpaperGradient.apply(layer, rgb: colors, phase: 0, duration: 0.05)
-        LoomWallpaperGradient.apply(layer, rgb: colors, phase: 3, duration: 0.05)
-        let expected = LoomWallpaperGradient.still(size: LoomWallpaperGradient.imageSize(layer.bounds.size), colors: colors, phase: 3)
-        XCTAssertTrue((layer.contents as AnyObject?) === expected)
-    }
-
     func testWallpaperImagesAreSharedPerColoursSizeAndPhase() {
         let colors: [[Float]] = [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]]
         let size = CGSize(width: 16, height: 8)
@@ -355,10 +336,6 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertTrue(a === LoomWallpaperGradient.still(size: size, colors: colors, phase: 3))
         XCTAssertFalse(a === LoomWallpaperGradient.still(size: size, colors: colors, phase: 4))
         XCTAssertEqual(a?.dataProvider?.data as Data?, LoomWallpaperGradient.image(size: size, colors: colors, positions: LoomWallpaperGradient.positions(3))?.dataProvider?.data as Data?)
-        let morph = LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 7, duration: 0.5)
-        XCTAssertEqual(morph.count, 15)
-        XCTAssertLessThan(Set(morph.map(ObjectIdentifier.init)).count, morph.count)
-        XCTAssertTrue(morph.first === LoomWallpaperGradient.morph(size: size, colors: colors, from: 0, to: 7, duration: 0.5).first)
     }
 
     func testPipelineIsReleasedWithPendingLoads() {

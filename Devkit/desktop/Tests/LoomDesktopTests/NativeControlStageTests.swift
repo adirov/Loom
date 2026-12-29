@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import LoomNavigation
 import LoomUI
 import XCTest
@@ -209,14 +209,14 @@ final class NativeControlStageTests: OpenStageTestCase {
             TextField("Outside", text: $b).frame(width: 120, height: 30).id("outside")
         }
         """, context)
-        let card = try XCTUnwrap(screen.element(withId: "card"))
-        let now = 5.0
+        let card = try XCTUnwrap(screen.element(withId: "card")), now = 5.0
         LoomHostMotion.now = { now }
         view.shakeWhole(id: "card")
         XCTAssertEqual(beeps, 1)
         frame(Float(size.width), Float(size.height), 1, now)
         XCTAssertEqual(beeps, 1)
-        XCTAssertEqual(try XCTUnwrap(screen.painter.shakes.offset(card, at: now)), -LoomShakeMotion.distance)
+        var shift = screen.hostedPage?.observe([.string("shakeOffset"), .string(card.style.id)])
+        XCTAssertEqual(try XCTUnwrap(shift?.double()), -LoomShakeMotion.distance)
         XCTAssertEqual(Double(inside.field.shownFrame.minX - inside.field.frame.minX), -LoomShakeMotion.distance, accuracy: 0.01)
         XCTAssertEqual(Double(outside.field.shownFrame.minX - outside.field.frame.minX), 0)
         XCTAssertEqual(inside.shakes, 0)

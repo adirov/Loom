@@ -98,6 +98,7 @@ final class PortablePictureTests: XCTestCase {
         XCTAssertEqual(try pixel(image(.gradient(colors: [red, blue, red, blue], rotation: nil)), 9, 9)[3], 255)
         let pattern = LoomImage(try dot(), size: CGSize(width: 10, height: 10))
         XCTAssertEqual(try pixel(image(.background(image: pattern, intensity: 50, colors: [red], rotation: nil), isDark: true), 10, 15), [0, 0, 255, 255])
+        XCTAssertEqual(try pixel(image(.background(image: LoomImage(size: CGSize(width: 4, height: 4)), intensity: 50, colors: [red], rotation: nil), isDark: true), 0, 0), [0, 0, 0, 255])
     }
 }
 #endif

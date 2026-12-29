@@ -5,6 +5,7 @@ const STEP_LIMIT: i64 = 10_000;
 const STEP: f64 = 0.0005;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Spring {
     pub response: f64,
     pub damping_fraction: f64,
@@ -204,6 +205,7 @@ impl Spring {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct SpringValue {
     target: f64,
     spring: Spring,

@@ -8,7 +8,7 @@ use loom_runtime::{
         page::{TextHost, TextItem},
     },
     model::{SlotId, Trust},
-    page::{Page, Surface},
+    page::{AccessAction, Page, Surface},
     session::{Event, Input},
 };
 use std::sync::Arc;
@@ -170,4 +170,10 @@ fn nothing_is_timed_without_a_screen_reader() {
     reader.surface.accessibility = true;
     reader.set(WAITING, true);
     assert_eq!(reader.hears(3.), said(&[], Some(3.25)));
+}
+
+#[test]
+fn a_missing_accessibility_row_does_not_act() {
+    let mut reader = Reader::open(0, &[]);
+    assert!(!reader.page.act_on_told(Vec::new(), 0, AccessAction::Menu(None), 1., &mut Host).unwrap());
 }

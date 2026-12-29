@@ -3,7 +3,7 @@
 use loom_render::{
     TableRange,
     list::{Error, TextLine},
-    text::{PlacedLine, SpanRun, Value, for_each_run},
+    text::{PlacedLine, SpanRun, Utf16Cursor, Value, for_each_run},
 };
 
 fn run(location: u32, length: u32) -> SpanRun {
@@ -45,6 +45,21 @@ fn runtime_utf16_runs_keep_utf8_cluster_boundaries() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn utf16_cursor_rounds_down_inside_surrogates_and_rewinds() {
+    for source in ["", "a\0b\n", "é🙂e\u{301}", "中👩🏽‍💻🇬🇧\r\nשלום\n"] {
+        let units: Vec<_> = source.encode_utf16().collect();
+        let mut cursor = Utf16Cursor::new(source);
+        for at in (0..=units.len()).chain((0..=units.len()).rev()) {
+            let prefix = String::from_utf16(&units[..at])
+                .unwrap_or_else(|_| String::from_utf16(&units[..at - 1]).unwrap());
+            assert_eq!(cursor.byte(at), prefix.len(), "{source:?} at {at}");
+        }
+        assert_eq!(cursor.byte(usize::MAX), source.len());
+        assert_eq!(cursor.byte(0), 0);
+    }
 }
 
 #[test]

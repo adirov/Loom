@@ -677,15 +677,35 @@ fn a_new_device_and_a_new_size_paint_everything_again() {
 }
 
 #[test]
-fn every_step_is_staged_while_a_screen_reader_listens() {
+fn a_step_is_not_staged_again_while_a_screen_reader_listens() {
+    let _guard = exclusive();
+    each_mark(|scale| {
+        let whole: Vec<_> = (1..=4).map(|step| fresh(Content::Bare, scale, moment(step))).collect();
+        let mut stand = Stand::new(Content::Bare, scale);
+        gpui::VisualTestContext::from_window(stand.window, &stand.cx).simulate_accessibility_activation();
+        stand.repaint();
+        let staged = stand.painted().0;
+        for (step, whole) in (1..).zip(&whole) {
+            stand.pass(moment(step));
+            assert!(stand.pixels() == *whole, "step {step} at {scale}");
+        }
+        assert_eq!(stand.painted().0, staged);
+    });
+}
+
+#[test]
+fn the_screen_is_described_once_when_a_screen_reader_starts_to_listen() {
     let _guard = exclusive();
     each_mark(|scale| {
         let mut stand = Stand::new(Content::Bare, scale);
-        let before = stand.painted();
+        (1..=2).for_each(|step| stand.pass(moment(step)));
+        let staged = stand.painted().0;
         gpui::VisualTestContext::from_window(stand.window, &stand.cx).simulate_accessibility_activation();
-        stand.repaint();
-        (1..=4).for_each(|step| stand.pass(moment(step)));
-        assert!(stand.painted().0 - before.0 >= 5);
+        stand.pass(moment(3));
+        stand.pass(moment(4));
+        assert_eq!(stand.painted().0, staged + 1, "the turning screen is staged for the reader");
+        (5..=8).for_each(|step| stand.pass(moment(step)));
+        assert_eq!(stand.painted().0, staged + 1, "and turns on without staging");
     });
 }
 

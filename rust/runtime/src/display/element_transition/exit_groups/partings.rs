@@ -208,6 +208,12 @@ fn drawn(page: &PageLayout, parent: u32, is_sorted: bool, views: &mut Vec<Child>
     }
 }
 
+pub(super) fn above(page: &PageLayout, parent: u32, depth: f64) -> Followers {
+    let mut views = Vec::new();
+    drawn(page, parent, true, &mut views);
+    views.iter().filter(|view| view.depth > depth).take(TRAIL).map(|view| (view.element, view.id)).collect()
+}
+
 fn drawn_before(page: &PageLayout, parent: (u32, u64), views: &mut Vec<Child>) {
     let mut units = Vec::new();
     gather_former(page, parent, &mut units);

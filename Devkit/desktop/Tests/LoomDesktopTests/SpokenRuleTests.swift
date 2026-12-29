@@ -1,4 +1,3 @@
-#if !os(macOS)
 import Foundation
 import LoomCompiler
 @testable import LoomCore
@@ -24,13 +23,13 @@ final class SpokenRuleTests: XCTestCase {
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
 
-        let runtime: LoomRuntime
+        private let session: LoomLayoutSession
+        private(set) lazy var runtime = session.runtime
         var trust: LoomTrust { .app }
         var readsSensitive: Bool { false }
 
         init(_ document: Document) {
-            let session = LoomLayoutSession(document: document, measurer: Measurer(), trust: .app)
-            runtime = session.runtime
+            session = LoomLayoutSession(document: document, measurer: Measurer(), trust: .app)
             _ = session.layout(in: CGSize(width: 400, height: 400))
         }
 
@@ -88,9 +87,7 @@ final class SpokenRuleTests: XCTestCase {
 
     private func shared(_ document: Document) throws -> Heard {
         let host = SharedHost(document)
-        var found: Element?
-        host.runtime.root.forEachDescendant { if $0.style.id == "view" { found = $0 } }
-        let view = try XCTUnwrap(found), info = host.accessibilityInfo(for: view, prefix: "")
+        let view = try XCTUnwrap(host.runtime.root.descendant(id: "view")), info = host.accessibilityInfo(for: view, prefix: "")
         var heard = Heard(role: "\(info.role)", words: info.label, help: info.help ?? "")
         switch host.valueWhileBusy(info.value, of: view, loading: "Loading") {
         case let .text(text): heard.words = joined(info.label, text)
@@ -104,9 +101,10 @@ final class SpokenRuleTests: XCTestCase {
     private func desktop(_ document: Document) throws -> Heard {
         let size = CGSize(width: 400, height: 400), screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: false)
         screen.frame(size, scale: 1, time: 0)
-        let node = try XCTUnwrap(screen.accessNodes().first { $0.element.style.id == "view" && ($0.element.kind != .segments || $0.role == .radioGroup) })
+        let kind = try XCTUnwrap(screen.element(withId: "view")).kind
+        let node = try XCTUnwrap(screen.accessNodes().first { elementID($0) == "view" && (kind != .segments || $0.role == .radioGroup) })
         let roles: [Access.Role: LoomAccessibilityRole] = [.toggle: .checkBox, .text: .staticText, .meter: .levelIndicator, .progress: .progressIndicator, .field: .textField, .area: .textField, .search: .textField, .secret: .textField]
-        let number = node.element.kind == .slider || node.element.kind == .progress ? node.range?.value : nil
+        let number = kind == .slider || kind == .progress ? node.range?.value : nil
         return Heard(role: roles[node.role].map { "\($0)" } ?? "\(node.role)", words: joined(node.label, node.value), number: node.value.isEmpty ? number : nil, isOn: node.on, help: node.help)
     }
 
@@ -167,4 +165,3 @@ final class SpokenRuleTests: XCTestCase {
         XCTAssertEqual(try shared(document(switchRow)).words, "Wi-Fi, Home network")
     }
 }
-#endif

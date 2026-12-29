@@ -154,6 +154,17 @@ impl FieldPaint<'_> {
         glyphs_and_spelling: &[Op],
         ops: &mut Vec<Op>,
     ) -> Option<f64> {
+        let (caret, phase) = self.paint_contents(geometry, glyphs_and_spelling, ops)?;
+        if phase % 1.0 < 0.5 { ops.push(caret); }
+        Some(Blink::delay(phase))
+    }
+
+    pub fn paint_contents(
+        self,
+        geometry: &impl FieldGeometry,
+        glyphs_and_spelling: &[Op],
+        ops: &mut Vec<Op>,
+    ) -> Option<(Op, f64)> {
         if let Some((edit, _)) = &self.active {
             let range = edit.selection();
             if !range.is_empty() {
@@ -187,10 +198,7 @@ impl FieldPaint<'_> {
         if !edit.selection().is_empty() || self.drop.is_some() || !self.key_window {
             return None;
         }
-        if phase % 1.0 < 0.5 {
-            ops.push(fill(geometry.caret(edit.caret(), None), self.inks.caret));
-        }
-        Some(Blink::delay(phase))
+        Some((fill(geometry.caret(edit.caret(), None), self.inks.caret), phase))
     }
 }
 

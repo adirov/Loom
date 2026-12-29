@@ -163,9 +163,6 @@ public final class LoomNativeSlotRegistry {
     func clipsToScrollViewport(_ element: Element) -> Bool { slots[ObjectIdentifier(element)]?.control?.clipsToScrollViewport == true }
 
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
-    public func hosts(within container: Element) -> [LoomHost] {
-        owners.values.compactMap { LoomShakeMotion.isDescendant($0.element, of: container) ? $0.host : nil }
-    }
     func element(of host: LoomHost) -> Element? { owners[ObjectIdentifier(host)]?.element }
 
     func focusTarget(of element: Element) -> LoomFocusTarget? {
@@ -288,18 +285,16 @@ struct LoomPageSlots {
             }
             var slide: CGPoint?, cube: CubeFace?
             if flags & 64 != 0 { guard let x = r.double(), let y = r.double() else { return nil }; slide = CGPoint(x: x, y: y) }
-            var pathOpacity: Double?
-            if flags & 128 != 0 {
-                guard let fade = r.double(), let scale = r.double() else { return nil }
-                pathOpacity = fade
-                style.apply(.scale, .double(scale))
-            }
+            let hasPath = flags & 128 != 0
+            guard let opacity = hasPath ? r.double() : 1, let scale = hasPath ? r.double() : 1 else { return nil }
+            if hasPath { style.apply(.scale, .double(scale)) }
             guard let still = r.double(), let level = r.double(), let locals = r.values(), let size = r.count(), var props = r.slice(size),
                   let leaf = props.readLeaf(into: &style, keepsRounding: true), leaf.kind == kind else { return nil }
             if !r.isAtEnd {
                 guard let container = r.integer(8), let side = r.count(), let bounds = r.rect(), let state = r.value().flatMap(LoomCubeState.init), r.isAtEnd else { return nil }
                 cube = CubeFace(container: container, index: side, frame: bounds, state: state)
             }
+            if kind == .media && scale != 1 { style.apply(.anchor, .null) }
             if document.hasScrollPaths { style.apply(.scrollPath, .null) }
             if flags & 16 != 0 { style.disabled = true }
             var former = mounts[id]?.element
@@ -310,7 +305,7 @@ struct LoomPageSlots {
             style.opacity = former.map(follows) == true ? level : still
             let e = Element.hostedTarget(former, node: Int32(index), props: document.nodes[index].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: kind)
             e.adoptSlot(frame, under: chain.first); scrolls.append((e, own[...]))
-            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, pin: pin, flags: flags, level: Float(level), pathOpacity: pathOpacity, pose: pose, slide: slide, cube: cube)
+            mounts[id] = Mount(rank: rank, element: e, ancestors: chain, scrolls: scrolls, pin: pin, flags: flags, level: Float(level), pathOpacity: hasPath ? opacity : nil, pose: pose, slide: slide, cube: cube)
         }
         guard data.isAtEnd else { return nil }
         for id in stale { if let old = mounts.removeValue(forKey: id) { remove(old.element) } }

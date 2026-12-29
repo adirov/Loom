@@ -123,19 +123,42 @@ pub struct Runs(Vec<(Range<usize>, usize)>);
 
 impl Runs {
     pub fn read(&mut self, session: &Session<'_>, scene: Option<&Scene>, scrolled: &[(InstanceId, usize)]) {
+        self.read_presented(session, scene, scrolled, &[]);
+    }
+
+    pub fn read_presented(&mut self, session: &Session<'_>, scene: Option<&Scene>, scrolled: &[(InstanceId, usize)], presented: &[(u64, bool, usize)]) {
         self.0.clear();
         let Some(scene) = scene else { return };
-        if scrolled.is_empty() && !session.document().tree.properties.iter().any(|property| splits(property.key)) {
+        if scrolled.is_empty() && presented.is_empty() && !session.document().tree.properties.iter().any(|property| splits(property.key)) {
             return;
         }
-        let routes = scrolled.iter().map(|part| part.0.0).collect();
+        let mut routes: Vec<_> = scrolled.iter().map(|part| part.0.0).collect();
+        let scrolled_plane = |i: usize| (COUNT + scrolled[i].1).min(Hidden::BITS as usize - 1);
+        let mut targets = Vec::new();
+        if !presented.is_empty() {
+            targets.extend((0..scrolled.len()).map(|i| [scrolled_plane(i); 2]));
+        }
+        for &(root, foreground, plane) in presented {
+            if let Some(index) = routes.iter().position(|id| *id == root) {
+                targets[index][usize::from(foreground)] = plane;
+            } else {
+                routes.push(root);
+                targets.push([plane; 2]);
+            }
+        }
         let (mut planes, mut path) = (Planes::new(routes, Raised::default()), Vec::new());
         for (at, command) in scene.commands.iter().enumerate() {
             let plane = planes.of(session, command.instance, &mut path);
-            let plane = if plane < COUNT { plane } else { (COUNT + scrolled[(plane - COUNT) / 2].1).min(Hidden::BITS as usize - 1) };
+            let plane = if plane < COUNT {
+                plane
+            } else if presented.is_empty() {
+                scrolled_plane((plane - COUNT) / 2)
+            } else {
+                targets[(plane - COUNT) / 2][(plane - COUNT) % 2]
+            };
             match self.0.last_mut() {
                 _ if plane == CONTENT => {}
-                Some((run, last)) if run.end == at && *last == plane => run.end += 1,
+                Some((run, last)) if run.end == at && *last == plane && !matches!(command.step, Step::Group { .. }) => run.end += 1,
                 _ => self.0.push((at..at + 1, plane)),
             }
         }
@@ -146,7 +169,7 @@ impl Runs {
     }
 
     pub fn part(&self, hides: Hidden) -> Option<Part<'_>> {
-        let part = Part { runs: &self.0, hides };
+        let part = Part { runs: &self.0, hides, origin: [0.; 2] };
         (part.hides(CONTENT) || self.0.iter().any(|run| part.hides(run.1))).then_some(part)
     }
 }
@@ -155,6 +178,7 @@ impl Runs {
 pub struct Part<'a> {
     runs: &'a [(Range<usize>, usize)],
     hides: Hidden,
+    pub origin: [f64; 2],
 }
 
 impl Part<'_> {
@@ -170,7 +194,12 @@ impl Part<'_> {
     pub fn passes(&self, at: usize, step: Step) -> Option<usize> {
         let next = self.runs.partition_point(|run| run.0.end <= at);
         if let Some((run, plane)) = self.runs.get(next).filter(|run| run.0.start <= at) {
-            return self.hides(*plane).then_some(run.end);
+            if !self.hides(*plane) { return None; }
+            if let Step::Group { end, .. } = step {
+                let mut inside = self.runs[next + 1..].iter().take_while(|run| run.0.start < end as usize);
+                if inside.any(|run| !self.hides(run.1)) { return None; }
+            }
+            return Some(run.end);
         }
         if !self.hides(CONTENT) {
             return None;

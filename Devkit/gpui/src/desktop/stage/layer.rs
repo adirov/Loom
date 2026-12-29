@@ -384,11 +384,11 @@ pub fn loom_fade_begin() -> bool {
 
 #[ffi_export]
 pub fn loom_fade_end(opacity: f32) -> bool {
-    fade_end(opacity, false)
+    fade_end(opacity, false, false)
 }
 
-pub(super) fn fade_end(opacity: f32, records_fade: bool) -> bool {
-    stage(|s| s.close(opacity, records_fade, usize::MAX, |overlaps| overlaps.then_some(Group::Over(opacity))))
+pub(super) fn fade_end(opacity: f32, records_fade: bool, hosted: bool) -> bool {
+    stage(|s| s.close(opacity, records_fade, usize::MAX, |overlaps| (overlaps || hosted).then_some(Group::Over(opacity))))
 }
 
 #[ffi_export]

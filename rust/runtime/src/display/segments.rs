@@ -331,6 +331,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 #[derive(Default)]
 pub(super) struct Strip {
     state: Segments,
+    glass: std::sync::OnceLock<Vec<Frame>>,
     track: Option<Track<f64>>,
     position: Option<f64>,
     icons: Vec<Icons>,
@@ -368,6 +369,7 @@ impl Strip {
     }
 
     pub fn advance(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
+        self.glass.take();
         let count = titles.labels.len();
         let overlaps = titles.overlapping;
         let mut index = SegmentSelection::index(titles.value, count, overlaps);
@@ -458,12 +460,26 @@ impl super::Scene {
         (titles.position.is_none() && titles.picked().map(|i| i as f64) != Some(position)).then_some(position)
     }
 
-    pub(crate) fn strip_limit(&self, id: InstanceId) -> Option<f64> {
-        Some(self.strip_state(id)?.layout.maximum)
+    pub fn show_glass_segments(&self, id: InstanceId, slots: impl Iterator<Item = Frame>) {
+        if let Some(strip) = self.strips.get_drawn(id) {
+            strip.glass.get_or_init(|| slots.collect());
+        }
+    }
+
+    pub(crate) fn strip_scroll(&self, id: InstanceId) -> Option<(f64, f64)> {
+        let strip = self.strips.get_drawn(id)?;
+        if strip.glass.get().is_some() {
+            return Some((0., 0.));
+        }
+        Some((strip.state.scroll_offset, strip.state.layout.maximum))
+    }
+
+    pub fn strip_limit(&self, id: InstanceId) -> Option<f64> {
+        self.strip_scroll(id).map(|(_, limit)| limit)
     }
 
     pub(crate) fn turn_strip(&mut self, id: InstanceId, x: f64, y: f64, shift: bool) -> Option<bool> {
-        if !self.strips.is_drawn(id) {
+        if self.strip_limit(id)? <= 0. {
             return None;
         }
         let change = self.strips.get_mut(id)?.state.wheel(x, y, shift)?;
@@ -471,7 +487,10 @@ impl super::Scene {
     }
 
     pub(crate) fn strip_slot(&self, id: InstanceId, x: f64) -> Option<usize> {
-        let strip = self.strips.get(id).filter(|_| self.strips.is_drawn(id))?;
+        let strip = self.strips.get_drawn(id)?;
+        if let Some(slots) = strip.glass.get() {
+            return slots.iter().position(|s| x >= s.x && x < s.x + s.width);
+        }
         strip.state.layout.slots(strip.state.scroll_offset).position(|s| x >= s.x && x < s.x + s.width)
     }
 
@@ -491,7 +510,10 @@ impl super::Scene {
     }
 
     pub(crate) fn strip_slots(&self, id: InstanceId) -> Option<Vec<Frame>> {
-        let strip = self.strips.get(id).filter(|_| self.strips.is_drawn(id))?;
+        let strip = self.strips.get_drawn(id)?;
+        if let Some(slots) = strip.glass.get() {
+            return Some(slots.clone());
+        }
         Some(strip.state.layout.slots(strip.state.scroll_offset).collect())
     }
 

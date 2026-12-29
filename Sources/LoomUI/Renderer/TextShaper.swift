@@ -29,50 +29,15 @@ final class HostTextShaper: LoomTextShaper {
 
     typealias Metrics = (ascent: Double, descent: Double, font: LoomFont)
 
-    struct Paragraph: Hashable {
-        let text: String
-        let face: Int
-        let kern: Double
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.face == rhs.face && lhs.kern == rhs.kern && lhs.text.utf8.elementsEqual(rhs.text.utf8)
-        }
-    }
-
-    struct ParagraphCache {
-        private let byteLimit: Int
-        private var bytes = 0
-        private(set) var known: [Paragraph: [LoomGlyphCluster]] = [:]
-        private(set) var kept: [Paragraph: [LoomGlyphCluster]] = [:]
-
-        init(byteLimit: Int = 4 * 1024 * 1024) {
-            self.byteLimit = byteLimit
-        }
-
-        mutating func clusters(for key: Paragraph, remember: Bool, make: () -> [LoomGlyphCluster]) -> [LoomGlyphCluster] {
-            if let made = known[key] { return made }
-            let made = kept[key] ?? make()
-            guard remember else { return made }
-            let cost = key.text.utf8.count + made.count * MemoryLayout<LoomGlyphCluster>.stride
-            guard cost <= byteLimit else { return made }
-            if known.count >= HostTextShaper.capacity || bytes > byteLimit - cost {
-                kept = known
-                known = [:]
-                bytes = 0
-            }
-            known[key] = made
-            bytes += cost
-            return made
-        }
-    }
-
     private var cuts: [Cut] = []
     private var metrics: [Metrics] = []
     private var indices: [Cut: Int] = [:]
-    private(set) var paragraphs = ParagraphCache()
+    let paragraphs = loom_paragraphs_open()
+    private var converted: [LoomGlyphCluster] = []
     private var remembers = true
     let measuredTexts = LoomMeasuredTexts()
-    static let capacity = 1024
+
+    deinit { loom_paragraphs_close(paragraphs) }
 
     func withoutRemembering<T>(_ body: () -> T) -> T {
         let before = remembers
@@ -120,39 +85,20 @@ final class HostTextShaper: LoomTextShaper {
 
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
         guard !text.isEmpty else { return [] }
-        let kern = Double(style.kern)
-        let key = Paragraph(text: text, face: style.face, kern: kern)
-        if let made = paragraphs.known[key] { return made }
-        let bytes = text.utf8
-        var start = bytes.startIndex
-        var result: [LoomGlyphCluster] = []
-        var location = 0
-        func appendLine(through end: String.Index) {
-            let string = String(text[start..<end])
-            let shaped = paragraph(Paragraph(text: string, face: style.face, kern: kern))
-            if location == 0 {
-                result = shaped
-            } else {
-                for cluster in shaped {
-                    result.append(LoomGlyphCluster(range: NSRange(location: location + cluster.range.location, length: cluster.range.length),
-                                                   advance: cluster.advance, hasColor: cluster.hasColor))
-                }
-            }
-            location += string.utf16.count
+        let cut = cuts[style.face]
+        let result = loom_paragraphs_shape(paragraphs, Self.plain(text), cut.face.family, Float(cut.face.size), Float(cut.face.weight),
+                                           Self.flags(cut), Float(style.kern), LoomFontFeatures.tags(of: cut.face.features) ?? "", remembers)
+        if result.reused { return converted }
+        converted = []
+        guard result.count > 0 else { return [] }
+        var output = [LoomTextCluster](repeating: LoomTextCluster(), count: result.count)
+        guard loom_paragraphs_copy(paragraphs, &output, result.count) else { return [] }
+        let clusters = output.map { cluster in
+            LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)),
+                             advance: CGFloat(cluster.advance), hasColor: cluster.color)
         }
-        var cursor = start
-        while let newline = bytes[cursor...].firstIndex(of: 0x0A) {
-            cursor = bytes.index(after: newline)
-            if newline != start && bytes[bytes.index(before: newline)] == 0x0D { continue }
-            appendLine(through: newline)
-            let space = paragraph(Paragraph(text: " ", face: style.face, kern: kern)).first?.advance ?? 0
-            result.append(LoomGlyphCluster(range: NSRange(location: location, length: 1), advance: space))
-            location += 1
-            start = cursor
-        }
-        if start == bytes.startIndex { return paragraph(key) }
-        appendLine(through: text.endIndex)
-        return result
+        if result.retained { converted = clusters }
+        return clusters
     }
 
     func mask(of text: String, _ face: Face, italic: Bool, scale: Float, x: Float) -> LoomTextMask? {
@@ -183,22 +129,6 @@ final class HostTextShaper: LoomTextShaper {
     static func plain(_ text: String) -> String { text.utf8.contains(0) ? String(decoding: text.utf8.map { $0 == 0 ? 0x20 : $0 }, as: UTF8.self) : text }
 
     private static func flags(_ cut: Cut) -> UInt32 { (cut.italic ? 1 : 0) | cut.face.flags }
-
-    private func paragraph(_ key: Paragraph) -> [LoomGlyphCluster] {
-        guard !key.text.isEmpty else { return [] }
-        return remembers ? paragraphs.clusters(for: key, remember: true) { shape(key) } : shape(key)
-    }
-
-    private func shape(_ key: Paragraph) -> [LoomGlyphCluster] {
-        let cut = cuts[key.face]
-        return withFonts(for: cut.face) {
-            let count = (remembers ? loom_text_shape : loom_text_private_shape)(Self.plain(key.text), cut.face.family, Float(cut.face.size), Float(cut.face.weight), Self.flags(cut), Float(key.kern))
-            return (0..<count).map { index in
-                let cluster = loom_text_cluster(index)
-                return LoomGlyphCluster(range: NSRange(location: Int(cluster.start), length: Int(cluster.length)), advance: CGFloat(cluster.advance), hasColor: cluster.color)
-            }
-        }
-    }
 
     func withFonts<T>(for face: Face, _ body: () -> T) -> T {
         let borrows = loom_ink_begin()

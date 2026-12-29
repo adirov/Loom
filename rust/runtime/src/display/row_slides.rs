@@ -97,6 +97,9 @@ impl PageLayout {
         let mut moves = false;
         for (id, slide) in slides {
             let Some(e) = self.live(id) else { continue };
+            if slide.offset.is_some() {
+                self.movers.updates.cancel_parent_slide(&self.layout.tree, e);
+            }
             let row = self.entrances.slides.entry(e).or_default();
             if self.entrances.hosted { row.retarget(slide); } else { row.add(slide); }
             self.entrances.invalidate_loop(e);

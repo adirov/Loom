@@ -158,3 +158,19 @@ fn a_group_of_places_and_the_edges_of_its_pictures_are_the_same_as_one_by_one() 
     }
     assert!(before > 200);
 }
+
+#[test]
+fn minified_particle_lists_keep_a_sample_without_moving_clipped_or_empty_quads_into_view() {
+    let mut fragment = machine(Kind::Instance, Expr::Input(Input::InstanceArgs));
+    let batch = Placement { width: 20, height: 12, size: [400., 250.], time: 0., arguments: &[], count: 1 };
+    let mut record = [0.; 20];
+    record[..7].copy_from_slice(&[5., 5., 4., 4., 1., 0., 1.]);
+    record[12..16].copy_from_slice(&[1., 0., 0., 1.]);
+    for (x, width, expected) in [(5., 4., 1), (-1., 4., 0), (5., 0., 0), (395., 4., 1)] {
+        record[0] = x;
+        record[2] = width;
+        let mut pixels = vec![[0.; 4]; batch.width * batch.height];
+        assert!(batch.records(&mut fragment, &record, &mut pixels, &mut |_, _, _| [0.; 4]));
+        assert_eq!(pixels.iter().filter(|p| p[0] == 1.).count(), expected);
+    }
+}

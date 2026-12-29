@@ -30,8 +30,20 @@ pub fn segment_program(
     zoom: f64,
     dark: bool,
     active: bool,
-    mut label: impl FnMut(&str, f32, [f32; 2], bool, bool) -> Option<(f32, Option<Coverage>)>,
+    label: impl FnMut(&str, f32, [f32; 2], bool, bool) -> Option<(f32, Option<Coverage>)>,
 ) -> Option<Vec<u8>> {
+    segment_program_with_slots(titles, frame, viewport, (scale, zoom), dark, active, label).map(|(bytes, _)| bytes)
+}
+
+pub fn segment_program_with_slots(
+    titles: &SegmentTitles,
+    frame: Frame,
+    viewport: Frame,
+    (scale, zoom): (f64, f64),
+    dark: bool,
+    active: bool,
+    mut label: impl FnMut(&str, f32, [f32; 2], bool, bool) -> Option<(f32, Option<Coverage>)>,
+) -> Option<(Vec<u8>, impl Iterator<Item = Frame>)> {
     let size = SegmentSize::from_name(titles.glass.as_deref()?)?;
     let selected = SegmentSelection::nearest_index(titles.value, titles.labels.len())?;
     let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
@@ -64,10 +76,9 @@ pub fn segment_program(
         advances.push(f64::from(advance));
     }
     let layout = SegmentedLayout::new(&advances, size);
-    let origin = Point::new(
-        frame.x + ((frame.width - layout.control_size.width) / 2.).round(),
-        frame.y + ((frame.height - layout.control_size.height) / 2.).round(),
-    );
+    let left = ((frame.width - layout.control_size.width) / 2.).round();
+    let top = ((frame.height - layout.control_size.height) / 2.).round();
+    let origin = Point::new(frame.x + left, frame.y + top);
     let state = SegmentedLens::new(layout.clone(), selected).state(0.);
     let control = Segmented {
         layout,
@@ -113,7 +124,16 @@ pub fn segment_program(
         return None;
     }
     let mut bytes = Vec::new();
-    builder.finish()?.encode_into(&mut bytes).then_some(bytes)
+    if !builder.finish()?.encode_into(&mut bytes) {
+        return None;
+    }
+    let slots = control.layout.pill_frames.into_iter().map(move |pill| Frame {
+        x: left + pill.x,
+        y: top + pill.y,
+        width: pill.width,
+        height: pill.height,
+    });
+    Some((bytes, slots))
 }
 
 #[test]

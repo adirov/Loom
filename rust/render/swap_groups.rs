@@ -41,34 +41,37 @@ struct Part {
 pub(super) struct Marks {
     pub depth: usize,
     pub follows_layers: bool,
-    pub found: Vec<(usize, usize, usize)>,
+    pub found: Vec<(usize, usize, bool, usize)>,
     pub cuts: Vec<super::exit_groups::Cut>,
-    pub round: Option<(super::BoxShape, bool)>,
+    pub round: Option<(super::BoxShape, super::exit_groups::Closing)>,
     pub fades: Vec<super::exit_groups::Fade>,
     /// What the exits hosted by a view drew into it, with the ids of those exits.
     pub ghosts: Vec<(Range<usize>, Vec<u64>)>,
+    pub lifted: Vec<(Range<usize>, u64)>,
 }
 
 impl Marks {
-    pub(super) fn count(&self) -> [usize; 4] {
-        [self.found.len(), self.cuts.len(), self.fades.len(), self.ghosts.len()]
+    pub(super) fn count(&self) -> [usize; 5] {
+        [self.found.len(), self.cuts.len(), self.fades.len(), self.ghosts.len(), self.lifted.len()]
     }
 
-    pub(super) fn truncate(&mut self, [found, cuts, fades, ghosts]: [usize; 4]) {
+    pub(super) fn truncate(&mut self, [found, cuts, fades, ghosts, lifted]: [usize; 5]) {
         self.found.truncate(found);
         self.cuts.truncate(cuts);
         self.fades.truncate(fades);
         self.ghosts.truncate(ghosts);
+        self.lifted.truncate(lifted);
     }
 
-    pub(super) fn drop_layer(&mut self, from: [usize; 4]) {
+    pub(super) fn drop_layer(&mut self, from: [usize; 5]) {
         if self.follows_layers {
             self.truncate(from);
         }
+        self.lifted.truncate(from[4]);
     }
 
-    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
-        let hosts = batch.marks.ghosts.len() > from[3];
+    pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        let hosts = batch.marks.ghosts.len() > from[3] || batch.marks.lifted.len() > from[4];
         let is_marked = (batch.marks.follows_layers || hosts) && batch.marks.count() != from;
         if !is_marked && batch.wholes.last().is_none_or(|whole| whole.items.start < start) {
             return close(batch);
@@ -92,7 +95,7 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_group(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce() -> bool) -> bool {
+    pub(super) fn close_group(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
         if count() != inside + 1 {
@@ -102,17 +105,20 @@ impl Marks {
         closed
     }
 
-    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, start): ([usize; 4], usize), close: impl FnOnce() -> bool) {
+    pub(super) fn close_shadow(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce() -> bool) {
         let inside = count();
         close();
         let added = count().checked_sub(inside);
         shift_wholes(batch, start, added);
-        if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] {
+        if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] || batch.marks.lifted.len() > from[4] {
             batch.marks.shift(from, count() - inside);
         }
     }
 
-    fn shift(&mut self, [found, cuts, fades, ghosts]: [usize; 4], by: usize) {
+    fn shift(&mut self, [found, cuts, fades, ghosts, lifted]: [usize; 5], by: usize) {
+        for (span, _) in &mut self.lifted[lifted..] {
+            *span = span.start + by..span.end + by;
+        }
         for (span, _) in &mut self.ghosts[ghosts..] {
             *span = span.start + by..span.end + by;
         }
@@ -127,25 +133,30 @@ impl Marks {
         }
     }
 
-    pub(super) fn here(&self) -> ([usize; 4], usize) {
+    pub(super) fn here(&self) -> ([usize; 5], usize) {
         (self.count(), count())
     }
 
     pub(super) fn note(&mut self, at: usize) {
-        self.found.push((at, self.depth, count()));
+        self.found.push((at, self.depth, false, count()));
     }
 
-    pub(super) fn spans(&self, from: usize, range: &Range<usize>) -> Vec<(usize, Range<usize>)> {
+    pub(super) fn note_end(&mut self, at: usize) {
+        self.found.push((at, self.depth, true, count()));
+    }
+
+    pub(super) fn spans(&self, from: usize, range: &Range<usize>) -> Vec<(usize, Range<usize>, bool)> {
         let mut spans = Vec::new();
         let found = self.found.get(from..).unwrap_or_default();
         let first = found.partition_point(|mark| mark.0 < range.start);
         let last = found.partition_point(|mark| mark.0 <= range.end);
         for (index, pair) in found[..(last + 1).min(found.len())].windows(2).enumerate().skip(first) {
-            let (&(at, depth, first), &(_, next, last)) = (&pair[0], &pair[1]);
-            let opened = || self.found[..from + index].iter().rfind(|mark| mark.1 <= next).map(|mark| mark.0);
-            let owner = if next < depth { opened() } else { Some(at) };
+            let (&(at, depth, is_end, first), &(_, next, _, last)) = (&pair[0], &pair[1]);
+            let around = if is_end { next.min(depth - 1) } else { next };
+            let opened = || self.found[..from + index].iter().rfind(|mark| mark.1 <= around).map(|mark| mark.0);
+            let owner = if around < depth { opened() } else { Some(at) };
             if let Some(owner) = owner.filter(|owner| first < last && range.contains(owner)) {
-                spans.push((owner, first..last));
+                spans.push((owner, first..last, is_end && next >= depth));
             }
         }
         spans
@@ -156,7 +167,7 @@ impl Marks {
         parts.map(|part| {
             let first = part.range.start as usize;
             let end = first + part.range.count as usize;
-            let &(_, depth, items) = found.iter().find(|mark| mark.0 == first)?;
+            let &(_, depth, _, items) = found.iter().find(|mark| mark.0 == first)?;
             let &(.., last) = found.iter().rev().find(|mark| mark.0 == end && mark.1 == depth)?;
             Some(Part {
                 id: part.id,

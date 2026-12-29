@@ -121,12 +121,12 @@ pub fn run_with_captures(
     }
     if drives_file(args) {
         use crate::arguments::{Arguments, OPTIONS};
-        let result = (|| {
+        let serve = |fonts| {
             let mut options = OPTIONS.to_vec();
             options.extend(["--scale", "--scenario", "--strings", "--theme", "--icons"]);
             let parsed = Arguments::parse("drive", args, &options, &["--drive"])?;
             parsed.require("drive", 1..=1)?;
-            let mut setup = prelude::desktop(&parsed)?;
+            let mut setup = prelude::desktop(&parsed)?.measured_with(fonts);
             let file = std::path::Path::new(parsed.words[0])
                 .canonicalize()
                 .map_err(|e| e.to_string())?;
@@ -148,14 +148,14 @@ pub fn run_with_captures(
                 io::stdin().lock(),
                 io::stdout().lock(),
             )
-        })();
-        return match result {
+        };
+        return measured(&|fonts| match serve(fonts) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
                 ExitCode::FAILURE
             }
-        };
+        });
     }
     match args {
         [cmd, args @ ..] if matches!(cmd.as_str(), "tool" | "tools" | "task") => {
@@ -255,20 +255,24 @@ pub fn run_with_captures(
                 result => command_result(args, result.map_err(|(_, message)| message)),
             }
         }
-        [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
-            crate::runner::drive::command(args)
-        } else {
-            crate::runner::drive::survey(args)
-        } {
-            Ok(report) => {
-                println!("{report}");
-                ExitCode::SUCCESS
+        [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => {
+            use crate::runner::drive;
+            let report = |result: Result<String, String>| match result {
+                Ok(text) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(2)
+                }
+            };
+            if cmd == "survey" || drive::is_survey(args) {
+                report(drive::survey(args))
+            } else {
+                measured(&|fonts| report(drive::command_with_fonts(args, fonts)))
             }
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::from(2)
-            }
-        },
+        }
         [cmd, args @ ..] if cmd == "test" => {
             use crate::{
                 arguments::{Arguments, OPTIONS},

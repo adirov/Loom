@@ -2,16 +2,14 @@
 @testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class TextRollTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 320, height: 160) }
     private let mono = ".font(size: 30, design: .monospaced)"
 
-    private func stage(_ body: String, state: String = "") throws -> PaintStage {
-        try PaintStage("\(state)\nVStack(alignment: .leading) { \(body) }.padding(20)", size)
-    }
+    private func stage(_ body: String, state: String = "") throws -> PaintStage { try PaintStage("\(state)\nVStack(alignment: .leading) { \(body) }.padding(20)", size) }
 
     private func text(_ value: String, _ roll: String = "") throws -> PaintStage { try stage("Text(\"\(value)\")\(mono)\(roll)") }
 
@@ -136,8 +134,10 @@ final class TextRollTests: DesktopTextTestCase {
         func roll(at time: Double) throws -> TextRollPlayback.Phase {
             uptime = 5000 + time
             screen.frame(size, scale: 1, time: time)
-            let e = try element(screen), look = screen.painter.look(e), placed = screen.type.placed(e)
-            return try XCTUnwrap(look.roll).phase(XCTUnwrap(TextRollSpec(e.style.roll)), placed, e, screen.type, at: time, media: screen.painter.media) { $0 - screen.clock.mediaOffset }
+            let page = try XCTUnwrap(screen.hostedPage), item = try XCTUnwrap(page.handles([element(screen)]).first)
+            var roll = try XCTUnwrap(page.observe([.string("textRoll"), .int(item.id)]))
+            if try XCTUnwrap(roll.byte()) == 0 { return .text }
+            return roll.isAtEnd ? .pending : .rolling(try XCTUnwrap(roll.double()))
         }
         XCTAssertEqual(try roll(at: 0), .pending)
         uptime = 5007

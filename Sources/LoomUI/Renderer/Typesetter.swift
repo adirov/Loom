@@ -1,3 +1,4 @@
+import CLoomBridge
 import CLoomHost
 import Foundation
 import LoomCore
@@ -137,70 +138,18 @@ final class TextLayout {
         }
         size.width = breaker.size(size.width, width: width, keeping: wider)
         let string = text.string
-        let utf8View = string.utf8
-        let utf8Count = utf8View.count
-        let isHardEnd = string.last?.isNewline == true
-        let utf16Count = string.utf16.count
-        let isASCII = utf8Count == utf16Count
-        var utf8Cursor = utf8View.startIndex
-        var utf8Pos = 0
-        var utf16Pos = 0
-        func byte(_ offset: Int) -> Int {
-            if isASCII { return min(offset, utf8Count) }
-            let target = min(offset, utf16Count)
-            if target < utf16Pos {
-                utf8Cursor = utf8View.startIndex
-                utf8Pos = 0
-                utf16Pos = 0
-            }
-            while utf16Pos < target, utf8Cursor < utf8View.endIndex {
-                let lead = utf8View[utf8Cursor]
-                let step: Int
-                let units: Int
-                if lead < 0x80 {
-                    step = 1
-                    units = 1
-                } else if lead < 0xE0 {
-                    step = 2
-                    units = 1
-                } else if lead < 0xF0 {
-                    step = 3
-                    units = 1
-                } else {
-                    step = 4
-                    units = 2
-                }
-                if utf16Pos + units > target { break }
-                utf8Cursor = utf8View.index(utf8Cursor, offsetBy: step)
-                utf8Pos += step
-                utf16Pos += units
-            }
-            return utf8Pos
-        }
-        func end(_ line: LoomClusterBreaker.Measurer.Line) -> Int {
-            let end = byte(NSMaxRange(line.characterRange))
-            guard end > 0, line.characterRange.length > 0 else { return end }
-            if isASCII {
-                return utf8View[utf8View.index(utf8View.startIndex, offsetBy: end - 1)] == 0x0A ? end - 1 : end
-            }
-            return utf8View[utf8View.index(before: utf8Cursor)] == 0x0A ? end - 1 : end
-        }
         ellipsisAt = flowed.last.flatMap { last in
             guard last.cut != nil else { return nil }
             return min(text.length - 1, breaker.clusterEnd(at: last.characterRange.location, width: lastRoom))
         }
-        var bounds: [Range<Int>] = []
-        var cuts: [Range<Int>?] = []
-        bounds.reserveCapacity(flowed.count)
-        cuts.reserveCapacity(flowed.count)
-        for line in flowed {
-            let lo = byte(line.characterRange.location)
-            let cut = line.cut.map { byte($0.lowerBound)..<byte($0.upperBound) }
-            let hi = end(line)
-            bounds.append(lo..<hi)
-            cuts.append(cut)
+        var lines = flowed.map { line in
+            LoomParagraphLine(start: line.characterRange.location, end: NSMaxRange(line.characterRange),
+                              cut_start: line.cut?.lowerBound ?? 0, cut_end: line.cut?.upperBound ?? 0, has_cut: line.cut != nil)
         }
-        if key.editing, isHardEnd, !truncated, bounds.count < limit {
+        if !lines.isEmpty { loom_paragraphs_project_lines(HostTextShaper.plain(string), &lines, lines.count) }
+        var bounds = lines.map { $0.start..<$0.end }
+        var cuts = lines.map { $0.has_cut ? $0.cut_start..<$0.cut_end : nil }
+        if key.editing, string.last?.isNewline == true, !truncated, bounds.count < limit {
             let last = string.utf8.count
             bounds.append(last..<last)
             cuts.append(nil)
@@ -425,11 +374,10 @@ public final class TextBlock {
         Mark.imageFragments(marks, concealed: concealed, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
             if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
-            let metrics = lineMetrics[line], width = CGFloat(extent.right - extent.left)
-            let frame = LoomInlineMediaFrame.rect(from: floor(CGFloat(extent.left)), to: CGFloat(extent.right), ascent: metrics.ascent, descent: metrics.descent)
-                .offsetBy(dx: floor(at.x), dy: at.y + CGFloat(baselines[line]))
-            if mark.isEmoji { return draw(name, frame, mark) }
-            draw(name, LoomInlineMediaFrame.picture(CGSize(width: width, height: mark.height ?? min(width, (ascent + descent) * 1.25)), in: frame), mark)
+            let metrics = lineMetrics[line]
+            let frame = loom_inline_band(extent.left, extent.right, metrics.ascent, metrics.descent, at.x, at.y + baselines[line],
+                                         mark.isEmoji, mark.height ?? 0, mark.height != nil, ascent + descent)
+            draw(name, frame.cgFrame, mark)
         }
     }
 
@@ -1014,14 +962,13 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
     }
 
     package func hostedParts(_ e: Element, in area: CGRect, actions: Bool) -> [Value] {
-        guard let hosted = hosted(e) else { return [] }
-        let origin = HostedText.origin(of: hosted.size, e, in: area)
-        func part(_ data: [Value], _ frames: [CGRect]) -> Value {
-            let f = frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)
-            return f.isNull ? .null : .list(data + [f.minX, f.minY, f.width, f.height].map { .double(Double($0)) })
+        func part(_ data: [Value], _ f: CGRect) -> Value {
+            f.isNull ? .null : .list(data + [f.minX + area.minX, f.minY + area.minY, f.width, f.height].map { .double(Double($0)) })
         }
-        if actions { return hosted.actions.map { part([.string($0.label()), .string($0.id), $0.payload], $0.frames) } }
-        return hosted.links.map { part([.string($0.text), .string($0.target)], $0.frames) }.filter { !$0.isNull }
+        if !actions { return links(e).map { part([.string($0.text), .string($0.target)], $0.frame) } }
+        guard let hosted = hosted(e) else { return [] }
+        let origin = hosted.origin(in: e)
+        return hosted.actions.map { part([.string($0.label()), .string($0.id), $0.payload], $0.frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)) }
     }
 
     func links(_ e: Element) -> [(text: String, target: String, frame: CGRect)] {

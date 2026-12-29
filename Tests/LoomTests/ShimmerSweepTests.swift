@@ -1,3 +1,4 @@
+import LoomCompiler
 import XCTest
 @testable import LoomCore
 
@@ -41,5 +42,19 @@ final class ShimmerSweepTests: XCTestCase {
         XCTAssertEqual(still.moment(at: 1.5), .resting(1.5))
         XCTAssertEqual(still.moment(at: 2.75), .resting(0.25))
         XCTAssertEqual(still.moment(at: 3), .moving(0))
+    }
+
+    func testFiniteBandFromDocumentStateCanExceedTheIntegerRange() throws {
+        let document = try LoomCompiler.compile("""
+        state stripe = 40
+        Rect().gradient(type: "shimmer", colors: ["black", "white"], band: stripe, vertical: true)
+        """)
+        let runtime = LoomTestPage(document: document, initialState: ["stripe": .double(1e20)])
+        runtime.flush()
+        guard case let .record(fields) = try XCTUnwrap(runtime.root).style.gradient else { return XCTFail("Missing gradient") }
+        let sweep = LoomShimmerSweep(fields, size: CGSize(width: 80, height: 12))
+        XCTAssertEqual(sweep.band, 1e20)
+        XCTAssertTrue(sweep.vertical)
+        XCTAssertNil(Int(exactly: sweep.band.rounded(.up)))
     }
 }

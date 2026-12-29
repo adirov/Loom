@@ -246,7 +246,7 @@ impl PageLayout {
                     target.token = None;
                     continue;
                 };
-                remaining = remaining.or_else(|| Some(self.remaining(*place)));
+                remaining.get_or_insert_with(|| (*place, self.remaining(*place)));
                 let hidden = self.is_left_out(*element, true) || self.layout.tree.hidden_page(*element).is_some();
                 let has_more = offer.has_more && !hidden;
                 let known = target.token.filter(|_| hidden);
@@ -265,12 +265,17 @@ impl PageLayout {
                     groups.push(Group { id, threshold, has_more, loading, tokens: vec![token], changed });
                 }
             }
+            let Some((place, remaining)) = remaining else { continue };
             for group in groups {
                 let gate = match &group.id {
                     Some(id) => tracker.gates.entry(id.clone()).or_default(),
                     None => &mut scroll.gate,
                 };
-                if gate.fires(&group, remaining.unwrap_or_default()) {
+                if gate.fires(&group, remaining) {
+                    if self.layout.tree.n(place).kind == Kind::Scroll {
+                        let state = self.layout.tree.own_scroll(place);
+                        state.loading_at_end = state.elastic && remaining < -state.inset_bottom;
+                    }
                     tracker.asked.push(group.id.unwrap_or_else(|| "list".to_owned()));
                 }
             }

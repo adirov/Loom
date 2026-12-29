@@ -1,6 +1,12 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 import LoomGeometry
+
+extension LoomEditorMotion {
+    var vertical: Bool { kind == LOOM_MOTION_VERTICAL }
+    func target(_ editor: LoomTextEditor) -> Int { editor.target(self) }
+}
 
 extension LoomTextEditor {
     public func select(_ range: NSRange) {
@@ -14,51 +20,43 @@ extension LoomTextEditor {
         upstreamIndex == index && head == index
     }
 
-    struct Movement {
-        let vertical: Bool
-        let target: (LoomTextEditor) -> Int
+    func movement(for name: String) -> LoomEditorMotion? {
+        let count = name.utf8.count
+        let motion = name.withCString { loom_editor_motion($0, count) }
+        return motion.kind == 0 ? nil : motion
     }
 
-    func movement(for name: String) -> Movement? {
-        let base = name.replacingOccurrences(of: "AndModifySelection:", with: ":")
-        switch base {
-        case "moveLeft:", "moveRight:":
-            return Movement(vertical: false) { $0.visualTarget(right: base == "moveRight:", extending: name != base) }
-        case "moveBackward:", "moveForward:":
-            return Movement(vertical: false) { $0.horizontalTarget(forward: base == "moveForward:", extending: name != base) }
-        case "moveUp:", "pageUp:", "moveDown:", "pageDown:":
-            return Movement(vertical: true) { $0.verticalTarget(down: base.hasSuffix("Down:"), page: base.hasPrefix("page"), extending: name != base) }
-        case "moveWordLeft:", "moveWordRight:":
-            let right = base == "moveWordRight:"
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
-        case "moveWordBackward:", "moveWordForward:":
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: base == "moveWordForward:") }
-        case "moveToBeginningOfLine:", "moveToEndOfLine:":
-            return Movement(vertical: false) { editor in editor.lineTarget(end: base == "moveToEndOfLine:") }
-        case "moveToLeftEndOfLine:", "moveToRightEndOfLine:":
-            let right = base == "moveToRightEndOfLine:"
-            return Movement(vertical: false) { editor in editor.lineTarget(end: right != editor.isRightToLeftParagraph(at: editor.head)) }
-        case "moveToBeginningOfParagraph:":
-            return Movement(vertical: false) { editor in editor.paragraphRange(at: editor.head).location }
-        case "moveToEndOfParagraph:":
-            return Movement(vertical: false) { editor in editor.paragraphEnd(at: editor.head) }
-        case "moveParagraphBackward:", "moveToNextParagraph:":
-            return Movement(vertical: false) { LoomFieldCaret.paragraphStep(in: $0.characters, from: $0.head, forward: base == "moveToNextParagraph:") }
-        case "moveParagraphForward:":
-            return Movement(vertical: false) { editor in
-                let end = editor.paragraphEnd(at: editor.head)
-                return end > editor.head ? end : editor.paragraphEnd(at: NSMaxRange(editor.paragraphRange(at: end)))
-            }
-        case "moveToBeginningOfDocument:", "moveToEndOfDocument:":
-            return Movement(vertical: false) { base == "moveToEndOfDocument:" ? $0.length : 0 }
+    fileprivate func target(_ motion: LoomEditorMotion) -> Int {
+        let rtl = motion.visual && isRightToLeftParagraph(at: head)
+        if motion.kind == LOOM_MOTION_CHARACTER, !motion.extending, anchor != head {
+            return LoomWritingDirection.edge(of: selection, right: motion.forward, rightToLeft: rtl)
+        }
+        let direction = loom_editor_direction(anchor, head, motion.forward, rtl, motion.extending)
+        let forward = direction.forward
+        switch motion.kind {
+        case LOOM_MOTION_CHARACTER:
+            return motion.visual ? visualTarget(right: motion.forward, forward: forward) : horizontalTarget(forward: forward)
+        case LOOM_MOTION_VERTICAL:
+            return verticalTarget(from: direction.origin, down: forward, page: motion.page)
+        case LOOM_MOTION_WORD:
+            return head == (forward ? length : 0) ? head : lines.nextWord(from: head, forward: forward)
+        case LOOM_MOTION_LINE:
+            return lineTarget(end: forward)
+        case LOOM_MOTION_PARAGRAPH:
+            return forward ? paragraphEnd(at: head) : paragraphRange(at: head).location
+        case LOOM_MOTION_PARAGRAPH_STEP:
+            return LoomFieldCaret.paragraphStep(in: characters, from: head, forward: forward)
+        case LOOM_MOTION_PARAGRAPH_FORWARD:
+            let end = paragraphEnd(at: head)
+            return end > head ? end : paragraphEnd(at: NSMaxRange(paragraphRange(at: end)))
+        case LOOM_MOTION_DOCUMENT:
+            return forward ? length : 0
         default:
-            return nil
+            return head
         }
     }
 
-    func horizontalTarget(forward: Bool, extending: Bool) -> Int {
-        let range = selection
-        if !extending, range.length > 0 { return forward ? NSMaxRange(range) : range.location }
+    func horizontalTarget(forward: Bool) -> Int {
         let text = characters
         if forward {
             return head >= text.length ? text.length : NSMaxRange(text.rangeOfComposedCharacterSequence(at: head))
@@ -66,15 +64,12 @@ extension LoomTextEditor {
         return head == 0 ? 0 : text.rangeOfComposedCharacterSequence(at: head - 1).location
     }
 
-    func visualTarget(right: Bool, extending: Bool) -> Int {
-        let range = selection
-        let rightToLeft = isRightToLeftParagraph(at: head)
-        if !extending, range.length > 0 { return LoomWritingDirection.edge(of: range, right: right, rightToLeft: rightToLeft) }
+    private func visualTarget(right: Bool, forward: Bool) -> Int {
         let upstream = isUpstream(at: head), text = characters, current = line(at: head, upstream: upstream), bidi = current.flatMap(bidiLine).flatMap { $0.holdsCaret(at: head) ? $0 : nil }
-        var target = bidi?.target(from: head, upstream: upstream, right: right, text: text) ?? (index: horizontalTarget(forward: right != rightToLeft, extending: true), upstream: false)
+        var target = bidi?.target(from: head, upstream: upstream, right: right, text: text) ?? (index: horizontalTarget(forward: forward), upstream: false)
         if let landed = line(at: target.index, upstream: target.upstream), landed.range != current?.range {
             if let other = bidiLine(in: landed) {
-                let inward = (right != rightToLeft) != other.rightToLeftBase
+                let inward = forward != other.rightToLeftBase
                 target = other.step(from: inward ? -.infinity : .infinity, right: inward, text: text) ?? target
             } else if target.upstream {
                 target = (text.rangeOfComposedCharacterSequence(at: target.index - 1).location, false)
@@ -84,33 +79,22 @@ extension LoomTextEditor {
         return target.index
     }
 
-    func wordTarget(forward: Bool) -> Int {
-        head == (forward ? length : 0) ? head : lines.nextWord(from: head, forward: forward)
-    }
-
     private func lineTarget(end: Bool) -> Int {
         guard let range = line(at: head, upstream: caretIsUpstream)?.range else { return length }
         guard end else { return range.location }
         let limit = NSMaxRange(range)
         let trailing = min(range.length, breakLength(before: limit))
-        pendingUpstream = trailing == 0 && limit < length
-        return limit - trailing
+        let target = loom_editor_line_end(limit, trailing, length)
+        pendingUpstream = target.upstream
+        return target.index
     }
 
-    func verticalTarget(down: Bool, page: Bool, extending: Bool) -> Int {
-        let range = selection
-        let origin = extending || range.length == 0 ? head : (down ? NSMaxRange(range) : range.location)
+    private func verticalTarget(from origin: Int, down: Bool, page: Bool) -> Int {
         let caret = caretRectInContainer(at: origin, upstream: isUpstream(at: origin))
-        let next = down ? caret.maxY + 1 : caret.minY - 1
-        var point = CGPoint(x: verticalGoal?.x ?? caret.minX, y: next)
-        if page, next >= 0, next < lines.used.maxY {
-            let height = lines.lineHeight(defaultAttributes)
-            let visible = view.map { $0.bounds.intersection($0.visibleRect).height } ?? viewport?.height ?? 0
-            let rows = LoomTextEdit.linesPerPage(height: Double(visible), lineHeight: Double(height))
-            let distance = CGFloat(rows) * height
-            let start = verticalGoal.flatMap { (caret.minY..<caret.maxY).contains($0.y) ? $0.y : nil } ?? caret.midY
-            point.y = down ? min(lines.used.maxY - 1, max(next, start + distance)) : max(0, min(next, start - distance))
-        }
+        let visible = page ? (view.map { $0.bounds.intersection($0.visibleRect).height } ?? viewport?.height ?? 0) : 0
+        let goal = loom_editor_vertical(caret.minX, caret.minY, caret.height, verticalGoal != nil, Double(verticalGoal?.x ?? 0), Double(verticalGoal?.y ?? 0),
+                                        down, page, page ? lines.used.maxY : 0, visible, page ? lines.lineHeight(defaultAttributes) : 0)
+        let point = CGPoint(x: goal.x, y: goal.y)
         verticalGoal = point
         let index = indexInContainer(at: point)
         pendingUpstream = isSoftLineStart(index) && point.y < caretRectInContainer(at: index).minY
@@ -220,7 +204,7 @@ extension LoomTextEditor {
         let index = min(max(0, proposed), length)
         if upstream, isSoftLineStart(index) {
             let line = lines.line(at: index - 1).rect
-            return CGRect(x: min(lines.trailingX(at: index - 1), line.maxX - caretWidth), y: line.minY, width: caretWidth, height: line.height)
+            return loom_editor_wrap_caret(.init(line), caretWidth, lines.trailingX(at: index - 1)).editorFrame
         }
         if index == length, length == 0 || breakLength(before: length) > 0 {
             let line = lines.lastEmptyLine
@@ -229,16 +213,13 @@ extension LoomTextEditor {
             return CGRect(x: line.minX + empty.caretX(caretWidth: caretWidth), y: length == 0 ? 0 : line.minY,
                           width: caretWidth, height: lines.lineHeight(typingAttributes))
         }
-        let whole = lines.line(at: index < length ? index : index - 1), line = whole.rect
-        let x: CGFloat
+        let whole = lines.line(at: index < length ? index : index - 1), line = LoomControlRect(whole.rect)
         if let bidi = bidiLine(in: whole), bidi.holdsCaret(at: index) {
-            x = upstream ? bidi.caret(index).secondary : bidi.caret(index).primary
-        } else if index < length {
-            x = line.minX + lines.glyphOrigin(at: index).x
-        } else {
-            x = lines.trailingX(at: index - 1)
+            let pair = bidi.caret(index)
+            return loom_editor_bidi_caret(line, caretWidth, pair.primary, pair.secondary, upstream).editorFrame
         }
-        return CGRect(x: x, y: line.minY, width: caretWidth, height: line.height)
+        let x = index < length ? lines.glyphOrigin(at: index).x : lines.trailingX(at: index - 1)
+        return loom_editor_line_caret(line, caretWidth, x, index < length).editorFrame
     }
 
     public func index(at point: CGPoint) -> Int {
@@ -250,18 +231,15 @@ extension LoomTextEditor {
     }
 
     func indexInContainer(at point: CGPoint) -> Int {
-        guard length > 0 else { return 0 }
-        if point.y < 0 { return 0 }
-        if point.y >= lines.used.maxY { return length }
-        let empty = lines.lastEmptyLine
-        if !empty.isEmpty, point.y >= empty.minY { return length }
+        if length == 0 || point.y < 0 { return 0 }
+        if loom_editor_past_end(point.y, lines.used.maxY, .init(lines.lastEmptyLine)) { return length }
         let hit = lines.hit(point)
         guard hit.character < length else { return length }
         let text = characters
         if text.character(at: hit.character) == 10 { return hit.character }
         if let bidi = bidiIndex(at: point, character: hit.character) { return bidi }
         let composed = text.rangeOfComposedCharacterSequence(at: hit.character)
-        return hit.fraction > 0.5 ? NSMaxRange(composed) : composed.location
+        return loom_editor_snap(composed.location, composed.length, hit.fraction)
     }
 
     private func bidiIndex(at point: CGPoint, character: Int) -> Int? {
@@ -278,7 +256,7 @@ extension LoomTextEditor {
 
     func hitIsUpstream(_ point: CGPoint, _ index: Int) -> Bool {
         let at = inContainer(point), caret = caretRectInContainer(at: index), other = caretRectInContainer(at: index, upstream: true)
-        return isSoftLineStart(index) ? at.y < caret.minY : abs(at.x - other.minX) < abs(at.x - caret.minX)
+        return loom_editor_upstream(at.x, at.y, caret.minX, caret.minY, other.minX, isSoftLineStart(index))
     }
 
     public func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)? {
@@ -331,21 +309,25 @@ extension LoomTextEditor {
         var paragraphEnd = 0
         var rightToLeft = false
         let mixes = text.substring(with: text.paragraphRange(for: range)).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)
-        var rects = lines.segments(of: range).flatMap { segment -> [CGRect] in
-            let line = segment.line
+        var rects: [CGRect] = [], parts: [LoomControlRect] = []
+        for segment in lines.segments(of: range) {
             if segment.continues, segment.range.location >= paragraphEnd {
-                paragraphEnd = NSMaxRange(text.paragraphRange(for: NSRange(location: segment.range.location, length: 0)))
+                paragraphEnd = NSMaxRange(paragraphRange(at: segment.range.location))
                 rightToLeft = isRightToLeftParagraph(at: segment.range.location)
             }
-            let boxes = mixes ? lines.boxes(of: segment.range) : nil
-            var parts = boxes ?? [segment.bounds]
-            if segment.continues {
-                let content = boxes == nil ? segment.bounds : lines.frame(of: lines.line(at: segment.range.location).range) ?? segment.bounds
-                let start = rightToLeft ? line.minX : content.maxX, end = rightToLeft ? content.minX : line.maxX
-                parts.append(CGRect(x: start, y: content.minY, width: max(0, end - start), height: content.height))
+            let band = LoomEditorBand(line: .init(segment.line), dx: textInset.width, dy: textOriginY, continues: segment.continues, rtl: rightToLeft)
+            if mixes, let boxes = lines.boxes(of: segment.range) {
+                parts.removeAll(keepingCapacity: true)
+                for box in boxes { parts.append(.init(box)) }
+                if segment.continues { parts.append(.init(lines.frame(of: lines.line(at: segment.range.location).range) ?? segment.bounds)) }
+                let count = parts.count
+                let used = loom_editor_parts(band, &parts, count)
+                for part in parts.prefix(used) { rects.append(part.editorFrame) }
+            } else {
+                let pair = loom_editor_band(band, .init(segment.bounds))
+                rects.append(pair.first.editorFrame)
+                if pair.paired { rects.append(pair.second.editorFrame) }
             }
-            let limit = segment.continues && !rightToLeft ? line.maxX : .greatestFiniteMagnitude
-            return joined(parts).map { CGRect(x: $0.minX + textInset.width, y: line.minY + textOriginY, width: max(0, min($0.maxX, limit) - $0.minX), height: line.height) }
         }
         if breakLength(before: length) > 0, NSMaxRange(range) == length {
             let empty = lines.lastEmptyLine
@@ -354,14 +336,11 @@ extension LoomTextEditor {
         return rects
     }
 
-    private func joined(_ parts: [CGRect]) -> [CGRect] {
-        parts.sorted { $0.minX < $1.minX }.reduce(into: []) { rects, part in
-            guard let last = rects.last, part.minX <= last.maxX + 0.5 else { return rects.append(part) }
-            rects[rects.count - 1] = last.union(part)
-        }
-    }
-
     func pointInSelection(_ point: CGPoint) -> Bool {
         selection.length > 0 && selectionRects().contains { $0.contains(point) }
     }
+}
+
+private extension LoomControlRect {
+    var editorFrame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }

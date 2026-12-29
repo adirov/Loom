@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub(crate) mod fields;
 pub(crate) mod geometry;
 pub(crate) mod lens;
 pub(crate) mod wave;
@@ -21,6 +22,8 @@ use loom_glass::{
     tabs::Tabs,
     warmup,
 };
+
+pub(crate) mod uniforms;
 
 const GLASS: u64 = 0;
 const VIBRANT: u64 = 1;

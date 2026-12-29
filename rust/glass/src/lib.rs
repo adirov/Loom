@@ -41,9 +41,11 @@ pub mod wave_rules;
 
 pub use color_matrix::{ColorMatrix, Rows};
 pub use numbers::{Number, Numbers};
+pub use overlays::{pack_foreground_aspect, pack_foreground_content};
 pub use pack::{
-    Variant, blur_fill_opacities, flags, hdr_factor, pack, pack_at, pack_foreground, pack_into,
-    pack_rim, pack_tint, sdf_args, shadow_vibrancy_contribution,
+    Variant, blur_fill_opacities, flags, hdr_factor, hdr_scale, normalized_fill, pack, pack_at,
+    pack_foreground, pack_into, pack_rim, pack_tint, sdf_args, shadow_vibrancy,
+    shadow_vibrancy_contribution,
 };
 pub use pyramid::{Capture, PyramidPlan};
 pub use recipe::{Recipe, Style};

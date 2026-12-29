@@ -102,7 +102,7 @@ extension LoomGlassHost {
     }
 
     private static func staysAboveGlass(_ l: CALayer) -> Bool {
-        !LoomLayerOrder.isUnderlay(l) && !(l is LoomBorderLayer) && !(l is LoomShimmerLayer) && !(l is LoomShimmerBandLayer) && !(l is LoomShimmerOutsideLayer)
+        !LoomLayerOrder.isUnderlay(l) && !(l is LoomBorderLayer)
     }
 
     private func layoutGlassTier(_ tier: LoomGlassTier, size: CGSize) {

@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 use loom_runtime::{
     access::AccessHost,
-    controls::{Point, batch::{Input as Touch, TimedInput}},
-    display::{Grid, Op, Step},
+    controls::{Point, actions::Tap, batch::{Input as Touch, TimedInput}},
+    display::{Effect, Grid, Op, Step},
     layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}, tree::NIL},
     model::Trust,
-    page::{Page, Snapshot, Surface},
+    page::{ButtonFeedback, Page, Snapshot, Surface},
     session::{Event, Input},
 };
 use std::collections::BTreeMap;
@@ -181,5 +181,138 @@ fn the_pointer_colors_elements_as_in_swift() {
         for path in paths.split(' ') {
             println!("{path} {:?}", replay(&std::fs::read_to_string(path).unwrap()));
         }
+    }
+}
+
+struct Painted {
+    page: Page<'static>,
+    surface: Surface,
+}
+
+impl Painted {
+    fn open(value: Input<'_>) -> Self {
+        let data = bytes(include_str!("fixtures/no-color.txt").trim()).leak();
+        let button_feedback = ButtonFeedback { enabled: true, hover: true };
+        let surface = Surface { viewport: Size { width: 100., height: 620. }, now: 1., renders_frames: true, button_feedback, ..Surface::default() };
+        let page = Page::open_bytes(data, Trust::App, &[], &[], surface, &mut Cells).unwrap();
+        let mut painted = Self { page, surface };
+        painted.paint(value);
+        painted
+    }
+
+    fn paint(&mut self, value: Input<'_>) {
+        self.surface.now += 0.1;
+        self.page.step(&[Event::Handler("paint", &[value])], &[], self.surface, &mut Cells).unwrap();
+        self.page.ensure_display().unwrap();
+    }
+
+    fn act(&mut self, words: &str) {
+        for event in touches(&words.split(' ').collect::<Vec<_>>()) {
+            let input = TimedInput { time: self.surface.now, event };
+            self.page.step_inputs(&[], &[input], self.surface, &mut Cells, |_, _, _| Tap::default()).unwrap();
+        }
+        for _ in 0..2 {
+            self.page.ensure_display().unwrap();
+            self.surface.now += 0.1;
+            self.page.step(&[], &[], self.surface, &mut Cells).unwrap();
+        }
+        self.page.ensure_display().unwrap();
+    }
+
+    fn element(&self, id: &str) -> u32 {
+        let shown = self.page.snapshot().unwrap();
+        let mut elements = BTreeMap::new();
+        visit(&shown, shown.layout.root(), &mut elements);
+        elements[id]
+    }
+
+    fn instance(&self, id: &str) -> u32 {
+        let (e, shown) = (self.element(id), self.page.snapshot().unwrap());
+        (0..shown.session.instances().len()).find(|&i| shown.layout.element(i) == Some(e)).unwrap() as u32
+    }
+
+    fn plate(&self, id: &str) -> Option<[f64; 4]> {
+        drawn(&self.page.snapshot().unwrap(), self.element(id)).0.first().copied()
+    }
+
+    fn dims(&self) -> bool {
+        let is_dim = |step: &Step| matches!(step, Step::Group { effect: Effect::Opacity(share), .. } if *share == 0.6);
+        self.page.snapshot().unwrap().display.drawing().is_some_and(|scene| scene.commands.iter().any(|c| is_dim(&c.step)))
+    }
+
+    fn token(&self, name: &str) -> Option<[f64; 4]> {
+        Some(self.page.snapshot().unwrap().layout.theme.token(name))
+    }
+}
+
+#[test]
+fn a_clear_press_color_leaves_no_plate_under_a_held_view() {
+    for (id, at) in [("cover", "80 30"), ("avatar", "40 40")] {
+        let mut menu = Painted::open(Input::Null);
+        for step in ["move", "down", "drag", "up"] {
+            menu.act(&format!("{step} {at}"));
+            assert_eq!(menu.plate(id), None, "{id} {step}");
+        }
+    }
+}
+
+#[test]
+fn a_held_view_follows_its_press_color() {
+    let mut row = Painted::open(Input::Null);
+    row.act("down 50 320");
+    assert_eq!((row.plate("press"), row.dims()), (None, true));
+    for (name, plate) in [
+        ("#ff0000", Some([1., 0., 0., 1.])), ("clear", None), ("highlight", row.token("highlight")), ("none", None),
+        ("no such color", row.token("highlight")), ("#zz", None),
+    ] {
+        row.paint(Input::Text(name));
+        assert_eq!(row.plate("press"), plate, "{name}");
+    }
+}
+
+#[test]
+fn what_is_no_color_counts_as_none() {
+    use Input::{Bool, Int, Null, Text};
+    let none = [Null, Text(""), Text("clear"), Text("none"), Text("#zz"), Text("a|b|c"), Int(5), Bool(true)];
+    let colors = [Text("#ff0000"), Text("#00000000"), Text("highlight"), Text("clear|#fff")];
+    for (value, counts) in none.map(|value| (value, false)).into_iter().chain(colors.map(|value| (value, true))) {
+        let mut page = Painted::open(value);
+        let at = |y| Point { x: 50., y };
+        let field = page.instance("field");
+        let takes = [page.page.takes_click(at(100.), false), page.page.foreground_hit(at(140.)), page.page.hides_native(field)];
+        assert_eq!(takes.map(Result::unwrap), [counts; 3], "{value:?}: click, raised hit, hidden field");
+
+        page.act("down 96 170");
+        page.act("press 96 230");
+        page.act("lift 96 230");
+        let scroll = page.element("scroll");
+        assert_eq!(page.page.snapshot().unwrap().layout.layout.tree.offset(scroll).y == 0., counts, "{value:?}: covered scroll bar");
+
+        page.act("move 50 280");
+        assert_eq!(page.plate("outer").is_none(), counts, "{value:?}: hovered inner view");
+        page.act("move 50 440");
+        assert_eq!(page.plate("button") == page.token("highlight"), !counts, "{value:?}: highlight of a hovered button");
+        page.act("move 50 600");
+        assert!(counts || page.plate("own") == page.token("highlight"), "{value:?}: highlight instead of its own hover color");
+
+        for (id, y) in [("press", 320), ("hover", 360), ("ripple", 400)] {
+            page.act(&format!("down 50 {y}"));
+            assert_eq!(page.dims(), !counts, "{value:?}: {id}");
+            page.act(&format!("up 50 {y}"));
+            page.act("out");
+        }
+
+        page.act("down 50 480");
+        let (tinted, shown) = (page.instance("tinted"), page.page.snapshot().unwrap());
+        let tint = shown.layout.content_override(shown.session, &shown.session.instances()[tinted as usize]);
+        assert_eq!(tint.is_some(), counts, "{value:?}: pressed tint");
+    }
+}
+
+#[test]
+fn a_view_that_is_not_captured_or_hides_its_back_lets_a_click_through() {
+    let mut page = Painted::open(Input::Null).page;
+    for y in [520., 560.] {
+        assert!(!page.takes_click(Point { x: 50., y }, false).unwrap());
     }
 }

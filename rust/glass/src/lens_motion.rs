@@ -1,4 +1,4 @@
-use crate::frame_grid::FrameGrid;
+use crate::frame_grid::{FrameGrid, FrameTimes};
 use crate::press::CLOCK_STEP;
 use crate::rect_ops;
 use crate::spring::{Spring, SpringValue};
@@ -13,6 +13,15 @@ pub fn start_time(
     receipt: f64,
     replaying: bool,
     grid: Option<&FrameGrid>,
+    timer_time: impl FnOnce() -> Option<f64>,
+) -> Option<f64> {
+    start_on(receipt, replaying, grid.map(FrameGrid::times), timer_time)
+}
+
+pub fn start_on(
+    receipt: f64,
+    replaying: bool,
+    grid: Option<FrameTimes<'_>>,
     timer_time: impl FnOnce() -> Option<f64>,
 ) -> Option<f64> {
     if replaying {
@@ -156,7 +165,7 @@ impl Default for LensFlex {
     }
 }
 
-fn soft(value: f64, range: (f64, f64)) -> f64 {
+pub fn soft(value: f64, range: (f64, f64)) -> f64 {
     let room = (range.1 - range.0) / 3.0;
     let edge = swift_min(range.1, swift_max(range.0, value));
     if room > 0.0 {
@@ -338,19 +347,34 @@ impl LensSprings {
         });
     }
 
+    pub fn has_queued(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
+    pub fn start_next(
+        &mut self,
+        replaying: bool,
+        grid: Option<FrameTimes<'_>>,
+        timer_time: impl FnOnce() -> Option<f64>,
+    ) -> bool {
+        let Some(next) = self.queued.first().copied() else {
+            return false;
+        };
+        let Some(start) = start_on(next.receipt, replaying, grid, timer_time) else {
+            return false;
+        };
+        self.queued.remove(0);
+        self.retarget(next.frame, next.progress, start);
+        true
+    }
+
     pub fn start_queued(
         &mut self,
         replaying: bool,
         grid: Option<&FrameGrid>,
         timer_time: impl Fn() -> Option<f64>,
     ) {
-        while let Some(next) = self.queued.first().copied() {
-            let Some(start) = start_time(next.receipt, replaying, grid, &timer_time) else {
-                break;
-            };
-            self.queued.remove(0);
-            self.retarget(next.frame, next.progress, start);
-        }
+        while self.start_next(replaying, grid.map(FrameGrid::times), &timer_time) {}
     }
 
     pub fn start(&mut self, until: f64) {
@@ -394,7 +418,7 @@ impl LensSprings {
         self.optics.retarget(goal, springs.optics, time, CLOCK_STEP);
     }
 
-    fn value(spring: &SpringValue, time: f64, grid: Option<&FrameGrid>) -> f64 {
+    fn value(spring: &SpringValue, time: f64, grid: Option<FrameTimes<'_>>) -> f64 {
         let steps = if spring.quantum > 0.0 {
             grid.and_then(|g| g.link_steps(spring.start_time, time, 300.0))
         } else {
@@ -408,6 +432,10 @@ impl LensSprings {
     }
 
     pub fn frame(&self, time: f64, grid: Option<&FrameGrid>) -> Rect {
+        self.frame_on(time, grid.map(FrameGrid::times))
+    }
+
+    pub fn frame_on(&self, time: f64, grid: Option<FrameTimes<'_>>) -> Rect {
         let w = swift_max(0.0, Self::value(&self.width, time, grid));
         let h = swift_max(0.0, Self::value(&self.height, time, grid));
         let part = self.part();
@@ -419,7 +447,11 @@ impl LensSprings {
         )
     }
 
-    fn goal(&self) -> Rect {
+    pub fn flex(&mut self) -> &mut LensFlex {
+        &mut self.flex
+    }
+
+    pub fn goal(&self) -> Rect {
         let part = self.part();
         Rect::new(
             self.x.target() - self.width.target() * part,
@@ -440,24 +472,48 @@ impl LensSprings {
             return frame;
         }
         let shown = self.flex.apply(frame, time);
-        let goal = self.goal();
-        let lifted = self.progress(time, grid) > 0.001;
-        self.flex.follow(
+        self.follow_centers(
             center(shown),
-            center(goal),
-            Size::new(goal.width, goal.height),
-            lifted,
+            center(self.goal()),
+            self.progress(time, grid),
             time,
-            grid.map_or(1.0 / 60.0, |g| g.period),
+            grid.map(|g| g.period),
         );
         shown
     }
 
+    pub fn follow_centers(
+        &mut self,
+        center: f64,
+        start: f64,
+        progress: f64,
+        time: f64,
+        period: Option<f64>,
+    ) {
+        let goal = self.goal();
+        self.flex.follow(
+            center,
+            start,
+            Size::new(goal.width, goal.height),
+            progress > 0.001,
+            time,
+            period.unwrap_or(1.0 / 60.0),
+        );
+    }
+
     pub fn progress(&self, time: f64, grid: Option<&FrameGrid>) -> f64 {
+        self.progress_on(time, grid.map(FrameGrid::times))
+    }
+
+    pub fn progress_on(&self, time: f64, grid: Option<FrameTimes<'_>>) -> f64 {
         swift_min(1.0, swift_max(0.0, Self::value(&self.progress, time, grid)))
     }
 
     pub fn optics(&self, time: f64, grid: Option<&FrameGrid>) -> f64 {
+        self.optics_on(time, grid.map(FrameGrid::times))
+    }
+
+    pub fn optics_on(&self, time: f64, grid: Option<FrameTimes<'_>>) -> f64 {
         swift_min(1.0, swift_max(0.0, Self::value(&self.optics, time, grid)))
     }
 

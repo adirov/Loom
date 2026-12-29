@@ -183,6 +183,7 @@ def cases():
                 {"colors": {"bad": 1}},
                 {"colors": {"valid": "#00112200", "missingHash": "001122", "badDigit": "#xx0022", "short": "#123"},
                  "fonts": {"good": [14, "regular"], "wrongWeight": [14, 2], "wrongSize": ["14", "regular"], "wrongCount": [13]}},
+                {"colors": {}, "fonts": {"belowMinimum": [0.5, "regular"], "aboveMaximum": [900, "regular"]}},
                 {"colors": {}},
                 {"colors": {}, "fonts": {}},
                 {"colors": {"t": "#ffffff"}, "fonts": {"flag": [True, "bold"], "bad": "x"}, "isDark": True},

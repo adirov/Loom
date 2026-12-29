@@ -212,10 +212,6 @@ public final class TextSystem: TextMeasurer {
 
     public func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
         if element.kind == .media { return measureChildDocument?(element, maxWidth) ?? measureMedia?(element, maxWidth) }
-        if element.kind == .stepSlider {
-            _ = stepSliderBox(element)
-            return measureNativeControl?(element, maxWidth)
-        }
         if element.kind == .segments, !element.style.glassSize.isEmpty, let size = MetalGlassSegmentSize(name: element.style.glassSize) {
             let titles = segmentsBox(element).key.titles
             let c = LoomGlassSegmentedText.layout(titles, size: size).controlSize

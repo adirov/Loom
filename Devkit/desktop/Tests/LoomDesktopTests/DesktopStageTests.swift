@@ -1059,7 +1059,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         try show(page)
         let modal = LoomDocumentModal(content: Card(try solid("#0000ff", .zero), try LoomCompiler.compile(Self.growing)), window: window, morphSource: { control })
         modal.show()
-        draw()
+        stageFrames(size, step: 0)
         return (modal, control, { [unowned self] x, y in
             let root = try XCTUnwrap(stage.screen.runtime.root), image = try XCTUnwrap(stage.screen.picture(of: root, scale: 1))
             return Array(image.pixels[(Int(y) * image.bytesPerRow + Int(x) * 4)...].prefix(4))
@@ -1069,7 +1069,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAModalGrowsOutOfThePictureOfItsControlAndGoesBack() throws {
         let (modal, control, pixel) = try grow(), green: [UInt8] = [0, 255, 0, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255], yellow: [UInt8] = [0, 255, 255, 255]
         XCTAssertEqual([try pixel(50, 520), try pixel(200, 300)], [red, green])
-        draw(after: 0.1)
+        stageFrames(size, step: 0.1)
         let bubble = try XCTUnwrap(modal.rootView.containerHost.superview?.superview).frame
         XCTAssertGreaterThan(bubble.width, 60)
         XCTAssertLessThan(bubble.midY, 519)
@@ -1077,7 +1077,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         settle()
         XCTAssertEqual([try pixel(200, 320), try pixel(200, 245), try pixel(50, 520)], [blue, yellow, green])
         modal.dismiss()
-        draw(after: 0)
+        stageFrames(size, step: 0)
         XCTAssertEqual([try pixel(200, 320), try pixel(200, 245), try pixel(50, 520)], [blue, yellow, green])
         settle()
         XCTAssertEqual([try pixel(200, 320), try pixel(50, 520)], [green, red])
@@ -3359,12 +3359,12 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAHostOverTheOldPlaceShowsTheSamePicture() throws {
         for extra in ["", ".cornerRadius(8).clip()", ".shadow(4)", ".rotation(20)", ".opacity(0.5)"] {
             let (view, _, part) = try presented(extra), screen = stage.screen, root = try XCTUnwrap(screen.runtime.root)
-            draw()
+            stageFrames(size, step: 0)
             let before = try XCTUnwrap(screen.picture(of: root, scale: 1)).pixels
             let host = LoomPresentationHost(frame: view.layoutFrame(of: part))
             view.addSubview(host)
             view.setPresentationHosts([(part, host)])
-            draw()
+            stageFrames(size, step: 0)
             XCTAssertTrue(try XCTUnwrap(screen.picture(of: root, scale: 1)).pixels == before, extra)
         }
     }
@@ -3413,7 +3413,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertFalse(isRolling(word, on: screen), order)
     }
 
-    private func isRolling(_ word: Element, on screen: Screen) -> Bool { word.style.secretText.isEmpty ? screen.painter.look(word).changes?.roll?.isRunning(at: screen.painter.time) == true : screen.rolling(word, at: screen.painter.time) }
+    private func isRolling(_ word: Element, on screen: Screen) -> Bool { word.style.secretText.isEmpty ? screen.hostedPage?.observe([.string("counterRolling"), .string(word.style.id)])?.firstFlag == true : screen.rolling(word, at: screen.painter.time) }
 
     func testASecretInAPresentedElementRollsBeforeItIsForgotten() throws {
         for order in [LoomHostView.Order.above, .below] {
@@ -3705,7 +3705,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     func testAPictureOfThePresentedElementStillShowsIt() throws {
         let (view, _, part) = try presented()
         try present(part, in: view)
-        draw()
+        stageFrames(size, step: 0)
         let image = try XCTUnwrap(view.snapshot(id: "part"))
         XCTAssertEqual(Array(image.pixels[(30 * image.bytesPerRow + 5 * 4)...].prefix(4)), [0, 255, 0, 255])
     }
@@ -5544,22 +5544,24 @@ final class DesktopStageTests: LayerWindowTestCase {
         window.isKeyWindow = true
     }
 
-    private func caretPicture(_ scale: Double, _ steps: Double...) throws -> Data {
+    private func caretPicture(_ scale: Double, _ steps: Double..., checking: (Painter, String)? = nil) throws -> Data {
         try captureData(size, scale, frame: { [self] scale in
-            for step in steps {
+            for (index, step) in steps.enumerated() {
+                let first = loom_host_blink_count()
                 caretClock += step
                 LoomHostMotion.requestFrame(in: window)
                 frame(Float(size.width), Float(size.height), Float(scale), caretClock - stage.screen.clock.mediaOffset - Desktop.ahead)
+                if let checking, index + 1 == steps.count { checkTheNextBlink(checking.0, checking.1, first) }
             }
         })
     }
 
-    private func checkTheNextBlink(_ painter: Painter, _ name: String) throws {
-        let steps = RenderWindows.parts.values.flatMap(\.values)
+    private func checkTheNextBlink(_ painter: Painter, _ name: String, _ first: Int) {
+        let steps = RenderWindows.parts.values.flatMap(\.values) + (0..<loom_host_blink_count()).dropFirst(first).map { index in { elapsed in loom_host_blink_tick(index, elapsed) } }
         XCTAssertNil(painter.wake, name)
         XCTAssertEqual(steps.count, 1, name)
         caretAsks = 0
-        if let step = steps.first { XCTAssertEqual(try XCTUnwrap(step(0.5)), 0.31, accuracy: 0.05, name) }
+        if let step = steps.first { XCTAssertEqual(step(0.5) ?? .infinity, 0.31, accuracy: 0.05, name) }
         XCTAssertEqual(caretAsks, 0, name)
     }
 
@@ -5593,9 +5595,8 @@ final class DesktopStageTests: LayerWindowTestCase {
                 XCTAssertTrue(bare != solid && solid != moved, name)
                 editor.caretBlinkInterval = 0.5
                 for (seconds, shown) in [(0, solid), (0.4, solid), (0.6, bare), (1.2, solid), (1.7, bare)] {
-                    XCTAssertTrue(try caretPicture(scale, 0, seconds) == shown, "\(name) after \(seconds)")
+                    XCTAssertTrue(try caretPicture(scale, 0, seconds, checking: look.isAlone && seconds == 1.7 ? (stage.screen.painter, name) : nil) == shown, "\(name) after \(seconds)")
                 }
-                if look.isAlone { try checkTheNextBlink(stage.screen.painter, name) }
                 caretAsks = 0
                 editor.select(NSRange(location: 1, length: 0))
                 XCTAssertGreaterThan(caretAsks, 0, name)
@@ -5621,8 +5622,7 @@ final class DesktopStageTests: LayerWindowTestCase {
                 for id in ["first", "second"] {
                     XCTAssertTrue(view.focusField(id: id))
                     _ = try caretPicture(scale, 0)
-                    pictures += try [0.1, 0.5, 0.6, 0.5].map { try caretPicture(scale, $0) }
-                    try checkTheNextBlink(screen.painter, "\(id) \(name)")
+                    pictures += try [0.1, 0.5, 0.6, 0.5].enumerated().map { try caretPicture(scale, $1, checking: $0 == 3 ? (screen.painter, "\(id) \(name)") : nil) }
                 }
                 XCTAssertTrue(pictures[0] == pictures[2] && pictures[1] == pictures[3] && pictures[4] == pictures[6] && pictures[5] == pictures[7], name)
                 XCTAssertEqual(Set(pictures).count, 3, name)
@@ -6224,7 +6224,7 @@ final class DesktopStageTests: LayerWindowTestCase {
             return [feed.scrollOffset.y, pane.scrollOffset.y, CGFloat(taps), CGFloat(presses)]
         }
         XCTAssertEqual(use(20), [0, 0, 0, 0])
-        XCTAssertEqual((cover.surface as? Screen)?.painter.field?.element?.style.id, "field")
+        XCTAssertEqual((cover.surface as? Screen)?.rustFieldElement?.style.id, "field")
         XCTAssertEqual(use(70), [0, 0, 0, 0])
         XCTAssertEqual(use(120), [0, 0, 0, 1])
         XCTAssertEqual(use(170), [0, 30, 0, 1])

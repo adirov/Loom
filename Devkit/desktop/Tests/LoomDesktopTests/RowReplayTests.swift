@@ -55,7 +55,7 @@ final class RowReplayTests: ScreenTestCase {
             default: break
             }
         }
-        return (picture, screen.painter.replayed)
+        return (picture, screen.replayedRows)
     }
 
     func testReplayedRowsLookLikePaintedOnes() throws {
@@ -106,12 +106,12 @@ final class RowReplayTests: ScreenTestCase {
         var earlier = 0
         screen.painter.reusesRows = reuses
         let picture = try film(screen, size, 2, steps: steps) { step in
-            if step == 0 { earlier = screen.painter.replayed }
+            if step == 0 { earlier = screen.replayedRows }
             screen.change(0) { $0.set("count", .int(step)) }
             if scrolls { screen.scroll(CGPoint(x: 80, y: 120), dx: 0, dy: step == 5 ? 4 : -7, precise: true) }
             each(screen, step)
         }
-        return (picture, screen.painter.replayed - earlier)
+        return (picture, screen.replayedRows - earlier)
     }
 
     func testRowsWithAnIconAreCopiedLikeRowsWithoutOne() throws {
@@ -264,16 +264,13 @@ final class RowReplayTests: ScreenTestCase {
     private func play(of source: String? = nil, _ steps: Int, scale: Double = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
         let size = CGSize(width: 260, height: 300)
         let screen = try Screen(document: LoomCompiler.compile(source ?? list), title: "", size: size, state: ["rows": numbers(0..<40)])
-        var time = 0.0, counts: [Int] = []
+        var counts: [Int] = []
         screen.painter.reusesRows = reuses
-        screen.clock.uptime = { time }
-        let picture = try captureData(size, scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-            counts.append(screen.painter.replayed)
-            guard step < steps else { return false }
-            time = Double(step + 1) / 60
+        let picture = try film(screen, size, scale, steps: steps) { step in
+            counts.append(screen.replayedRows)
             act(step, screen)
-            return true
-        })
+        }
+        counts.append(screen.replayedRows)
         return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
     }
 
@@ -305,9 +302,8 @@ final class RowReplayTests: ScreenTestCase {
         }
         .fillWidth().fillHeight()
         """
-        func find(_ id: String, in e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find(id, in: $0) }.first }
         func act(_ step: Int, _ screen: Screen) {
-            if step == 10, let row = find("row-3", in: screen.runtime.root) { screen.painter.pulses.begin(row, from: 1, at: screen.clock.now) }
+            if step == 10 { XCTAssertTrue(screen.hostedPage?.pointOut([.list([.int(0), .string("row-3"), .double(screen.clock.now)])]) == true) }
         }
         try compare(of: source, [12, 40, 68, 75], act)
         let replays = try play(of: source, 90, reuses: true, act).replays
@@ -322,17 +318,15 @@ final class RowReplayTests: ScreenTestCase {
         ScrollView {
             VStack(spacing: 4) {
                 for row in rows key row {
-                    VStack(spacing: 0) { Rect().fill("red").frame(width: 60, height: 14) Rect().fill("accent").frame(width: 40, height: 14) }.padding(4).fillWidth().background("surface").cornerRadius(9).clip().id("card-" + row)
+                    VStack(spacing: 0) { Rect().fill("red").frame(width: 60, height: 14) Rect().fill("accent").frame(width: 40, height: 14).id("lit-" + row) }.padding(4).fillWidth().background("surface").cornerRadius(9).clip().id("card-" + row)
                 }
             }
         }
         .fillWidth().fillHeight()
         """
-        func find(_ id: String, in e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find(id, in: $0) }.first }
         func act(_ step: Int, _ screen: Screen) {
-            guard step == 10, let card = find("card-3", in: screen.runtime.root) else { return }
-            let start = screen.clock.now
-            screen.painter.lights.add(RevealLights.Light(ink: Ink(1, 0, 0, 1), start: start, opacity: { LoomRevealMotion.pulse(from: 0, at: $0 - start) }, place: { (card, CGRect(x: 0, y: 18, width: 260, height: 14)) }))
+            if step == 0 { screen.theme.adopt(["focus": Ink(1, 0, 0, 1)], fonts: screen.theme.fonts) }
+            if step == 10 { XCTAssertTrue(screen.hostedPage?.pointOut([.list([.int(2), .string("lit-3"), .double(screen.clock.now)])]) == true) }
         }
         try compare(of: source, [12, 40, 68, 75], act)
         XCTAssertNotEqual(try play(of: source, 40, reuses: true, act).picture, try play(of: source, 5, reuses: true, act).picture)
@@ -508,9 +502,7 @@ final class RowReplayTests: ScreenTestCase {
     func testAViewThatTheHostHidesInsideARow() throws {
         func act(_ step: Int, _ screen: Screen) {
             guard step == 4 || step == 10 else { return }
-            var views: [Element] = []
-            screen.runtime.root.forEachDescendant { if $0.kind == .rect { views.append($0) } }
-            for view in views { screen.painter.conceal(view, step == 4) }
+            screen.runtime.root.forEachDescendant { if $0.kind == .rect { screen.conceal($0, step == 4) } }
         }
         try compare([5, 6, 9, 11, 12, 15], act)
         let replays = try play(16, reuses: true, act).replays
@@ -543,9 +535,9 @@ final class RowReplayTests: ScreenTestCase {
             if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
             return true
         })
-        let rows = screen.painter.rows.values
+        let rows = screen.painter.rows.values; var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")]))
         if reuses, part.contains("still") { XCTAssertEqual(Set(rows.flatMap(\.pictures).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
-        return (picture, screen.painter.replayed, rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, rows.filter { $0.rests > 0 }.count)
+        return (picture, try XCTUnwrap(counts.count()), rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, try XCTUnwrap(counts.count()))
     }
 
     private let raised = #"Rect().fill("red").frame(width: 50, height: 20).zIndex(1) Rect().fill("accent").frame(width: 30, height: 30)"#
@@ -880,12 +872,12 @@ final class RowReplayTests: ScreenTestCase {
     private func scrolled(_ row: String, height: Int = 30, by dy: Double = -2, scale: Double = 1, look: String = "", reuses: Bool) throws -> (picture: Data, replayed: Int) {
         let size = CGSize(width: 120, height: 200)
         let screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack(alignment: \"leading\") { \(row) }.frame(width: 80, height: \(height)) } }.fillWidth().fillHeight()\(look)", size: size)
-        screen.painter.reusesRows = reuses
+        (screen.painter.reusesRows, screen.clock.uptime) = (reuses, { 1 })
         let picture = try captureData(size, scale, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
             screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: dy, precise: true)
             return step < 16
         })
-        return (picture, screen.painter.replayed)
+        var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")])); return (picture, try XCTUnwrap(counts.count()))
     }
 
     private func slide(_ places: [CGPoint], width: Double = 200, scale: Double, reuses: Bool) throws -> (picture: Data, replays: [Int]) {
@@ -912,7 +904,7 @@ final class RowReplayTests: ScreenTestCase {
             screen.clock.uptime = { time }
         }
         let picture = try captureData(size, scale, frame: { window.frame(size, scale: $0, time: time) }, step: { step in
-            counts.append(child.painter.replayed)
+            counts.append(child.replayedRows)
             guard step + 1 < places.count else { return false }
             time = Double(step + 1) / 60
             window.show(place(places[step + 1]))
@@ -1003,20 +995,15 @@ final class RowReplayTests: ScreenTestCase {
         """)
         let size = CGSize(width: 16, height: 32)
         func icon(reusing: Bool, replacing: Bool) throws -> Data {
-            let screen = try Screen(document: document, title: "", size: size, state: [:])
-            screen.runtime.trust = .app
+            let screen = try Screen(document: document, title: "", size: size, state: [:], trust: .app)
             screen.painter.reusesRows = reusing
             let id = loom_image_create()
             defer { loom_image_close(id) }
             XCTAssertTrue(loom_image_show(id, 1, 1, [255, 0, 0, 255], 4))
             screen.images.host = { name, _ in name == "icon" ? HostPicture(id: id) : nil }
-            var time = 0.0
-            return try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-                guard step == 0, replacing else { return false }
+            return try film(screen, size, 1, steps: replacing ? 1 : 0) { _ in
                 XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
-                time = 1.0 / 60
-                return true
-            })
+            }
         }
         let updated = try icon(reusing: false, replacing: true)
         XCTAssertNotEqual(try icon(reusing: false, replacing: false), updated)
@@ -1047,7 +1034,7 @@ final class RowReplayTests: ScreenTestCase {
             let picture = try film(screen, size, 2, steps: steps) { step in
                 if step % 3 == 0 { screen.change(0) { $0.set("rows", rows(max(first, 2 + step / 3))) } }
             }
-            return (picture, screen.painter.replayed)
+            var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")])); return (picture, try XCTUnwrap(counts.count()))
         }
         var pictures: Set<Data> = []
         for steps in stride(from: 4, through: 32, by: 4) {

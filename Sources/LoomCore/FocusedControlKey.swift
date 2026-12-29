@@ -17,20 +17,15 @@ public enum LoomFocusedControlKey: Equatable {
         case "escape": return .clear
         case "left", "right":
             guard element.kind == .slider || element.kind == .stepSlider else { return nil }
-            let increases = (name == "right") != element.style.flipsForRightToLeft
-            return .adjust(increases ? 1 : -1)
-        case "up", "down":
-            guard element.kind == .slider, element.style.vertical else { return nil }
-            return .adjust(name == "up" ? 1 : -1)
+            return .adjust((name == "right") != element.style.flipsForRightToLeft ? 1 : -1)
+        case "up", "down": return element.kind == .slider && element.style.vertical ? .adjust(name == "up" ? 1 : -1) : nil
         default: return nil
         }
     }
 
     public static func handle(_ name: String, on element: Element, isBusy: Bool,
                               clear: () -> Void, activate: () -> Void, adjust: (Int) -> Void) -> Bool {
-        guard let action = action(for: name, on: element) else {
-            return consumesWhenBusy(name) && isBusy
-        }
+        guard let action = action(for: name, on: element) else { return isBusy && consumesWhenBusy(name) }
         switch action {
         case .clear: clear()
         case _ where isBusy: break

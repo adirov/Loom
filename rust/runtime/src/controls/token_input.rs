@@ -33,6 +33,7 @@ pub struct TokenKey {
 
 struct Places {
     chips: Vec<Frame>,
+    keys: Vec<TokenKey>,
     parts: HashMap<TokenKey, u32>,
     last_part: u32,
     input: Frame,
@@ -72,15 +73,16 @@ pub(crate) fn steps(session: &Session<'_>, instance: u32) -> Result<Value> {
     Ok(property(props, STEPS).map_or(Value::Null, |p| p.value))
 }
 
+fn next_key(id: i64, parts: &mut HashMap<i64, u32>) -> TokenKey {
+    let part = parts.entry(id).or_insert(0);
+    *part += 1;
+    TokenKey { id, part: *part }
+}
+
 pub(crate) fn token_keys(session: &Session<'_>, instance: u32) -> Result<Vec<TokenKey>> {
     let mut parts = HashMap::new();
     tokens::read(session.values(), steps(session, instance)?)?
-        .map(|token| {
-            let id = token?.id;
-            let part = parts.entry(id).or_insert(0);
-            *part += 1;
-            Ok(TokenKey { id, part: *part })
-        })
+        .map(|token| Ok(next_key(token?.id, &mut parts)))
         .collect()
 }
 
@@ -98,6 +100,25 @@ pub(crate) fn follows(input: Input<'_>) -> bool {
 }
 
 impl PageLayout {
+    pub fn follow_tokens(
+        &mut self,
+        session: &mut Session<'_>,
+        host: &mut impl TextHost,
+        viewport: Size,
+        resources: u64,
+    ) -> Result<()> {
+        session.project(|session| {
+            for _ in 0..4 {
+                if !self.follow_added_tokens(session, host)? {
+                    break;
+                }
+                session.arrange(self, host, viewport)?;
+            }
+            Ok(())
+        })?;
+        self.follow_token_rooms(session, resources, host)
+    }
+
     pub(crate) fn measure_tokens(&mut self, session: &Session<'_>, host: &mut impl TextHost) -> Result<()> {
         self.tokens.removed.clear();
         self.tokens.waiting = None;
@@ -116,15 +137,19 @@ impl PageLayout {
             let width = (frame.width - tree.style(e).padding.horizontal()).max(0.);
             let room = (width - 10. - tokens::CHROME).max(0.);
             let values = session.values();
+            let mut occurrences = HashMap::new();
+            let mut keys = Vec::new();
             let mut widths = Vec::new();
             let mut is_measured = true;
             for token in tokens::read(values, steps(session, instance as u32)?)? {
-                let title = tokens::title(&values.text(token?.title)?);
+                let token = token?;
+                let title = tokens::title(&values.text(token.title)?);
                 let title = if title.is_empty() { "\u{200b}" } else { &title };
                 let Some(size) = host.line_size(title, 14., 400., Some(room)) else {
                     is_measured = false;
                     break;
                 };
+                keys.push(next_key(token.id, &mut occurrences));
                 widths.push(size.width + tokens::CHROME);
             }
             if !is_measured {
@@ -140,7 +165,7 @@ impl PageLayout {
             let old = previous.remove(&node.identity);
             let mut last_part = old.as_ref().map_or(0, |places| places.last_part);
             let mut parts = HashMap::new();
-            for key in token_keys(session, instance as u32)? {
+            for &key in &keys {
                 let part = old.as_ref().and_then(|p| p.parts.get(&key)).copied().unwrap_or_else(|| {
                     last_part = last_part.wrapping_add(1).max(1);
                     last_part
@@ -150,6 +175,7 @@ impl PageLayout {
             let places = Places {
                 parts,
                 last_part,
+                keys,
                 chips: chips.collect(),
                 input: tokens::input(flow.end, width, 0., mirrored),
                 height: flow.height,
@@ -272,18 +298,30 @@ impl PageLayout {
         (tree.scroll(e).map_or(0., |s| s.offset.y.clamp(0., overflow)), overflow)
     }
 
+    fn token_origin(&self, e: u32, places: &Places) -> Point {
+        let padding = self.layout.tree.style(e).padding;
+        Point { x: padding.leading, y: padding.top - self.token_scroll(e, places.height).0 }
+    }
+
+    pub fn token_rect(&self, field: InstanceId, id: i64, removed: &[usize]) -> Option<Frame> {
+        let places = self.tokens.places.get(&field)?;
+        let index = places.keys.iter().enumerate().find(|&(i, &key)| {
+            key.id == id && !removed.contains(&i) && !self.tokens.removed.contains(&(field, key))
+        })?.0;
+        let frame = *places.chips.get(index)?;
+        let origin = self.token_origin(self.live(field)?, places);
+        Some(Frame { x: frame.x + origin.x, y: frame.y + origin.y, ..frame })
+    }
+
     pub fn token_at(&self, session: &Session<'_>, instance: u32, p: Point) -> Result<Option<(TokenKey, bool)>> {
         let field = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
         let (Some(places), Some(e)) = (self.tokens.places.get(&field), self.element(instance as usize)) else {
             return Ok(None);
         };
-        let keys = token_keys(session, instance)?;
-        let padding = self.layout.tree.style(e).padding;
-        let point = Point {
-            x: p.x - padding.leading,
-            y: p.y - padding.top + self.token_scroll(e, places.height).0,
-        };
-        let all: Vec<u64> = (0..places.chips.len().min(keys.len()) as u64).collect();
+        let keys = &places.keys;
+        let origin = self.token_origin(e, places);
+        let point = Point { x: p.x - origin.x, y: p.y - origin.y };
+        let all: Vec<u64> = (0..places.chips.len() as u64).collect();
         let clear = |token: u64| {
             let chip = places.chips[token as usize];
             Frame {
@@ -305,12 +343,12 @@ impl PageLayout {
     pub(crate) fn token_frames(&self, session: &Session<'_>, instance: u32) -> Option<TokenFrames> {
         let places = self.tokens.places.get(&session.instances()[instance as usize].identity)?;
         let e = self.element(instance as usize)?;
-        let (field, padding) = (self.layout.tree.n(e).frame, self.layout.tree.style(e).padding);
-        let top = padding.top - self.token_scroll(e, places.height).0;
+        let field = self.layout.tree.n(e).frame;
+        let origin = self.token_origin(e, places);
         let shown = |frame: &Frame| {
             let span = |from: f64, length: f64, room: f64| (from.max(0.), (from + length).min(room));
-            let (left, right) = span(frame.x + padding.leading, frame.width, field.width);
-            let (up, down) = span(frame.y + top, frame.height, field.height);
+            let (left, right) = span(frame.x + origin.x, frame.width, field.width);
+            let (up, down) = span(frame.y + origin.y, frame.height, field.height);
             if right <= left || down <= up {
                 return Frame::default();
             }
@@ -362,7 +400,7 @@ fn removes(page: &mut PageLayout, field: InstanceId, instance: u32, token: Token
     changes.push(Change::RemoveToken { instance, id: Some(token.id) });
 }
 
-fn key(page: &mut PageLayout, session: &Session<'_>, scene: &Scene<'_>, name: &str, changes: &mut Vec<Change>) -> Result<bool> {
+pub(crate) fn key(page: &mut PageLayout, session: &Session<'_>, scene: &Scene<'_>, name: &str, changes: &mut Vec<Change>) -> Result<bool> {
     let Some((instance, active)) = page.focused_field() else { return Ok(false) };
     let node = &session.instances()[instance as usize];
     let control = scene.targets.get(instance as usize).map(|target| target.control);

@@ -18,6 +18,14 @@ extension LoomDocumentModalView.HostedControl: LoomHostedGlassGroup {
     public func layout(size: CGSize) { view.frame.size = size; container.contentView?.frame = view.bounds }
 }
 
+private final class SearchInput: EmptyControl {
+    var text = "", writes: [String] = []
+    let changed: (Value) -> Void
+    init(_ changed: @escaping (Value) -> Void) { self.changed = changed }
+    override func update(_ element: Element, theme: LoomTheme, animated: Bool) { if text != element.style.text { text = element.style.text; writes.append(text) } }
+    func type(_ letter: String) { text += letter; changed(.string(text)) }
+}
+
 final class RustPageChangeTests: XCTestCase {
     override func invokeTest() { withRustUI { super.invokeTest() } }
 
@@ -1155,6 +1163,43 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    private func pageWithSearch(_ look: String) throws -> (view: LoomView, input: () -> SearchInput?, scroll: (String) -> Void) {
+        weak var input: SearchInput?
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, changed in
+            let made = SearchInput(changed)
+            input = made
+            return made
+        })
+        let (view, _) = try makeHostedView(Self.fixture("rust-page-search-scroll").replacingOccurrences(of: ".lineLimit(1)", with: look), state: [:], size: CGSize(width: 200, height: 160), native: context)
+        return (view, { input }, { [unowned self] in view.handle($0); view.updateNow(); flush(view); settle() })
+    }
+
+    func testLettersStayInAFieldWhenThePageScrolls() throws {
+        for look in [".lineLimit(1)", ".lineLimit(3)", ".secure(true)"] {
+            let (view, input, scroll) = try pageWithSearch(look)
+            for text in ["a", "ab", "abc"] {
+                try XCTUnwrap(input()).type(String(XCTUnwrap(text.last))); view.updateNow(); flush(view); settle()
+                scroll("find")
+                XCTAssertEqual(input()?.text, text, look); XCTAssertEqual(view.value(of: "query"), .string(text), look)
+            }
+            XCTAssertEqual(input()?.writes, [], look)
+        }
+    }
+
+    func testTextSetByThePageWinsOverLettersWhenThePageScrolls() throws {
+        for (event, text) in [("clear", ""), ("pick", "picked"), ("move", "a"), ("replace", "other")] { for isDrawn in [true, false] {
+            let step = "\(event), drawn \(isDrawn)"
+            let (view, input, scroll) = try pageWithSearch(".lineLimit(1)")
+            try XCTUnwrap(input()).type("a")
+            if isDrawn { view.updateNow(); flush(view); settle() }
+            scroll(event)
+            XCTAssertEqual(input()?.text, text, step)
+            try XCTUnwrap(input()).type("b"); view.updateNow(); flush(view); settle()
+            scroll("find")
+            XCTAssertEqual(input()?.text, text + "b", step)
+        } }
+    }
+
     func testASearchOrTokenFieldThatAppearsLaterIsUsedWithTheMouse() throws {
         let fields = ["SearchField(\"Find\", text: $words)", "TokenField(\"Add\", text: $words, tokens: [[\"id\": 1, \"title\": \"Alice\"]])"]
         for (field, other) in fields.flatMap({ [($0, ""), ($0, "TextField(\"Other\", text: $other).frame(width: 200, height: 30)")] }) {
@@ -1466,9 +1511,22 @@ final class RustPageChangeTests: XCTestCase {
     }
 
     private final class FixtureList: LoomListHost {
-        let root: LoomView
-        init(_ root: LoomView) { self.root = root }
+        let root: LoomView, rowScope: String?
+        init(_ root: LoomView, _ scope: String? = nil) { (self.root, rowScope) = (root, scope) }
         func rowLocation(key: Int) -> (index: Int, count: Int, id: String)? { (key, 60, "m\(key)") }
+    }
+
+    func testBorrowedMotionUsesTheSelectedList() throws {
+        let (view, _) = try makeHostedView(Self.fixture("row-owners"), state: ["rows": .list((0..<60).map(Value.int))], size: CGSize(width: 200, height: 90))
+        let list = FixtureList(view, "right"), scroll = try XCTUnwrap(view.scrollElement(id: "right"))
+        let row = try XCTUnwrap(list.realizedRowElement(key: 1, forMotion: true))
+        XCTAssertEqual(view.rect(of: row).minX, 100)
+        XCTAssertEqual(list.realizedRowFrames(key: 1).first?.1, view.rect(of: try XCTUnwrap(list.realizedRowPart(key: 1, id: "part"))))
+        XCTAssertTrue(row.children.isEmpty && row.locals.isEmpty && view.showsRustRows)
+        scrollAndFlush(view, scroll, to: 900)
+        XCTAssertTrue(view.captureLayers(of: row)?.isEmpty != false)
+        XCTAssertNil(list.realizedRowElement(key: 1, forMotion: true))
+        XCTAssertEqual(realizedCount(in: view), 0)
     }
 
     func testBorrowedControlsWithRepeatedIDsPressOnlyTheirOwnLayers() throws {
@@ -2790,6 +2848,25 @@ final class RustPageChangeTests: XCTestCase {
             ("away", true, scroll(900)),
             ("cleared", false, { $0.clearTextSelection(); try scroll(0)($0) }),
         ])
+    }
+
+    func testFocusedSegmentsKeepArrowsBeforeWindowShortcuts() throws {
+        let (view, _) = try makeHostedView(#"""
+        state tab = 0
+        Segments(titles: ["One", "Two"], binding: $tab).onChange { emit("pick", newValue) }
+        on key(name) { emit("shortcut", name) }
+        """#, state: [:], size: CGSize(width: 200, height: 56))
+        var calls: [String] = []
+        view.routesKeys = true
+        view.onEmit = { name, _ in calls.append(name) }
+        try key(view, 48, "\t")
+        XCTAssertTrue(view.reservesNavigationKey("right"))
+        XCTAssertFalse(view.reservesNavigationKey("up"))
+        try key(view, 124, "\u{f703}")
+        try key(view, 126, "\u{f700}")
+        XCTAssertEqual(calls, ["pick", "shortcut"])
+        XCTAssertEqual(view.runtime.value(of: "tab"), .int(1))
+        XCTAssertEqual(view.rustPage?.isLive, true)
     }
 
     func testBackTabAndDeletionDoNotChangeKeyRecipients() throws {

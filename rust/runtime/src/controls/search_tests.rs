@@ -136,6 +136,7 @@ fn cancelling_empties_the_text_before_closing() {
         .empty()
     );
     assert!(Search::default().empty());
+    assert!(!Search { tokens: true, ..Default::default() }.shows_text());
 }
 
 #[test]
@@ -331,4 +332,31 @@ fn centered_prompt_and_editable_area_follow_the_search_holder_in_both_directions
     assert_eq!(align, Align::Start);
     assert_eq!(area.x, frames.input().x + 5.);
     assert_eq!(area.width, frames.input().width - 10.);
+}
+
+#[test]
+fn editor_respects_responder_tokens_and_detachment() {
+    use EditorAction::*;
+    let closed = Search::default();
+    let focused = Search { focused: true, ..closed };
+    let tokens = Search { tokens: true, ..focused };
+    let text = Search { text: true, ..focused };
+    assert_eq!(closed.editor_action("pointer", false), Activate);
+    assert_eq!(focused.editor_action("pointer", false), Refocus);
+    assert_eq!(focused.editor_action("pointer", true), Ignore);
+    assert_eq!(closed.editor_action("became", true), Activate);
+    assert_eq!(focused.editor_action("became", true), Ignore);
+    for event in ["editingBegan", "accessibility"] {
+        assert_eq!(focused.editor_action(event, true), Activate);
+    }
+    assert_eq!(closed.editor_action("resigned", false), Ignore);
+    assert_eq!(focused.editor_action("resigned", false), Dismiss);
+    assert_eq!(focused.editor_action("editingEnded", false), Dismiss);
+    assert_eq!(focused.editor_action("windowDetached", false), Detach);
+    for event in ["resigned", "editingEnded", "windowDetached"] {
+        assert_eq!(text.editor_action(event, false), Ignore);
+        assert_eq!(tokens.editor_action(event, false), Ignore);
+    }
+    assert_eq!(text.editor_action("cancel", true), Clear);
+    assert_eq!(tokens.editor_action("cancel", true), Dismiss);
 }

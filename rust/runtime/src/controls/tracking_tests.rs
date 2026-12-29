@@ -181,6 +181,29 @@ fn a_knob_reset_skips_the_following_drag_and_release() {
 }
 
 #[test]
+fn click_before_motion_starts_hover_in_the_sliders_reading_direction() {
+    scene(Kind::Slider, |c, s| {
+        s.targets[0].control.mirrored = true;
+        let click = input(Input::ClickPress {
+            point: Point { x: 70., y: 12. },
+            clicks: 1,
+        });
+        assert!(matches!(
+            c.batch(s, &[click, drag(50.)]),
+            [
+                Change::Scrub { phase: Phase::Hover, value: Some(30.), .. },
+                Change::Scrub { phase: Phase::Start, .. },
+                Change::Preview { fraction: Some(0.25), .. },
+                Change::Scrub { phase: Phase::Move, value: None, .. },
+                Change::Scrub { phase: Phase::Hover, value: Some(50.), .. },
+                Change::Preview { fraction: Some(0.5), .. },
+                Change::Scrub { phase: Phase::Move, value: Some(50.), .. },
+            ]
+        ));
+    });
+}
+
+#[test]
 fn scrub_hover_reports_changes_and_the_exit_once() {
     scene(Kind::Slider, |c, s| {
         let hover = |x| {

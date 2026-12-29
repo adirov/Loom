@@ -83,6 +83,21 @@ final class VectorTableTests: XCTestCase {
         XCTAssertThrowsError(try LoomVectorTable(bytes: oversized))
     }
 
+    func testEncodeRefusalNamesTheFault() throws {
+        let v = try vector("<rect width=\"4\" height=\"4\"/>")
+        for (names, text) in [(["a", "a"], "duplicate vector name a"), (["../a"], "bad vector name ../a")] {
+            XCTAssertThrowsError(try LoomVectorTable.encode(names.map { ($0, v) })) { XCTAssertEqual(($0 as? LoomVectorTable.FormatError)?.description, text) }
+        }
+    }
+
+    func testDamagedTableNamesTheFault() throws {
+        let v = try vector("<rect width=\"4\" height=\"4\"/>")
+        let good = try LoomVectorTable.encode([("a", v), ("b", v)])
+        for (bytes, text) in [(Array(good.dropLast()), "truncated vector b"), (good + [0], "trailing bytes")] {
+            XCTAssertThrowsError(try LoomVectorTable(bytes: bytes)) { XCTAssertEqual(($0 as? LoomVectorTable.FormatError)?.description, text) }
+        }
+    }
+
     func testCorruptVectorBodyDecodesToNil() throws {
         let v = try vector("<rect width=\"4\" height=\"4\"/>")
         var bytes = try LoomVectorTable.encode([("a", v)])

@@ -8,7 +8,7 @@ use super::shader::Shader;
 use super::shader_glide::ShaderGlide;
 use super::theme::{Ink, Rgba, Theme};
 use super::scene::is_plain;
-use super::update::{Updates, is_near};
+use super::update::{Updates, is_inside_row, is_near};
 use crate::hashing::Map;
 use crate::identity::InstanceId;
 use crate::layout::page::PageLayout;
@@ -2463,6 +2463,10 @@ impl PageLayout {
                         effects,
                         shown.fill.color.is_some(),
                     );
+                let is_rigid = self.movers.updates.rigid_rows
+                    && curve.is_some()
+                    && motions.duration <= 0.0
+                    && is_inside_row(&self.layout.tree, e);
                 let dresses = own.is_some() || update.is_some_and(|update| !update.only_moves);
                 let pace = Paces::of(curve.filter(|_| !stands || dresses), track_time);
                 let dress = pace.filter(|_| dresses);
@@ -2475,7 +2479,7 @@ impl PageLayout {
                     tint
                 };
                 let by = Paces {
-                    slide: pace.filter(|_| !stands),
+                    slide: pace.filter(|_| !stands && !is_rigid),
                     dress,
                     tint,
                     fill,

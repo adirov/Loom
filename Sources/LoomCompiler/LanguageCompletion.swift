@@ -126,7 +126,7 @@ struct DocumentSymbols {
         let name: String, typeName: String?, range: NSRange
         let scopeStart: Int
         var scopeEnd: Int
-        var declaration: (tokenIndex: Int, isAction: Bool)? = nil
+        var declaration: (start: Int, isAction: Bool)? = nil
     }
 
     struct BraceFrame {
@@ -474,7 +474,7 @@ struct DocumentSymbols {
                i + 1 < tokens.count, case let .ident(name) = tokens[i + 1].kind {
                 let frame = openFrames.last
                 locals.append(LocalInfo(name: name, typeName: nil, range: tokenRange(tokens[i + 1]), scopeStart: frame?.startOffset ?? 0, scopeEnd: ns.length,
-                                        declaration: (i, frame?.scope == .action)))
+                                        declaration: (tok.loc.offset, frame?.scope == .action)))
                 i += 2
                 continue
             }
@@ -630,14 +630,14 @@ struct DocumentSymbols {
 
     private func expressionParameters(at offset: Int) -> [LocalInfo] {
         guard let body = expressionBodies.last(where: { tokens[$0.tokenIndex].loc.offset <= offset }) else { return [] }
-        guard let end = endpoint(body.tokenIndex + 1, "expression")?.end else { return [] }
+        guard let end = endpoint(tokens[body.tokenIndex].end, "expression")?.end else { return [] }
         return offset <= end ? body.parameters : []
     }
 
     func localForDocumentation(named name: String, at offset: Int) -> LocalInfo? {
         for local in localsInScope(at: offset).reversed() where local.name == name {
             guard let declaration = local.declaration, offset >= NSMaxRange(local.range) else { return local }
-            if let reply = endpoint(declaration.tokenIndex, declaration.isAction ? "action" : "view"),
+            if let reply = endpoint(declaration.start, declaration.isAction ? "action" : "view"),
                (reply.timer == true && isInBlock(openedAfter: local, at: offset)) || offset >= (reply.end ?? .max) { return local }
         }
         return nil
@@ -647,9 +647,8 @@ struct DocumentSymbols {
         frames.contains { local.range.location < $0.startOffset && $0.startOffset < offset && offset < $0.endOffset }
     }
 
-    private func endpoint(_ index: Int, _ mode: String) -> CompilerReply? {
-        guard tokens.indices.contains(index) else { return nil }
-        return try? CompilerReply.request(["operation": "endpoint", "source": source, "mode": mode, "start": tokens[index].loc.offset,
+    private func endpoint(_ start: Int, _ mode: String) -> CompilerReply? {
+        return try? CompilerReply.request(["operation": "endpoint", "source": source, "mode": mode, "start": start,
                                            "libraries": Array(importedLibraries), "aliases": Array(moduleAliases.keys), "enums": Array(enums.keys)])
     }
 

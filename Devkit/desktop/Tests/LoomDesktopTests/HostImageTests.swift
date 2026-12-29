@@ -974,7 +974,8 @@ final class HostImageTests: LayerWindowTestCase {
         case moves(Float)
     }
 
-    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, from scale: Float? = nil, answersEmpty: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int, pixel: (r: Int, g: Int, b: Int), wake: Double?) {
+    private typealias Shown = (color: String, asked: [String], replayed: Int, pixel: (r: Int, g: Int, b: Int), wake: Double?)
+    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, from scale: Float? = nil, answersEmpty: Bool = false, after steps: [Step]) throws -> Shown {
         let image = "Image(name).contentMode(\"stretch\").frame(width: side, height: 40)" + modifiers
         let body = inRow ? "ScrollView { List(spacing: 0) { for i in range(9) key i { HStack(spacing: 0) { \(image) Spacer() } } } }" : "ZStack(alignment: .topLeading) { \(other) \(image) }"
         let window = LoomViewWindow(size: size), peers = Peers(answersEmpty: answersEmpty), (red, green) = try pictures()
@@ -994,8 +995,8 @@ final class HostImageTests: LayerWindowTestCase {
             }
             return true
         }
-        let picture = try capture(), painter = (view.surface as? Screen)?.painter
-        return (seen(picture, 0)[0], peers.asked, painter?.replayed ?? 0, picture.rgb(28, 48), painter?.wake)
+        let picture = try capture(), screen = try XCTUnwrap(view.surface as? Screen)
+        return (seen(picture, 0)[0], peers.asked, screen.replayedRows, picture.rgb(28, 48), loom_host_page_pace().isFinite ? loom_host_page_pace() : nil)
     }
 
     func testANewVersionIsAskedForAndReplacesTheOldOneWithoutAFadeWhenItArrives() throws {
@@ -1025,10 +1026,7 @@ final class HostImageTests: LayerWindowTestCase {
     func testAPictureStaysWhileAnotherScaleLoadsAndIsReplacedWithoutAFade() throws {
         for (inRow, answersEmpty) in [(false, false), (false, true), (true, false), (true, true)] {
             let label = "in a row: \(inRow), empty at once: \(answersEmpty)", moved: [Step] = [.arrives("peer:1", "red"), .moves(2)]
-            func after(_ steps: Step...) throws -> (color: String, asked: [String], replayed: Int) {
-                let end = try shown(inRow: inRow, from: 1, answersEmpty: answersEmpty, after: moved + steps)
-                return (end.color, end.asked, end.replayed)
-            }
+            func after(_ steps: Step...) throws -> Shown { try shown(inRow: inRow, from: 1, answersEmpty: answersEmpty, after: moved + steps) }
             let waiting = try after(.passes(0.25), .passes(0.25), .passes(0.25), .passes(0.25))
             XCTAssertEqual(waiting.color, "red", label)
             XCTAssertEqual(waiting.asked, ["peer:1 40 at 1.0", "peer:1 40"], label)
@@ -1239,10 +1237,9 @@ final class HostImageTests: LayerWindowTestCase {
 
     func testAnArrivingPictureAsksForFramesOnlyWhileItFades() throws {
         for inRow in [false, true] {
-            func after(_ times: [Double], animated: Bool = true) throws -> (replayed: Int, wake: Double?) {
-                let resting: [Step] = [.arrives("peer:1", "red")] + Array(repeating: .passes(0.25), count: 4)
-                let shown = try shown(inRow: inRow, after: resting + [.arrives("peer:1", "green", animated: animated)] + times.map { Step.passes($0) })
-                return (shown.replayed, shown.wake)
+            let resting: [Step] = [.arrives("peer:1", "red")] + Array(repeating: .passes(0.25), count: 4)
+            func after(_ times: [Double], animated: Bool = true) throws -> Shown {
+                try shown(inRow: inRow, after: resting + [.arrives("peer:1", "green", animated: animated)] + times.map(Step.passes))
             }
             let label = "in a row: \(inRow)", ended = try after([0.1, 0.2])
             for times in [[], [0.1]] {

@@ -55,7 +55,7 @@ pub(super) fn key_call(session: &Session<'_>, change: &Change) -> Option<KeyCall
     Some(KeyCall { control: place(session, instance)?, does })
 }
 
-pub(super) fn cleared(control: (InstanceId, u32)) -> KeyCall {
+pub(super) fn without_argument(control: (InstanceId, u32)) -> KeyCall {
     KeyCall { control, does: KeyAct::Press }
 }
 

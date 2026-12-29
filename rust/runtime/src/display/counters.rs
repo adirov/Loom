@@ -64,6 +64,10 @@ impl Counters {
 }
 
 impl PageLayout {
+    pub fn counter_rolling(&self, element: u32) -> bool {
+        self.counters.rolls(element)
+    }
+
     pub fn counter_time(&self) -> Option<f64> {
         self.counters.time
     }

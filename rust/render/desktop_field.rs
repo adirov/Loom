@@ -361,7 +361,7 @@ pub(super) fn paint(
     area: Frame,
     glyphs: Op,
     rows: &[TextLine],
-) -> Option<Vec<Op>> {
+) -> Option<(Vec<Op>, Option<(Op, f64)>)> {
     let active = layout.active_field(layer.instance);
     let rows = typed_rows(layout, layer, rows);
     loom_bridge::set_typing_host(TypingHost {
@@ -406,13 +406,13 @@ pub(super) fn paint(
     }
     let mut ops = Vec::new();
     let mut blink = active.map(|active| active.blink);
-    FieldPaint {
+    let caret = FieldPaint {
         active: active.zip(blink.as_mut()).map(|(active, blink)| (&active.edit, blink)),
         drop: None,
         key_window: active.is_some_and(|active| active.key_window),
         time: layout.field_time().unwrap_or(0.),
         inks: &inks,
     }
-    .paint(&field, &text, &mut ops);
-    Some(ops)
+    .paint_contents(&field, &text, &mut ops);
+    Some((ops, caret))
 }

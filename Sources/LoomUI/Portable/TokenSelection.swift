@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -16,24 +17,21 @@ public struct LoomInputToken: Equatable {
 }
 
 struct LoomTokenChange: Equatable {
-    let added: [LoomInputToken]
+    let added, removed: [LoomInputToken]
     let rearranged: Bool
 
-    init(from tokens: [LoomInputToken], to list: [LoomInputToken]) {
-        let known = Set(tokens.map(\.id))
-        added = list.filter { !known.contains($0.id) }
-        let unique = Set(list.map(\.id)).count == list.count && known.count == tokens.count
-        rearranged = unique && tokens.count + added.count == list.count && tokens + added != list
-    }
-
-    static func removed(from tokens: [LoomInputToken], to list: [LoomInputToken]) -> [LoomInputToken] {
-        let kept = Set(list.map(\.id))
-        return tokens.filter { !kept.contains($0.id) }
+    init(from old: [LoomInputToken], to list: [LoomInputToken]) {
+        let count = old.count + list.count
+        var indices = [Int64](repeating: 0, count: count)
+        let diff = loom_token_changes(old.map(\.id), old.count, list.map(\.id), list.count, list.starts(with: old), &indices, count)
+        added = indices.prefix(diff.added).map { list[Int($0)] }
+        removed = indices.dropFirst(diff.added).prefix(diff.removed).map { old[Int($0)] }
+        rearranged = diff.rearranged
     }
 }
 
 struct LoomTokenFieldState {
-    enum TextChange: Equatable { case none, show, report }
+    enum TextChange: UInt8 { case none, show, report }
 
     private(set) var tokens: [LoomInputToken] = []
     private var failed: [Int64] = []
@@ -46,9 +44,10 @@ struct LoomTokenFieldState {
     }
 
     mutating func removed(leaving list: [LoomInputToken]) -> [LoomInputToken] {
-        let gone = LoomTokenChange.removed(from: tokens, to: list)
-        tokens = list
-        return gone
+        var indices = [Int64](repeating: 0, count: tokens.count)
+        let count = loom_token_removed(tokens.map(\.id), tokens.count, list.map(\.id), list.count, &indices, tokens.count)
+        defer { tokens = list }
+        return indices.prefix(count).map { tokens[Int($0)] }
     }
 
     mutating func update(tokens value: Value) -> [LoomInputToken]? {
@@ -66,7 +65,6 @@ struct LoomTokenFieldState {
     }
 
     mutating func update(text: String, shown: String) -> TextChange {
-        if typed(text) { return text == shown ? .none : .show }
-        return text == shown ? .none : .report
+        TextChange(rawValue: loom_token_text(typed(text), text == shown)) ?? .none
     }
 }

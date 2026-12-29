@@ -342,11 +342,11 @@ impl Theme {
     }
 
     pub fn resolve_color(&self, name: &str) -> Option<Rgba> {
-        self.resolved(&Color::parse(name)?, 0)
+        self.resolved(&Color::or_clear(name)?, 0)
     }
 
     pub fn color_source(name: &str) -> Option<String> {
-        Color::parse(name).map(|color| color.to_string())
+        Color::or_clear(name).map(|color| color.to_string())
     }
 
     pub(crate) fn named(&self, token: &str) -> Option<Rgba> {

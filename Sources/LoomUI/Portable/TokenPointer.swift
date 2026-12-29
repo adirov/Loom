@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -7,49 +8,50 @@ struct LoomTokenPress<Token: AnyObject> {
     private var pressed: LoomTokenHit<Token>?
 
     mutating func press(_ hit: LoomTokenHit<Token>?, enabled: Bool, placeholder: Bool) -> Bool {
-        guard enabled else { return false }
-        pressed = hit
-        return hit == nil && placeholder
+        if enabled { pressed = hit }
+        return loom_token_focuses(hit != nil, enabled, placeholder)
     }
 
     mutating func cancel() { pressed = nil }
 
     mutating func release(_ hit: @autoclosure () -> LoomTokenHit<Token>?, enabled: Bool) -> Click? {
         defer { pressed = nil }
-        guard enabled, let pressed, let hit = hit(), hit.token === pressed.token else { return nil }
-        return pressed.onClear && hit.onClear ? .remove(hit.token) : .select(hit.token)
+        guard enabled, let pressed, let hit = hit() else { return nil }
+        switch loom_token_click(hit.token === pressed.token, pressed.onClear, hit.onClear) {
+        case 1: return .select(hit.token)
+        case 2: return .remove(hit.token)
+        default: return nil
+        }
     }
 }
 
 struct LoomTokenScroll: Equatable {
-    static let lineHeight: CGFloat = 10
-
     private(set) var offset: CGFloat = 0
     var content = LoomTokenFlow.minimumHeight
     var size: CGSize
 
-    var limit: CGFloat { max(0, content - size.height) }
-    var overflows: Bool { content > size.height }
-    var bounds: CGRect { CGRect(origin: CGPoint(x: 0, y: offset), size: size) }
+    private var view: LoomTokenViewport { .init(offset: offset, content: content, width: size.width, height: size.height) }
+    var limit: CGFloat { loom_token_limit(view) }
+    var overflows: Bool { loom_token_overflows(view) }
+    var bounds: CGRect { loom_token_bounds(view).tokenRect }
     var knob: CGRect? { LoomTokenFlow.knob(content: content, visible: size, offset: offset) }
 
     mutating func move(to y: CGFloat) -> Bool {
-        let target = min(max(0, y), limit)
-        guard offset != target else { return false }
-        offset = target
-        return true
+        let before = offset
+        offset = CGFloat(loom_token_move(view, y))
+        return before != offset
     }
 
     func wheelTarget(_ delta: CGFloat, precise: Bool) -> CGFloat {
-        offset - (precise ? delta : delta * Self.lineHeight)
+        loom_token_wheel(view, delta, precise)
     }
 
     func hostRect(_ rect: CGRect, in frame: CGRect) -> CGRect {
-        rect.offsetBy(dx: frame.minX, dy: frame.minY - offset)
+        loom_token_host(view, .init(rect), .init(frame)).tokenRect
     }
 
     func visibleRect(_ rect: CGRect, in frame: CGRect) -> CGRect? {
-        let visible = rect.intersection(bounds)
-        return visible.isEmpty ? nil : hostRect(visible, in: frame)
+        let visible = loom_token_visible(view, .init(rect), .init(frame)).tokenRect
+        return visible.isEmpty ? nil : visible
     }
 }

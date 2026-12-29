@@ -26,7 +26,7 @@ final class TransitionTests: ScreenTestCase {
         transitions.flushed(runtime.flush(), animation: animation)
         runtime.set("items", .list([]))
         transitions.flushed(runtime.flush(), animation: animation)
-        withExtendedLifetime((runtime, transitions)) { XCTAssertNil(row) }
+        withExtendedLifetime((runtime, transitions)) { XCTAssertNil(row, "drawn \(drawn), animation \(animation)") }
     }
 
     private final class Stage: PaintStage {
@@ -498,7 +498,7 @@ final class TransitionTests: ScreenTestCase {
         for modifiers in ["", fades] {
             let stage = try Stage("state on = false\nZStack(alignment: .topLeading) { Image(\"a\").frame(width: 40, height: 40).cornerRadius(on ? 4 : 0)\(modifiers) }.fillWidth().fillHeight()")
             XCTAssertEqual(stage.draw(0), [Drawn(name: "a", alpha: 1, rect: full)])
-            stage.session.runtime.clearDirty(try XCTUnwrap(stage.session.runtime.root.children.first))
+            try XCTUnwrap(stage.session.runtime.root.children.first).dirty = []
             XCTAssertEqual(stage.draw(1, on: true, animated: 1), [Drawn(name: "a", alpha: 1, rect: full)])
             XCTAssertTrue(stage.painter.transitions.isEmpty)
         }

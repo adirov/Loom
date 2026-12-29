@@ -164,15 +164,17 @@ impl Facts<'_, '_> {
     }
     fn colors(&self, style: &mut Record) -> Option<Vec<String>> {
         let page = &self.screen.viewport.page;
-        let paint = page.paint(page.element(self.index)?);
+        let own = self.index;
+        let paint = page.paint(page.element(own)?);
+        let (owner, foreground) = super::foreground(self.screen, own);
         let mut sources = vec![];
-        for (name, key, ink) in [
-            ("foreground", PropKey::Foreground, paint.foreground),
-            ("background", PropKey::Background, paint.background),
-            ("tint", PropKey::Tint, paint.tint),
-            ("borderColor", PropKey::BorderColor, paint.border_ink),
+        for (name, key, ink, index) in [
+            ("foreground", PropKey::Foreground, foreground, owner),
+            ("background", PropKey::Background, paint.background, own),
+            ("tint", PropKey::Tint, paint.tint, own),
+            ("borderColor", PropKey::BorderColor, paint.border_ink, own),
         ] {
-            let color = string(self.screen, self.index, key);
+            let color = string(self.screen, index, key);
             let source = if ink == Ink::NONE {
                 (key == PropKey::Foreground && self.kind == NodeKind::Text).then_some("text")
             } else {

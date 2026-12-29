@@ -15,7 +15,7 @@ final class ModalInteractionPolicyTests: XCTestCase {
         XCTAssertTrue(active.releasesPointerLock)
     }
 
-    func testInteractionAndDimRules() {
+    func testInteractionRules() {
         XCTAssertTrue(ModalInteractionPolicy.passive(preserveFocus: true))
         XCTAssertFalse(ModalInteractionPolicy.passive(preserveFocus: false))
         XCTAssertTrue(ModalInteractionPolicy.blocksScroll(redirectsMouse: false))
@@ -23,12 +23,6 @@ final class ModalInteractionPolicyTests: XCTestCase {
         XCTAssertTrue(ModalInteractionPolicy.blocksInput(isClosing: false, preserveFocus: false))
         XCTAssertFalse(ModalInteractionPolicy.blocksInput(isClosing: true, preserveFocus: false))
         XCTAssertFalse(ModalInteractionPolicy.blocksInput(isClosing: false, preserveFocus: true))
-        XCTAssertTrue(ModalInteractionPolicy.showsDim(fullScreen: false, hasEffect: false, hasSuperview: true, alpha: 0.5))
-        XCTAssertFalse(ModalInteractionPolicy.showsDim(fullScreen: true, hasEffect: false, hasSuperview: true, alpha: 0.5))
-        XCTAssertFalse(ModalInteractionPolicy.showsDim(fullScreen: false, hasEffect: true, hasSuperview: true, alpha: 0.5))
-        XCTAssertFalse(ModalInteractionPolicy.showsDim(fullScreen: false, hasEffect: false, hasSuperview: true, alpha: 0))
-        XCTAssertEqual(ModalInteractionPolicy.dimReturnDuration(isNoneDelayed: true), 0)
-        XCTAssertEqual(ModalInteractionPolicy.dimReturnDuration(isNoneDelayed: false), 0.25)
     }
 
     func testBranches() {

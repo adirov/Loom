@@ -1296,7 +1296,8 @@ impl Shader {
                 }
             }
         }
-        let instances = if fills && has_instances {
+        let placed = given("place")?;
+        let instances = if fills && has_instances && !placed {
             let raw = fields.find("instances")?.unwrap_or(Value::Null);
             let max_items = if trusted { MAX_APP_INSTANCES } else { MAX_INSTANCES };
             read_instances(fields.values, raw, max_items)?
@@ -1306,7 +1307,7 @@ impl Shader {
         if is_builtin_instanced && instances.is_none() {
             return Ok(None);
         }
-        let mut is_partial = given("place")?;
+        let mut is_partial = placed;
         if fills {
             is_partial |= (has_instances && instances.is_none())
                 || partial_passes
@@ -1765,6 +1766,18 @@ mod tests {
         );
         assert!(plain_quad.is_some());
         assert!(!plain_quad.unwrap().is_partial);
+
+        let placed = read(
+            &[
+                ("value", Input::Text("halves")),
+                ("fill", Input::Bool(true)),
+                ("instances", Input::List(&[bar])),
+                ("place", Input::Text("spot")),
+            ],
+            1e38,
+        ).unwrap();
+        assert!(placed.is_partial);
+        assert!(placed.instances.is_none());
 
         let blurred_quad = read(
             &[

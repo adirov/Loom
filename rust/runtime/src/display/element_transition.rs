@@ -482,6 +482,7 @@ pub struct Departure {
     pub element: InstanceId,
     pub owner: InstanceId,
     pub lifts: bool,
+    lifts_out: bool,
     motion: Moving,
     settled: bool,
     style: ExitStyle,
@@ -519,6 +520,14 @@ impl Departure {
                 && c.mirrored == node.has(bit::MIRRORED)
                 && c.container_width == tree.host(e).map(|h| tree.n(h).frame.width),
         }
+    }
+
+    fn has_side(&self) -> bool {
+        matches!(self.style, ExitStyle::Side(..))
+    }
+
+    fn lifts_out(&self) -> bool {
+        self.lifts && self.lifts_out
     }
 
     pub fn during(mut self, page: &PageLayout) -> Self {
@@ -597,6 +606,7 @@ impl PageLayout {
             settled: !self.entrances.active.contains_key(&e),
             style: ExitStyle::OnlyMoved,
             lifts: false,
+            lifts_out: false,
             branch: None,
         })
     }
@@ -621,7 +631,7 @@ impl PageLayout {
             at = self.layout.tree.n(at).parent;
         }
         let mut branch = None;
-        let (owner, style, lifts) = if let Some((owner, text)) = explicit {
+        let (owner, style, lifts, lifts_out) = if let Some((owner, text)) = explicit {
             let side = Side::read(text, crate::number::parse_double);
             if side.immediate {
                 return None;
@@ -638,7 +648,7 @@ impl PageLayout {
                 update_duration: animation,
                 blur_limit: self.limits.blur,
             };
-            (owner, ExitStyle::Side(text.into(), c), side.lifts)
+            (owner, ExitStyle::Side(text.into(), c), side.lifts, owner == e && side.lifts && side.blur.is_some())
         } else {
             let explicit_fade = self
                 .entrances
@@ -658,7 +668,7 @@ impl PageLayout {
             if own.is_none() && self.structural_animation <= 0. && !self.animates {
                 return None;
             }
-            (root, ExitStyle::Fade(own), false)
+            (root, ExitStyle::Fade(own), false, false)
         };
         Some(Departure {
             element: self.identity(e),
@@ -667,6 +677,7 @@ impl PageLayout {
             settled: !self.entrances.active.contains_key(&e),
             style,
             lifts,
+            lifts_out,
             branch,
         })
     }

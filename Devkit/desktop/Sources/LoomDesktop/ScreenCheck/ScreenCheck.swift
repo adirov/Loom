@@ -47,6 +47,9 @@ enum ScreenCheck {
     private static var drawPicture: (() -> Void)?
 
     static func run(_ file: URL, options: Options, kinds: [any CheckKind.Type] = CheckKinds.all) throws -> CheckReport {
+        let capturing = GlassHost.capturing
+        GlassHost.capturing = true
+        defer { GlassHost.capturing = capturing; drawPicture = nil }
         let wanted = options.checkSteps ?? steps, cases = options.checkData ?? data
         let chosen = kinds.filter { options.checkKinds?.contains($0.name) != false }
         if let unknown = wanted.first(where: { !steps.contains($0) }) { throw Failure("unknown step \(unknown); steps: \(steps.joined(separator: ", "))") }
@@ -62,7 +65,7 @@ enum ScreenCheck {
         var waiting = jobs[...]
         var running: (runner: Runner, rows: Int, started: ContinuousClock.Instant)?
         var opened: ((Job, Int) throws -> (Runner, Int))?
-        try host(scale: options.scale) {
+        try host(scale: options.scale, frame: { _, _, _, _ in ScreenCheck.drawPicture?() }) {
             if opened == nil {
                 let prelude = try Prelude.cached(options.prelude)
                 var registry = prelude.libraries
@@ -106,7 +109,10 @@ enum ScreenCheck {
                     running = (smaller, count, started)
                     return true
                 }
-                if runner.advance() { return true }
+                if runner.hasNext {
+                    drawPicture = { drawPicture = nil; runner.advance() }
+                    return true
+                }
                 runner.finish()
                 for finding in runner.findings where seen.insert("\(finding.kind) \(finding.line)").inserted { report.findings.append(finding) }
                 report.runs.append(.init(data: runner.data, rows: rows, size: [Int(runner.size.width), Int(runner.size.height)], steps: wanted,
@@ -137,27 +143,17 @@ enum ScreenCheck {
         var running: (Runner, Int)?
         var next = true, count = CheckData.many
         var failure: Error?
-        let capturing = GlassHost.capturing, instant = PressFades.areInstant
-        GlassHost.capturing = true
+        let instant = PressFades.areInstant
         PressFades.areInstant = true
-        defer {
-            GlassHost.capturing = capturing
-            PressFades.areInstant = instant
-            drawPicture = nil
-            body = nil
-        }
+        defer { PressFades.areInstant = instant }
         let captured = withoutActuallyEscaping(make) { make in
             drawPicture = {
                 guard failure == nil else { return }
                 do {
                     if running == nil { running = try make(count) }
                     guard let (runner, _) = running else { return }
-                    if next {
-                        _ = runner.advance()
-                        next = false
-                    } else {
-                        runner.redraw()
-                    }
+                    if next { runner.advance() } else { runner.redraw() }
+                    next = false
                 } catch { failure = error }
             }
             body = {
@@ -171,10 +167,7 @@ enum ScreenCheck {
                 next = true
                 return true
             }
-            defer {
-                drawPicture = nil
-                body = nil
-            }
+            defer { drawPicture = nil; body = nil }
             return loom_host_capture(set.path(variant, data: data).path, Float(variant.size.width), Float(variant.size.height), 1,
                                      { _, _, _, _ in ScreenCheck.drawPicture?() }, { _, _, _, _, _, _ in },
                                      { _, _, _, _, _ in }, { _, _, _ in }, { _ in ScreenCheck.body?() ?? false })
@@ -201,8 +194,7 @@ enum ScreenCheck {
         let image = picture ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { if picture == nil { try? FileManager.default.removeItem(at: image) } }
         var failure: Error?
-        var captured = false
-        withoutActuallyEscaping(turn) { turn in
+        let captured = withoutActuallyEscaping(turn) { turn in
             body = {
                 do { return try turn() } catch {
                     failure = error
@@ -210,7 +202,7 @@ enum ScreenCheck {
                 }
             }
             defer { body = nil }
-            captured = loom_host_capture(image.path, Float(size.width), Float(size.height), Float(scale), frame, { _, _, _, _, _, _ in },
+            return loom_host_capture(image.path, Float(size.width), Float(size.height), Float(scale), frame, { _, _, _, _, _, _ in },
                                          { _, _, _, _, _ in }, { _, _, _ in }, { _ in ScreenCheck.body?() ?? false })
         }
         if let failure { throw failure }
@@ -278,8 +270,10 @@ enum ScreenCheck {
 
         func redraw() { screen.frame(size, scale: scale, time: time) }
 
-        func advance() -> Bool {
-            guard index < turns.count else { return false }
+        var hasNext: Bool { index < turns.count }
+
+        func advance() {
+            guard hasNext else { return }
             let (step, turn) = turns[index]
             var changed = CheckFrame.Changes()
             switch turn {
@@ -298,7 +292,7 @@ enum ScreenCheck {
             if variant != nil {
                 if index == 0 { views = items().count }
                 index += 1
-                return true
+                return
             }
             changed.animating = time < animated + Self.frameTime
             changed.state = screen.runtime.changeCount != changes
@@ -307,7 +301,6 @@ enum ScreenCheck {
             views = seen.items.count
             for kind in kinds { findings += kind.see(seen) }
             index += 1
-            return true
         }
 
         func finish() { for kind in kinds { findings += kind.finish() } }

@@ -5,7 +5,7 @@ use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
 use loom_vectors::table::{self, Entry, Scaling, Table};
 use loom_vectors::text_path::{Cluster, Glyph, Pen, Place, TextBox, TextPath, layouts};
-use loom_vectors::vector::{Clip, Gradient, Limits, Node, Paint, Picture};
+use loom_vectors::vector::{Clip, Gradient, Limits, Node, Paint, Picture, word_digest};
 use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
 use std::io::Write;
 
@@ -162,15 +162,6 @@ impl<'a> Input<'a> {
     }
 }
 
-fn digest(bytes: &[u8]) -> u64 {
-    let (words, rest) = bytes.as_chunks();
-    let hash = words.iter().fold(0xcbf2_9ce4_8422_2325, |hash, word| {
-        let hash = (hash ^ u64::from_le_bytes(*word)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        hash ^ hash >> 32
-    });
-    rest.iter().fold(hash, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
-}
-
 struct Output(Vec<u8>);
 
 impl Output {
@@ -202,7 +193,7 @@ impl Output {
 
     fn picture(&mut self, bytes: &[u8], picture: &Picture) {
         let (points, dashes, effects) = (picture.point_count(), picture.dashes.len(), picture.effects.len());
-        self.line(format_args!("{} {points} {dashes} {effects}", digest(bytes)));
+        self.line(format_args!("{} {points} {dashes} {effects}", word_digest(bytes)));
         for index in -2..=4 {
             self.transform(picture.transform(index));
         }
@@ -387,7 +378,11 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
         b'w' => {
             let (limits, picture) = (input.limits(), input.picture());
             let encoded = picture.encode();
-            output.line(format_args!("{} {}", digest(&encoded), picture.validate(&limits).err().unwrap_or("right")));
+            output.line(format_args!(
+                "{} {}",
+                word_digest(&encoded),
+                picture.validate(&limits).err().unwrap_or("right")
+            ));
             output.0.extend_from_slice(&encoded);
         }
         b'v' => {

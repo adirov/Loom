@@ -7,6 +7,7 @@ use crate::{
         batch::{CapturedInstances, Change, Input, TimedInput},
         hit::{HitWalk, stops_click},
         reorder::{self, Drag, Fate, Mode, Phase},
+        text_drag::{LONGEST_SCROLL, SCROLL_INTERVAL},
     },
     display::{Affine, Ink, Shell},
     identity::InstanceId,
@@ -503,6 +504,17 @@ impl Page<'_> {
             }
             changes.extend_from_slice(self.changes());
         }
+        self.carry_row(point, false, time, surface, host)
+    }
+
+    fn carry_row(
+        &mut self,
+        point: Point,
+        is_resting: bool,
+        time: f64,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<()> {
         let Some(mut drag) = self.layout.row_drag.take_if(|drag| drag.row.drag.phase() == Phase::Dragging) else {
             return Ok(());
         };
@@ -511,7 +523,8 @@ impl Page<'_> {
             self.session.release_order();
             return self.show_rows(surface, host, captured);
         }
-        self.scroll_near_edge(&drag, point, time)?;
+        let scrolls = self.scroll_near_edge(&drag, point, is_resting, time)?;
+        drag.due = scrolls.then_some(time + SCROLL_INTERVAL);
         if let Some(place) = self.place(&drag) {
             let start = self.position(&drag, &place, time)?;
             drag.pointer = Some(point);
@@ -538,14 +551,16 @@ impl Page<'_> {
         Ok(true)
     }
 
-    fn scroll_near_edge(&mut self, drag: &RowDrag, point: Point, time: f64) -> Result<()> {
+    fn scroll_near_edge(&mut self, drag: &RowDrag, point: Point, is_resting: bool, time: f64) -> Result<bool> {
         let container = self.place(drag).map(|place| place.container);
-        let Some(scroll) = container.and_then(|container| self.row_scroll(drag, container)) else { return Ok(()) };
+        let Some(scroll) = container.and_then(|container| self.row_scroll(drag, container)) else { return Ok(false) };
         let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
         state.view.sync_drawn(&self.session, &mut self.layout, self.display.drawing())?;
-        let Some(frame) = state.view.drawn_frame(self.layout.instance_of(scroll)) else { return Ok(()) };
+        let Some(frame) = state.view.drawn_frame(self.layout.instance_of(scroll)) else { return Ok(false) };
         let past = drag.row.drag.autoscroll(point, frame);
-        if past != 0. && self.layout.scroll_by(scroll, past) {
+        let past = if is_resting { past.clamp(-LONGEST_SCROLL, LONGEST_SCROLL) } else { past };
+        let scrolls = past != 0. && self.layout.scroll_by(scroll, past);
+        if scrolls {
             let id = self.layout.identity(scroll);
             self.layout.cancel_scroll(scroll);
             self.slides.stop(id);
@@ -553,7 +568,7 @@ impl Page<'_> {
                 state.controls.bars.scrolled = Some((id, time));
             }
         }
-        Ok(())
+        Ok(scrolls)
     }
 
     fn hole(&mut self, drag: &RowDrag, place: &Place, point: Point) -> Result<Option<usize>> {
@@ -724,8 +739,10 @@ impl Page<'_> {
             && self.is_current(&drag)
             && let Some(place) = self.place(&drag)
         {
-            let from = drag.row.drag.from();
+            let (from, hole) = (drag.row.drag.from(), drag.row.drag.hole());
+            let identity = self.layout.identity(place.list);
             self.shift(&mut drag, &place, from, surface, host)?;
+            self.cancelled_row_move = Some((identity, hole as u32, from as u32));
         }
         self.session.release_order();
         self.show_rows(surface, host, captured)
@@ -754,8 +771,13 @@ impl Page<'_> {
     fn follow_row(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         let Some(drag) = self.layout.row_drag.as_mut() else { return Ok(()) };
         let Some(due) = drag.due.take_if(|due| surface.now >= *due) else { return Ok(()) };
-        if drag.is_lifted() {
-            return self.finish_row(surface, host);
+        match drag.row.drag.phase() {
+            Phase::Waiting => {}
+            Phase::Landing => return self.finish_row(surface, host),
+            Phase::Dragging => {
+                let Some(point) = drag.pointer else { return Ok(()) };
+                return self.carry_row(point, true, surface.now, surface, host);
+            }
         }
         if !drag.row.drag.finish_hold() {
             self.layout.row_drag = None;

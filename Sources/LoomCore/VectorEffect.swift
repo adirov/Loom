@@ -13,7 +13,7 @@ public struct VectorShadow: Hashable {
 
     public init() {}
 
-    fileprivate var kind: Int { (isInner ? 1 : 0) + (isSolid ? 2 : 0) + (isCutOut ? 4 : 0) }
+    var kind: Int { (isInner ? 1 : 0) + (isSolid ? 2 : 0) + (isCutOut ? 4 : 0) }
 
     func offset(at place: CGAffineTransform) -> SIMD2<Float> {
         let across = SIMD2(Float(place.a), Float(place.b)) * dx
@@ -34,7 +34,7 @@ public struct VectorEffect: Hashable {
 
     static let maxDeviation: Float = 256
 
-    fileprivate var kind: Int { (isLinear ? 1 : 0) + (drawsSource ? 2 : 0) }
+    var kind: Int { (isLinear ? 1 : 0) + (drawsSource ? 2 : 0) }
 
     public static func scale(of place: CGAffineTransform) -> Float {
         let scale = Float(abs(place.a * place.d - place.b * place.c).squareRoot())
@@ -50,78 +50,6 @@ public struct VectorEffect: Hashable {
         }
         return (far.max() ?? 0) + spread(blur)
     }
-
-    func validate() -> Bool {
-        guard blur.isFinite, blur >= 0, blur <= Self.maxBlur, shadows.count <= Self.maxShadows else { return false }
-        return shadows.allSatisfy { $0.blur.isFinite && $0.blur >= 0 && $0.blur <= Self.maxBlur && abs($0.dx) < 1e6 && abs($0.dy) < 1e6 }
-    }
-}
-
-extension VectorEffect {
-    private static let mark: [Float] = [8_675_309, 4_242_421]
-
-    static func pack(_ effects: [VectorEffect], _ nodes: [VectorNode]) -> [Float] {
-        guard !effects.isEmpty else { return [] }
-        var out: [Float] = [Float(effects.count)]
-        func signed(_ v: Float) -> [Float] { [max(v, 0), max(-v, 0)] }
-        for effect in effects {
-            out += [effect.blur, Float(effect.kind), Float(effect.shadows.count)]
-            for shadow in effect.shadows {
-                out += signed(shadow.dx) + signed(shadow.dy)
-                out += [shadow.blur, Float(shadow.color >> 16), Float(shadow.color & 0xffff)]
-                out.append(Float(shadow.kind))
-            }
-        }
-        let used = nodes.indices.filter { nodes[$0].effect >= 0 }
-        out.append(Float(used.count))
-        for index in used { out += [Float(index), Float(nodes[index].effect)] }
-        return out + [Float(out.count)] + mark
-    }
-
-    static func unpack(_ content: inout VectorContent) {
-        let list = content.dashes
-        guard list.count > mark.count + 1, Array(list.suffix(mark.count)) == mark else { return }
-        let last = list.count - mark.count - 1
-        guard let count = whole(list[last]), count > 0, count <= last else { return }
-        var at = last - count
-        let start = at
-        func next() -> Float? {
-            guard at < last else { return nil }
-            defer { at += 1 }
-            return list[at]
-        }
-        func number() -> Int? { next().flatMap(whole) }
-        func signed() -> Float? {
-            guard let up = next(), let down = next() else { return nil }
-            return up - down
-        }
-        guard let effectCount = number(), effectCount <= count else { return }
-        var effects: [VectorEffect] = [], used: [(node: Int, effect: Int)] = []
-        for _ in 0..<effectCount {
-            guard let blur = next(), let flags = number(), let shadowCount = number(), shadowCount <= maxShadows else { return }
-            var effect = VectorEffect()
-            (effect.blur, effect.isLinear, effect.drawsSource) = (blur, flags & 1 != 0, flags & 2 != 0)
-            for _ in 0..<shadowCount {
-                var shadow = VectorShadow()
-                guard let dx = signed(), let dy = signed(), let blur = next(), let high = number(), let low = number(), let kind = number(), high <= 0xffff, low <= 0xffff else { return }
-                (shadow.dx, shadow.dy, shadow.blur, shadow.color) = (dx, dy, blur, UInt32(high) << 16 | UInt32(low))
-                (shadow.isInner, shadow.isSolid, shadow.isCutOut) = (kind & 1 != 0, kind & 2 != 0, kind & 4 != 0)
-                effect.shadows.append(shadow)
-            }
-            effects.append(effect)
-        }
-        guard let usedCount = number(), usedCount <= count else { return }
-        for _ in 0..<usedCount {
-            guard let node = number(), let effect = number(), content.nodes.indices.contains(node), content.nodes[node].group, effect < effects.count else { return }
-            used.append((node, effect))
-        }
-        guard at == last else { return }
-        content.dashes = Array(list[..<start])
-        content.effects = effects
-        for (node, effect) in used { content.nodes[node].effect = Int32(effect) }
-    }
-
-    private static func whole(_ value: Float) -> Int? { value >= 0 && value < 1e7 && value == value.rounded() ? Int(value) : nil }
 }
 
 public struct VectorEffectBudget {

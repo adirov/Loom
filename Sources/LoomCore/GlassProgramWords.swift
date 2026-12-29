@@ -54,8 +54,38 @@ struct GlassProgramWords {
         if let value { write(&self, value) }
     }
 
+    private var packingUniforms = false
+
+    init(uniformCapacity: Int) {
+        packingUniforms = true
+        words.reserveCapacity(uniformCapacity)
+    }
+
+    func uniforms(_ kind: UInt32, count: Int) -> [Float] {
+        var values = [Float](repeating: 0, count: count)
+        guard loom_glass_uniforms(kind, words, words.count, &values, count) == LOOM_BRIDGE_DONE else {
+            return [Float](repeating: 0, count: count)
+        }
+        return values
+    }
+
+    mutating func components(_ values: [Double], _ count: Int, repeatLast: Bool = false) {
+        if !packingUniforms || values.count == count {
+            numbers(values)
+        } else {
+            let pad = repeatLast ? (values.last ?? 0) : 0
+            for k in 0..<count { number(k < values.count ? values[k] : pad) }
+        }
+    }
+
+    private mutating func vector(_ values: [Double]?, _ count: Int) {
+        guard let values, !packingUniforms || values.count >= count else { return flag(false) }
+        flag(true)
+        components(values, count)
+    }
+
     mutating func element(_ e: MetalGlassElement) {
-        numbers(e.frame)
+        components(e.frame, 4)
         number(e.cornerRadius)
         flag(e.continuous)
         number(e.gradientOvalization)
@@ -71,29 +101,29 @@ struct GlassProgramWords {
             words[at + n.rawValue / 64] |= 1 << UInt64(n.rawValue % 64)
             number(v)
         }
-        optional(i.colors["ShadowColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.colors["FaceColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.colors["BleedColorMatrixFillColor"]) { $0.numbers($1) }
-        optional(i.shadowOffset) { $0.numbers($1) }
+        vector(i.colors["ShadowColorMatrixFillColor"], 4)
+        vector(i.colors["FaceColorMatrixFillColor"], 4)
+        vector(i.colors["BleedColorMatrixFillColor"], 4)
+        vector(i.shadowOffset, 2)
     }
 
     mutating func rim(_ r: MetalGlassRim) {
         numbers([r.keyAngle, r.fillAngle, r.keySpread, r.fillSpread, r.keyHeight, r.fillHeight, r.keyAmount, r.fillAmount, r.curvature,
                  r.diffuseAmountScale, r.diffuseHeightScale, r.diffuseSpreadScale])
-        numbers(r.keyColor)
-        numbers(r.fillColor)
+        components(r.keyColor, 4)
+        components(r.fillColor, 4)
         number(r.opacity)
-        numbers(r.matrix)
+        components(r.matrix, 20)
         number(r.clamp)
     }
 
     mutating func tint(_ t: MetalGlassTint) {
-        numbers(t.matrix)
+        components(t.matrix, 20)
         number(t.clamp)
-        numbers(t.distances)
-        numbers(t.alphas)
+        components(t.distances, 3, repeatLast: true)
+        components(t.alphas, 3, repeatLast: true)
         number(t.fillOffset)
-        numbers(t.bezier)
+        components(t.bezier, 4)
     }
 
     mutating func foreground(_ f: MetalGlassForeground) {
@@ -199,14 +229,21 @@ struct GlassProgramWords {
         integer(plan.height)
     }
 
+    private mutating func vertex(_ p: [Double]) {
+        guard p.count >= 2 else { number(.nan); number(.nan); return }
+        number(p[0])
+        number(p[1])
+    }
+
     mutating func path(_ steps: [MetalGlassPathSDF.Step]) {
+        words.reserveCapacity(words.count + 1 + steps.count * 3)
         integer(steps.count)
         for step in steps {
             switch step {
-            case let .move(a): word(0); numbers(a)
-            case let .line(a): word(1); numbers(a)
-            case let .quad(a, b): word(2); numbers(a); numbers(b)
-            case let .cubic(a, b, c): word(3); numbers(a); numbers(b); numbers(c)
+            case let .move(a): word(0); vertex(a)
+            case let .line(a): word(1); vertex(a)
+            case let .quad(a, b): word(2); vertex(a); vertex(b)
+            case let .cubic(a, b, c): word(3); vertex(a); vertex(b); vertex(c)
             case .close: word(4)
             }
         }
@@ -216,7 +253,7 @@ struct GlassProgramWords {
         path(o.steps)
         numbers(four(o.box))
         numbers(four(o.rect))
-        guard let size, MetalGlassFieldPasses(steps: o.localSteps, width: size.width, height: size.height).floods,
+        guard let size, MetalGlassPathSDF.needsFlood(o.localSteps, width: size.width, height: size.height),
               let coverage = o.coverage?(size.width, size.height), coverage.count == size.width * size.height else { return flag(false) }
         flag(true)
         integer(size.width)
@@ -225,7 +262,7 @@ struct GlassProgramWords {
     }
 
     mutating func vibrant(_ v: MetalGlassVibrant) {
-        numbers(Array(v.matrix.prefix(20)))
+        for value in v.matrix.prefix(20) { number(value) }
         number(v.clamp)
         number(v.opacity)
         optional(v.shape) { $0.rect($1.0); $0.number($1.1) }

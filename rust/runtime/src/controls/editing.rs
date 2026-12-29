@@ -5,6 +5,7 @@ use super::{
     field::{EditKind, FieldError, TextEdit},
 };
 use crate::model::{ActionId, Frame};
+use std::ffi::CStr;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,22 +55,89 @@ enum Unit {
     Paragraph,
 }
 
-pub fn key_name(selector: &str) -> Option<&'static str> {
-    field_key_name(selector)?.to_str().ok()
+pub const FIELD_KEYS: &[(&CStr, &CStr)] = &[
+    (c"moveUp:", c"up"),
+    (c"moveDown:", c"down"),
+    (c"insertTab:", c"tab"),
+    (c"insertBacktab:", c"tab"),
+    (c"scrollPageUp:", c"pageUp"),
+    (c"pageUp:", c"pageUp"),
+    (c"scrollPageDown:", c"pageDown"),
+    (c"pageDown:", c"pageDown"),
+    (c"cancelOperation:", c"escape"),
+];
+
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionKind {
+    #[default]
+    None,
+    Character,
+    Vertical,
+    Word,
+    Line,
+    Paragraph,
+    ParagraphStep,
+    ParagraphForward,
+    Document,
 }
 
-pub fn field_key_name(selector: &str) -> Option<&'static std::ffi::CStr> {
-    Some(match selector {
-        "moveUp:" => c"up",
-        "moveDown:" => c"down",
-        "insertTab:" | "insertBacktab:" => c"tab",
-        "scrollPageUp:" | "pageUp:" => c"pageUp",
-        "scrollPageDown:" | "pageDown:" => c"pageDown",
-        "cancelOperation:" => c"escape",
-        _ => return None,
-    })
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Motion {
+    pub kind: MotionKind,
+    pub forward: bool,
+    pub visual: bool,
+    pub page: bool,
+    pub extending: bool,
 }
 
+impl Motion {
+    pub fn selector(selector: &str) -> Option<Self> {
+        let base = selector.strip_suffix(':')?;
+        let name = base.strip_suffix("AndModifySelection").unwrap_or(base);
+        let unit = match name {
+            "pageUp" | "pageDown" => name,
+            _ => name.strip_prefix("move").filter(|s| !s.starts_with("page"))?,
+        };
+        Self::new(unit, name != base)
+    }
+
+    fn new(unit: &str, extending: bool) -> Option<Self> {
+        let (kind, forward, visual) = match unit {
+            "Left" | "Right" => (MotionKind::Character, unit == "Right", true),
+            "Backward" | "Forward" => (MotionKind::Character, unit == "Forward", false),
+            "Up" | "Down" | "pageUp" | "pageDown" => (MotionKind::Vertical, unit.ends_with("Down"), false),
+            "WordLeft" | "WordRight" => (MotionKind::Word, unit == "WordRight", true),
+            "WordBackward" | "WordForward" => (MotionKind::Word, unit == "WordForward", false),
+            "ToLeftEndOfLine" | "ToRightEndOfLine" => (MotionKind::Line, unit == "ToRightEndOfLine", true),
+            "ToBeginningOfLine" | "ToEndOfLine" => (MotionKind::Line, unit == "ToEndOfLine", false),
+            "ToBeginningOfParagraph" | "ToEndOfParagraph" => (MotionKind::Paragraph, unit == "ToEndOfParagraph", false),
+            "ParagraphBackward" | "ToNextParagraph" => (MotionKind::ParagraphStep, unit == "ToNextParagraph", false),
+            "ParagraphForward" => (MotionKind::ParagraphForward, true, false),
+            "ToBeginningOfDocument" | "ToEndOfDocument" => (MotionKind::Document, unit == "ToEndOfDocument", false),
+            _ => return None,
+        };
+        Some(Self { kind, forward, visual, page: unit.starts_with("page"), extending })
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Direction {
+    pub origin: usize,
+    pub forward: bool,
+    pub collapse: bool,
+}
+
+pub fn direction(anchor: usize, head: usize, positive: bool, rtl: bool, extending: bool) -> Direction {
+    let forward = positive != rtl;
+    let collapse = !extending && anchor != head;
+    let origin = if !collapse { head } else if forward { anchor.max(head) } else { anchor.min(head) };
+    Direction { origin, forward, collapse }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Caret {
     pub index: usize,
@@ -151,6 +219,34 @@ fn lines_per_page(metrics: PageMetrics) -> i64 {
     }
 }
 
+pub fn line_end(limit: usize, trailing: usize, length: usize) -> Caret {
+    Caret { index: limit.saturating_sub(trailing), upstream: trailing == 0 && limit < length }
+}
+
+pub fn vertical_goal(
+    caret: Frame,
+    goal: Option<Point>,
+    down: bool,
+    page: bool,
+    metrics: PageMetrics,
+) -> (Point, bool) {
+    let next = if down { caret.y + caret.height + 1. } else { caret.y - 1. };
+    let mut point = Point { x: goal.map_or(caret.x, |p| p.x), y: next };
+    let inside = (0. ..metrics.used_height).contains(&next);
+    if page && inside {
+        let distance = lines_per_page(metrics) as f64 * metrics.line_height;
+        let start = goal
+            .filter(|p| p.y >= caret.y && p.y < caret.y + caret.height)
+            .map_or(caret.y + caret.height * 0.5, |p| p.y);
+        point.y = if down {
+            (metrics.used_height - 1.).min(next.max(start + distance))
+        } else {
+            0_f64.max(next.min(start - distance))
+        };
+    }
+    (point, inside)
+}
+
 impl Editing {
     pub(super) fn click_range(&mut self, edit: &TextEdit, rules: &impl Characters, offset: usize, clicks: i64) -> Result<Range<usize>, FieldError> {
         if clicks < 2 {
@@ -187,18 +283,10 @@ impl Editing {
         &mut self,
         edit: &TextEdit,
         geometry: &impl TextGeometry,
+        origin: usize,
         down: bool,
         page: bool,
-        extending: bool,
     ) -> Caret {
-        let range = edit.selection();
-        let origin = if extending || range.is_empty() {
-            edit.caret()
-        } else if down {
-            range.end
-        } else {
-            range.start
-        };
         if self.field && origin != edit.caret() {
             self.goal = None;
         }
@@ -206,30 +294,8 @@ impl Editing {
             index: origin,
             upstream: self.upstream == Some(origin) && edit.caret() == origin,
         });
-        let next = if down {
-            caret.y + caret.height + 1.
-        } else {
-            caret.y - 1.
-        };
-        let mut point = Point {
-            x: self.goal.map_or(caret.x, |p| p.x),
-            y: next,
-        };
-        let metrics = geometry.metrics();
-        if page && next >= 0. && next < metrics.used_height {
-            let distance = lines_per_page(metrics) as f64 * metrics.line_height;
-            let start = self
-                .goal
-                .filter(|p| p.y >= caret.y && p.y < caret.y + caret.height)
-                .map_or(caret.y + caret.height * 0.5, |p| p.y);
-            point.y = if down {
-                (metrics.used_height - 1.).min(next.max(start + distance))
-            } else {
-                0_f64.max(next.min(start - distance))
-            };
-        }
-        let leaves = !(0. ..metrics.used_height).contains(&next);
-        self.goal = (!self.field || !leaves).then_some(point);
+        let (point, inside) = vertical_goal(caret, self.goal, down, page, geometry.metrics());
+        self.goal = (!self.field || inside).then_some(point);
         geometry.closest(point)
     }
 
@@ -238,33 +304,21 @@ impl Editing {
         edit: &TextEdit,
         rules: &impl Characters,
         geometry: &impl TextGeometry,
-        name: &str,
-        extending: bool,
+        motion: Motion,
     ) -> Result<Caret, FieldError> {
         let caret = self.caret(edit);
         let at = caret.index;
-        let mut target = Caret::default();
-        target.index = match name {
-            "Up" | "Down" | "pageUp" | "pageDown" => {
-                return Ok(self.vertical(
-                    edit,
-                    geometry,
-                    matches!(name, "Down" | "pageDown"),
-                    matches!(name, "pageUp" | "pageDown"),
-                    extending,
-                ));
-            }
-            "Left" | "Right" | "Forward" | "Backward" => {
-                let visual = matches!(name, "Left" | "Right");
-                let forward =
-                    matches!(name, "Right" | "Forward") ^ (visual && geometry.right_to_left(at));
-                let range = edit.selection();
-                if !extending && !range.is_empty() {
-                    if forward { range.end } else { range.start }
-                } else if visual
+        let secure_word = self.secure && motion.kind == MotionKind::Word;
+        let rtl = motion.visual && !secure_word && geometry.right_to_left(at);
+        let Direction { origin, forward, collapse } = direction(edit.anchor(), at, motion.forward, rtl, motion.extending);
+        let index = match motion.kind {
+            MotionKind::Vertical => return Ok(self.vertical(edit, geometry, origin, forward, motion.page)),
+            MotionKind::Character if collapse => origin,
+            MotionKind::Character => {
+                if motion.visual
                     && let Some(step) = geometry
-                        .visual_step(caret, name == "Right")
-                        .or_else(|| geometry.across_lines(caret, name == "Right", edit.text()))
+                        .visual_step(caret, motion.forward)
+                        .or_else(|| geometry.across_lines(caret, motion.forward, edit.text()))
                 {
                     return Ok(step);
                 } else if forward {
@@ -273,64 +327,45 @@ impl Editing {
                     edit.before(rules, at)?
                 }
             }
-            "WordLeft" | "WordBackward" if self.secure => 0,
-            "WordRight" | "WordForward" if self.secure => edit.length(),
-            "WordLeft" | "WordRight" | "WordForward" | "WordBackward" => {
-                let visual = matches!(name, "WordLeft" | "WordRight");
-                let forward = matches!(name, "WordRight" | "WordForward")
-                    ^ (visual && geometry.right_to_left(at));
+            MotionKind::Word if secure_word => if forward { edit.length() } else { 0 },
+            MotionKind::Word => {
                 self.words.update_dictionary(rules, edit.text())?;
                 self.words.dictionary_step(edit, at, forward, self.windows)
             }
-            "ToBeginningOfLine" | "ToEndOfLine" | "ToLeftEndOfLine" | "ToRightEndOfLine" => {
-                let end = match name {
-                    "ToBeginningOfLine" => false,
-                    "ToEndOfLine" => true,
-                    _ => (name == "ToRightEndOfLine") != geometry.right_to_left(at),
-                };
-                let range = edit.selection();
-                let line = if self.field && !extending && !range.is_empty() {
-                    let index = if end { range.end } else { range.start };
-                    geometry.line(Caret {
-                        index,
-                        upstream: caret.upstream && caret.index == index,
-                    })
+            MotionKind::Line => {
+                let line = if self.field && collapse {
+                    geometry.line(Caret { index: origin, upstream: caret.upstream && at == origin })
                 } else {
                     geometry.line(caret)
                 };
-                if !end {
+                if !forward {
                     line.start
                 } else if line.is_empty() || line.end > edit.length() {
                     line.end
                 } else {
                     let prefix = &edit.text()[..edit.byte(line.end)];
-                    if line.len() >= 2 && prefix.ends_with("\r\n") {
-                        line.end - 2
-                    } else if prefix.ends_with(super::field_label::LINE_BREAKS) {
-                        line.end - 1
+                    let trailing = if line.len() >= 2 && prefix.ends_with("\r\n") {
+                        2
                     } else {
-                        target.upstream = line.end < edit.length();
-                        line.end
-                    }
+                        usize::from(prefix.ends_with(super::field_label::LINE_BREAKS))
+                    };
+                    return Ok(line_end(line.end, trailing, edit.length()));
                 }
             }
-            "ToBeginningOfParagraph" => paragraph(edit.text(), at).0,
-            "ToEndOfParagraph" => paragraph(edit.text(), at).1,
-            "ParagraphBackward" => paragraph(edit.text(), at.saturating_sub(1)).0,
-            "ToNextParagraph" => paragraph(edit.text(), at).2,
-            "ParagraphForward" => {
+            MotionKind::Paragraph => {
+                let (start, end, _) = paragraph(edit.text(), at);
+                if forward { end } else { start }
+            }
+            MotionKind::ParagraphStep if forward => paragraph(edit.text(), at).2,
+            MotionKind::ParagraphStep => paragraph(edit.text(), at.saturating_sub(1)).0,
+            MotionKind::ParagraphForward => {
                 let (_, end, next) = paragraph(edit.text(), at);
-                if end > at {
-                    end
-                } else {
-                    paragraph(edit.text(), next).1
-                }
+                if end > at { end } else { paragraph(edit.text(), next).1 }
             }
-            "ToBeginningOfDocument" => 0,
-            "ToEndOfDocument" => edit.length(),
-            _ => return Err(FieldError::InvalidRange),
+            MotionKind::Document => if forward { edit.length() } else { 0 },
+            MotionKind::None => return Err(FieldError::InvalidRange),
         };
-        Ok(target)
+        Ok(Caret { index, upstream: false })
     }
 
     pub fn perform<C: Characters, G: TextGeometry>(
@@ -339,47 +374,16 @@ impl Editing {
         ctx: &Context<'_, C, G>,
         selector: &str,
     ) -> Result<Answer, FieldError> {
-        let Some(base) = selector.strip_suffix(':') else {
-            return Ok(Answer::Pass);
-        };
-        let motion = base.strip_suffix("AndModifySelection").unwrap_or(base);
-        let extending = motion != base;
         let rules = ctx.rules;
         let permissions = ctx.permissions;
-        let movement = motion.strip_prefix("move").unwrap_or(motion);
-        if matches!(
-            movement,
-            "Left"
-                | "Right"
-                | "Forward"
-                | "Backward"
-                | "Up"
-                | "Down"
-                | "pageUp"
-                | "pageDown"
-                | "WordLeft"
-                | "WordRight"
-                | "WordForward"
-                | "WordBackward"
-                | "ToBeginningOfLine"
-                | "ToEndOfLine"
-                | "ToLeftEndOfLine"
-                | "ToRightEndOfLine"
-                | "ToBeginningOfParagraph"
-                | "ToEndOfParagraph"
-                | "ParagraphBackward"
-                | "ToNextParagraph"
-                | "ParagraphForward"
-                | "ToBeginningOfDocument"
-                | "ToEndOfDocument"
-        ) && (motion.starts_with("move") || motion.starts_with("page"))
-        {
+        let movement = selector.strip_prefix("move").filter(|s| s.starts_with("page")).unwrap_or(selector);
+        if let Some(motion) = Motion::selector(movement) {
             edit.unmark(rules)?;
-            let next = self.target(edit, rules, ctx.geometry, movement, extending)?;
-            let anchor = if extending { edit.anchor() } else { next.index };
+            let next = self.target(edit, rules, ctx.geometry, motion)?;
+            let anchor = if motion.extending { edit.anchor() } else { next.index };
             edit.select(anchor, next.index);
             self.upstream = next.upstream.then_some(edit.caret());
-            if !matches!(movement, "Up" | "Down" | "pageUp" | "pageDown") {
+            if motion.kind != MotionKind::Vertical {
                 self.goal = None;
             }
             return Ok(Answer::Handled);
@@ -472,7 +476,10 @@ impl Editing {
                 let mut range = edit.selection();
                 if range.is_empty() {
                     let (at, secure) = (edit.caret(), self.secure);
-                    let mut to = |name| self.target(edit, rules, ctx.geometry, name, false);
+                    let mut to = |name| {
+                        let motion = Motion::new(name, false).ok_or(FieldError::InvalidRange)?;
+                        self.target(edit, rules, ctx.geometry, motion)
+                    };
                     let edge = match (unit, backward) {
                         (Unit::Selection, _) if was_marked => return Ok(Answer::Handled),
                         (Unit::Selection, _) => return Ok(unused),

@@ -129,6 +129,33 @@ fn is_genuine(kind: Type, sender: &str, owner: &str) -> bool {
     !sender.is_empty() && (sender == owner || kind == Type::Error && sender == BUS)
 }
 
+fn owner_change(message: &Message) -> Option<(String, String)> {
+    let header = message.header();
+    if header.sender()?.as_str() != BUS
+        || header.path()?.as_str() != "/org/freedesktop/DBus"
+        || header.interface()?.as_str() != BUS
+        || header.member()?.as_str() != "NameOwnerChanged"
+    {
+        return None;
+    }
+    let (name, old, new) = message.body().deserialize::<(String, String, String)>().ok()?;
+    (name == SERVICE).then_some((old, new))
+}
+
+fn owner_changed(owner: &mut String, alerts: &mut Alerts, capabilities: &mut Option<Capabilities>, old: &str, new: &str) -> Option<bool> {
+    if old != owner.as_str() || old == new {
+        return None;
+    }
+    let lost = !old.is_empty();
+    owner.clear();
+    owner.push_str(new);
+    *alerts = Alerts::default();
+    if lost {
+        *capabilities = None;
+    }
+    Some(lost)
+}
+
 fn receive(event: Event, message: &Message) {
     let header = message.header();
     let sender = header.sender().map(|name| name.as_str()).unwrap_or_default();
@@ -175,20 +202,16 @@ fn receive(event: Event, message: &Message) {
                 Some(Signal::Replied(id, reply)) => emit(event, 6, id, 0, &reply),
                 None => {}
             },
-            (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => {
-                if let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>()
-                    && name == SERVICE
+            (Some(BUS), Some("NameOwnerChanged")) => {
+                if let Some((old, new)) = owner_change(message)
+                    && let Some(lost) = notifications(|n| {
+                        let lost = owner_changed(&mut n.owner, &mut n.alerts, &mut n.capabilities, &old, &new)?;
+                        Some(if lost { n.pending.reset() } else { Vec::new() })
+                    })
+                    .flatten()
                 {
-                    let lost = notifications(|n| {
-                        (n.owner, n.alerts) = (new, Alerts::default());
-                        if old.is_empty() {
-                            return Vec::new();
-                        }
-                        n.capabilities = None;
-                        n.pending.reset()
-                    });
                     emit(event, 7, 0, 0, "");
-                    for call in lost.unwrap_or_default() {
+                    for call in lost {
                         call.finish(event, None);
                     }
                 }
@@ -357,5 +380,105 @@ mod tests {
             assert_eq!(is_genuine(kind, BUS, ":1.7"), kind == Type::Error);
             assert_eq!(is_genuine(kind, BUS, ""), kind == Type::Error);
         }
+    }
+
+    fn owner_message(sender: &str, path: &str, interface: &str, member: &str, name: &str, old: &str, new: &str) -> Message {
+        Message::signal(path, interface, member).unwrap().sender(sender).unwrap().build(&(name, old, new)).unwrap()
+    }
+
+    fn active_alerts() -> Alerts {
+        let mut alerts = Alerts::default();
+        alerts.show(7);
+        alerts.offer(7, "tok".into());
+        alerts
+    }
+
+    #[test]
+    fn owner_change_requires_bus_sender_and_path() {
+        let valid = owner_message(BUS, "/org/freedesktop/DBus", BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
+        assert_eq!(owner_change(&valid), Some((":1.5".into(), ":1.6".into())));
+        let wrong_path = owner_message(BUS, PATH, BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
+        assert_eq!(owner_change(&wrong_path), None);
+        let wrong_sender = owner_message(":1.5", "/org/freedesktop/DBus", BUS, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
+        assert_eq!(owner_change(&wrong_sender), None);
+        let wrong_interface = owner_message(BUS, "/org/freedesktop/DBus", SERVICE, "NameOwnerChanged", SERVICE, ":1.5", ":1.6");
+        assert_eq!(owner_change(&wrong_interface), None);
+        let wrong_member = owner_message(BUS, "/org/freedesktop/DBus", BUS, "Other", SERVICE, ":1.5", ":1.6");
+        assert_eq!(owner_change(&wrong_member), None);
+        let wrong_service = owner_message(BUS, "/org/freedesktop/DBus", BUS, "NameOwnerChanged", "org.example.Other", ":1.5", ":1.6");
+        assert_eq!(owner_change(&wrong_service), None);
+    }
+
+    #[test]
+    fn stale_owner_changes_are_ignored() {
+        for (old, new) in [(":1.4", ""), (":1.4", ":1.6"), (":1.4", ":1.5"), ("", ":1.4"), ("", ":1.5")] {
+            let mut owner = ":1.5".to_owned();
+            let mut alerts = active_alerts();
+            let mut capabilities = Some(Capabilities::Asked(42));
+            assert_eq!(owner_changed(&mut owner, &mut alerts, &mut capabilities, old, new), None);
+            assert_eq!(owner, ":1.5");
+            assert!(matches!(capabilities, Some(Capabilities::Asked(42))));
+            assert_eq!(alerts.invoke(7).as_deref(), Some("tok"));
+            alerts.offer(7, "tok2".into());
+            assert_eq!(alerts.invoke(7).as_deref(), Some("tok2"));
+        }
+    }
+
+    #[test]
+    fn duplicate_owner_changes_are_ignored() {
+        let mut owner = ":1.5".to_owned();
+        let mut alerts = active_alerts();
+        let mut capabilities = Some(Capabilities::Asked(42));
+        assert_eq!(owner_changed(&mut owner, &mut alerts, &mut capabilities, ":1.5", ":1.5"), None);
+        assert_eq!(owner, ":1.5");
+        assert!(matches!(capabilities, Some(Capabilities::Asked(42))));
+        assert_eq!(alerts.invoke(7).as_deref(), Some("tok"));
+
+        let mut empty = String::new();
+        let mut empty_alerts = active_alerts();
+        let mut empty_capabilities = Some(Capabilities::Asked(7));
+        assert_eq!(owner_changed(&mut empty, &mut empty_alerts, &mut empty_capabilities, "", ""), None);
+        assert_eq!(empty, "");
+        assert!(matches!(empty_capabilities, Some(Capabilities::Asked(7))));
+        assert_eq!(empty_alerts.invoke(7).as_deref(), Some("tok"));
+    }
+
+    #[test]
+    fn genuine_acquire_updates_owner_and_preserves_capabilities() {
+        let mut owner = String::new();
+        let mut alerts = active_alerts();
+        let mut capabilities = Some(Capabilities::Asked(42));
+        assert_eq!(owner_changed(&mut owner, &mut alerts, &mut capabilities, "", ":1.5"), Some(false));
+        assert_eq!(owner, ":1.5");
+        assert!(matches!(capabilities, Some(Capabilities::Asked(42))));
+        assert_eq!(alerts.invoke(7), None);
+        alerts.offer(7, "late".into());
+        assert_eq!(alerts.invoke(7), None);
+    }
+
+    #[test]
+    fn genuine_loss_clears_owner_alerts_and_capabilities() {
+        let mut owner = ":1.5".to_owned();
+        let mut alerts = active_alerts();
+        let mut capabilities = Some(Capabilities::Asked(42));
+        assert_eq!(owner_changed(&mut owner, &mut alerts, &mut capabilities, ":1.5", ""), Some(true));
+        assert_eq!(owner, "");
+        assert!(capabilities.is_none());
+        assert_eq!(alerts.invoke(7), None);
+        alerts.offer(7, "late".into());
+        assert_eq!(alerts.invoke(7), None);
+    }
+
+    #[test]
+    fn genuine_replacement_updates_owner_and_resets_alerts_and_capabilities() {
+        let mut owner = ":1.5".to_owned();
+        let mut alerts = active_alerts();
+        let mut capabilities = Some(Capabilities::Asked(42));
+        assert_eq!(owner_changed(&mut owner, &mut alerts, &mut capabilities, ":1.5", ":1.6"), Some(true));
+        assert_eq!(owner, ":1.6");
+        assert!(capabilities.is_none());
+        assert_eq!(alerts.invoke(7), None);
+        alerts.offer(7, "late".into());
+        assert_eq!(alerts.invoke(7), None);
     }
 }

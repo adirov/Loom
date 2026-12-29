@@ -340,9 +340,13 @@ impl<M: Measurer> Pass<'_, M> {
             } else {
                 max(0.0, prior - old_max)
             };
+            let grew = content + s.padding.vertical() > state.content.height;
             state.content = size(w, content + s.padding.vertical());
             let max_y = max(0.0, state.content.height - frame_height);
-            if over < 0.0 {
+            if over > 0.0 && state.loading_at_end && grew && max_y > old_max && !bottom {
+                state.offset.y = old_max;
+                state.elastic = false;
+            } else if over < 0.0 {
                 state.offset.y = over;
             } else if over > 0.0 {
                 state.offset.y = max_y + over;
@@ -353,6 +357,9 @@ impl<M: Measurer> Pass<'_, M> {
                 if bottom && state.offset.y >= max_y - 0.5 {
                     state.sticks_to_bottom = true;
                 }
+            }
+            if grew || over <= 0.0 {
+                state.loading_at_end = false;
             }
         }
         self.active_v = active;

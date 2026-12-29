@@ -7,7 +7,7 @@ use x11rb::{
         self,
         xinput::{ConnectionExt as _, Device, DeviceType, EventMask, XIEventMask},
         xkb::{ConnectionExt as _, ID, NameDetail},
-        xproto::{ConnectionExt as _, Window},
+        xproto::{Atom, ConnectionExt as _, Window},
     },
     rust_connection::RustConnection,
 };
@@ -98,6 +98,13 @@ fn translate(event: &protocol::Event) -> Option<Event> {
     }
 }
 
+fn is_evdev_keycodes<E>(keys: Option<Atom>, lookup: impl FnOnce(Atom) -> Result<Vec<u8>, E>) -> Result<bool, E> {
+    let Some(keys) = keys.filter(|&atom| atom != x11rb::NONE) else {
+        return Ok(false);
+    };
+    Ok(lookup(keys)?.starts_with(b"evdev"))
+}
+
 struct Server {
     connection: RustConnection,
     root: Window,
@@ -114,8 +121,7 @@ impl Server {
     fn numbers_keys_like_linux(&self) -> Result<bool, Box<dyn Error>> {
         self.connection.xkb_use_extension(1, 0)?.reply()?;
         let names = self.connection.xkb_get_names(ID::USE_CORE_KBD.into(), NameDetail::KEYCODES)?.reply()?.value_list;
-        let Some(keys) = names.keycodes_name else { return Ok(false) };
-        Ok(self.connection.get_atom_name(keys)?.reply()?.name.starts_with(b"evdev"))
+        is_evdev_keycodes(names.keycodes_name, |keys| Ok(self.connection.get_atom_name(keys)?.reply()?.name))
     }
 
     fn select(&self) -> Result<(), Box<dyn Error>> {
@@ -251,6 +257,26 @@ mod tests {
         for other in [0, 1, 3, 4, 5, 6, 7, 10, u32::MAX] {
             assert_eq!(button(other, true), None, "{other}");
         }
+    }
+
+    #[test]
+    fn keycodes_name_ignores_missing_and_none_atoms() {
+        let unreachable = |_| -> Result<Vec<u8>, &'static str> { panic!("lookup must not be called") };
+        assert_eq!(is_evdev_keycodes(None, unreachable), Ok(false));
+        assert_eq!(is_evdev_keycodes(Some(x11rb::NONE), unreachable), Ok(false));
+
+        assert_eq!(is_evdev_keycodes(Some(42), |atom| {
+            assert_eq!(atom, 42);
+            Ok::<_, &'static str>(b"evdev+aliases(qwerty)".to_vec())
+        }), Ok(true));
+        assert_eq!(is_evdev_keycodes(Some(42), |atom| {
+            assert_eq!(atom, 42);
+            Ok::<_, &'static str>(b"xfree86".to_vec())
+        }), Ok(false));
+        assert_eq!(is_evdev_keycodes(Some(42), |atom| {
+            assert_eq!(atom, 42);
+            Err("BadAtom")
+        }), Err("BadAtom"));
     }
 
     // Xvfb starts over when its last client leaves, and a client that arrives meanwhile cannot connect: one connection stays until the process ends

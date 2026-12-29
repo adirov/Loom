@@ -319,7 +319,7 @@ public class LoomTextEditor: NSObject {
     func performAction(_ name: String, sender: Any?) -> Bool {
         if let movement = movement(for: name) {
             unmark()
-            move(movement.target(self), extending: name.hasSuffix("AndModifySelection:"), vertical: movement.vertical)
+            move(movement.target(self), extending: movement.extending, vertical: movement.vertical)
             return true
         }
         switch name {
@@ -367,7 +367,7 @@ public class LoomTextEditor: NSObject {
         if range.length == 0 {
             guard !selectionOnly else { return wasMarked }
             let caret = range.location, backward = name.hasPrefix("deleteBackward")
-            let target = backward ? horizontalTarget(forward: false, extending: true) : movement(for: name.replacingOccurrences(of: "delete", with: "move"))?.target(self)
+            let target = backward ? horizontalTarget(forward: false) : movement(for: name.replacingOccurrences(of: "delete", with: "move"))?.target(self)
             guard var edge = target, edge != caret else { return true }
             if backward {
                 edge += LoomTextEdit.unitsKept(erasing: characters.substring(with: NSRange(location: edge, length: caret - edge)))

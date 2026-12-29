@@ -7,21 +7,17 @@ final class WallpaperBackgroundTests: XCTestCase {
 
     private let chat = CGSize(width: 300, height: 200)
 
-    func testAPictureIsMeasuredInPointsOfItsScreen() throws {
-        XCTAssertEqual(Wallpaper.pointSize(nil, scale: 2), .zero)
-        #if !canImport(CoreGraphics)
-        let picture = try XCTUnwrap(LoomPixelImage(width: 30, height: 10, bytesPerRow: 120, pixels: [UInt8](repeating: 0, count: 1200)))
-        XCTAssertEqual(Wallpaper.pointSize(picture, scale: 2), CGSize(width: 15, height: 5))
-        XCTAssertEqual(Wallpaper.pointSize(picture, scale: 0.5), CGSize(width: 30, height: 10))
-        #endif
-    }
-
-    func testTheRampPassesThroughNineEvenSteps() {
-        let ramp = Wallpaper.ramp(from: [0, 1, 0.5, 1], to: [1, 0, 0.5, 0])
-        XCTAssertEqual(ramp.map(\.location), (0...8).map { Double($0) / 8 })
-        XCTAssertEqual(ramp.first?.components, [0, 1, 0.5, 1])
-        XCTAssertEqual(ramp[2].components, [0.25, 0.75, 0.5, 0.75])
-        XCTAssertEqual(ramp.last?.components, [1, 0, 0.5, 0])
+    func testTilesFromTheBottomMirrorTilesFromTheTop() {
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100), image = CGSize(width: 40, height: 40)
+        let topDown = LoomWallpaperLayout.tileFrames(in: bounds, image: image, tiled: true, fromBottom: false)
+        let bottomUp = LoomWallpaperLayout.tileFrames(in: bounds, image: image, tiled: true, fromBottom: true)
+        XCTAssertEqual(topDown.count, bottomUp.count)
+        XCTAssertFalse(topDown.isEmpty)
+        for (a, b) in zip(topDown, bottomUp) {
+            XCTAssertEqual(b.minX, a.minX, accuracy: 0.001)
+            XCTAssertEqual(b.minY, bounds.height - a.maxY, accuracy: 0.001)
+            XCTAssertEqual(b.size, a.size)
+        }
     }
 
     func testPicturesFillOrFitInWholePoints() {

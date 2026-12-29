@@ -9,6 +9,10 @@ pub(super) struct Settled {
 }
 
 impl Settled {
+    pub(super) fn is_due(&self, used: usize) -> bool {
+        used >= self.sweep_at
+    }
+
     pub(super) fn mark(&self) -> ArenaMark {
         self.mark
     }
@@ -113,7 +117,7 @@ impl FrameState {
 impl Session<'_> {
     pub(super) fn settle(&mut self) {
         let used = self.frame.arena.used_bytes();
-        if self.trust != Trust::App || used < self.settled.sweep_at {
+        if self.trust != Trust::App || !self.settled.is_due(used) {
             return;
         }
         self.frame.sweep(self.settled.mark);

@@ -353,3 +353,72 @@ fn the_title_beside_the_last_one_keeps_clear_of_it() {
     let (title, image) = g.title(1, size(120., 14.), Some(size(40., 14.)), Some(room));
     assert_eq!((title.width, image), (0., Some(title)));
 }
+
+#[test]
+fn the_thumb_settles_at_the_same_step_when_the_slider_resizes() {
+    let mut s = shown(0.);
+    assert!(pick(&mut s, 3, 10.));
+    let movement = s.settle(10.1).unwrap();
+    assert_eq!(movement, settle(0., 3., 10.));
+    for (width, time) in [(300., 10.1), (350., 11.1)] {
+        let g = geometry(4, true, width, 2., 14., 14., &[]);
+        assert_eq!(g.size.width, width);
+        assert_eq!(g.thumb(s.target()).x + 16., g.center(3));
+        assert_eq!(g.thumb(movement.from).x + 16., g.center(0));
+        assert_eq!(s.settle(time).is_some(), width == 300.);
+    }
+}
+
+#[test]
+fn a_click_aims_at_the_pointer_and_snaps_to_the_step_on_release() {
+    let g = track(4);
+    let mut s = shown(1.);
+    let point = Point { x: g.center(3) - 2., y: 47. };
+    assert_eq!(s.press(point, &g, false, false, 10.), Some(1.));
+    assert!(s.tracking());
+    assert_eq!(s.current, 3);
+    let movement = s.settle(10.).unwrap();
+    assert_eq!(SETTLE.duration, 0.35);
+    assert_eq!(SETTLE.kind, CurveKind::Bezier([0.5, 1. + 0.4 / 3., 1., 1.]));
+    assert_eq!(g.center_x(movement.from), g.center(1));
+    assert!((g.center_x(movement.to) - point.x).abs() < 0.001);
+    let (mut passed, mut times) = (Vec::new(), Vec::new());
+    assert!(movement.dot_track(2, &mut passed, &mut times));
+    assert_eq!(passed, [false, true]);
+    assert_eq!(times.len(), 3);
+    assert!(s.release(false, 10.).unwrap().changes);
+    assert!(!s.tracking());
+    assert_eq!(g.thumb(s.target()).x + 16., g.center(3));
+    assert_eq!(s.held_until(), Some(10. + 0.42 + 1.));
+    assert!(!s.show(2., 4, false, 10.1));
+    assert_eq!(s.current, 3);
+    assert!(s.show(0., 4, false, 11.43));
+    assert_eq!(s.current, 0);
+}
+
+#[test]
+fn a_drag_moves_the_thumb_and_track_together_until_release_or_cancel() {
+    let g = track(4);
+    for cancel in [false, true] {
+        let mut s = shown(0.);
+        press(&mut s, 0, false, 10.);
+        let x = g.center(1) + 30.;
+        assert!(s.drag(x, &g));
+        assert!((s.target() - (1. + 30. / g.per)).abs() < 1e-6);
+        assert_eq!(s.current, 1);
+        assert!((g.thumb(s.position(10.)).x + 16. - x).abs() < 1e-6);
+        assert!((g.min_x + g.line_width - g.remainder(s.target()) - x).abs() < 1e-6);
+        assert!(s.settle(10.).is_none());
+        assert!(s.drag(g.center(2) - 20., &g));
+        assert_eq!(s.current, 2);
+        if cancel {
+            assert!(s.cancel());
+            assert_eq!(s.current, 0);
+            assert_eq!(g.thumb(s.position(10.)).x + 16., g.center(0));
+        } else {
+            assert_eq!(s.release(false, 10.).unwrap().index, 2);
+            assert!(s.settle(10.).is_some());
+            assert_eq!(g.thumb(s.target()).x + 16., g.center(2));
+        }
+    }
+}

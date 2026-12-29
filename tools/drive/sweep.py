@@ -64,7 +64,7 @@ def documents(root, host, args):
         changes = git("diff", "--no-renames", "--name-only", "-z", "--end-of-options", args.changed, "--")
         changes |= git("ls-files", "-zo", "--exclude-standard")
         if not any("LoomTelegram/Resources/" in p or p.endswith("/Localizable.strings") or
-                   (host and p == "tools/loom/theme/themes.json") for p in changes) and not (
+                   (host and p in ("tools/loom/theme/themes.json", "packages/Loom")) for p in changes) and not (
                    host and skin_changed(root, getattr(args, "skin", "builtin"), changes)):
             changed = {root / re.sub(r"\.(?:mock\.(?:json|loom)|test\.loom)$", ".loom", p) for p in changes}
             while True:

@@ -3,6 +3,10 @@ import LoomBridge
 import LoomCore
 
 extension LoomBridgeObject {
+    package func focusTakes(_ name: String, from target: Value = .null) -> Bool? {
+        guard var reply = observe([.string("focusRoute"), target, .string(name)]), let takes = reply.byte(), reply.isAtEnd else { return nil }
+        return takes == 1
+    }
     func pageRect(_ id: String, _ skipHidden: Bool, _ layoutOnly: Bool, slide: (Value, Double) = (.null, 0)) -> CGRect? {
         readFrame(layoutOnly ? [.string("frame"), .string(id)] : [.string("rect"), .string(id), .bool(skipHidden), slide.0, .double(slide.1)])
     }
@@ -305,46 +309,52 @@ public extension LoomView {
     }
 }
 
+final class LoomRowReference {
+    let handle: [Value]
+    init(_ handle: [Value]) { self.handle = handle }
+}
+
 public protocol LoomListHost: AnyObject {
     var root: LoomView { get }
+    var rowScope: String? { get }
     func rowLocation(key: Int) -> (index: Int, count: Int, id: String)?
 }
 
 public extension LoomListHost {
-    var scrollElement: Element? { root.firstScroll() }
-    func realizedRowRect(key: Int) -> CGRect? { rowLocation(key: key).flatMap { root.rowPart(key: .int(key), id: $0.id)?.frame } }
-    func realizedRowElement(key: Int, forMotion: Bool = false) -> Element? {
+    var rowScope: String? { nil }
+    var scrollElement: Element? { if let rowScope { return root.scrollElement(id: rowScope) }; return root.firstScroll() }
+    func realizedRowRect(key: Int) -> CGRect? { rowLocation(key: key).flatMap { root.rowPart(key: .int(key), id: $0.id, within: rowScope)?.frame } }
+    private func request(_ key: Int, _ query: Value, id: String? = nil) -> [Value]? {
         guard let location = rowLocation(key: key) else { return nil }
-        #if os(macOS) && !LOOM_PORTABLE
-        if root.showsRustRows { return forMotion ? root.rustPage?.motionRow(location.id) : root.rowElement(id: location.id, index: location.index) }
-        #endif
-        guard let list = root.pageLists.first, let rows = list.lazyRows else { return nil }
-        let row = rows.count == location.count && rows.indices.contains(location.index) ? rows[location.index] : list.children.first { root.rowKey(of: $0) == .int(key) }
-        guard let target = row?.leadingChild(id: location.id), root.isRendered(target) else { return nil }
-        return target
+        let slide = root.pageSlide
+        return [.string("motionRow"), rowScope.map(Value.string) ?? .null, .int(key), .string(id ?? location.id), slide.0, .double(slide.1), query]
+    }
+    func realizedRowElement(key: Int, forMotion: Bool = false) -> Element? {
+        request(key, .string(forMotion ? "target" : "inspect")).flatMap { root.rowTarget($0, inspect: !forMotion) }
+    }
+    func realizedRowPart(key: Int, id: String) -> Element? { request(key, .string("part"), id: id).flatMap { root.rowTarget($0) } }
+    func realizedRowPress(key: Int, at point: CGPoint) -> Element? {
+        let p = root.projectedPoint(fromView: point)
+        return request(key, .list([.double(p.x), .double(p.y)])).flatMap { root.rowTarget($0) }
+    }
+    func realizedRowFrames(key: Int) -> [(String, CGRect)] {
+        guard let query = request(key, .string("frames")), var r = root.presentedPage?.observe(query) else { return [] }
+        return r.items(minimum: 36) { r in
+            guard let id = r.text(), let rect = r.rect() else { return nil }
+            return (id, root.viewRect(fromProjection: rect))
+        } ?? []
     }
     func realizedRowPart(key: Int, last: Bool = false, matching matches: (Element) -> Bool) -> Element? {
-        guard let row = realizedRowElement(key: key) else { return nil }
-        return withExtendedLifetime(row) {
-            var part: Element?
-            row.forEachDescendant { if (last || part == nil) && matches($0) { part = $0 } }
-            #if os(macOS) && !LOOM_PORTABLE
-            if let part, root.showsRustRows {
-                part.renderObject = LoomRustPage.BorrowedLayer(row, part: part)
-                part.adoptSlot(root.drawnFrameInRoot(part), under: nil)
-            }
-            #endif
-            return part
-        }
+        guard let row = realizedRowElement(key: key), let ref = row.renderObject as? LoomRowReference else { return nil }
+        var offset = 0, part: (Element, Int)?
+        row.forEachDescendant { offset += 1; if (last || part == nil) && matches($0) { part = ($0, offset) } }
+        guard let (item, index) = part else { return nil }
+        item.renderObject = LoomRowReference(ref.handle + [.int(index)])
+        withExtendedLifetime(row) { item.adoptSlot(root.drawnFrameInRoot(item), under: nil) }
+        return item
     }
     func realizedRows<T>(_ items: ArraySlice<T>, id: KeyPath<T, AnyHashable>, key: (T) -> Int?) -> [AnyHashable: Element] {
         items.reduce(into: [:]) { rows, item in rows[item[keyPath: id]] = key(item).flatMap { realizedRowElement(key: $0, forMotion: true) } }
-    }
-}
-
-public extension Element {
-    func leadingChild(id: String) -> Element? {
-        sequence(first: self, next: { $0.children.first }).lazy.prefix(6).first { $0.style.id == id }
     }
 }
 
@@ -355,7 +365,7 @@ public struct LoomRenderedRow {
 
 public struct LoomListLayout {
     fileprivate let view: LoomView, list: Element?, pins: LoomPinRows?
-    public var originY: CGFloat { pins?.origin ?? list?.layoutParent?.frame.minY ?? 0 }
+    public var originY: CGFloat { pins?.origin ?? list?.listPlace?.top ?? 0 }
     public var rowOffsets: [CGFloat] { pins?.offsets ?? list?.rowOffsets ?? [] }
     public var rowHeightList: [CGFloat] { pins?.heights ?? list?.rowHeightList ?? [] }
     public var count: Int? { pins?.offsets.count ?? list?.lazyRows?.count }
@@ -366,17 +376,12 @@ public struct LoomListLayout {
     public func row(at index: Int) -> LoomPlacement? {
         list?.lazyRows.flatMap { $0.indices.contains(index) ? $0[index] : nil }.map(view.placement(of:))
     }
-    public var displayedKeys: [Int: Value] {
-        guard pins != nil, let list else { return [:] }
-        var keys: [Int: Value] = [:]
-        for row in view.renderedRows() where row.node == list.node { keys[row.index] = row.key }
-        return keys
-    }
+    public var displayedKeys: [Int: Value] { pins?.displayed ?? [:] }
 }
 
 public extension LoomView {
     func listLayout(in scroll: any LoomScrollMetrics) -> LoomListLayout? {
-        let list = pageLists.first { sequence(first: $0, next: \.layoutParent).dropFirst().contains { $0 === scroll } }
+        let list = pageLists.first { $0.listPlace?.scroll === scroll }
         #if os(macOS) && !LOOM_PORTABLE
         if rustDeferredLayout, let scroll = scroll as? Element, let pins = rustPage?.pinRows(scroll) {
             return LoomListLayout(view: self, list: list, pins: pins)
@@ -389,10 +394,22 @@ public extension LoomView {
     internal func projectedPoint(fromView point: CGPoint) -> CGPoint { point }
     internal func projectedRect(fromView rect: CGRect) -> CGRect { rect }
     internal func viewRect(fromProjection rect: CGRect) -> CGRect { rect }
+    private var rowPose: ((Element) -> Void)? { nil }
     internal var pageSlide: (Value, Double) { (.null, 0) }
     #else
+    private var rowPose: ((Element) -> Void)? { { LoomView.notePose($0, LoomView.localPose($0) != nil) } }
     internal var pageSlide: (Value, Double) { rustPage?.liveSlide() ?? (.null, 0) }
     #endif
+
+    internal func rowTarget(_ request: [Value], inspect: Bool = false) -> Element? {
+        guard let page = presentedPage, var r = page.observe(request), let revision = r.integer(8), let identity = r.integer(8),
+              let node = r.count(), let frame = r.rect() else { return nil }
+        let target = inspect ? readPageTree(&r, pose: rowPose) : readTarget(&r, node: node, inspecting: true)
+        guard let target, r.isAtEnd else { return nil }
+        target.adoptSlot(frame, under: nil)
+        target.renderObject = LoomRowReference([page.id, revision, identity].map { .int(Int(truncatingIfNeeded: $0)) })
+        return target
+    }
 
     func rowPart(key: Value, id: String, within scope: String? = nil) -> (frame: CGRect, visible: CGRect)? {
         let slide = pageSlide
