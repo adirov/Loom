@@ -89,6 +89,20 @@ public final class LoomMediaDocumentView: NSView, LoomMediaStackHost {
         autoreleasepool { stack.add(media: view, to: self) }
     }
 
+    package func raisedLayer(owner: LoomRaisedOwner, scroll: Element) -> CALayer {
+        if let raised, holds(raised) {
+            raised.scroll = scroll
+            return raised.content
+        }
+        let v = raised ?? LoomRaisedView(frame: bounds, plane: .overMedia)
+        v.owner = owner
+        v.scroll = scroll
+        v.fit(bounds)
+        raised = v
+        stack.raise(v, in: self)
+        return v.content
+    }
+
     package func follow(_ content: CALayer) {
         guard let followed = LoomMediaScrollContainerPolicy.follow(contentOrigin: content.position, contentSize: content.bounds.size, currentFrame: frame) else { return }
         frame = followed

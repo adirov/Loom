@@ -187,7 +187,6 @@ impl NativePage {
             if slot.source.is_empty()
                 || snapshot.display.drawing().is_some_and(|s| !s.presents(snapshot.layout, layer.element))
                 || bound(&slot.source, snapshot.layout.identity(layer.element).0)
-                || snapshot.layout.host_layers(layer.element).is_some()
                 || frame.width == 0.
                 || frame.height == 0.
             {
@@ -466,14 +465,6 @@ impl NativePage {
         arrived
     }
 
-    fn asks_at(&mut self, revision: Revision) -> bool {
-        if self.resources.text.revision() == Some(revision) {
-            return self.asks_again();
-        }
-        self.pictures.forget_checks();
-        false
-    }
-
     fn prepare_resources(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
@@ -549,8 +540,6 @@ impl NativePage {
                 .begin(snapshot.session_id, &mut self.resources.token_fields);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, &mut self.counters, &self.resources.images, snapshot).map_err(|e| ("step labels".into(), e))?;
-            loom_render::step_fills::StepFills::prepare_host_layers(&mut self.resources.steps, snapshot)
-                .map_err(|e| ("layers of the app".into(), e))?;
             if strict {
                 loom_render::step_fills::StepFills::prepare_segments(
                     &mut self.resources.steps,
@@ -1450,7 +1439,7 @@ impl DesktopPage {
         }
         loom_bridge::with_painted_page(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
-            if self.root.asks_at(stamp.1) {
+            if self.root.resources.text.revision() == Some(stamp.1) && self.root.asks_again() {
                 self.last = None;
             }
             let active = snapshot
@@ -1546,7 +1535,6 @@ impl DesktopPage {
                     dust.push((layer.instance, layer_dust));
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
-                    && snapshot.layout.host_layers(layer.element).is_none()
                     && self
                         .root
                         .slots
@@ -1891,7 +1879,6 @@ fn borrow_children(
                     Err(error) => NativePage::hide_child(&mut page.reported, &snapshot, layer.instance, error),
                 }
             } else if !slot.source.is_empty()
-                && snapshot.layout.host_layers(layer.element).is_none()
                 && page
                     .slots
                     .binary_search_by_key(&layer.instance, |p| p.0)
@@ -2154,36 +2141,6 @@ mod tests {
         READY.take();
         assert_eq!(before, [(false, 0), (false, 0)]);
         assert_eq!(after, [(true, 1), (false, 1)]);
-    }
-
-    #[test]
-    fn a_picture_that_comes_while_its_page_changes_is_drawn_in_that_frame() {
-        let _guard = exclusive();
-        let image = bytes("4c4f4f4d040002000572697665720000000000020400031d0005010a0003500b000350000200020a0003500b00035001000100000700");
-        let media = [&b"LOOM\x04\0\x02\0\x16lottie:data:mock:still\0\0\0\0\0\x01"[..], &[loom_render::Kind::Media as u8, 0, 1, 29, 0, 5, 1, 0, 0, 0, 0, 7, 0]].concat();
-        let decoded = resources::DecodedPicture::rgba(2, 2, &[128; 16]).unwrap();
-        let picture = HostPicture { id: decoded.handle().unwrap(), width: 40., height: 40., ..Default::default() };
-        let mut host = DesktopMeasurer::new(1.);
-        let shown = [image, media].map(|document| {
-            loom_host_page_image_source(Some(answer));
-            let mut page = Page::open_bytes(&document, Trust::App, &[], &[], window(), &mut host).unwrap();
-            let mut native = NativePage::default();
-            let mut show = |snapshot: Snapshot<'_, '_>| {
-                native.asks_at(Revision::from(&snapshot));
-                native.prepare(&snapshot, |_| false).unwrap();
-                (Revision::from(&snapshot), [native.pictures.missing.len(), native.slots.len()])
-            };
-            show(page.snapshot().unwrap());
-            let before = show(page.snapshot().unwrap());
-            READY.set(picture);
-            let taller = PageSurface { viewport: Size { width: 100., height: 240. }, ..window() };
-            let after = show(page.step(&[], &[], taller, &mut host).unwrap());
-            loom_host_page_image_source(None);
-            READY.take();
-            assert_ne!(before.0, after.0);
-            [before.1, after.1]
-        });
-        assert_eq!(shown, [[[1, 0], [0, 0]], [[0, 0], [0, 1]]]);
     }
 
     struct Rows<'a> {

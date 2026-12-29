@@ -108,6 +108,10 @@ extension GlassLifecycleTier {
         members.map { $0 === old ? member : $0 }
     }
 
+    func canRetire(placed: CGRect, fadesOut: @autoclosure () -> Bool) -> Bool {
+        owner?.blends == true && !placed.isNull && fadesOut()
+    }
+
     func retire(_ member: Member) {
         members.removeAll { $0 === member }
         retiring.append(member)
