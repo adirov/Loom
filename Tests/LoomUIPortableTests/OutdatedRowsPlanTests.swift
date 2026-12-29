@@ -4,7 +4,7 @@ import LoomCompiler
 import XCTest
 
 final class OutdatedRowsPlanTests: XCTestCase {
-    private func makeList() throws -> (LoomRuntime, Element) {
+    private func makeList() throws -> (LoomLayoutSession, Element) {
         let document = try LoomCompiler.compile("""
         state query = "before"
         ScrollView {
@@ -16,40 +16,40 @@ final class OutdatedRowsPlanTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: document)
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        for index in 0..<list.rowCount { runtime.realize(list, row: index) }
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 600))
+        let session = LoomLayoutSession(document: document, measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 600))
         func settle(_ element: Element) {
-            runtime.clearDirty(element)
+            element.dirty = []
             element.touched = false
             for child in element.children { settle(child) }
         }
-        settle(runtime.root)
+        settle(session.runtime.root)
 
         XCTAssertEqual(list.rowOffsets, [0, 20, 40, 60, 80, 100, 120, 140, 550, 570])
         let row = try XCTUnwrap(list.children.first { $0.locals.last?.asInt == 7 })
         XCTAssertEqual(row.layoutChildren.map { $0.frame.minY }, [140, 150])
         XCTAssertEqual(row.layoutChildren.map { $0.frame.maxY }, [150, 550])
 
-        runtime.set("query", .string("after"))
-        _ = runtime.flush()
+        session.runtime.set("query", .string("after"))
+        _ = session.runtime.flush()
         XCTAssertTrue(OutdatedRows.mayRelease(list))
-        return (runtime, list)
+        return (session, list)
     }
 
     func testKeepsARowWithOnlyItsSecondChildInTheViewport() throws {
-        let (runtime, list) = try makeList()
-        defer { withExtendedLifetime(runtime) {} }
+        let (session, list) = try makeList()
+        defer { withExtendedLifetime(session) {} }
         let plan = OutdatedRows(viewport: 100, top: 300, margin: 1,
                                 needsShaping: { $0.style.text == "after" }, isHeld: { _ in false })
         XCTAssertEqual(plan.indices(in: list), [0, 1, 2, 3, 4, 5, 6, 8, 9])
     }
 
     func testShiftedAnchorProtectsRowsBeforeCheckingTheReleaseThreshold() throws {
-        let (runtime, list) = try makeList()
-        defer { withExtendedLifetime(runtime) {} }
+        let (session, list) = try makeList()
+        defer { withExtendedLifetime(session) {} }
         var visited = 0
         let plan = OutdatedRows(viewport: 100, top: 300, margin: 0,
                                 needsShaping: { _ in visited += 1; return true }, isHeld: { _ in false })

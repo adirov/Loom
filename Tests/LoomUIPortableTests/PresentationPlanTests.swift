@@ -17,13 +17,11 @@ final class PresentationPlanTests: XCTestCase {
         }
     }
 
-    private func runtime(_ source: String) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        _ = runtime.flush()
-        return runtime
+    private func runtime(_ source: String) throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
     }
 
-    private func find(_ id: String, in runtime: LoomRuntime) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id)) }
+    private func find(_ id: String, in runtime: LoomTestPage) throws -> Element { try XCTUnwrap(runtime.element(id)) }
 
     private func routes(_ hosts: [(element: Element, host: Host)], _ previous: [ObjectIdentifier: Route]) -> (routes: [ObjectIdentifier: Route], changed: [Route]) {
         LoomPresentationPlan.routes(hosts, previous: previous, shown: { ($0.element, $0.host) }, make: Route.init)

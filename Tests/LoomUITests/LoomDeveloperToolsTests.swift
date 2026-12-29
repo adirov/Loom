@@ -345,7 +345,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         Text(text.digits("a1")).id("value")
         """, to: folder)
         weak var view: LoomView?
-        weak var runtime: LoomRuntime?
+        weak var runtime: LoomListPublisher?
         weak var journal: LoomJournal?
         try autoreleasepool {
             let tools = LoomDeveloperTools()

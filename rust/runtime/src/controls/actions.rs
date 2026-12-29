@@ -78,6 +78,7 @@ enum Call {
     },
     Focus(SlotId, String),
     LeaveHovered,
+    LeaveFocused,
     Write(SlotId, Input<'static>),
     WriteList(SlotId, usize),
     RunList(u32, usize),
@@ -97,6 +98,7 @@ pub struct Actions {
     pub(super) links: Vec<String>,
     pub(crate) unhandled_link: Option<String>,
     lists: Vec<List>,
+    leave_focused: bool,
     pub(super) chose: Vec<ToggleChoice>,
 }
 
@@ -151,6 +153,10 @@ pub(crate) fn answers_link(session: &Session<'_>, text: u32) -> Result<bool> {
 }
 
 impl Actions {
+    pub(crate) fn leave_focused(&mut self) {
+        self.leave_focused = true;
+    }
+
     fn call(&mut self, instance: u32, property: u16, args: &[Input<'static>]) {
         let from = self.arguments.len();
         self.arguments.extend_from_slice(args);
@@ -379,6 +385,9 @@ impl Actions {
     ) -> Result<()> {
         use Input::{Bool, Double};
         self.calls.clear();
+        if std::mem::take(&mut self.leave_focused) {
+            self.calls.push(Call::LeaveFocused);
+        }
         self.reveal_ids.clear();
         self.swipe_reports.clear();
         self.arguments.clear();
@@ -825,6 +834,7 @@ impl Actions {
                 },
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::LeaveHovered => Event::LeaveHovered,
+                Call::LeaveFocused => Event::LeaveFocused,
                 Call::Run { instance, property, arguments } if direct && matches!(*property, 35 | 36 | 68 | 200 | 234) => Event::UserActivation {
                     instance: *instance,
                     property: *property,

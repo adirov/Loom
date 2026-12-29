@@ -151,7 +151,7 @@ final class EditorStateTableTests: XCTestCase {
                 preview.updateNow()
                 let masked = try field(table, 1)
                 XCTAssertFalse(masked.isEditable)
-                XCTAssertEqual(masked.stringValue, "\"\(LoomRuntime.redacted)\"")
+                XCTAssertEqual(masked.stringValue, "\"<redacted>\"")
             }
             editor.codeView.string = source
             editor.compile(immediately: true)

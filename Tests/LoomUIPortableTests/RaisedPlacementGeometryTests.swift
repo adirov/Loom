@@ -5,14 +5,14 @@ import XCTest
 
 final class RaisedPlacementGeometryTests: XCTestCase {
     private let area = CGRect(x: 0, y: 0, width: 200, height: 300)
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
 
     override func setUpWithError() throws {
         runtime = try makeRuntime(strip: "ScrollView(.horizontal)")
     }
 
-    private func makeRuntime(strip: String) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile("""
+    private func makeRuntime(strip: String) throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile("""
         state page = 0
         ZStack {
             \(strip) {

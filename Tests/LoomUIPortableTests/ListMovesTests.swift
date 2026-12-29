@@ -5,34 +5,33 @@ import XCTest
 
 final class ListMovesTests: XCTestCase {
     private final class Page {
-        let runtime: LoomRuntime
-        private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
-        var scroll: Element { runtime.root }
+        let session: LoomLayoutSession
+        var scroll: Element { session.runtime.root }
         let top: CGFloat = 15
 
         init() throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            session = LoomLayoutSession(document: try LoomCompiler.compile("""
             state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
             ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(width: 200, height: 20 + row) } }.padding(top: 15) }
-            """), trust: .app)
+            """), measurer: ZeroTextMeasurer(), trust: .app, visibleRowsOnly: true)
             layout()
-            runtime.root.scrollOffset.y = 50
+            session.runtime.root.scrollOffset.y = 50
         }
 
         @discardableResult
         func layout() -> [LoomLazyRowMove] {
-            let moves = runtime.flush().lazyRowMoves
-            for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
-            _ = runtime.flush()
-            engine.placePage(runtime, in: CGSize(width: 200, height: 100))
+            let moves = session.runtime.flush().lazyRowMoves
+            for list in session.runtime.lazyForEaches { for index in 0..<list.rowCount { session.runtime.realize(list, row: index) } }
+            _ = session.runtime.flush()
+            session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 100))
             return moves
         }
 
-        func list() throws -> Element { try XCTUnwrap(runtime.lazyForEaches.first) }
+        func list() throws -> Element { try XCTUnwrap(session.runtime.lazyForEaches.first) }
 
         func move(_ key: Int) throws -> LoomLazyRowMove {
             let list = try list()
-            let index = try XCTUnwrap(list.lazyRows?.firstIndex { $0.flatMap { runtime.rowKey(of: $0) } == .int(key) })
+            let index = try XCTUnwrap(list.lazyRows?.firstIndex { $0.flatMap { session.runtime.rowKey(of: $0) } == .int(key) })
             return LoomLazyRowMove(list: list, key: .int(key), row: list.lazyRows?[index] ?? nil, oldOffset: list.rowOffsets[index])
         }
 
@@ -54,13 +53,13 @@ final class ListMovesTests: XCTestCase {
 
     func testAMovedRowTravelsOutOfTheScreen() throws {
         let page = try Page(), list = try page.list()
-        XCTAssertTrue(page.runtime.applyListOps("rows", [.move(key: .int(3), to: 8)]))
+        XCTAssertTrue(page.session.runtime.applyListOps("rows", [.move(key: .int(3), to: 8)]))
         let moves = page.layout()
         XCTAssertEqual(moves.map(\.key), [.int(3)])
         let move = LoomListMove(try XCTUnwrap(moves.first), in: page.scroll, top: page.top)
         XCTAssertEqual(move.oldY, 15 + 43 - 50)
         XCTAssertEqual(move.oldHeight, 23)
-        let index = try XCTUnwrap(page.runtime.lazyIndex(of: .int(3), in: list, hint: nil))
+        let index = try XCTUnwrap(page.session.runtime.lazyIndex(of: .int(3), in: list, hint: nil))
         XCTAssertEqual(index, 8)
         XCTAssertEqual(move.travel(to: index, in: page.scroll, top: page.top), .init(moves: true, startsOnScreen: true, endsOnScreen: false))
         XCTAssertEqual(move.travel(to: 2, in: page.scroll, top: page.top), .init(moves: false, startsOnScreen: true, endsOnScreen: true))

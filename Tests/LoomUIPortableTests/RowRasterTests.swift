@@ -8,7 +8,7 @@ final class RowRasterTests: XCTestCase {
         var source = #"Image("avatar").mask("\#(mask)")"#
         for _ in 1 ..< depth { source = "VStack { \(source) }" }
         let document = try LoomCompiler.compile(#"VStack { \#(source) }.mask("\#(group)")"#)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomTestPage(document: document, trust: .app)
         try withExtendedLifetime(runtime) {
             var image = try XCTUnwrap(runtime.root)
             for _ in 0 ..< depth { image = try XCTUnwrap(image.children.first) }

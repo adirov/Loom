@@ -5,9 +5,9 @@ import XCTest
 
 final class ChatlistFoldersPagerTests: XCTestCase {
     private final class Side {
-        let runtime: LoomRuntime
+        let session: LoomLayoutSession
         let measurer = RelayoutFuzzTests.Measurer()
-        let engine: LoomHostLayout
+        var engine: LoomHostLayout { session.engine }
         let size: CGSize
 
         init(holds: Bool = true, size: CGSize = CGSize(width: 420, height: 800), page: Int = 0) throws {
@@ -18,17 +18,16 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                 let module = folder.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
                 return LoomModuleSource(id: module.path, text: try String(contentsOf: module, encoding: .utf8))
             }, sourceID: "chatlist-folders.loom")
-            runtime = LoomRuntime(document: document, initialState: [
+            session = LoomLayoutSession(document: document, state: [
                 "all": .list((0..<80).map { Self.chat($0, "all") }),
                 "people": .list((0..<60).map { Self.chat($0, "people") }),
                 "groups": .list((0..<60).map { Self.chat($0, "groups") }),
                 "channels": .list((0..<60).map { Self.chat($0, "channels") }),
                 "page": .int(page),
                 "shown": .int(page)
-            ], trust: .app)
-            engine = LoomHostLayout(measurer: measurer)
-            engine.holdsHiddenPages = holds
+            ], measurer: measurer, trust: .app, visibleRowsOnly: true)
             self.size = size
+            engine.holdsHiddenPages = holds
             layout()
         }
 
@@ -48,20 +47,20 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                 if found == nil, e.isPager { found = e }
                 for c in e.children where found == nil { walk(c) }
             }
-            walk(runtime.root)
+            walk(session.runtime.root)
             return found!
         }
 
         func layout(_ size: CGSize? = nil) {
-            _ = runtime.flush()
-            engine.placePage(runtime, in: size ?? self.size, realizedRowsOnly: true)
+            _ = session.runtime.flush()
+            engine.placePage(session.runtime, in: size ?? self.size, realizedRowsOnly: true)
             realize(size ?? self.size)
         }
 
         func realize(_ size: CGSize) {
             for _ in 0..<16 {
                 var changed = false
-                for fe in runtime.lazyForEaches {
+                for fe in session.runtime.lazyForEaches {
                     if fe.hiddenPage != nil { continue }
                     guard let list = fe.layoutParent, fe.rowCount > 0, fe.rowOffsets.count == fe.rowCount else { continue }
                     var offset = list.style.padding.top
@@ -77,19 +76,19 @@ final class ChatlistFoldersPagerTests: XCTestCase {
                     let offsets = fe.rowOffsets
                     var i = 0
                     while i < offsets.count, offsets[i] <= top + 2 * viewport {
-                        if fe.lazyRows?[i] == nil, runtime.realize(fe, row: i) != nil { changed = true }
+                        if fe.lazyRows?[i] == nil, session.runtime.realize(fe, row: i) != nil { changed = true }
                         i += 1
                     }
                 }
                 guard changed else { break }
-                _ = runtime.flush()
-                engine.placePage(runtime, in: size, realizedRowsOnly: true)
+                _ = session.runtime.flush()
+                engine.placePage(session.runtime, in: size, realizedRowsOnly: true)
             }
         }
 
         func patchHiddenFolders(_ step: Int) {
-            _ = runtime.applyListOps("all", (0..<4).map { .patch(key: .int((step + $0 * 5) % 21), fields: ["unread": .int(step + $0 + 40)], at: (step + $0 * 5) % 21) })
-            _ = runtime.applyListOps("people", (0..<4).map { .patch(key: .int((step + $0 * 5) % 21), fields: ["text": .string("changed preview \(step) \($0) that wraps over two lines in the folder row")], at: (step + $0 * 5) % 21) })
+            _ = session.runtime.applyListOps("all", (0..<4).map { .patch(key: .int((step + $0 * 5) % 21), fields: ["unread": .int(step + $0 + 40)], at: (step + $0 * 5) % 21) })
+            _ = session.runtime.applyListOps("people", (0..<4).map { .patch(key: .int((step + $0 * 5) % 21), fields: ["text": .string("changed preview \(step) \($0) that wraps over two lines in the folder row")], at: (step + $0 * 5) % 21) })
         }
 
         func shownShot() -> RelayoutFuzzTests.Shot {
@@ -108,13 +107,13 @@ final class ChatlistFoldersPagerTests: XCTestCase {
         XCTAssertEqual(pager.layoutChildren.map { $0.measuredFor != nil }, [true, false, false, false])
         XCTAssertEqual(pager.layoutChildren.map(\.frame.size), Array(repeating: pager.layoutChildren[0].frame.size, count: 4))
         XCTAssertEqual(pager.layoutChildren[1].frame.minX, pager.layoutChildren[0].frame.width)
-        XCTAssertEqual(live.runtime.lazyForEaches.map(\.children.count).dropFirst().allSatisfy { $0 == 0 }, true)
-        XCTAssertGreaterThan(live.runtime.lazyForEaches[0].children.count, 0)
+        XCTAssertEqual(live.session.runtime.lazyForEaches.map(\.children.count).dropFirst().allSatisfy { $0 == 0 }, true)
+        XCTAssertGreaterThan(live.session.runtime.lazyForEaches[0].children.count, 0)
     }
 
     func testHiddenFolderPatchesDoNotMeasureOffscreenRows() throws {
         let live = try Side()
-        live.runtime.set("page", .int(2))
+        live.session.runtime.set("page", .int(2))
         live.layout()
         live.pager().pagerKeep = -1
         live.layout()
@@ -132,8 +131,8 @@ final class ChatlistFoldersPagerTests: XCTestCase {
     func testShowingAPatchedHiddenFolderMatchesEagerLayout() throws {
         let live = try Side()
         let eager = try Side(holds: false)
-        live.runtime.set("page", .int(2))
-        eager.runtime.set("page", .int(2))
+        live.session.runtime.set("page", .int(2))
+        eager.session.runtime.set("page", .int(2))
         live.layout()
         eager.layout()
         live.pager().pagerKeep = -1
@@ -146,8 +145,8 @@ final class ChatlistFoldersPagerTests: XCTestCase {
             live.layout()
             eager.layout()
         }
-        live.runtime.set("page", .int(0))
-        eager.runtime.set("page", .int(0))
+        live.session.runtime.set("page", .int(0))
+        eager.session.runtime.set("page", .int(0))
         live.layout()
         eager.layout()
         live.pager().pagerKeep = -1
@@ -181,8 +180,8 @@ final class ChatlistFoldersPagerTests: XCTestCase {
         let resized = CGSize(width: 300, height: 640)
         live.layout(resized)
         eager.layout(resized)
-        live.runtime.set("page", .int(1))
-        eager.runtime.set("page", .int(1))
+        live.session.runtime.set("page", .int(1))
+        eager.session.runtime.set("page", .int(1))
         live.layout(resized)
         eager.layout(resized)
         live.pager().pagerKeep = -1
@@ -195,19 +194,19 @@ final class ChatlistFoldersPagerTests: XCTestCase {
 
     func testHiddenFolderKeepsItsScrollOffset() throws {
         let live = try Side()
-        live.runtime.set("page", .int(1))
+        live.session.runtime.set("page", .int(1))
         live.layout()
         live.pager().pagerKeep = -1
         live.layout()
         let scroll = try XCTUnwrap(live.pager().layoutChildren[1].layoutChildren.first)
         scroll.scrollOffset.y = 180
-        live.runtime.set("page", .int(3))
+        live.session.runtime.set("page", .int(3))
         live.layout()
         live.pager().pagerKeep = -1
         live.layout()
         live.patchHiddenFolders(1)
         live.layout()
-        live.runtime.set("page", .int(1))
+        live.session.runtime.set("page", .int(1))
         live.layout()
         live.pager().pagerKeep = -1
         live.layout()
@@ -217,8 +216,8 @@ final class ChatlistFoldersPagerTests: XCTestCase {
     func testProgrammaticJumpMeasuresTheDestinationFolder() throws {
         let live = try Side()
         let eager = try Side(holds: false)
-        live.runtime.set("page", .int(3))
-        eager.runtime.set("page", .int(3))
+        live.session.runtime.set("page", .int(3))
+        eager.session.runtime.set("page", .int(3))
         live.layout()
         eager.layout()
         XCTAssertNotNil(live.pager().layoutChildren[3].measuredFor)
@@ -250,6 +249,6 @@ final class ChatlistFoldersPagerTests: XCTestCase {
     func testEagerLayoutStillMeasuresHiddenFolders() throws {
         let eager = try Side(holds: false)
         XCTAssertEqual(eager.pager().layoutChildren.map { $0.measuredFor != nil }, [true, true, true, true])
-        XCTAssertGreaterThan(eager.runtime.lazyForEaches[0].children.count, 0)
+        XCTAssertGreaterThan(eager.session.runtime.lazyForEaches[0].children.count, 0)
     }
 }

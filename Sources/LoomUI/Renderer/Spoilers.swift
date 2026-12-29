@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
@@ -82,7 +83,6 @@ struct Dust {
     static let frame = 1.0 / 30
     private static let most = 6000.0
     private static let speck = 10.0 / 9
-    private static let reach = Double(SpoilerDustRecipe.text.velocityRange) / 2
 
     struct Patch {
         let rect: CGRect
@@ -92,18 +92,12 @@ struct Dust {
         var from = -Double.infinity
         var until = Double.infinity
 
-        func specks(at time: Double, _ draw: (_ x: Double, _ y: Double, _ side: Double, _ alpha: Double) -> Void) {
-            let last = Int((min(time, until) * births).rounded(.down)), first = Int((max(time - 1, from) * births).rounded(.down)) + 1
-            guard first <= last else { return }
-            let place = Area(rect)
-            for number in first...last {
-                var random = LoomParticleRandom(stream: seed, number: number)
-                let age = time - Double(number) / births
-                let x = place.left + random.unit() * place.width, y = place.top + random.unit() * place.height
-                let angle = random.unit() * 2 * .pi, travel = random.spread() * Dust.reach * age
-                let alpha = min(1, random.unit() + 0.5 + SpoilerDustPlan.twinkle(at: age))
-                guard alpha > 0 else { continue }
-                draw(x + cos(angle) * travel - Dust.speck / 2, y + sin(angle) * travel - Dust.speck / 2, Dust.speck, alpha)
+        func specks(at time: Double, _ draw: (CGRect, Double) -> Void) {
+            var values = [Double](repeating: 0, count: 3 * Int(min(Dust.most + 1, max(1, births.rounded(.up)))))
+            let count = loom_word_specks(time, rect.minX, rect.minY, rect.width, rect.height, births, UInt64(seed), from, until, &values, values.count)
+            for i in stride(from: 0, to: count, by: 3) {
+                let dot = CGRect(x: values[i], y: values[i + 1], width: Dust.speck, height: Dust.speck)
+                if bounds.contains(dot) { draw(dot, values[i + 2]) }
             }
         }
     }
@@ -124,7 +118,7 @@ struct Dust {
     func paint(_ c: Canvas, _ ink: Ink, time: Double) {
         for patch in patches {
             var specks = Specks(c, ink, within: Area(patch.bounds))
-            patch.specks(at: time) { specks.add(x: $0, y: $1, side: $2, $3) }
+            patch.specks(at: time) { specks.add(x: $0.minX, y: $0.minY, side: $0.width, $1) }
             specks.paint()
         }
     }

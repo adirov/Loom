@@ -67,13 +67,13 @@ final class WheelGuardTests: PagerSwipeTestCase {
     }
 
     func testOnlyADocumentThatUsesTheModifiersTurnsTheGuardsOn() throws {
-        let plain = LoomRuntime(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth()")))
+        let plain = LoomDocumentScan(try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth()")))
         XCTAssertFalse(plain.hasBlocksPaging)
         XCTAssertFalse(plain.hasSwallowsScroll)
-        let blocking = LoomRuntime(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().blocksPaging()")))
+        let blocking = LoomDocumentScan(try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().blocksPaging()")))
         XCTAssertTrue(blocking.hasBlocksPaging)
         XCTAssertFalse(blocking.hasSwallowsScroll)
-        let swallowing = LoomRuntime(document: try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().swallowsScroll()")))
+        let swallowing = LoomDocumentScan(try LoomCompiler.compile(pagerSource("Rect().frame(height: 40).fillWidth().swallowsScroll()")))
         XCTAssertFalse(swallowing.hasBlocksPaging)
         XCTAssertTrue(swallowing.hasSwallowsScroll)
     }

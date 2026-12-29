@@ -516,7 +516,7 @@ final class ListOpsTests: XCTestCase {
         XCTAssertNil(byTarget["data.eagerOnly"])
         XCTAssertNil(byTarget["data.conflict"])
 
-        let rt = LoomRuntime(document: doc)
+        let rt = LoomTestPage(document: doc)
         XCTAssertEqual(rt.document.keyedListSlots, discovered)
     }
 

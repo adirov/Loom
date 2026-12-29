@@ -9,7 +9,8 @@ final class ElementInspectionTests: XCTestCase {
     }
 
     private final class Host: ElementInspectionHost {
-        let runtime: LoomRuntime
+        let session: LoomLayoutSession
+        private(set) lazy var runtime = session.runtime
         let bounds = CGRect(x: 0, y: 0, width: 100, height: 80)
         var activeElement: Element?, pressed: Element?, hovered: Element?
         var frames: [String: CGRect] = [:]
@@ -18,8 +19,7 @@ final class ElementInspectionTests: XCTestCase {
         var measured: [CGFloat?] = []
 
         init(_ source: String) throws {
-            let session = LoomLayoutSession(document: try LoomCompiler.compile(source, sourceID: "scene.loom"), measurer: Measurer(), trust: .app)
-            runtime = session.runtime
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source, sourceID: "scene.loom"), measurer: Measurer(), trust: .app)
             _ = session.layout(in: bounds.size)
         }
 
@@ -109,7 +109,7 @@ final class ElementInspectionTests: XCTestCase {
         XCTAssertNil(secure["label"])
         XCTAssertNil(secure["measurement"])
         XCTAssertTrue(host.measured.isEmpty)
-        XCTAssertEqual(host.row(caption)["label"] as? String, LoomRuntime.redacted)
+        XCTAssertEqual(host.row(caption)["label"] as? String, "<redacted>")
     }
 
     func testProbeFlattensGeometryAndDropsOnlyRowsOutsideDecodeLimits() {
@@ -179,9 +179,9 @@ final class ElementInspectionTests: XCTestCase {
         let rows = host.inspectionTree(.init(limit: 50, details: true))
         let pin = try XCTUnwrap(rows.first { $0["id"] as? String == "field" }), name = try XCTUnwrap(rows.first { $0["id"] as? String == "name" })
         XCTAssertEqual(pin["secure"] as? Bool, true)
-        XCTAssertEqual(pin["text"] as? String, LoomRuntime.redacted)
+        XCTAssertEqual(pin["text"] as? String, "<redacted>")
         XCTAssertNil(pin["value"])
-        XCTAssertEqual(rows.first { $0["id"] as? String == "caption" }?["label"] as? String, LoomRuntime.redacted)
+        XCTAssertEqual(rows.first { $0["id"] as? String == "caption" }?["label"] as? String, "<redacted>")
         XCTAssertEqual((name["text"] as? String)?.count, 256)
         XCTAssertNotNil(name["value"])
         XCTAssertEqual((host.inspectionTree(.init(limit: 50)).last?["text"] as? String)?.count, 300)

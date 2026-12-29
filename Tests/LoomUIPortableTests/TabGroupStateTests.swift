@@ -168,7 +168,7 @@ final class TabGroupStateTests: XCTestCase {
     }
 
     private func root(_ source: String) throws -> Element {
-        LoomRuntime(document: try LoomCompiler.compile(source), trust: .app).root
+        LoomTestPage(document: try LoomCompiler.compile(source), trust: .app).root
     }
 
     func testTheGroupFindsItsOutermostItemsInOrder() throws {

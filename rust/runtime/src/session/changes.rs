@@ -10,10 +10,14 @@ pub(super) struct Watch {
 pub(super) type Prior = HashMap<(InstanceId, usize), Value>;
 
 impl Session<'_> {
+    pub(crate) fn has_pending_changes(&self) -> bool {
+        self.frame.deferred_changes.as_ref().is_some_and(|prior| !prior.is_empty())
+    }
+
     pub fn project_changes(&mut self, rows: &[HostRows]) -> Result<()> {
         self.projects_changes = true;
         let mut events = Vec::new();
-        if self.frame.deferred_changes.as_ref().is_some_and(|prior| !prior.is_empty()) {
+        if self.has_pending_changes() {
             events.push(Event::Refresh);
         }
         if !rows.is_empty() {

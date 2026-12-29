@@ -6,9 +6,9 @@ final class PointerHoverTests: XCTestCase {
     private typealias Questions = LoomHoverTargets.Questions
     private let everything: Questions = [.action, .color, .content, .scrub, .segments, .chart]
 
-    private func elements(_ runtime: LoomRuntime) -> [Element] {
+    private func elements(_ root: Element) -> [Element] {
         var found: [Element] = []
-        runtime.root.forEachDescendant { if !$0.style.id.isEmpty { found.append($0) } }
+        root.forEachDescendant { if !$0.style.id.isEmpty { found.append($0) } }
         return found
     }
 
@@ -33,7 +33,7 @@ final class PointerHoverTests: XCTestCase {
     """
 
     func testEachQuestionIsAnsweredByTheViewThatHoldsIt() throws {
-        let runtime = try runtime(all), views = elements(runtime)
+        let runtime = try runtime(all), views = elements(runtime.root)
         XCTAssertEqual(answers(views, everything), ["action", "color", "content", "scrub", "segments", "chart"])
         XCTAssertEqual(answers(views, [.color, .chart]), [nil, "color", nil, nil, nil, "chart"])
         for name in ["action", "color", "content", "scrub", "segments", "chart"] {
@@ -54,7 +54,7 @@ final class PointerHoverTests: XCTestCase {
             Chart(type: .line, series: [], x: []).id("offchart").disabled(true)
         }
         """)
-        XCTAssertEqual(answers(elements(runtime), everything), ["under", "feedback", nil, nil, nil, "offchart"])
+        XCTAssertEqual(answers(elements(runtime.root), everything), ["under", "feedback", nil, nil, nil, "offchart"])
     }
 
     func testADocumentAsksOnlyWhatItHolds() throws {
@@ -95,7 +95,7 @@ final class PointerHoverTests: XCTestCase {
             Rect().id("rest")
         }
         """)
-        let views = elements(runtime)
+        let views = elements(runtime.root)
         func names(_ buttons: Bool, _ step: Bool) -> [String] {
             views.filter { LoomPointerShape.belongs(to: $0, pointsAtButtons: buttons) { $0.isInteractive } }
                 .map { "\($0.style.id) \(LoomPointerShape.name(of: $0, isOverStep: step) ?? "nil")" }

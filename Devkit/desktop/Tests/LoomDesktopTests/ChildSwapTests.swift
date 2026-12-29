@@ -23,9 +23,7 @@ final class ChildSwapTests: DesktopTextTestCase {
         screen.frame(size, scale: 1, time: time)
     }
 
-    private func children(_ screen: Screen) throws -> SwappedChildren {
-        try XCTUnwrap((XCTUnwrap(screen.element(withId: "host")).renderObject as? Look)?.children)
-    }
+    private func children(_ screen: Screen) throws -> SwappedChildren { try XCTUnwrap((XCTUnwrap(screen.element(withId: "host")).renderObject as? Look)?.children) }
 
     func testTheOldPictureStaysUntilTheSwapEnds() throws {
         let screen = try open("fade"), swapped = try children(screen)
@@ -69,10 +67,12 @@ final class ChildSwapTests: DesktopTextTestCase {
     }
 
     func testTheSwapUsesTheLastMediaFrameWithoutAskingAgain() throws {
-        let screen = try open("fade", old: #"Media("old")"#)
-        screen.painter.art = SwapPicture.art
+        let screen = try open("fade", old: #"Media("old")"#), id = loom_image_create()
+        defer { loom_image_close(id) }
+        XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
+        screen.images.host = { name, _ in name == "old" ? HostPicture(id: id) : nil }
         let shot = try film(screen, size, 1, steps: 1) { _ in
-            screen.painter.art = { _, _, _ in XCTFail("The removed player was queried"); return false }
+            screen.images.host = { _, _ in XCTFail("The removed player was queried"); return nil }
             screen.runtime.set("page", .int(1))
         }
         let pixel = try XCTUnwrap(TestPNG.decode(shot)).rgb(80, 60)

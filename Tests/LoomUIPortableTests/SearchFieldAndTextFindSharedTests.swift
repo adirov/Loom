@@ -154,10 +154,8 @@ final class SearchFieldAndTextFindSharedTests: XCTestCase {
             if alt { Text("b").id("b") } else { Text("c").id("c") }
         }
         """)
-        let live = LoomRuntime(document: document, initialState: ["alt": .bool(false)], trust: .app)
-        let projected = LoomRuntime(document: document, initialState: ["alt": .bool(true)], trust: .app)
-        _ = live.flush()
-        _ = projected.flush()
+        let live = LoomTestPage(document: document, initialState: ["alt": .bool(false)], trust: .app)
+        let projected = LoomTestPage(document: document, initialState: ["alt": .bool(true)], trust: .app)
         var matched: [String] = []
         LoomView.walkMatchingElements(live: live.root, projected: projected.root) { source, _ in
             if !source.style.id.isEmpty { matched.append(source.style.id) }

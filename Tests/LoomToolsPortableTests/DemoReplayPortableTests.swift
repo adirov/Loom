@@ -117,11 +117,11 @@ final class DemoReplayPortableTests: XCTestCase {
             Text(shown)
         }
         """, libraries: libraries)
-        let runtime = LoomRuntime(document: document, initialState: [
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, initialState: [
             "mirrored": .string("prefix test-secret"),
             "nested": .list([.record(["key": .string("test-secret")])]),
             "large": .string(String(repeating: "x", count: 4096))
-        ], libraries: libraries)
+        ], libraries: libraries, trust: .untrusted))
         _ = runtime.root
         XCTAssertTrue(runtime.secretSlotNames.contains("secret"))
         let before = DemoReplayLog.state(runtime)

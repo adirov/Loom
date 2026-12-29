@@ -12,7 +12,7 @@ final class DocumentEventDispatchTests: XCTestCase {
         var updates = 0
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .app))
         }
 
         func updateNow() { updates += 1 }

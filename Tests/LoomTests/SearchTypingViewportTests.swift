@@ -112,11 +112,11 @@ final class SearchTypingViewportTests: XCTestCase {
     }
 
     func testEagerRuntimeBuildsTheFullResultSet() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(Self.source), initialState: [
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(Self.source), initialState: [
             "query": .string(""),
             "chats": .list(chats(600)),
             "messages": .list(messages(1600)),
-        ], lazy: false, trust: .app)
+        ], lazy: false, trust: .app))
         _ = runtime.flush()
         XCTAssertGreaterThan(runtime.liveElements, 8_000)
         XCTAssertTrue(runtime.lazyForEaches.isEmpty)

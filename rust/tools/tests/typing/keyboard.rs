@@ -27,7 +27,6 @@ const SECURE: u16 = 63;
 const LIMIT: u16 = 64;
 const ALLOW: u16 = 161;
 const REMOVE: u16 = 167;
-const FOCUS: u16 = 204;
 
 const ZEROS: [char; 4] = ['0', '\u{660}', '\u{6f0}', '\u{966}'];
 
@@ -129,11 +128,6 @@ impl Field {
             screen.step(&events);
         }
     }
-}
-
-fn report_focus(screen: &mut Screen, instance: u32, focused: bool, responder: bool) {
-    let arguments = [focused, responder, true].map(Input::Bool);
-    screen.activate(instance, FOCUS, &arguments);
 }
 
 pub fn flags(system: System, held: &[&str]) -> u32 {
@@ -268,7 +262,6 @@ impl Keyboard {
                 binding,
             });
         }
-        report_focus(screen, instance, keeps, false);
     }
 
     fn read_drafts(&mut self, screen: &mut Screen) {
@@ -284,17 +277,21 @@ impl Keyboard {
             if replaces {
                 draft.text = text;
             }
-            if closes {
-                report_focus(screen, instance, false, false);
-            } else {
+            if !closes {
                 self.drafts.push(draft);
             }
         }
     }
 
     pub fn focus(&mut self, screen: &mut Screen, instance: Option<u32>) {
+        let identity = instance.map(|instance| screen.instance(instance).identity);
+        if self.field.as_ref().map(|field| field.identity) != identity
+            && let Some(field) = self.field.take()
+        {
+            self.leave(screen, field);
+        }
+        self.focused = identity;
         screen.input(PageInput::Focus(instance));
-        self.focused = instance.map(|instance| screen.instance(instance).identity);
         self.follow(screen);
     }
 
@@ -318,7 +315,6 @@ impl Keyboard {
                 let field = Field::open(screen, instance, draft);
                 self.editing.secure = field.actions.secure;
                 self.field = Some(field);
-                report_focus(screen, instance, true, true);
             }
         }
         self.read_drafts(screen);

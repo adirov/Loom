@@ -178,7 +178,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         on bump() { n = n + 1 }
         Text("\(n)").id("count")
         """#)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .app))
         LoomTestState.disableTimers(on: runtime)
         XCTAssertNil(runtime.developerTimerClock?(.after, 1.0, {}))
         XCTAssertNil(runtime.developerAwaitClock?(1.0, {}))

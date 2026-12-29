@@ -21,7 +21,7 @@ final class MediaScrollGeometryTests: XCTestCase {
     }
 
     func testHostedViewUsesNearestVerticalScrollOnly() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { ScrollView { Rect() } }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("ScrollView { ScrollView { Rect() } }"))
         let inner = try XCTUnwrap(runtime.root.children.first)
         let child = try XCTUnwrap(inner.children.first)
         let vertical = LoomMediaScrollPolicy.container(for: child, mediaFollowsScroll: false, hostedViewsFollowScroll: true) { _ in (1, false, true) }

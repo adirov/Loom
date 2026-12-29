@@ -84,9 +84,8 @@ func bothPictures(_ source: String, _ asset: Model3DAsset, side: CGFloat = 160) 
     let contents = try XCTUnwrap(still.contents) as! CGImage
     var metal = [UInt8](try XCTUnwrap(contents.dataProvider?.data) as Data)
     for i in stride(from: 0, to: metal.count, by: 4) { metal.swapAt(i, i + 2) }
-    let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
+    let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
     driver.scene.modelResolver = { _, _ in asset }
-    _ = runtime.flush()
     var found = runtime.root.kind == .scene3D ? runtime.root : nil
     runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
     let container = try XCTUnwrap(found)

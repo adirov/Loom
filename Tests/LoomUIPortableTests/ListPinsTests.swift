@@ -5,39 +5,38 @@ import XCTest
 
 final class ListPinsTests: XCTestCase {
     private final class Page {
-        let runtime: LoomRuntime
-        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
+        let session: LoomLayoutSession
         private let size: CGSize
 
         init(_ source: String, height: CGFloat = 100, rightToLeft: Bool = false) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(), trust: .app, visibleRowsOnly: true)
             size = CGSize(width: 200, height: height)
-            engine.rightToLeft = rightToLeft
+            session.engine.rightToLeft = rightToLeft
             layout()
         }
 
         func layout() {
-            _ = runtime.flush()
-            for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
-            _ = runtime.flush()
-            engine.placePage(runtime, in: size)
+            _ = session.runtime.flush()
+            for list in session.runtime.lazyForEaches { for index in 0..<list.rowCount { session.runtime.realize(list, row: index) } }
+            _ = session.runtime.flush()
+            session.engine.placePage(session.runtime, in: size, realizedRowsOnly: true)
         }
 
         func set(_ name: String, _ value: [Int]) {
-            runtime.set(name, .list(value.map(Value.int)))
+            session.runtime.set(name, .list(value.map(Value.int)))
             layout()
         }
 
         func list(_ index: Int = 0) throws -> Element {
-            let lists = runtime.lazyForEaches
+            let lists = session.runtime.lazyForEaches
             return try XCTUnwrap(lists.indices.contains(index) ? lists[index] : nil)
         }
 
         func row(_ key: Int, in list: Element) throws -> Element {
-            try XCTUnwrap(list.lazyRows?.first { $0.flatMap { runtime.rowKey(of: $0) } == .int(key) } ?? nil)
+            try XCTUnwrap(list.lazyRows?.first { $0.flatMap { session.runtime.rowKey(of: $0) } == .int(key) } ?? nil)
         }
 
-        func key(_ row: Element?) -> Int? { row.flatMap { runtime.rowKey(of: $0)?.asInt } }
+        func key(_ row: Element?) -> Int? { row.flatMap { session.runtime.rowKey(of: $0)?.asInt } }
 
         func pin(_ list: Element, held: Bool = false, shown: CGFloat? = nil, settled: Element? = nil, limit: Int = LoomScrollPin.rowLimit) throws -> LoomScrollPin {
             let (scroll, top) = try XCTUnwrap(list.listPlace)
@@ -65,7 +64,7 @@ final class ListPinsTests: XCTestCase {
     func testAListKnowsItsScrollAndWhereItStarts() throws {
         let page = try Page(column())
         let place = try XCTUnwrap(try page.list().verticalListPlace)
-        XCTAssertTrue(place.scroll === page.runtime.root)
+        XCTAssertTrue(place.scroll === page.session.runtime.root)
         XCTAssertEqual(place.top, 35)
         let rows = "for i in range(0, 3) key i { Rect() }"
         for source in ["ScrollView { HList { \(rows) } }", "ScrollView { ScrollView(.horizontal) { VStack { List { \(rows) } } } }", "List { \(rows) }"] {
@@ -75,7 +74,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testAScrollAtItsEdgeKeepsTheEdge() throws {
-        let page = try Page(column()), scroll = page.runtime.root!
+        let page = try Page(column()), scroll = page.session.runtime.root!
         for (offset, edge) in [(0, true), (0.5, true), (0.6, false), (-3, true), (40, false)] as [(CGFloat, Bool)] {
             scroll.scrollOffset.y = offset
             let pin = LoomScrollPin(scroll, held: false)
@@ -89,7 +88,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testAChatStaysAtTheBottomOnlyWithContent() throws {
-        let page = try Page(column().replacingOccurrences(of: "ScrollView {", with: "ScrollView(anchor: .bottom) {")), scroll = page.runtime.root!
+        let page = try Page(column().replacingOccurrences(of: "ScrollView {", with: "ScrollView(anchor: .bottom) {")), scroll = page.session.runtime.root!
         XCTAssertTrue(scroll.anchorsBottom)
         scroll.scrollOffset.y = 60
         scroll.sticksToBottom = true
@@ -116,7 +115,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testTheRowsOnScreenArePinned() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         XCTAssertEqual(list.rowOffsets, [0, 12, 26, 42, 60, 80, 102, 126, 152, 180, 210, 242])
         scroll.scrollOffset.y = 80
         var pin = try page.pin(list)
@@ -138,14 +137,14 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testStickyMissingAndEmptyRowsAreNotPinned() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 80
         list.pinnedRow = (try page.row(4, in: list), 7)
         XCTAssertEqual(try page.pin(list, limit: 2).rows.map { page.key($0.row) }, [5, 6])
-        page.runtime.unrealize(list, row: 4)
+        page.session.runtime.unrealize(list, row: 4)
         XCTAssertEqual(try page.pin(list, limit: 2).rows.map { page.key($0.row) }, [6, 7])
         let flat = try Page("ScrollView { List(spacing: 0) { for i in range(0, 12) key i { Rect().frame(width: 200, height: i % 2 == 0 ? 0 : 20) } } }")
-        flat.runtime.root.scrollOffset.y = 30
+        flat.session.runtime.root!.scrollOffset.y = 30
         XCTAssertEqual(try flat.pin(try flat.list()).rows.map { flat.key($0.row) }, [3, 5, 7, 9, 11])
     }
 
@@ -163,7 +162,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testTheRowOfTheLastPassIsPinnedAloneWhileItIsShown() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 80
         let settled = try page.row(11, in: list)
         XCTAssertEqual(try page.pin(list, settled: settled).rows.map { page.key($0.row) }, [11])
@@ -174,14 +173,14 @@ final class ListPinsTests: XCTestCase {
         list.lazyRows?[10] = nil
         XCTAssertEqual(try page.pin(list, settled: settled, limit: 1).rows.map { page.key($0.row) }, [4])
         list.lazyRows?[10] = settled
-        page.runtime.unrealize(list, row: 10)
+        page.session.runtime.unrealize(list, row: 10)
         XCTAssertEqual(try page.pin(list, settled: settled, limit: 1).rows.map { page.key($0.row) }, [4])
         let other = try Page(column())
         XCTAssertEqual(try page.pin(list, settled: try other.row(5, in: try other.list()), limit: 1).rows.map { page.key($0.row) }, [4])
     }
 
     func testTheFirstRowOnScreenStaysWhenRowsAboveChange() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 80
         for limit in [1, LoomScrollPin.rowLimit] {
             page.set("rows", Array(1...12))
@@ -200,7 +199,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testTheNextRowTakesOverWhenTheFirstOneIsGone() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 80
         let pin = try page.pin(list), single = try page.pin(list, limit: 1)
         let fifth = try page.row(5, in: list)
@@ -220,7 +219,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testRowsThatKeptTheirOrderHoldTheListWhenOthersMove() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 80
         let pin = try page.pin(list)
         page.set("rows", [1, 2, 3, 5, 6, 7, 8, 9, 4, 10, 11, 12])
@@ -230,7 +229,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testTheOffsetStaysInsideTheContentUnlessItWasBeyondIt() throws {
-        let page = try Page(column()), list = try page.list(), scroll = page.runtime.root!
+        let page = try Page(column()), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 200
         let pin = try page.pin(list)
         XCTAssertEqual(pin.maxBefore, scroll.maxScrollOffset)
@@ -273,7 +272,7 @@ final class ListPinsTests: XCTestCase {
             List(spacing: 0) { for row in more key row { Rect().frame(width: 200, height: 30) } }
         } }
         """)
-        let first = try page.list(0), second = try page.list(1), scroll = page.runtime.root!
+        let first = try page.list(0), second = try page.list(1), scroll = page.session.runtime.root!
         scroll.scrollOffset.y = 30
         var pin = LoomScrollPin(scroll, held: false)
         for list in [second, first] {
@@ -294,7 +293,7 @@ final class ListPinsTests: XCTestCase {
         state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
         ScrollView { LazyGrid(columns: 3, spacing: 0, rowSpacing: 0) { for row in rows key row { Rect().frame(height: 30) } } }
         """)
-        let grid = try page.list(), scroll = page.runtime.root!
+        let grid = try page.list(), scroll = page.session.runtime.root!
         XCTAssertTrue(grid.isLazyGrid)
         scroll.scrollOffset.y = 45
         let pin = try page.pin(grid)
@@ -325,7 +324,7 @@ final class ListPinsTests: XCTestCase {
 
     func testAStripKeepsItsFirstItem() throws {
         for rightToLeft in [false, true] {
-            let page = try strip(rightToLeft: rightToLeft), list = try page.list(), scroll = page.runtime.root!
+            let page = try strip(rightToLeft: rightToLeft), list = try page.list(), scroll = page.session.runtime.root!
             XCTAssertEqual(list.rowOffsets, [0, 42, 86, 132, 180, 230, 282, 336, 392])
             let width = scroll.contentSize.width, end = width - scroll.frame.width
             XCTAssertGreaterThan(end, 200)
@@ -345,7 +344,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testTheItemAtTheEdgeAndTheFirstOneAreAnchored() throws {
-        let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.runtime.root!
+        let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.session.runtime.root!
         for (offset, row) in [(0, 0), (25, 0), (66.4, 0), (66.9, 1), (67, 1), (111, 2), (416.4, 7), (416.9, 8), (417, 8)] as [(CGFloat, Int)] {
             scroll.scrollOffset.x = offset
             XCTAssertEqual(page.key(try page.pin(list, limit: 1).rows.first?.row), row + 1, "\(offset)")
@@ -353,7 +352,7 @@ final class ListPinsTests: XCTestCase {
     }
 
     func testAStripStaysInsideItsContent() throws {
-        let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.runtime.root!
+        let page = try strip(rightToLeft: false), list = try page.list(), scroll = page.session.runtime.root!
         scroll.scrollOffset.x = scroll.contentSize.width - scroll.frame.width
         let last = try page.pin(list)
         XCTAssertGreaterThan(try XCTUnwrap(page.key(last.rows.first?.row)), 1)

@@ -3,6 +3,7 @@ use std::{array::from_fn, f32::consts::PI, ops::Range};
 pub const REACH: f32 = 3.;
 const CELLS_PER_SIGMA: f32 = 4.;
 const MAX_CELLS: f32 = 512.;
+const UNITS_PER_SIGMA: f32 = 256.;
 const WHOLE: f32 = 8_388_608.;
 
 #[path = "../../../../rust/pixels/src/reduction.rs"]
@@ -27,7 +28,7 @@ pub struct Blurred {
 
 impl Shape {
     pub fn new(frame: [f32; 2], picture: [f32; 4], sigma: f32) -> Option<Self> {
-        let rounded = |v: f32| (v / sigma * 256.).round() / 256.;
+        let rounded = |v: f32| (v / sigma * UNITS_PER_SIGMA).round() / UNITS_PER_SIGMA;
         let shape = Self { frame: frame.map(rounded), picture: picture.map(rounded), cells: CELLS_PER_SIGMA };
         let sizes = [shape.frame[0], shape.frame[1], shape.picture[2], shape.picture[3]];
         let drawable = sigma > 0. && sizes.iter().all(|v| *v > 0.) && shape.picture.iter().chain(&shape.frame).all(|v| v.is_finite());
@@ -280,8 +281,16 @@ pub fn blur_last<const C: usize>(source: &[[u8; 4]], size: (u32, u32), premultip
     }
     let reach = REACH;
     let cell = (1. / cells).max((w.max(h) + 2. * reach) / MAX_CELLS);
-    let (width, height) = (((w + 2. * reach) / cell).ceil() as usize, ((h + 2. * reach) / cell).ceil() as usize);
-    let (step_x, step_y) = ((w + 2. * reach) / width as f32, (h + 2. * reach) / height as f32);
+    let grid = |length: f32| {
+        let span = length + 2. * reach;
+        let count = span / cell;
+        if (span - count.round() * cell).abs() <= 0.5 / UNITS_PER_SIGMA {
+            (count.round() as usize, cell)
+        } else {
+            (count.ceil() as usize, span / count.ceil())
+        }
+    };
+    let [(width, step_x), (height, step_y)] = [w, h].map(grid);
     let (scale_x, scale_y) = (columns as f32 / pw, rows as f32 / ph);
     let span = |index: usize, step: f32, limit: f32, start: f32, length: f32, scale: f32, count: usize| {
         let low = (index as f32 * step - reach).max(0.).max(start);
@@ -345,6 +354,20 @@ mod tests {
         let across = |v: f32, count: u32| (((v + reach) / (100. + 2. * reach) * count as f32) as u32).min(count - 1);
         let i = (across(y, b.height) * b.width + across(x, b.width)) as usize * 4;
         [b.pixels[i], b.pixels[i + 1], b.pixels[i + 2], b.pixels[i + 3]]
+    }
+
+    #[test]
+    fn rounding_the_bounds_preserves_a_whole_pixel_blur_grid() {
+        for width in 27..=32 {
+            let mut shape = Shape::new([width as f32, 30.], [0., 0., width as f32, 30.], 3.).unwrap();
+            shape.cells = 3.;
+            let source = vec![[255; 4]; width as usize * 30];
+            let image = blur_last::<1>(&source, (width, 30), true, shape).unwrap();
+            assert_eq!((image.width, image.height), (width + 18, 48));
+            let middle = (image.height / 2 * image.width) as usize;
+            assert_eq!(image.pixels[middle + 17], 255);
+            assert!(image.pixels[middle + 16] < 255);
+        }
     }
 
     #[test]

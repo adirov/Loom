@@ -610,6 +610,7 @@ pub enum Effect {
     Handled { name: StringId, args: Vec<Value> },
     Emit {
         direct: bool,
+        next_identity: u64,
         name: StringId,
         args: Vec<Value>,
     },
@@ -714,7 +715,8 @@ impl Effect {
             },
             Self::ActionStopped(limit) => Self::ActionStopped(limit),
             Self::Handled { name, ref args } => Self::Handled { name, args: copy(args)? },
-            Self::Emit { name, ref args, direct } => Self::Emit {
+            Self::Emit { name, ref args, direct, next_identity } => Self::Emit {
+                next_identity,
                 direct,
                 name,
                 args: copy(args)?,

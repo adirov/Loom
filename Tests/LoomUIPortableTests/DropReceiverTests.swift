@@ -25,13 +25,13 @@ final class DropReceiverTests: XCTestCase {
         var calls: [String] = []
 
         init() throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
             state log = []
             HStack {
                 Rect().frame(width: 40, height: 20).id("a").onDropHover { log = log + [hovering ? "in" : "out"] }.onDrop { log = log + ["drop"] }
                 Rect().frame(width: 40, height: 20).id("b")
             }
-            """, trust: .app), trust: .app)
+            """, trust: .app), trust: .app))
             _ = runtime.flush()
         }
 

@@ -9,31 +9,30 @@ final class TextFindPathTests: XCTestCase {
     }
 
     private struct Page {
-        let runtime: LoomRuntime
-        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
+        let session: LoomLayoutSession
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(), trust: .app, visibleRowsOnly: true)
             layout()
         }
 
         func layout() {
-            _ = runtime.flush()
-            _ = engine.placePage(runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
+            _ = session.runtime.flush()
+            _ = session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
         }
 
         func list(in kind: NodeKind) throws -> Element {
-            try XCTUnwrap(runtime.lazyForEaches.first { $0.layoutParent?.kind == kind })
+            try XCTUnwrap(session.runtime.lazyForEaches.first { $0.layoutParent?.kind == kind })
         }
 
         func row(_ index: Int, of list: Element) throws -> Element {
-            let row = try XCTUnwrap(runtime.realize(list, row: index))
+            let row = try XCTUnwrap(session.runtime.realize(list, row: index))
             layout()
             return row
         }
 
         func strip(in row: Element) throws -> Element {
-            try XCTUnwrap(runtime.lazyForEaches.first { $0.layoutParent?.kind == .hlist && LoomTextFindPath.path(of: $0, within: row) != nil })
+            try XCTUnwrap(session.runtime.lazyForEaches.first { $0.layoutParent?.kind == .hlist && LoomTextFindPath.path(of: $0, within: row) != nil })
         }
 
         func frame(of element: Element) -> CGRect {
@@ -73,9 +72,9 @@ final class TextFindPathTests: XCTestCase {
     func testAPathInAProjectedRowLeadsToTheSameElementOnTheScreen() throws {
         let page = try table()
         let list = try page.list(in: .list)
-        var reply = try XCTUnwrap(page.runtime.pageSession?.searchRow(list, 2, width: nil, limit: 512, environment: Words(), text: nil))
+        var reply = try XCTUnwrap(page.session.runtime.pageSession?.searchRow(list, 2, width: nil, limit: 512, environment: Words(), text: nil))
         XCTAssertEqual(reply.value(), .int(2))
-        let projected = try XCTUnwrap(reply.readTree(page.runtime.document))
+        let projected = try XCTUnwrap(reply.readTree(page.session.runtime.document))
         let cell = try XCTUnwrap(find("cell 2 25", in: projected))
         let path = try XCTUnwrap(LoomTextFindPath.path(of: cell, within: projected))
         XCTAssertEqual(path.last, 0)
@@ -87,7 +86,7 @@ final class TextFindPathTests: XCTestCase {
         let found = try XCTUnwrap(LoomTextFindPath.element(at: path, within: row) { strip, index in
             XCTAssertEqual(strip.layoutParent?.kind, .hlist)
             built.append(index)
-            page.runtime.realize(strip, row: index)
+            page.session.runtime.realize(strip, row: index)
             page.layout()
         })
         XCTAssertEqual(found.style.text, "cell 2 25")
@@ -98,7 +97,7 @@ final class TextFindPathTests: XCTestCase {
 
     func testAPathNeedsTheRowItStartsIn() throws {
         let page = try Page("VStack { VStack { Text(\"a\"); Text(\"b\") }; VStack { Text(\"c\") } }")
-        let root = try XCTUnwrap(page.runtime.root)
+        let root = try XCTUnwrap(page.session.runtime.root)
         let second = try XCTUnwrap(find("b", in: root)), other = try XCTUnwrap(find("c", in: root))
         let left = try XCTUnwrap(second.parent), right = try XCTUnwrap(other.parent)
         XCTAssertEqual(LoomTextFindPath.path(of: root, within: root), [])

@@ -108,7 +108,16 @@ fn place(s: &Snapshot<'_, '_>, at: usize, known: Option<&HashSet<u64>>) -> Optio
 }
 
 pub(super) fn known(s: &Snapshot<'_, '_>, name: &str, out: &mut Writer) -> Option<()> {
+    let before = s.session.effects().iter().find_map(|effect| {
+        let loom_runtime::host::Effect::Emit { name: key, args, next_identity, .. } = effect else { return None };
+        let Value::String(id) = *args.first()? else { return None };
+        let values = s.session.values();
+        (values.string(*key).ok()? == "launchFlight" && values.string(id).ok()? == name).then_some(*next_identity)
+    });
     for (at, item) in s.session.instances().iter().enumerate() {
+        if before.is_some_and(|next| item.identity.0 >= next) {
+            continue;
+        }
         if matches(s.session, at, Some(name)).is_some()
             || (item.kind == Kind::Scroll as u8 && s.layout.element(at).is_some_and(|element| at_bottom(s, element)))
         {

@@ -4,16 +4,16 @@ import LoomCompiler
 import XCTest
 
 final class UpdatePlanTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
     private let curve = LoomCurve(kind: .timing("easeIn"), duration: 0.3, delay: 0)
 
     private func update(_ source: String, _ name: String, _ value: Value) throws -> UpdateResult {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        _ = runtime.flush()
-        LoomHostLayout(measurer: FixedTextMeasurer(text: CGSize(width: 40, height: 16))).placePage(runtime, in: CGSize(width: 200, height: 200))
-        settle(runtime.root)
-        runtime.set(name, value)
-        return runtime.flush()
+        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(text: CGSize(width: 40, height: 16)), visibleRowsOnly: true)
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200))
+        settle(session.runtime.root)
+        session.runtime.set(name, value)
+        return session.runtime.flush()
     }
 
     private func settle(_ element: Element) {
@@ -33,9 +33,9 @@ final class UpdatePlanTests: XCTestCase {
         held.animation = 0.4
         held.animationCurve = curve
         var later = UpdateResult()
-        later.removed = [runtime.root]
-        later.formerChildren = [(runtime.root, [])]
-        later.realizedRows = [runtime.root]
+        later.removed = [session.runtime.root]
+        later.formerChildren = [(session.runtime.root, [])]
+        later.realizedRows = [session.runtime.root]
         later.animation = 0.2
         XCTAssertFalse(text.isEmpty)
         held.needsLayout = false

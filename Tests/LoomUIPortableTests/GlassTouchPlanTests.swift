@@ -5,7 +5,7 @@ import LoomCore
 
 final class GlassTouchPlanTests: XCTestCase {
     func testOnlyAnEnabledGlassAnswersAPress() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         ZStack {
             ZStack { Rect().id("in glass") }.glass(radius: 8, interactive: true).id("glass")
             ZStack { Rect().disabled(true).id("off in glass") }.glass(radius: 8, interactive: true)

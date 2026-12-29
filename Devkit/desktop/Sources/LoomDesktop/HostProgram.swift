@@ -148,7 +148,7 @@ public final class LoomHostPictures {
 
     private struct Before {
         var drawsFrames: Bool
-        var renderWindow: LoomRenderWindow
+        var windows: (LoomRenderWindow, [LoomRenderWindow])
         var borrowsFonts: Bool
     }
 
@@ -162,7 +162,7 @@ public final class LoomHostPictures {
 
     public init(size: CGSize, title: String) throws {
         guard Self.live == nil else { throw Failure("a LoomHostPictures is alive already: a process has one at a time") }
-        let before = Before(drawsFrames: Desktop.drawsFrames, renderWindow: RenderWindows.current, borrowsFonts: loom_ink_begin())
+        let before = Before(drawsFrames: Desktop.drawsFrames, windows: (RenderWindows.current, RenderWindows.all), borrowsFonts: loom_ink_begin())
         DesktopStage.install()
         let window = LoomViewWindow(size: size)
         do {
@@ -173,8 +173,8 @@ public final class LoomHostPictures {
         }
         self.window = window
         self.before = before
-        RenderWindows.current = host
         stage.show()
+        (RenderWindows.current, RenderWindows.all) = (host, [host])
         Desktop.drawsFrames = true
         Self.live = self
     }
@@ -189,7 +189,7 @@ public final class LoomHostPictures {
         (Desktop.main.documents, Desktop.screen, Desktop.stage) = (nil, nil, nil)
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
-        RenderWindows.current = before.renderWindow
+        (RenderWindows.current, RenderWindows.all) = before.windows
         Desktop.drawsFrames = before.drawsFrames
         if before.borrowsFonts { loom_ink_end() }
     }

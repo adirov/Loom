@@ -61,11 +61,14 @@ impl Page<'_> {
                 let Some(again) = self.find_target(input)? else { return Ok(Outcome { stored, ..Outcome::default() }) };
                 instance = again;
             }
+            let identity = self.session.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
             self.move_focus(Some(instance), surface, host)?;
             self.sync_controls()?;
             if let Some(state) = &mut self.interaction {
                 state.typing = None;
             }
+            let Some(moved) = self.layout.mounted_instance(identity) else { return Ok(Outcome { stored, ..Outcome::default() }) };
+            instance = moved;
         }
         if self.focus() != Some(instance) {
             return Ok(Outcome { stored, ..Outcome::default() });

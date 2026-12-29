@@ -142,7 +142,7 @@ final class SharedTypesetterTests: XCTestCase {
     }
 
     func testWarmingLeavesOutTheTextThatIsBeingMeasured() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         Text(spans: [["text": "#", "image": "spark"], ["text": " with enough words after it to wrap over a few lines"]])
         """))
         var warm: (() -> Void)?

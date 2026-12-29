@@ -222,7 +222,7 @@ final class ListMergeThreadStressTests: XCTestCase {
             rowsEmit = emit
             rowsLock.unlock()
         }, hub: hub)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, libraries: libraries, trust: .app))
         runtime.activateSources()
         _ = runtime.flush()
 
@@ -283,7 +283,7 @@ final class ListMergeThreadStressTests: XCTestCase {
         for index in 0..<shells {
             group.enter()
             Thread.detachNewThread {
-                let shell = LoomRuntime(document: document, libraries: libraries, trust: .app)
+                let shell = LoomTestPage(document: document, libraries: libraries, trust: .app)
                 var rng = Rng(state: seed &+ UInt64(index) &* 977)
                 while !isStopped() {
                     let items: [Value] = (0..<(1 + rng.int(6))).map { i in
@@ -291,7 +291,7 @@ final class ListMergeThreadStressTests: XCTestCase {
                     }
                     _ = shell.handle("decide", [.string("k\(rng.int(4))"), .list(items)])
                     _ = shell.value(of: "decision")
-                    _ = shell.flush()
+                    shell.flush()
                     counters.add("shell")
                 }
                 group.leave()

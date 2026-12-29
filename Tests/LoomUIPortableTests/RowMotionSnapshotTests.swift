@@ -4,27 +4,27 @@ import LoomCompiler
 import XCTest
 
 final class RowMotionSnapshotTests: XCTestCase {
-    private var runtime: LoomRuntime!
-    private var list: Element { runtime.lazyForEaches[0] }
+    private var session: LoomLayoutSession!
+    private var list: Element { session.runtime.lazyForEaches[0] }
 
     override func setUpWithError() throws {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        session = LoomLayoutSession(document: try LoomCompiler.compile("""
         state rows = [1, 2, 3, 4]
         state tall = 0
         ScrollView { List(spacing: 0) { for n in rows key n { Rect().frame(width: 100, height: n == tall ? 50 : 20) } }.padding(top: 5) }
-        """))
+        """), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
     }
 
     private func layout() {
-        for index in 0 ..< list.rowCount { runtime.realize(list, row: index) }
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 60))
+        for index in 0 ..< list.rowCount { session.runtime.realize(list, row: index) }
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 60))
     }
 
     private func show(_ rows: [Int?], tall: Int? = 0) {
-        runtime.set("rows", .list(rows.map { $0.map(Value.int) ?? .null }))
-        runtime.set("tall", tall.map(Value.int) ?? .null)
-        _ = runtime.flush()
+        session.runtime.set("rows", .list(rows.map { $0.map(Value.int) ?? .null }))
+        session.runtime.set("tall", tall.map(Value.int) ?? .null)
+        _ = session.runtime.flush()
         layout()
     }
 

@@ -5,21 +5,18 @@ import XCTest
 
 final class LibraryBrowserDocumentTests: XCTestCase {
     private var model = LibraryBrowserState()
-    private var runtime: LoomRuntime!
-    private let sink = RuntimeSink()
+    private var runtime: LoomTestPage!
     private var outcome = LibraryBrowserState.Outcome.none
 
     override func setUpWithError() throws {
         model.source = "state probeLeft = 1\nstate probeRight = 2\nText(probeLeft)"
-        runtime = LoomRuntime(document: try LoomCompiler.compile(EditorChromeDocuments.libraryBrowser, trust: .app), trust: .app)
-        sink.onEmit = { [unowned self] name, args in outcome = model.handle(name, args) }
-        runtime.delegate = sink
+        runtime = LoomTestPage(document: try LoomCompiler.compile(EditorChromeDocuments.libraryBrowser, trust: .app), trust: .app)
+        runtime.onEmit = { [unowned self] name, args in outcome = model.handle(name, args) }
         reload()
     }
 
     private func show(dark: Bool = false) {
         for (name, value) in model.listValues(dark: dark) + model.documentValues(dark: dark) { runtime.set(name, value) }
-        _ = runtime.flush()
     }
 
     private func reload() {
@@ -28,10 +25,9 @@ final class LibraryBrowserDocumentTests: XCTestCase {
     }
 
     private func element(_ id: String) -> Element? {
-        _ = runtime.realizeRow(withId: id)
-        var found: Element?
-        runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return found
+        if let found = runtime.element(id) { return found }
+        for (list, count) in runtime.lists { runtime.showRows(0..<count, in: list) }
+        return runtime.element(id)
     }
 
     private func perform(_ id: String, double: Bool = false) throws {
@@ -87,7 +83,6 @@ final class LibraryBrowserDocumentTests: XCTestCase {
 
     func testTheDividerIsDraggedAndDarkChangesTheColours() throws {
         runtime.set("area", ["width": 400, "height": 800])
-        _ = runtime.flush()
         let divider = try XCTUnwrap(element("lib.divider"))
         runtime.perform(action: try XCTUnwrap(divider.style.onDrag), on: divider, arguments: [.double(0), .double(100), .bool(false), .double(1), .double(1), .double(0), .double(0), .bool(true), .list([])])
         XCTAssertEqual(runtime.value(of: "listHeight"), .double(500))

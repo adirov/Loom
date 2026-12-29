@@ -159,6 +159,43 @@ fn a_scroll_shows_the_bar_for_a_second_and_it_fades() {
 }
 
 #[test]
+fn a_skinned_track_has_one_geometry_for_display_and_dragging_and_its_own_clock() {
+    let data = bytes(PLAIN);
+    let mut window = Window::open(&data, false);
+    window.surface.indicator = Some(loom_runtime::controls::scroll::Indicator {
+        width: 8., expanded: 10., radius: 4., inset: 4., top: Some(10.), bottom: Some(10.),
+        hold: 0.4, fade: 0.6, color: Some([0.1, 0.2, 0.3, 0.8]),
+    });
+    window.wait(0.);
+    let list = window.page.snapshot().unwrap().session.instances()[window.list() as usize].identity;
+    assert_eq!(window.page.indicator_strength(list), Some(0.));
+    window.hover(187., 28.);
+    assert_eq!(window.page.indicator_strength(list), Some(1.));
+    assert_eq!(window.bar(), ([186., 10., 10., 36.], 0.8));
+    window.press(187., 28.);
+    window.drag(187., 100.);
+    assert_eq!(window.offset(), 400.);
+    window.drag(187., 200.);
+    window.release(187., 200.);
+    window.hover(90., 100.);
+    assert_eq!(window.offset(), 800.);
+    window.wait(0.7);
+    let (frame, alpha) = window.bar();
+    assert_eq!(frame, [188., 154., 8., 36.]);
+    assert!(near(alpha, 0.4), "{alpha}");
+    assert!(near(window.page.indicator_strength(list).unwrap(), 0.5));
+    window.wait(0.4);
+    assert_eq!(window.page.indicator_strength(list), Some(0.));
+    assert!(window.bars().is_empty());
+    window.surface.indicator = None;
+    window.wait(0.);
+    window.hover(187., 28.);
+    assert!(window.bars().is_empty());
+    window.hover(195., 28.);
+    assert_eq!(window.bar().0, [191., 160., 7., 40.]);
+}
+
+#[test]
 fn a_page_whose_host_draws_its_own_bars_has_none_and_rests() {
     let data = bytes(PLAIN);
     let mut window = Window::open(&data, false);

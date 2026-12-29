@@ -55,7 +55,7 @@ final class CounterTests: LoomUITestCase {
 
     func testCompilesCounterModifiersAndRejectsModes() throws {
         let doc = try LoomCompiler.compile("state n = 1\nVStack { Text(\"\\(n)\").counter() Text(\"b 1\").counter(count: \"1\", reversed: true) }")
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        let rt = LoomTestPage(document: try Document(data: doc.encoded()))
         var texts: [Element] = []
         rt.root.forEachDescendant { if $0.kind == .text { texts.append($0) } }
         XCTAssertEqual(texts.map { $0.style.counter.isEmpty }, [false, false])

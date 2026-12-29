@@ -3,7 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCompiler
 import LoomCore
-import LoomRenderer
+@_spi(LoomDesktop) import LoomRenderer
 #if LOOM_PORTABLE
 @_spi(LoomDesktop) import LoomTools
 #endif
@@ -236,7 +236,7 @@ enum ScreenCheck {
         var buildsEveryRow: Bool { index == 1 && views > 4_000 }
         private(set) var size: CGSize
         let data: String
-        private var time = 1.0
+        private var time: Double
         private var changes = -1
         private var animated = 0.0
         private var rows: [ObjectIdentifier: [Value]] = [:]
@@ -244,12 +244,9 @@ enum ScreenCheck {
         private let pictures = CheckPictures()
 
         init(_ screen: Screen, size: CGSize, scale: Double, data: String, steps: [String], kinds: [any CheckKind], variant: ScreenPictureSet.Variant?) {
-            self.variant = variant
-            self.screen = screen
-            self.size = size
-            self.scale = scale
-            self.data = data
-            self.kinds = kinds
+            (self.variant, self.screen, self.size, self.scale) = (variant, screen, size, scale)
+            (self.data, self.kinds) = (data, kinds)
+            time = screen.pageTime.map { $0 - Self.frameTime } ?? 1
             turns = steps.flatMap { step in Self.turns(step, width: size.width).map { (step, $0) } }
             screen.clock.uptime = { [unowned self] in time }
             pictures.hold(screen.images)

@@ -48,6 +48,7 @@ pub(super) struct Flights {
     moving: Vec<Motion>,
     kept: Vec<InstanceId>,
     focused: Option<InstanceId>,
+    pressed_host: Option<InstanceId>,
     pub built: bool,
     jumped: bool,
 }
@@ -277,6 +278,10 @@ impl PageLayout {
         self.scroll_flight(scroll).map(|flight| flight.to)
     }
 
+    pub(crate) fn keep_pressed_host(&mut self, id: Option<InstanceId>) {
+        self.flights.pressed_host = id;
+    }
+
     pub(crate) fn keep_focused(&mut self, id: Option<InstanceId>) {
         self.flights.focused = id;
     }
@@ -290,7 +295,7 @@ impl PageLayout {
     pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>, spoken: Option<InstanceId>) {
         kept.clear();
         let dragged = self.row_drag.as_deref().map(|drag| drag.id());
-        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused).chain(&spoken) {
+        for &id in self.flights.kept.iter().chain(&dragged).chain(&self.flights.focused).chain(&self.flights.pressed_host).chain(&spoken) {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
                 kept.push(e);

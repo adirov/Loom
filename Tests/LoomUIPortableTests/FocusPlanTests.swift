@@ -5,8 +5,7 @@ import XCTest
 
 final class FocusPlanTests: XCTestCase {
     private func element(_ source: String, id: String = "it") throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state text = \"\"\nVStack { \(source) }"), trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state text = \"\"\nVStack { \(source) }"), trust: .app)
         return try XCTUnwrap(runtime.root.children.first)
     }
 

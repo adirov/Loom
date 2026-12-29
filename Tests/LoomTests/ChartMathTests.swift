@@ -678,7 +678,7 @@ final class ChartMathTests: XCTestCase {
         let decoded = try Document(data: data)
         XCTAssertEqual(doc, decoded)
 
-        let runtime = LoomRuntime(document: decoded)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: decoded, trust: .untrusted))
         let layout = LoomHostLayout(measurer: FixedMeasurer())
         layout.placePage(runtime, in: CGSize(width: 360, height: 600))
         _ = runtime.flush()

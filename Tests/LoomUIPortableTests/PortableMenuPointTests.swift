@@ -23,7 +23,7 @@ final class PortableMenuPointTests: XCTestCase {
     }
 
     private func element(_ source: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         return try XCTUnwrap(runtime.root)
     }
 

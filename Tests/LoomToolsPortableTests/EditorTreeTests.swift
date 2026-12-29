@@ -11,7 +11,7 @@ final class EditorTreeModelTests: XCTestCase {
             if show { Text("Added") } else { Text("Before") }
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let root = try XCTUnwrap(runtime.root)
         let generation = runtime.hierarchyGeneration
         var model = EditorTreeModel()
@@ -28,7 +28,7 @@ final class EditorTreeModelTests: XCTestCase {
         XCTAssertEqual(model.reload(root: root, generation: runtime.hierarchyGeneration, hasOffscreenRows: true), .hierarchy)
         XCTAssertNil(model.initialExpansion(for: root))
 
-        let replacement = LoomRuntime(document: document)
+        let replacement = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         XCTAssertEqual(model.reload(root: replacement.root, generation: runtime.hierarchyGeneration, hasOffscreenRows: true), .hierarchy)
         XCTAssertTrue(model.initialExpansion(for: replacement.root) === replacement.root)
     }
@@ -40,7 +40,7 @@ final class EditorTreeModelTests: XCTestCase {
             if show { Text("Selected").id("selected") } else { Text("Replacement") }
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let root = try XCTUnwrap(runtime.root)
         let branch = try XCTUnwrap(root.children.first)
         let selected = try XCTUnwrap(branch.children.first)
@@ -63,7 +63,7 @@ final class EditorTreeModelTests: XCTestCase {
             Text("Last").id("last")
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let root = try XCTUnwrap(runtime.root)
         let rows = EditorTreeModel.rows(root: root, limit: 4) { element, index, depth in
             (element, index, depth)

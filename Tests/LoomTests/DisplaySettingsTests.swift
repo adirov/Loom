@@ -7,9 +7,9 @@ final class DisplaySettingsTests: XCTestCase {
     private var transparency = false
     private lazy var settings = LoomDisplaySettings(reduceMotion: { [unowned self] in motion }, reduceTransparency: { [unowned self] in transparency })
 
-    private func runtime(_ source: String, state: [String: Value] = [:]) throws -> LoomRuntime {
+    private func open(_ source: String, state: [String: Value] = [:]) throws -> LoomLayoutSession {
         let document = try LoomCompiler.compile(source)
-        return LoomRuntime(document: document, initialState: settings.seeded(state, for: document))
+        return LoomLayoutSession(document: document, state: settings.seeded(state, for: document), measurer: ZeroMeasurer(), visibleRowsOnly: true)
     }
 
     func testOnlySlotsTheDocumentReadsAreSeeded() throws {
@@ -26,10 +26,10 @@ final class DisplaySettingsTests: XCTestCase {
     }
 
     func testAdoptedDocumentsFollowAChange() throws {
-        let follows = try runtime("""
+        let follows = try open("""
         state changes = 0
         Text(env.reduceTransparency ? "opaque" : "clear").onChange(of: env.reduceTransparency) { changes += 1 }
-        """)
+        """).runtime
         XCTAssertTrue(settings.adopt(follows))
         _ = follows.flush()
         transparency = true
@@ -43,17 +43,17 @@ final class DisplaySettingsTests: XCTestCase {
     }
 
     func testAdoptingCatchesUpWithAChangeSinceTheSeed() throws {
-        let late = try runtime("Text(env.reduceMotion ? \"a\" : \"b\")")
+        let late = try open("Text(env.reduceMotion ? \"a\" : \"b\")").runtime
         motion = true
         XCTAssertTrue(settings.adopt(late))
         XCTAssertEqual(late.value(of: "env.reduceMotion"), .bool(true))
     }
 
     func testADocumentWithoutTheSlotsIsNotKept() throws {
-        XCTAssertFalse(settings.adopt(try runtime("Text(\"a\")")))
-        weak var released: LoomRuntime?
+        XCTAssertFalse(settings.adopt(try open("Text(\"a\")").runtime))
+        weak var released: AnyObject?
         do {
-            let short = try runtime("Text(env.reduceMotion ? \"a\" : \"b\")")
+            let short = try open("Text(env.reduceMotion ? \"a\" : \"b\")").runtime
             XCTAssertTrue(settings.adopt(short))
             released = short
         }

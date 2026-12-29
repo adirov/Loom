@@ -262,6 +262,7 @@ pub struct Scene {
     pub row_labels: Vec<RowLabel>,
     pub letters: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
+    pub listed: usize,
     pub fill_draws: std::sync::atomic::AtomicU64,
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Remembered<super::spinner::Spinner>,
@@ -803,7 +804,7 @@ impl Scene {
         self.seen.clear();
         self.guarded_before = self.guarded;
         (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
-        (self.breaks, self.kept) = (0, 0);
+        (self.breaks, self.kept, self.listed) = (0, 0, 0);
         #[cfg(test)]
         self.visited.clear();
         self.kept_ranges.clear();
@@ -2522,7 +2523,7 @@ impl Traversal<'_> {
             && !(into.native_loops && paint.groups_transform)
             && scope.rare.is_none_or(|rare| !rare.shift.is_some_and(|shift| shift.is_uneven) && (rare.cube.is_none() || transparent))
             && !self.is_fractional(e)
-            && (leaf || !self.effects.has_cuts() && (transparent || !self.groups_depth(e)))
+            && (leaf || self.lists_children(e) && (transparent || !self.groups_depth(e)))
             && !self.movers.covers(e)
             && (!scope.answers().includes(e) || self.answers.look(e).is_none())
             && (!scope.signs() || self.signs.look(e).is_none())
@@ -2536,6 +2537,7 @@ impl Traversal<'_> {
             && !into.exits.dresses(e)
             && (leaf || transparent || !self.groups_moving_row(e))
         {
+            into.listed += usize::from(!leaf && !transparent);
             let ink = paint.foreground.or(scope.ink);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             if leaf {
@@ -2802,8 +2804,9 @@ impl Traversal<'_> {
             && !self.matching.named(e)
             && !into.exits.dresses(e)
             && (leaf || transparent || !self.groups_moving_row(e))
-            && (leaf || !self.effects.has_cuts() && (transparent || !self.groups_depth(e)))
+            && (leaf || self.lists_children(e) && (transparent || !self.groups_depth(e)))
         {
+            into.listed += usize::from(!leaf && !transparent);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             let next = if paint.clips { self.seen_through(e, clip, frame) } else { clip };
             if leaf || !empty(next) || scope.stage().is_none() || !touches_margin(frame, clip, CULL_MARGIN) {

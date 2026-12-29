@@ -4,6 +4,12 @@ use crate::runs::Runs;
 use crate::shape::Place;
 use std::ops::Range;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EdgeWidth {
+    Fixed,
+    Projected,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Round {
     pub middle: [f64; 2],
@@ -21,6 +27,10 @@ impl Round {
     }
 
     pub(crate) fn coverage(&self, point: [f64; 2]) -> f32 {
+        self.edge_coverage(point, EdgeWidth::Fixed, false)
+    }
+
+    fn edge_coverage(&self, point: [f64; 2], width: EdgeWidth, inner: bool) -> f32 {
         if !(self.size[0] > 0.0 && self.size[1] > 0.0) {
             return 0.0;
         }
@@ -45,7 +55,15 @@ impl Round {
             most(farther, 0.0)
         };
         let distance = outside + least(farther, 0.0) - radius;
-        most(0.0, least(1.0, 0.5 - distance * self.unit)) as f32
+        let edge = if width == EdgeWidth::Projected && radius > 0.0 && across > 0.0 && down > 0.0 && outside > 0.0 {
+            if inner && farther > radius {
+                return 0.0;
+            }
+            across / outside + down / outside
+        } else {
+            1.0
+        };
+        most(0.0, least(1.0, 0.5 - distance * self.unit / edge)) as f32
     }
 
     fn reach(&self, inverse: &Place, row: i64, columns: &Range<i64>) -> [Range<i64>; 2] {
@@ -84,6 +102,11 @@ impl Round {
             let outer = within([2.0 * soft + slack[0], 2.0 * soft + slack[1]]);
             return [inside(outer.0.floor() - 1.0, outer.1.ceil() + 2.0), columns.start..columns.start];
         }
+        let soft = if self.radius() > 0.0 {
+            soft * std::f64::consts::SQRT_2
+        } else {
+            soft
+        };
         let both = slack[0] + slack[1];
         let past = (lines[1][1] + lines[1][2] - self.middle[1]).abs() - self.size[1] / 2.0;
         let arc = |radius: f64, edge: f64, past: f64| match (past + radius, radius + edge) {
@@ -144,21 +167,31 @@ fn continuous_distance(from_corner: [f64; 2], half: [f64; 2], radius: f64) -> f6
 }
 
 pub fn round_coverage(area: &Area, inverse: &Place, outer: &Round, inner: Option<&Round>) -> Runs {
-    match inner {
-        Some(inner) => shaped(area, inverse, &[outer, inner], |point| {
-            outer.coverage(point) * (1.0 - inner.coverage(point))
-        }),
-        None => shaped(area, inverse, &[outer], |point| outer.coverage(point)),
-    }
+    EdgeWidth::Fixed.coverage(area, inverse, outer, inner)
 }
 
 pub fn round_coverage_below(area: &Area, inverse: &Place, outer: &Round, inner: &Round, opacity: f32) -> Runs {
-    shaped(area, inverse, &[outer, inner], |point| {
-        let whole = outer.coverage(point);
-        let ring = opacity * (1.0 - inner.coverage(point));
-        let seen = 1.0 - whole * ring;
-        if seen > 0.0 { whole * (1.0 - ring) / seen } else { 0.0 }
-    })
+    EdgeWidth::Fixed.coverage_below(area, inverse, outer, inner, opacity)
+}
+
+impl EdgeWidth {
+    pub fn coverage(self, area: &Area, inverse: &Place, outer: &Round, inner: Option<&Round>) -> Runs {
+        match inner {
+            Some(inner) => shaped(area, inverse, &[outer, inner], |point| {
+                outer.edge_coverage(point, self, false) * (1.0 - inner.edge_coverage(point, self, true))
+            }),
+            None => shaped(area, inverse, &[outer], |point| outer.edge_coverage(point, self, false)),
+        }
+    }
+
+    pub fn coverage_below(self, area: &Area, inverse: &Place, outer: &Round, inner: &Round, opacity: f32) -> Runs {
+        shaped(area, inverse, &[outer, inner], |point| {
+            let whole = outer.edge_coverage(point, self, false);
+            let ring = opacity * (1.0 - inner.edge_coverage(point, self, true));
+            let seen = 1.0 - whole * ring;
+            if seen > 0.0 { whole * (1.0 - ring) / seen } else { 0.0 }
+        })
+    }
 }
 
 pub(crate) fn shaped(area: &Area, inverse: &Place, shapes: &[&Round], value: impl Fn([f64; 2]) -> f32) -> Runs {

@@ -33,7 +33,7 @@ final class BaselineRelayoutTests: XCTestCase {
         }
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         engine.placePage(runtime, in: CGSize(width: 320, height: 800))
         settle(runtime.root)
@@ -43,7 +43,7 @@ final class BaselineRelayoutTests: XCTestCase {
         var incremental: [CGRect] = []
         Self.frames(runtime.root, &incremental)
 
-        let fresh = LoomRuntime(document: document)
+        let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).placePage(fresh, in: CGSize(width: 320, height: 800))
         var expected: [CGRect] = []
         Self.frames(fresh.root, &expected)
@@ -67,7 +67,7 @@ final class BaselineRelayoutTests: XCTestCase {
             let size = CGSize(width: 320, height: 800)
             let label = Value.string("one two three four five six seven eight nine ten")
             func frames(_ edits: [Value]) -> [CGRect] {
-                let runtime = LoomRuntime(document: document)
+                guard let runtime = LoomHeadlessPage.open(document: document, trust: .untrusted) else { XCTFail("Could not open page"); return [] }
                 let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
                 for edit in edits {
                     runtime.set("label", edit)
@@ -88,7 +88,7 @@ final class BaselineRelayoutTests: XCTestCase {
             let row = "HStack(align: .\(align)) { VStack { VStack { VStack { Text(\"one\"); Text(\"two\") }; Text(\"three\") }; Text(\"four\") }; Text(\"five\") }"
             let document = try LoomCompiler.compile("VStack {\n\(Array(repeating: row, count: 20).joined(separator: "\n"))\n}")
             let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
-            engine.placePage(LoomRuntime(document: document), in: CGSize(width: 320, height: 800))
+            engine.placePage(try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted)), in: CGSize(width: 320, height: 800))
             return engine.measureCount
         }
         XCTAssertLessThanOrEqual(try measurements(align: "firstBaseline"), 2 * (try measurements(align: "center")))

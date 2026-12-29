@@ -126,6 +126,7 @@ public struct LoomRowPinHeldState {
     }
 }
 
+public typealias LoomRowPinList = (scroll: Element, rows: LoomPinRows)
 public struct LoomRowPinScrollView: Equatable {
     public let offset, limit, height: CGFloat
     public let rows: LoomPinRows
@@ -133,6 +134,7 @@ public struct LoomRowPinScrollView: Equatable {
     public init(scroll: Element, rows: LoomPinRows) {
         (offset, limit, height, self.rows) = (scroll.scrollOffset.y, scroll.maxScrollOffset, scroll.frame.height, rows)
     }
+    public init(_ list: LoomRowPinList) { self.init(scroll: list.scroll, rows: list.rows) }
 }
 
 public struct LoomRowPinScrollChange: Equatable {
@@ -245,7 +247,6 @@ public struct LoomRowPinPlan {
 
     public func shift(_ placement: Placement, origin: CGFloat, own: CGFloat, rowTop: CGFloat) -> CGFloat { placement.shift + origin - own - rowTop }
     public func top(_ item: Item, at offset: CGFloat) -> CGFloat { item.pin.placement(offset, 1, viewport, item.leading).top }
-    public func leader(of item: Item, at offset: CGFloat) -> Int? { placement(item, at: offset, scale: 1, glide: []).leader }
     public func isAway(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).away }
     public func isHeld(_ item: Item, at offset: CGFloat) -> Bool { item.pin.placement(offset, 1, viewport, item.leading).held }
 
@@ -315,8 +316,8 @@ public final class LoomRowPinState {
         placed = placed.filter { live.contains($0.key) && $0.value.element != nil }
     }
 
-    public func hold(scroll: Element?, rows: LoomPinRows?) {
-        if before == nil { before = (placed, rows, scroll?.scrollOffset.y ?? 0, scroll?.frame.height ?? 0) }
+    public func hold(list: LoomRowPinList?) {
+        if before == nil { before = (placed, list?.rows, list?.scroll.scrollOffset.y ?? 0, list?.scroll.frame.height ?? 0) }
     }
 
     public func updateWindow(rows: LoomPinRows, at offset: CGFloat, viewport: CGFloat, in runtime: LoomRuntime) -> Bool? {
@@ -353,10 +354,10 @@ public final class LoomRowPinState {
         return (moved, heldState.update(now))
     }
 
-    public func release(animated: Bool) -> [(element: Element, progress: [CGFloat], values: [CGFloat])] {
+    public func release(duration: Double, canAnimate: Bool) -> [(element: Element, progress: [CGFloat], values: [CGFloat])] {
         guard let old = before else { return [] }
         before = nil
-        guard animated else { return [] }
+        guard duration > 0, canAnimate else { return [] }
         return elements.compactMap { element, spec, _ in
             let id = ObjectIdentifier(element), known = old.pins[id]
             guard let end = placed[id],

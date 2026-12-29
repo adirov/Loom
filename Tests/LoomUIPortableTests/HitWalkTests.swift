@@ -12,23 +12,22 @@ final class HitWalkTests: XCTestCase {
         static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { !e.style.roundHit || inHitCircle(e.frame.size, p) }
         static func lazyHitWindow(_ e: Element, _ p: CGPoint) -> Range<Int>? { window }
 
-        let runtime: LoomRuntime
+        let session: LoomLayoutSession
         var glide: CGFloat = 0
         var backToFront = false
         var plugin: (Element) -> LoomTransform3D? = { _ in nil }
         var content: (Element) -> CGAffineTransform? = { _ in nil }
         private let width: CGFloat
-        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
 
         init(_ source: String, width: CGFloat = 200) throws {
             self.width = width
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(), trust: .app, visibleRowsOnly: true)
             layout()
         }
 
         func layout() {
-            _ = runtime.flush()
-            engine.placePage(runtime, in: CGSize(width: width, height: 200))
+            _ = session.runtime.flush()
+            session.engine.placePage(session.runtime, in: CGSize(width: width, height: 200), realizedRowsOnly: true)
         }
 
         func visibleOffsetY(_ e: Element) -> CGFloat { e.scrollOffset.y + glide }
@@ -36,11 +35,11 @@ final class HitWalkTests: XCTestCase {
         func pluginContentPose(_ e: Element) -> CGAffineTransform? { content(e) }
         func hitChildren(_ e: Element) -> [Element] { backToFront ? e.children.reversed() : Self.shownChildren(e) }
 
-        func element(_ id: String) throws -> Element { try XCTUnwrap(runtime.root.style.id == id ? runtime.root : runtime.root.descendant(id: id), id) }
+        func element(_ id: String) throws -> Element { try XCTUnwrap(session.runtime.root.style.id == id ? session.runtime.root : session.runtime.root.descendant(id: id), id) }
 
         func hit(_ x: CGFloat, _ y: CGFloat, posing: Bool = false, _ match: (Element) -> Bool = { !$0.style.id.isEmpty }) -> String? {
             let p = CGPoint(x: x, y: y)
-            let found = posing ? walkPosingHit(runtime.root, p, true) { e, _ in match(e) } : walkHit(runtime.root, p) { e, _ in match(e) }
+            let found = posing ? walkPosingHit(session.runtime.root, p, true) { e, _ in match(e) } : walkHit(session.runtime.root, p) { e, _ in match(e) }
             return found.map { "\($0.0.style.id) \(Int($0.1.x)),\(Int($0.1.y))" }
         }
 
@@ -97,7 +96,7 @@ final class HitWalkTests: XCTestCase {
             XCTAssertEqual(host.hit(101, 1, posing: posing), "root 101,1")
             try host.element("box").storedStyle.hidden = true
             XCTAssertEqual(host.hit(43, 44, posing: posing), "back 43,44")
-            host.runtime.set("shown", .bool(false))
+            host.session.runtime.set("shown", .bool(false))
             host.layout()
             XCTAssertEqual(host.all(43, 44, posing: posing), ["back", "cell", "root"])
         }
@@ -131,8 +130,8 @@ final class HitWalkTests: XCTestCase {
     func testOnlyRowsNearThePointAndThePinnedOneAreTried() throws {
         for posing in [false, true] {
             let host = try Host("ScrollView { List(spacing: 0) { for i in range(0, 12) key i { Rect().frame(width: 200, height: 20).id(\"r\\(i)\") } } }.id(\"list\")")
-            let rows = try XCTUnwrap(host.runtime.lazyForEaches.first)
-            for index in 0..<12 where index != 5 { host.runtime.realize(rows, row: index) }
+            let rows = try XCTUnwrap(host.session.runtime.lazyForEaches.first)
+            for index in 0..<12 where index != 5 { host.session.runtime.realize(rows, row: index) }
             host.layout()
             XCTAssertEqual(host.hit(10, 65, posing: posing), "r3 10,5")
             Host.window = 4..<8
@@ -166,8 +165,8 @@ final class HitWalkTests: XCTestCase {
                 Rect().frame(width: 200, height: 20).id("r\\(i)")
             } } }.id("list")
             """)
-            let rows = try XCTUnwrap(host.runtime.lazyForEaches.first)
-            for index in 0..<6 { host.runtime.realize(rows, row: index) }
+            let rows = try XCTUnwrap(host.session.runtime.lazyForEaches.first)
+            for index in 0..<6 { host.session.runtime.realize(rows, row: index) }
             host.layout()
             rows.pinnedRow = (try XCTUnwrap(rows.lazyRows?[0]), 60)
             XCTAssertEqual(host.all(10, 65, posing: posing).filter { !$0.isEmpty }, ["head", "r2", "list"])

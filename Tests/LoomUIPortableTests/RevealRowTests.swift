@@ -4,20 +4,20 @@ import LoomCompiler
 import XCTest
 
 final class RevealRowTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
     private let viewport = CGRect(x: 0, y: 40, width: 200, height: 200)
 
     private func page(_ content: String) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(content) }"))
+        session = LoomLayoutSession(document: try LoomCompiler.compile("ScrollView { \(content) }"), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
         layout()
-        var scroll = runtime.root.kind == .scroll ? runtime.root : nil
-        runtime.root.forEachDescendant { if scroll == nil, $0.kind == .scroll { scroll = $0 } }
+        var scroll = session.runtime.root.kind == .scroll ? session.runtime.root : nil
+        session.runtime.root.forEachDescendant { if scroll == nil, $0.kind == .scroll { scroll = $0 } }
         return try XCTUnwrap(scroll)
     }
 
     private func layout() {
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
     }
 
     private func step(to y: CGFloat, height: CGFloat = 20, in scroll: Element, shown: CGFloat? = nil) -> LoomRevealRow.Step {
@@ -28,7 +28,7 @@ final class RevealRowTests: XCTestCase {
         let scroll = try page("List(spacing: 0) { for n in range(90) key n { Rect().frame(width: 200, height: 20).id(\"row \\(n)\") } }")
         var updates = 0, made = 0
         func find(_ id: String) -> Element? {
-            LoomRevealRow.find({ scroll.descendant(id: id) }, make: { made += 1; return runtime.realizeRow(withId: id) != nil }, update: { updates += 1; layout() })
+            LoomRevealRow.find({ scroll.descendant(id: id) }, make: { made += 1; return session.runtime.realizeRow(withId: id) != nil }, update: { updates += 1; layout() })
         }
         let row = try XCTUnwrap(find("row 60"))
         XCTAssertEqual(row.style.id, "row 60")

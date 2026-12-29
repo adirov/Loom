@@ -74,7 +74,7 @@ final class EditorJournalTests: XCTestCase {
             let scope = LoomDocumentScope()
             let libraries = scope.libraries()
             let doc = try LoomCompiler.compile(source, libraries: libraries)
-            let runtime = LoomRuntime(document: doc, libraries: libraries, trust: .user)
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, libraries: libraries, trust: .user))
             XCTAssertTrue(scope.attach(runtime))
             XCTAssertTrue(runtime.handle("log", [.string(value)]))
             return scope

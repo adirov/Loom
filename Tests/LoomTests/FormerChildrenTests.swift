@@ -4,7 +4,7 @@ import XCTest
 
 final class FormerChildrenTests: XCTestCase {
     private func former(_ view: String, _ name: String, _ value: Value) throws -> [[String]] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state on = true\nstate rows = [\"a\", \"b\", \"c\"]\n\(view)"))
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("state on = true\nstate rows = [\"a\", \"b\", \"c\"]\n\(view)"), trust: .untrusted))
         _ = runtime.flush()
         runtime.set(name, value)
         let result = runtime.flush()
@@ -31,7 +31,7 @@ final class FormerChildrenTests: XCTestCase {
     }
 
     func testALazyListNamesItsRowsWhenDataRemovesSomeAndNotWhenScrollingDropsThem() throws {
-        let edits: [(change: (LoomRuntime) -> Void, removed: [Int]?)] = [
+        let edits: [(change: (LoomListPublisher) -> Void, removed: [Int]?)] = [
             ({ $0.set("rows", .list((0..<90).filter { $0 != 52 }.map { .int($0) })) }, [52]),
             ({ _ = $0.applyListOps("rows", [.remove(key: 51), .remove(key: 53)]) }, [51, 53]),
             ({ $0.set("rows", .list([])) }, nil),

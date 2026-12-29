@@ -185,6 +185,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         layout_only: flags & 8192 != 0,
         rests: flags & 256 != 0,
         fields: fields(value, flags & 128 != 0)?,
+        indicator: indicator(value)?,
         row_keep: match row_keep {
             Input::Null => None,
             value => Some(number(value)?),
@@ -213,11 +214,28 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
     Some(FieldHost { text_field_inset: number(inset)?, aligns_by_writing_direction, empty_secret_host, ..host })
 }
 
+fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::Indicator>> {
+    let Some(&style) = list(value)?.get(14) else { return Some(None) };
+    let &[width, expanded, inset, radius, top, bottom, hold, fade, color] = list(style)? else { return None };
+    let optional = |v| if matches!(v, Input::Null) { Some(None) } else { number(v).map(Some) };
+    let color = match color {
+        Input::Null => None,
+        _ => {
+            let &[r, g, b, a] = list(color)? else { return None };
+            Some([number(r)?, number(g)?, number(b)?, number(a)?])
+        }
+    };
+    Some(Some(loom_runtime::controls::scroll::Indicator {
+        width: number(width)?, expanded: number(expanded)?, inset: number(inset)?, radius: number(radius)?,
+        top: optional(top)?, bottom: optional(bottom)?, hold: number(hold)?, fade: number(fade)?, color,
+    }))
+}
+
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
         &[] => Some(None),
-        &[Input::Null, Input::Null, ref extra @ ..] if (1..=4).contains(&extra.len()) => Some(None),
-        &[top, bottom, ref extra @ ..] if extra.len() <= 4 => Some(Some([number(top)?, number(bottom)?])),
+        &[Input::Null, Input::Null, ref extra @ ..] if (1..=5).contains(&extra.len()) => Some(None),
+        &[top, bottom, ref extra @ ..] if extra.len() <= 5 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
 }
@@ -235,6 +253,7 @@ fn loop_pause(value: Input<'_>) -> Option<loom_runtime::page::LoopPause> {
 
 fn host_texts(value: Input<'_>) -> Option<Option<Vec<&str>>> {
     let Some(&names) = list(value)?.get(13) else { return Some(None) };
+    if matches!(names, Input::Null) && list(value)?.len() == 15 { return Some(None); }
     list(names)?.iter().copied().map(text).collect::<Option<_>>().map(Some)
 }
 

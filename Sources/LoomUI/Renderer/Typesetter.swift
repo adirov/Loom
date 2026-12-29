@@ -289,7 +289,7 @@ public final class TextBlock {
         for (bytes, cut) in zip(layout.bounds, layout.cuts) {
             loom_text_line(UInt32(bytes.lowerBound), UInt32(bytes.upperBound), cut != nil, UInt32(cut?.lowerBound ?? 0), UInt32(cut?.upperBound ?? 0))
         }
-        let id = loom_text_end()
+        let id = key.secret ? loom_text_private_end() : loom_text_end()
         self.id = borrowed ? 0 : id
         mirrored = layout.bounds.indices.map { loom_text_right_to_left(id, UInt32($0)) }
         widths = layout.bounds.indices.map { Double(loom_text_line_width(id, UInt32($0))) }
@@ -1046,7 +1046,7 @@ public final class Typesetter: LoomHostLinkMeasurer, LoomSpanTextLayout {
         return made.size
     }
 
-    public func textBrokeLines(_ element: Element) -> Bool? { hosted(element).map { $0.lines > 1 } ?? ElementText.measured(element).flatMap { $0.lines > 0 ? $0.truncated || $0.lines > 1 : nil } }
+    public func textBrokeLines(_ element: Element) -> Bool? { hosted(element).map { $0.lines > 1 } ?? ElementText.measured(element).flatMap { $0.lines > 0 && element.style.firstLineIndent == 0 ? $0.truncated || $0.lines > 1 : nil } }
 
     public func firstBaseline(_ element: Element) -> CGFloat? { hosted(element)?.baseline ?? ElementText.measured(element)?.baselines.first.map { CGFloat($0) } }
 

@@ -5,24 +5,23 @@ import LoomCore
 
 final class TextFindScopeTests: XCTestCase {
     private struct Page {
-        let runtime: LoomRuntime
+        let session: LoomLayoutSession
         let list: Element
-        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-            _ = runtime.flush()
-            list = try XCTUnwrap(runtime.lazyForEaches.first)
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(), trust: .app, visibleRowsOnly: true)
+            _ = session.runtime.flush()
+            list = try XCTUnwrap(session.runtime.lazyForEaches.first)
             layout()
         }
 
         func layout(width: CGFloat = 200) {
-            _ = runtime.flush()
-            _ = engine.placePage(runtime, in: CGSize(width: width, height: 200), realizedRowsOnly: true)
+            _ = session.runtime.flush()
+            _ = session.engine.placePage(session.runtime, in: CGSize(width: width, height: 200), realizedRowsOnly: true)
         }
 
         func set(_ name: String, _ value: Value) {
-            runtime.set(name, value)
+            session.runtime.set(name, value)
             layout()
         }
     }
@@ -46,15 +45,15 @@ final class TextFindScopeTests: XCTestCase {
 
     private func holds(after change: (Page) -> Void) throws -> Bool {
         let page = try page()
-        let scope = LoomTextFindScope(of: page.list, in: page.runtime)
-        XCTAssertTrue(scope.holds(for: page.list, in: page.runtime))
+        let scope = LoomTextFindScope(of: page.list, in: page.session.runtime)
+        XCTAssertTrue(scope.holds(for: page.list, in: page.session.runtime))
         change(page)
-        return scope.holds(for: page.list, in: page.runtime)
+        return scope.holds(for: page.list, in: page.session.runtime)
     }
 
     func testTheWidthOfARowLeavesOutThePaddingOfTheList() throws {
         let page = try page()
-        XCTAssertEqual(LoomTextFindScope(of: page.list, in: page.runtime).width, 176)
+        XCTAssertEqual(LoomTextFindScope(of: page.list, in: page.session.runtime).width, 176)
     }
 
     func testASearchHoldsUntilSomethingItsRowsDependOnChanges() throws {
@@ -63,18 +62,18 @@ final class TextFindScopeTests: XCTestCase {
         XCTAssertFalse(try holds { $0.set("word", .string("b")) })
         XCTAssertFalse(try holds { $0.set("rows", .list([.int(1), .int(2), .int(3)])) })
         XCTAssertFalse(try holds { $0.layout(width: 220) })
-        XCTAssertFalse(try holds { XCTAssertTrue($0.runtime.moveRow($0.list, from: 0, to: 2)) })
+        XCTAssertFalse(try holds { XCTAssertTrue($0.session.runtime.moveRow($0.list, from: 0, to: 2)) })
         XCTAssertFalse(try holds { $0.list.lazyRows?.removeLast() })
     }
 
     func testASearchEndsWhenAnotherAlternativeIsShown() throws {
         let page = try Page(states + "ViewThatFits { ScrollView { \(rows) }.frame(width: 150); Text(\"chosen\") }")
-        let scope = LoomTextFindScope(of: page.list, in: page.runtime)
-        XCTAssertTrue(scope.holds(for: page.list, in: page.runtime))
+        let scope = LoomTextFindScope(of: page.list, in: page.session.runtime)
+        XCTAssertTrue(scope.holds(for: page.list, in: page.session.runtime))
         page.layout(width: 100)
         XCTAssertTrue(page.list.isInactiveAlternative)
-        XCTAssertFalse(scope.holds(for: page.list, in: page.runtime))
-        XCTAssertFalse(LoomTextFindScope(of: page.list, in: page.runtime).holds(for: page.list, in: page.runtime))
+        XCTAssertFalse(scope.holds(for: page.list, in: page.session.runtime))
+        XCTAssertFalse(LoomTextFindScope(of: page.list, in: page.session.runtime).holds(for: page.list, in: page.session.runtime))
     }
 
     func testASearchHoldsAgainWhenTheChangeIsUndone() throws {
@@ -86,15 +85,15 @@ final class TextFindScopeTests: XCTestCase {
 
     func testASearchEndsWithItsList() throws {
         let page = try page()
-        let scope = LoomTextFindScope(of: page.list, in: page.runtime)
+        let scope = LoomTextFindScope(of: page.list, in: page.session.runtime)
         let other = try self.page()
-        XCTAssertFalse(scope.holds(for: page.list, in: other.runtime))
-        XCTAssertFalse(scope.holds(for: other.list, in: page.runtime))
+        XCTAssertFalse(scope.holds(for: page.list, in: other.session.runtime))
+        XCTAssertFalse(scope.holds(for: other.list, in: page.session.runtime))
     }
 
     private func canSearch(_ source: String) throws -> Bool {
         let page = try Page(states + source)
-        return LoomTextFindScope.canSearch(page.list, in: page.runtime)
+        return LoomTextFindScope.canSearch(page.list, in: page.session.runtime)
     }
 
     private let rows = "List { for row in rows key row { Text(\"\\(row)\") } }"
@@ -111,8 +110,8 @@ final class TextFindScopeTests: XCTestCase {
         let page = try Page(states + "ScrollView { List { Text(\"title\"); for row in rows key row { Text(\"\\(row)\") } } }")
         let title = try XCTUnwrap(page.list.layoutParent?.children.first)
         XCTAssertEqual(title.layoutParent?.kind, .list)
-        XCTAssertTrue(LoomTextFindScope.canSearch(page.list, in: page.runtime))
-        XCTAssertFalse(LoomTextFindScope.canSearch(title, in: page.runtime))
+        XCTAssertTrue(LoomTextFindScope.canSearch(page.list, in: page.session.runtime))
+        XCTAssertFalse(LoomTextFindScope.canSearch(title, in: page.session.runtime))
     }
 
     func testAListInsideAChangedPictureCannotBeSearched() throws {
@@ -124,8 +123,8 @@ final class TextFindScopeTests: XCTestCase {
 
     func testAListWithRowResourcesCannotBeSearched() throws {
         let page = try Page(states + "ScrollView { \(rows) }")
-        XCTAssertTrue(LoomTextFindScope.canSearch(page.list, in: page.runtime))
-        XCTAssertTrue(page.runtime.bindLazyRowResources(to: page.list, prepare: { _, _ in }, retire: { _ in }))
-        XCTAssertFalse(LoomTextFindScope.canSearch(page.list, in: page.runtime))
+        XCTAssertTrue(LoomTextFindScope.canSearch(page.list, in: page.session.runtime))
+        XCTAssertTrue(page.session.runtime.bindLazyRowResources(to: page.list, prepare: { _, _ in }, retire: { _ in }))
+        XCTAssertFalse(LoomTextFindScope.canSearch(page.list, in: page.session.runtime))
     }
 }

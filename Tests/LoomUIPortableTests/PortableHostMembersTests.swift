@@ -143,6 +143,27 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual([plain.shownScrollerInsets.top, plain.shownScrollerInsets.bottom], [0, 0])
     }
 
+    func testAHostInsetReachesAScrollerAddedAfterAnUnchangedPass() throws {
+        let view = try view("state shown = false\nif shown { ScrollView { Rect().frame(width: 10, height: 500) }.frame(height: 40).id(\"later\") }")
+        view.scrollerInsets = NSEdgeInsets(top: 7, left: 0, bottom: 9, right: 0)
+        view.updateNow()
+        view.runtime.set("shown", .bool(true))
+        view.updateNow()
+        let later = try XCTUnwrap(view.element(id: "later"))
+        XCTAssertEqual([later.shownScrollerInsets.top, later.shownScrollerInsets.bottom], [7, 9])
+    }
+
+    func testAHostInsetReachesTheNewRuntimeAfterDocumentReplacement() throws {
+        let view = try view("ScrollView { Rect().frame(width: 10, height: 500) }.frame(height: 40).id(\"old\")")
+        view.scrollerInsets = NSEdgeInsets(top: 7, left: 0, bottom: 9, right: 0)
+        view.updateNow()
+        view.replaceDocument(
+            try LoomCompiler.compile("ScrollView { Rect().frame(width: 10, height: 500) }.frame(height: 40).id(\"new\")"),
+            context: LoomUIContext(theme: .light, localize: { $0 }), bindLazyRowResources: nil)
+        let new = try XCTUnwrap(view.element(id: "new"))
+        XCTAssertEqual([new.shownScrollerInsets.top, new.shownScrollerInsets.bottom], [7, 9])
+    }
+
     func testHostedMediaRestsInAWindowThatIsNotKey() throws {
         let popup = LoomPresentedWindow(size: CGSize(width: 200, height: 200)), inside = Artwork(), outside = Artwork()
         popup._canBecomeKey = false

@@ -143,10 +143,18 @@ extension LoomView {
     func insetScrollers() {
         let insets = (top: scrollerInsets.top, bottom: scrollerInsets.bottom)
         guard insets.top != 0 || insets.bottom != 0 || insetsScrollers else { return }
+        guard insetScrollersRuntime !== runtime || insetScrollersTop != insets.top || insetScrollersBottom != insets.bottom
+            || insetScrollersChildGeneration != runtime.childGeneration
+            || insetScrollersHierarchyGeneration != runtime.hierarchyGeneration else { return }
         insetsScrollers = insets.top != 0 || insets.bottom != 0
         func inset(_ element: Element) { if element.kind == .scroll { element.hostScrollerInsets = insets } }
         inset(runtime.root)
         runtime.root.forEachDescendant(inset)
+        insetScrollersTop = insets.top
+        insetScrollersBottom = insets.bottom
+        insetScrollersChildGeneration = runtime.childGeneration
+        insetScrollersHierarchyGeneration = runtime.hierarchyGeneration
+        insetScrollersRuntime = runtime
     }
 
     func windowIsVisible(ignoringOcclusion: Bool) -> Bool {

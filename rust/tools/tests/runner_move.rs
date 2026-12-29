@@ -238,3 +238,29 @@ test "cannot move past next section header" {
         "cannot move #row-a: index 3 is outside 1…2, where its row can move",
     );
 }
+
+#[test]
+fn move_tracks_the_displayed_index_without_changing_the_source_list() {
+    let doc = r#"state items = [1, 2, 3]
+ScrollView {
+    List {
+        for it in items key it {
+            Text("Row \(it)").frame(height: 30).fillWidth().id("row-\(it)")
+        }.onMove { emit("moved", from, to) }
+    }
+}.id("list").grow()
+"#;
+    let test = r#"test "move the same row back" {
+    move("row-1", to: 1)
+    move("row-1", to: 1)
+    expectEvent("moved", count: 1)
+    move("row-1", to: 0)
+    expectEvent("moved", count: 2)
+    expectEvent("moved", args: [0, 1])
+    expectEvent("moved", args: [1, 0])
+    expect(items == [1, 2, 3])
+}
+"#;
+    let summary = run_case("display-order", doc, test).summary();
+    assert!(summary.starts_with("1 passed, 0 failed"), "{summary}");
+}

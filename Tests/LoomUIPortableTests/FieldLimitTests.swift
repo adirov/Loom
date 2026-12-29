@@ -17,7 +17,7 @@ final class FieldLimitTests: XCTestCase {
     }
 
     func testOnlyMoreCharactersThanTheLimitAreTooMany() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { TextField(\"PIN\").limit(4); TextField(\"Name\") }"), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("VStack { TextField(\"PIN\").limit(4); TextField(\"Name\") }"), trust: .app)
         var fields: [Element] = []
         runtime.root.forEachDescendant { if $0.kind == .textField { fields.append($0) } }
         XCTAssertEqual(fields.count, 2)

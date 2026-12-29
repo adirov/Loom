@@ -45,8 +45,10 @@ final class ProfilePortableTests: XCTestCase {
         }
         """, sourceID: "example.loom")
         let profiler = LoomProfiler()
-        let runtime = LoomRuntime(document: document, profiler: profiler)
-        _ = runtime.root
+        let page = LoomTestPage(document: document)
+        for node in document.nodes {
+            if case let .expr(expr)? = node.prop(.text) { _ = profiler.probe.evaluate(try XCTUnwrap(page.pageSession), expr, []) }
+        }
         let functions = profiler.report(document, label: "open")
         XCTAssertTrue(functions.rows.contains { $0.name == "fact" })
         let faults = (0..<9).map { LoomRuntimeFault(message: "fault-\($0)\ncontinuation", frames: []) }

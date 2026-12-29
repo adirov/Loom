@@ -789,6 +789,9 @@ impl Placing {
 
 #[derive(Default)]
 pub(crate) struct DesktopPage {
+    dust: std::collections::HashMap<String, loom_render::word_dust::HostedDust>,
+    dust_changes: u64,
+    dust_count: usize,
     root: NativePage,
     children: Vec<(String, u64, NativePage)>,
     empty: Vec<String>,
@@ -833,6 +836,7 @@ impl Split {
 pub(crate) struct DesktopPages {
     failure: Option<(u64, u64, Error)>,
     asked: DesktopPage,
+    words: usize,
     time: f64,
     attached: std::collections::HashSet<u64>,
     clips: Vec<RoundedRect>,
@@ -859,6 +863,8 @@ impl DesktopPages {
             child.attached.clear();
         }
         self.asked.begin();
+        self.asked.dust.clear();
+        self.words = 0;
         self.attached.clear();
     }
 
@@ -892,6 +898,33 @@ impl DesktopPages {
             self.clips.push(clip);
         }
         fits
+    }
+
+    #[cfg(feature = "capture")]
+    pub(crate) fn dust_count(&self, handle: u64) -> Option<usize> {
+        let (_, _, page) = self.pages.iter().find(|(id, _, _)| *id == handle)?;
+        if page.is_guarded() || page.root.public.is_some() { return None; }
+        loom_bridge::with_page_snapshot(handle, |snapshot| {
+            let protection = protection::inspect(&snapshot, true).ok()?;
+            (!protection.guarded && protection.public.is_none() && page.root.resources.text.revision()? == (&snapshot).into()).then_some(page.dust_count)
+        })?
+    }
+
+    pub(crate) fn dust(&mut self, name: &str, size: [f64; 2], color: u32, time: f64, word: loom_render::word_dust::HostedWord) -> bool {
+        if name.is_empty() || name.len() > 256 || self.words >= 16_384 || !time.is_finite()
+            || !size.into_iter().all(|v| v.is_finite() && v > 0.)
+            || !word.rect.into_iter().all(f64::is_finite) || !(word.births > 0. && word.births <= 6001.)
+            || word.from.is_nan() || word.until.is_nan() || time - 1. >= word.until
+        {
+            return false;
+        }
+        self.words += 1;
+        let layers = &mut self.asked.dust;
+        if !layers.contains_key(name) {
+            layers.insert(name.to_owned(), loom_render::word_dust::HostedDust { size, color, time, words: Vec::new() });
+        }
+        layers.get_mut(name).unwrap().words.push(word);
+        true
     }
 
     pub(crate) fn child(&mut self, name: &str, handle: u64, background: u32) -> bool {
@@ -929,6 +962,12 @@ impl DesktopPages {
             return Ok(page);
         }
         page.begin();
+        if page.dust != self.asked.dust {
+            std::mem::swap(&mut page.dust, &mut self.asked.dust);
+            page.dust_changes = page.dust_changes.wrapping_add(1);
+            page.ready = None;
+            page.last = None;
+        }
         let asked = &self.asked;
         let mut changed = page.root.set_attached(&self.attached);
         for (name, handle, offered) in &asked.children[..asked.used] {
@@ -1209,7 +1248,7 @@ impl DesktopPage {
             if hides >> planes::BELOW & 1 == 0 || self.ready != Some(stamp.1) {
                 self.root.prepare(&snapshot, |name| {
                     self.empty.iter().any(|s| s == name)
-                        || keys.contains(&(handle, name))
+                        || self.dust.contains_key(name) || keys.contains(&(handle, name))
                 })?;
                 self.root.prepare_overlays(&snapshot)?;
                 self.ready = Some(stamp.1);
@@ -1222,6 +1261,7 @@ impl DesktopPage {
             }
             let paint = PagePaint::new(snapshot.session);
             let mut slots = Vec::new();
+            let mut dust = Vec::new();
             let mut active = 0_u64;
             for entry in paint.presented_media(snapshot.layout, snapshot.display) {
                 let (layer, slot) = entry?;
@@ -1229,6 +1269,8 @@ impl DesktopPage {
                 if let Some(index) = keys.iter().position(|key| *key == (handle, slot.source.as_ref())) {
                     slots.push((layer.instance, index));
                     active |= 1 << index;
+                } else if let Some(layer_dust) = self.dust.get(slot.source.as_ref()) {
+                    dust.push((layer.instance, layer_dust));
                 } else if layer.opacity > 0.
                     && !slot.source.is_empty()
                     && self
@@ -1242,7 +1284,8 @@ impl DesktopPage {
                 }
             }
             slots.sort_unstable();
-            let generation = self.root.generation();
+            dust.sort_unstable_by_key(|p| p.0);
+            let generation = self.root.generation().wrapping_add(self.dust_changes);
             let mut needed = active;
             for (index, &(parent, _)) in keys.iter().enumerate().rev() {
                 if parent != handle && self.children.iter().enumerate().skip(index + 1)
@@ -1272,6 +1315,7 @@ impl DesktopPage {
                         &snapshot,
                         Prepared {
                             hosted: &hosts,
+                            dust: &dust,
                             grouped_media: self.root.exits.grouped(),
                             hosted_pictures: &self.root.slots,
                             hosted_samplings: &self.root.slot_samplings,
@@ -1293,6 +1337,7 @@ impl DesktopPage {
                         NativePage::omit(&mut self.root.reported, &snapshot, item.element, reason);
                     }
                 }
+                self.dust_count = dust.len();
                 self.active_children = shown;
                 self.last = (!self.presenter.awaits && !self.root.scenes.awaits()).then_some(stamp);
                 self.pending = self.presenter.scene.clone();

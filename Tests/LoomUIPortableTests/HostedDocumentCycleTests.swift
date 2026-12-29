@@ -111,7 +111,7 @@ final class HostedDocumentCycleTests: XCTestCase {
         private lazy var engine = LoomHostLayout(measurer: self)
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
             runtime.delegate = self
         }
 

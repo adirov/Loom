@@ -76,6 +76,25 @@ fn chosen(layout: &mut PageLayout, index: usize) -> Result<bool> {
 }
 
 impl Session<'_> {
+    pub(crate) fn hold_focused(&mut self, instance: Option<u32>) {
+        if let Some(at) = instance {
+            self.frame.focused = self.instances().get(at as usize).and_then(|item| {
+                if item.kind != Kind::TextField as u8 {
+                    return None;
+                }
+                let props = item.properties.slice(self.properties())?;
+                let action = props.iter().find(|p| p.key == 204)?.action?;
+                let mut locals = item.locals.slice(&self.frame.locals)?.to_vec();
+                locals.extend([Value::Bool(false), Value::Bool(false), Value::Bool(true)]);
+                Some(View { id: item.identity, leave: Some(action), locals })
+            });
+        }
+    }
+
+    pub(crate) fn discard_focused(&mut self) {
+        self.frame.focused = None;
+    }
+
     pub(crate) fn hold_hovered(&mut self, instance: Option<u32>, last: Point) {
         self.frame.hovered.now = instance.and_then(|at| {
             let item = self.instances().get(at as usize)?;
@@ -194,7 +213,7 @@ impl Session<'_> {
     }
 
     fn appearance_handlers(&mut self, layout: &mut PageLayout, mut open: impl FnMut(&Self, usize, crate::model::Frame) -> Option<std::sync::Arc<dyn crate::host::SceneHost>>) -> Result<bool> {
-        if !self.has_appearance || self.document.program.operations.is_empty() {
+        if !self.has_appearance || self.has_pending_changes() || self.document.program.operations.is_empty() {
             return Ok(false);
         }
         let check = (

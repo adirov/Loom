@@ -10,29 +10,28 @@ final class HitOrderTests: XCTestCase {
     }
 
     private struct Page {
-        let runtime: LoomRuntime
-        private let engine = LoomHostLayout(measurer: FixedTextMeasurer())
+        let session: LoomLayoutSession
 
         init(_ source: String, rightToLeft: Bool = false) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-            engine.rightToLeft = rightToLeft
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: FixedTextMeasurer(), trust: .app, visibleRowsOnly: true)
+            session.engine.rightToLeft = rightToLeft
             layout()
         }
 
         func layout() {
-            _ = runtime.flush()
-            engine.placePage(runtime, in: CGSize(width: 200, height: 200))
+            _ = session.runtime.flush()
+            session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
         }
 
         func rows(_ indices: Range<Int>) throws -> Element {
-            let list = try XCTUnwrap(runtime.lazyForEaches.first)
-            for index in indices { runtime.realize(list, row: index) }
+            let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
+            for index in indices { session.runtime.realize(list, row: index) }
             layout()
             return list
         }
 
         func set(_ name: String, _ value: Value) {
-            runtime.set(name, value)
+            session.runtime.set(name, value)
             layout()
         }
     }
@@ -102,7 +101,7 @@ final class HitOrderTests: XCTestCase {
         """)
         var order = LoomHitDepthOrder()
         func sorted() -> [String] {
-            let children = page.runtime.root.layoutChildren
+            let children = page.session.runtime.root.layoutChildren
             let first = order.sorted(children).map(\.style.id)
             XCTAssertEqual(order.sorted(children).map(\.style.id), first)
             return first
@@ -124,10 +123,10 @@ final class HitOrderTests: XCTestCase {
         ZStack { Rect().id("a").zIndex(front); Rect().id("b").zIndex(1); Rect().id("c").zIndex(1) }
         """)
         var order = LoomHitDepthOrder()
-        XCTAssertEqual(order.sorted(page.runtime.root.children).map(\.style.id), ["a", "b", "c"])
+        XCTAssertEqual(order.sorted(page.session.runtime.root.children).map(\.style.id), ["a", "b", "c"])
         page.set("front", .int(2))
-        XCTAssertEqual(order.sorted(page.runtime.root.children).map(\.style.id), ["b", "c", "a"])
+        XCTAssertEqual(order.sorted(page.session.runtime.root.children).map(\.style.id), ["b", "c", "a"])
         page.set("front", .int(0))
-        XCTAssertEqual(order.sorted(page.runtime.root.children).map(\.style.id), ["a", "b", "c"])
+        XCTAssertEqual(order.sorted(page.session.runtime.root.children).map(\.style.id), ["a", "b", "c"])
     }
 }

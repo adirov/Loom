@@ -30,7 +30,7 @@ pub use ink::{Ink, Outline};
 pub use layers::{Gradient, Look, Spread};
 pub use outline::{Cap, Element, Join, Pen, Point};
 pub use picture::{Clip, Page, bounds, coverage, draw};
-pub use round::{Round, round_coverage, round_coverage_below};
+pub use round::{EdgeWidth, Round, round_coverage, round_coverage_below};
 pub use runs::{Run, Runs, fill as polygon_coverage};
 pub use shape::Place;
 pub use strips::{share, workers};

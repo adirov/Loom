@@ -929,7 +929,7 @@ impl PageLayout {
         viewport: Size,
     ) -> Result<()> {
         self.show_rows(session, host, viewport)?;
-        if self.frames_only { return Ok(()); }
+        if self.frames_only || session.has_pending_changes() { return Ok(()); }
         for _ in 0..PUBLISHING_ROUNDS {
             if self.targets.is_empty() {
                 break;

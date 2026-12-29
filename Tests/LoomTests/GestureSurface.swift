@@ -32,7 +32,7 @@ class GestureSurface: LoomGestureHost {
         updateNow()
     }
 
-    var runtime: LoomRuntime { session.runtime }
+    private(set) lazy var runtime = session.runtime
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
         var inner = p

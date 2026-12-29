@@ -176,7 +176,7 @@ def fields(line):
 
 
 def differing(a, b, search):
-    return [(x, y) for x, y in zip(fields(a), fields(b)) if x != y and x.startswith(SEARCH) == search]
+    return [(x, y) for x, y in zip(fields(a), fields(b)) if x != y and (search is None or x.startswith(SEARCH) == search)]
 
 
 pairs = list(zip(answers["swift"], answers["rust"]))
@@ -184,9 +184,10 @@ differences = [index for index, (a, b) in enumerate(pairs) if differing(a, b, Fa
 searches = [index for index, (a, b) in enumerate(pairs) if differing(a, b, True)]
 pure = sum(1 for line in lines if line.startswith("P "))
 print(f"{len(lines) - pure} steps in {args.scripts} scripts and {pure} pure cases: {len(differences)} differ")
-print(f"search matches: {len(searches)} steps differ, because Foundation's case-insensitive search of exotic clusters (marks, joiners, some Greek and CJK next to them) is not ported (strict with --strict-search)")
-for index in differences[:8]:
+print(f"search matches: {len(searches)} steps differ (strict with --strict-search)")
+search_examples = searches[:8] if args.strict_search else []
+for index in sorted(set(differences[:8]).union(search_examples)):
     print(f"\nstep {index + 1}: {inputs[index][:200]}")
-    for a, b in differing(answers["swift"][index], answers["rust"][index], False):
+    for a, b in differing(*pairs[index], None if index in search_examples else False):
         print(f"  swift {a[:300]}\n  rust  {b[:300]}")
 sys.exit(1 if differences or (args.strict_search and searches) else 0)

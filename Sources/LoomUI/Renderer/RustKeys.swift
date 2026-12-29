@@ -9,7 +9,7 @@ extension Screen {
     private(set) static var pressesRustField = false
     static var composesInRust: Bool { rustTypist != nil && rustField.shown.marked != nil }
 
-    static var rustTypist: Screen? { rustTypingScreen.flatMap { $0.drawsRustPage && $0.hostedPage != nil ? $0 : nil } }
+    static var rustTypist: Screen? { rustTypingScreen.flatMap { ($0.drawsRustPage || $0.rustFieldElement?.style.secretField.isEmpty == false) && $0.hostedPage != nil ? $0 : nil } }
 
     func publishRustField() {
         guard Self.rustTypist === self else { rustDragWindow = nil; return }
@@ -98,14 +98,14 @@ extension Screen {
 
     private func shakeInRust(_ id: String, whole: Bool, _ page: UInt64) {
         let packet = LoomRustPacket(.list([.list([.int(1), .string(id), .bool(whole), .double(clock.now)])])).bytes
-        _ = try? loom_page_point_out(page, packet, packet.count).bytes()
+        if loom_page_point_out(page, packet, packet.count).state == LOOM_BRIDGE_DONE { _ = hostedPage?.readMotion() }
     }
 
     var rustCodeInput: (element: Element, field: RenderedField)? { Self.typesCode ? rustFieldElement.map { ($0, Self.rustField.shown) } : nil }
 
     var editorSession: UInt32? { Self.rustTypist === self && Self.rustField.identity != nil ? Self.rustField.shown.session : painter.field?.session }
     var rustFieldElement: Element? {
-        guard Self.rustTypist === self, let identity = Self.rustField.identity?.asList?[1].asInt,
+        guard Self.rustTypingScreen === self, let identity = Self.rustField.identity?.asList?[1].asInt,
               var answer = askRustField([.string("node")]), let node = answer.count() else { return nil }
         return hostedPage?.element(identity, Int32(truncatingIfNeeded: node))
     }

@@ -22,9 +22,3 @@ extension XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 }
-
-final class RuntimeSink: LoomRuntimeDelegate {
-    var onEmit: ((String, [Value]) -> Void)?
-    func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }
-    func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-}

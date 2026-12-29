@@ -16,7 +16,7 @@ final class AutomationInspectionPolicyTests: XCTestCase {
             TextField("Code", text: $pin).secure().id("field")
         }.id("container")
         """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomTestPage(document: document, trust: .app)
         try withExtendedLifetime(runtime) {
             let root = try XCTUnwrap(runtime.root)
             let label = root.children[2]

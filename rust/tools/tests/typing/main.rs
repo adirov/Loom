@@ -189,3 +189,31 @@ recorded! {
     keys_of_windows "typing-keys-windows" Windows;
     keys_of_linux "typing-keys-linux" Linux;
 }
+
+#[test]
+fn a_removed_field_reports_its_own_row_once() {
+    use loom_runtime::controls::batch::Input as PageInput;
+    let source = r#"state shown = true
+state name = ""
+VStack {
+    if shown {
+        for row in ["first", "second"] key row {
+            TextField("Name", text: $name).id(row).onFocus { emit("focus", row, focused) }
+        }
+    }
+    TextField("Other", text: $name).id("other").onFocus { emit("other", focused) }
+}"#;
+    let page = compile(&[Value::string(source)]);
+    let surface = Surface {
+        viewport: Size { width: 300., height: 200. },
+        ..Surface::default()
+    };
+    let mut screen = Screen::open(&page, surface);
+    let field = screen.named("second").unwrap();
+    screen.input(PageInput::Focus(Some(field)));
+    screen.step(&[PageEvent::Set(screen.slot("shown"), Input::Bool(false))]);
+    screen.wait(1.);
+    screen.wait(2.);
+    let calls: Vec<_> = screen.calls.into_iter().map(spoken).collect();
+    assert_eq!(calls, [r#"focus "second" true"#, r#"focus "second" false"#]);
+}

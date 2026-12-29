@@ -94,7 +94,7 @@ final class WindowReturnTests: XCTestCase {
 
     func testKeptTimersStopWhenTheViewIsReleased() throws {
         weak var released: LoomView?
-        var probe: LoomRuntime?
+        var probe: LoomListPublisher?
         try autoreleasepool {
             let view = try kept()
             released = view

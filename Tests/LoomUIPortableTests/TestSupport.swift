@@ -78,7 +78,7 @@ class PlainShaper: LoomTextShaper {
 }
 
 func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
-    let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+    let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
     return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
 }
 

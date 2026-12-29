@@ -6,8 +6,8 @@ import XCTest
 final class ModalContainerBindingTests: XCTestCase {
     func testReplacesByIdentityAndSkipsLookupDuringMorph() throws {
         let document = try LoomCompiler.compile(#"Rect().id("modal.container")"#)
-        let first = try XCTUnwrap(LoomRuntime(document: document).root)
-        let second = try XCTUnwrap(LoomRuntime(document: document).root)
+        let first = try XCTUnwrap(LoomTestPage(document: document).root)
+        let second = try XCTUnwrap(LoomTestPage(document: document).root)
         var binding = ModalContainerBinding()
         guard case .unchanged = binding.update(nil, isMorphing: false) else { return XCTFail() }
         XCTAssertFalse(binding.isPresented)
@@ -30,7 +30,7 @@ final class ModalContainerBindingTests: XCTestCase {
         var binding = ModalContainerBinding()
         weak var observed: Element?
         do {
-            let element = try XCTUnwrap(LoomRuntime(document: document).root)
+            let element = try XCTUnwrap(LoomTestPage(document: document).root)
             observed = element
             guard case .attach = binding.update(element, isMorphing: false) else { return XCTFail() }
         }

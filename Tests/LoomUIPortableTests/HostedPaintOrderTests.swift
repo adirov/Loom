@@ -7,7 +7,7 @@ final class HostedPaintOrderTests: XCTestCase {
     private final class View {}
 
     private func names(_ body: String, drawn: (Element) -> Bool = { _ in false }) throws -> [String] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(body), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(body), trust: .app)
         let root = try XCTUnwrap(runtime.root)
         let ranks = HostedPaintOrder(from: root, hosts: { $0.kind == .media }, isDrawn: drawn).ranks
         var found: [(Int, String)] = []

@@ -69,7 +69,7 @@ final class ImagePipelineTests: XCTestCase {
 
     func testImagePropsCompile() throws {
         let doc = try LoomCompiler.compile("Image(\"x\").frame(width: 20, height: 20).contentMode(\"fill\").crossfade()")
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        let rt = LoomTestPage(document: try Document(data: doc.encoded()))
         var image: Element? = rt.root.kind == .image ? rt.root : nil
         rt.root.forEachDescendant { if $0.kind == .image { image = $0 } }
         XCTAssertEqual(image?.style.contentMode, "fill")

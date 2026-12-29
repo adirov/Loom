@@ -41,30 +41,30 @@ final class LiveResizeStackTests: XCTestCase {
     }
 
     struct Page {
-        let runtime: LoomRuntime
-        let engine = LoomHostLayout(measurer: Fuzz.Measurer())
+        let session: LoomLayoutSession
+        var engine: LoomHostLayout { session.engine }
 
         init(rows: Int) throws {
             let document = try LoomCompiler.compile(LiveResizeStackTests.page)
-            runtime = LoomRuntime(document: document, initialState: ["rows": LiveResizeStackTests.rows(rows)])
+            session = LoomLayoutSession(document: document, state: ["rows": LiveResizeStackTests.rows(rows)], measurer: Fuzz.Measurer(), visibleRowsOnly: true)
         }
 
         var scroll: Element {
             var found: Element?
             func walk(_ e: Element) { if e.kind == .scroll, found == nil { found = e }; e.children.forEach(walk) }
-            walk(runtime.root)
+            walk(session.runtime.root)
             return found!
         }
 
         func layout(_ size: CGSize) {
-            _ = runtime.flush()
-            engine.placePage(runtime, in: size, realizedRowsOnly: true)
-            settle(runtime.root)
+            _ = session.runtime.flush()
+            engine.placePage(session.runtime, in: size, realizedRowsOnly: true)
+            settle(session.runtime.root)
         }
 
         func shot() -> Fuzz.Shot {
             var out = Fuzz.Shot()
-            Fuzz.shot(runtime.root, &out)
+            Fuzz.shot(session.runtime.root, &out)
             return out
         }
     }
@@ -102,7 +102,7 @@ final class LiveResizeStackTests: XCTestCase {
             ScrollView { Text("Header that wraps when the window gets narrow enough, and then the list moves down").padding(8); \(list) }
             """)
             for (first, last) in [(160, 600), (600, 160)] as [(CGFloat, CGFloat)] {
-                let runtime = LoomRuntime(document: document)
+                let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
                 for rows in runtime.lazyForEaches {
                     for index in 0..<rows.rowCount { XCTAssertNotNil(runtime.realize(rows, row: index)) }
                 }

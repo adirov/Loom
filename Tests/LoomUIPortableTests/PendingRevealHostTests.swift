@@ -24,14 +24,14 @@ final class PendingRevealHostTests: XCTestCase {
                 List(spacing: 0) { for n in range(rows) key n { Rect().frame(width: 200, height: 30).id("row-\(n)") } }
             }
             """#)
-            runtime = LoomRuntime(document: document, initialState: ["rows": .int(rows)])
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, initialState: ["rows": .int(rows)], trust: .untrusted))
             runtime.rowHeightHint = { _, _ in 30 }
             layout()
         }
 
         private func layout() {
             _ = runtime.flush()
-            engine.placePage(runtime, in: CGSize(width: 200, height: 100))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 100), realizedRowsOnly: true)
         }
 
         func set(_ name: String, _ value: Value) {

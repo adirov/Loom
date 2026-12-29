@@ -80,7 +80,7 @@ final class SecretFieldPortableTests: XCTestCase {
     }
 
     func testANewSecretReachesOnlyTheTextsThatShowIt() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             Text("").secretText("word").id("first")
             HStack {

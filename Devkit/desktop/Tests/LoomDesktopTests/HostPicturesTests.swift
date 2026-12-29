@@ -88,10 +88,10 @@ final class HostPicturesTests: XCTestCase {
         let inside = CGPoint(x: field.midX, y: field.midY)
         for kind in [LoomHostPictures.Pointer.move, .down, .up] { pictures.pointer(kind, at: inside) }
         _ = pictures.picture(scale: 1)
-        let screen = view.surface as? Screen
-        XCTAssertNotNil(screen?.painter.field, "the press gave the keyboard to the field")
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertEqual((screen.drawsRustPage ? screen.rustFieldElement : screen.painter.field?.element)?.style.id, "field", "the press gave the keyboard to the field")
         XCTAssertNotEqual(pictures.keyboardSession, 0, "the field was published")
-        XCTAssertEqual(screen?.painter.field?.session, pictures.keyboardSession)
+        XCTAssertEqual(screen.editorSession, pictures.keyboardSession)
         pictures.type("h\u{00E9}y")
         _ = pictures.picture(scale: 1)
         XCTAssertEqual(view.element(id: "shown")?.style.text, "h\u{00E9}y")

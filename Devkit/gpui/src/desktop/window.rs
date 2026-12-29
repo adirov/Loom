@@ -358,6 +358,39 @@ pub fn loom_host_page_child_ready(owner: u64, occurrence: u64) {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_word_specks(time: f64, x: f64, y: f64, w: f64, h: f64, births: f64, stream: u64, from: f64, until: f64, mut output: c_slice::Mut<'_, f64>) -> usize {
+    let word = loom_render::word_dust::HostedWord { rect: [x, y, w, h], births, stream, from, until };
+    let mut written = 0;
+    let mut slots = output.chunks_exact_mut(3);
+    let result = word.specks(time, |x, y, alpha| {
+        if let Some(slot) = slots.next() {
+            slot.copy_from_slice(&[x, y, alpha]);
+            written += 3;
+        }
+        Ok(())
+    });
+    if result.is_ok() { written } else { 0 }
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_dust_count(handle: u64) -> i32 {
+    #[cfg(feature = "capture")]
+    { RUST_PAGE.with_borrow(|pages| pages.dust_count(handle)).map_or(-1, |n| n as i32) }
+    #[cfg(not(feature = "capture"))]
+    { -1 }
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
+pub fn loom_host_page_dust(name: char_p::Ref<'_>, width: f64, height: f64, color: u32, time: f64,
+                           x: f64, y: f64, w: f64, h: f64, births: f64, stream: u64, from: f64, until: f64) -> bool {
+    let word = loom_render::word_dust::HostedWord { rect: [x, y, w, h], births, stream, from, until };
+    RUST_PAGE.with_borrow_mut(|pages| pages.dust(name.to_str(), [width, height], color, time, word))
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_child(name: char_p::Ref<'_>, handle: u64, background: u32) -> bool {
     RUST_PAGE.with_borrow_mut(|page| page.child(name.to_str(), handle, background))
 }

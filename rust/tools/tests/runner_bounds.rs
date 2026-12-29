@@ -238,6 +238,38 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_scrolled_pager_stays_between_its_pages() {
+    let summary = run_case(
+        "pager-between-pages",
+        r#"state page = 0
+state other = 0
+VStack {
+    Pager(selection: $page) {
+        Text("A").frame(width: 320, height: 80)
+        Text("B").frame(width: 320, height: 80)
+    }.frame(width: 320, height: 80).id("pager")
+    Rect().frame(width: 20 + other, height: 20)
+}
+"#,
+        r#"test "between two pages" {
+    scroll(240, id: "pager")
+    expect(element("pager").scrollOffset == 240)
+    scroll(to: 80, id: "pager")
+    expect(element("pager").scrollOffset == 80)
+    set(other: 5)
+    advance(1000)
+    expect(element("pager").scrollOffset == 80)
+    expect(page == 0)
+    set(page: 1)
+    advance(1000)
+    expect(element("pager").scrollOffset == 320)
+}
+"#,
+    );
+    assert_eq!(summary, "1 passed, 0 failed");
+}
+
+#[test]
 fn implicit_scroll_follows_the_chosen_view_that_fits() {
     let view = include_str!("../../../Tests/Fixtures/scroll-target-width.loom");
     for (width, id) in [(400, "narrow"), (600, "wide")] {

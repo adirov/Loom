@@ -43,7 +43,7 @@ final class HotUpdateTests: XCTestCase {
 
     func testRandomUpdatesLayOutLikeAFreshRuntime() throws {
         let doc = try LoomCompiler.compile(HotUpdateTests.source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted))
         let le = LoomHostLayout(measurer: M())
         let size = CGSize(width: 320, height: 600)
         le.placePage(rt, in: size)
@@ -61,7 +61,7 @@ final class HotUpdateTests: XCTestCase {
             clearAsRenderer(rt.root, keepChildrenTouched: step % 2 == 0)
             var state: [String: Value] = [:]
             for name in ["tick", "show", "hide", "items"] { state[name] = rt.value(of: name) }
-            let fresh = LoomRuntime(document: doc, initialState: state)
+            let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: state, trust: .untrusted))
             LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var a: [CGRect] = [], b: [CGRect] = []
             frames(rt.root, &a)
@@ -134,7 +134,7 @@ final class HotUpdateTests: XCTestCase {
         func list(_ ids: [Int], _ k: Int) -> Value {
             .list(ids.map { .record(["id": .int($0), "name": .string("n\($0)"), "done": .int($0 * 10 + k)]) })
         }
-        let rt = LoomRuntime(document: doc, initialState: ["items": list([1, 2, 3, 4], 0)])
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["items": list([1, 2, 3, 4], 0)], trust: .untrusted))
         let fe = rt.root.children[0]
         func rows() -> [ObjectIdentifier] { fe.children.map(ObjectIdentifier.init) }
         let steps: [[Int]] = [[1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 2, 3], [0, 1, 2, 3], [3, 2, 1, 0], [3, 2, 2, 1], [3, 2, 1, 2], [], [7, 8]]
@@ -144,7 +144,7 @@ final class HotUpdateTests: XCTestCase {
             rt.set("items", list(ids, k + 1))
             _ = rt.flush()
             XCTAssertEqual(fe.children.map { $0.key }, ids.map { .int($0) }, "step \(k)")
-            let fresh = LoomRuntime(document: doc, initialState: ["items": list(ids, k + 1)])
+            let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["items": list(ids, k + 1)], trust: .untrusted))
             XCTAssertEqual(texts(rt), texts(fresh), "step \(k)")
             var seen = Set<Value>()
             for row in fe.children where !seen.contains(row.key) {
@@ -175,7 +175,7 @@ final class HotUpdateTests: XCTestCase {
             HStack(alignment: .firstBaseline) { Text("p"); Text("q").padding(4) }
         }
         """)
-        let rt = LoomRuntime(document: doc)
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted))
         let size = CGSize(width: 300, height: 400)
         let le = LoomHostLayout(measurer: M())
         le.placePage(rt, in: size)
@@ -183,7 +183,7 @@ final class HotUpdateTests: XCTestCase {
             rt.set("a", .string(a))
             rt.set("b", .string(b))
             if rt.flush().needsLayout { le.placePage(rt, in: size) }
-            let fresh = LoomRuntime(document: doc, initialState: ["a": .string(a), "b": .string(b)])
+            let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["a": .string(a), "b": .string(b)], trust: .untrusted))
             LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var x: [CGRect] = [], y: [CGRect] = []
             frames(rt.root, &x)
@@ -218,7 +218,7 @@ final class HotUpdateTests: XCTestCase {
         }
         """)
         let m = Counting()
-        let rt = LoomRuntime(document: doc)
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted))
         let le = LoomHostLayout(measurer: m)
         let size = CGSize(width: 260, height: 600)
         le.placePage(rt, in: size)
@@ -227,7 +227,7 @@ final class HotUpdateTests: XCTestCase {
             m.calls = 0
             if rt.flush().needsLayout { le.placePage(rt, in: size) }
             XCTAssertLessThanOrEqual(m.calls, 20 * 10, "tick \\(t)")
-            let fresh = LoomRuntime(document: doc, initialState: ["tick": .int(t)])
+            let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["tick": .int(t)], trust: .untrusted))
             LoomHostLayout(measurer: M()).placePage(fresh, in: size)
             var a: [CGRect] = [], b: [CGRect] = []
             frames(rt.root, &a)

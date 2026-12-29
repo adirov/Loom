@@ -6,7 +6,7 @@ use crate::{
     picture_layer::{CornerClip, PictureLayer},
     runtime::{Display, RuntimeFrame, packed},
 };
-use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage, round_coverage_below};
+use loom_pixels::{Area, Outline, Place, Round, polygon_coverage, round_coverage};
 
 mod blend;
 mod blur;
@@ -22,6 +22,7 @@ mod text;
 mod vector;
 pub use vector::{vector_pixels, vector_pixels_stroked};
 pub use pictures::{Bitmap, PictureSource};
+pub use loom_pixels::EdgeWidth;
 pub use text::{Glyph, GlyphMask, GlyphPicture, GlyphSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -410,7 +411,7 @@ impl<'a> Painter<'a> {
             for (i, &radius) in radii.iter().enumerate() {
                 if radius > 0. && !radii[..i].contains(&radius) {
                     let corners = radii.map(|r| r == radius);
-                    group.keep_corners(
+                    group.keep_corners_with(
                         CornerClip {
                             frame: mask.rect.points(1.),
                             radius,
@@ -418,6 +419,7 @@ impl<'a> Painter<'a> {
                             smooth: mask.smooth,
                         },
                         Affine::IDENTITY,
+                        self.edge_width(),
                     )?;
                 }
             }
@@ -459,6 +461,10 @@ impl<'a> Painter<'a> {
             })
     }
 
+    fn edge_width(&self) -> EdgeWidth {
+        self.pictures.map_or(EdgeWidth::Fixed, PictureSource::edge_width)
+    }
+
     fn shape(&self, shape: BoxShape) -> Result<RoundedRect, PaintError> {
         let shape = RoundedRect::pixels(shape, self.scale);
         if !crate::list::frame_ok(shape.rect.points(1.)) {
@@ -492,6 +498,7 @@ impl<'a> Painter<'a> {
         }
         let frame = shape.rect.points(1.);
         let middle = [frame.x + frame.width / 2., frame.y + frame.height / 2.];
+        let edge = self.edge_width();
         let width = (f64::from(quad.border) * self.scale - 0.5).ceil().max(1.);
         let paint = |image: &mut PictureLayer, part: Edges, radius: f64| {
             if !part.positive() {
@@ -527,14 +534,14 @@ impl<'a> Painter<'a> {
             let canvas = image.ink().canvas_mut();
             if quad.color & 255 != 0 {
                 let coverage = if is_bordered {
-                    round_coverage_below(&area, &inverse, &outer, &inner, line[3])
+                    edge.coverage_below(&area, &inverse, &outer, &inner, line[3])
                 } else {
-                    round_coverage(&area, &inverse, &outer, None)
+                    edge.coverage(&area, &inverse, &outer, None)
                 };
                 canvas.fill(bgra(quad.color), &coverage);
             }
             if is_bordered {
-                canvas.fill(line, &round_coverage(&area, &inverse, &outer, Some(&inner)));
+                canvas.fill(line, &edge.coverage(&area, &inverse, &outer, Some(&inner)));
             }
         };
         let [tl, tr, br, bl] = shape.radii;

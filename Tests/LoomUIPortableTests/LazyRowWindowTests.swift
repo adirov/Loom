@@ -4,15 +4,15 @@ import LoomCompiler
 import XCTest
 
 final class LazyRowWindowTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
 
     private func list(_ source: String, without removed: [Int] = []) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        for index in 0..<list.rowCount { runtime.realize(list, row: index) }
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
-        for index in removed { runtime.unrealize(list, row: index) }
+        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
+        for index in removed { session.runtime.unrealize(list, row: index) }
         return list
     }
 
@@ -36,11 +36,11 @@ final class LazyRowWindowTests: XCTestCase {
         for index in 0..<list.rowCount { strip(index)?.scrollPosition = 40 }
         let far = try XCTUnwrap(stale(list, 4000, 4200, limit: .max))
         XCTAssertEqual(Set(0..<300).subtracting(far), Set(167..<243), "the shown rows and the 64 nearest to them")
-        for index in far { runtime.unrealize(list, row: index) }
+        for index in far { session.runtime.unrealize(list, row: index) }
         XCTAssertEqual(strips(), Array(167..<243))
-        runtime.set("rows", .list((1000..<1200).map { .int($0) } + [.int(170)]))
-        _ = runtime.flush()
-        for index in 0..<list.rowCount { runtime.realize(list, row: index) }
+        session.runtime.set("rows", .list((1000..<1200).map { .int($0) } + [.int(170)]))
+        _ = session.runtime.flush()
+        for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
         XCTAssertEqual(strips(), [200], "only the row that is still there keeps its place")
     }
 

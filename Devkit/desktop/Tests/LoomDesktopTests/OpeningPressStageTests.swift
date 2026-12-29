@@ -451,7 +451,7 @@ final class OpeningPressStageTests: LayerWindowTestCase {
             try open(list)
             let start = try center("opener", of: view)
             down(start)
-            XCTAssertEqual(try painter().reorder == nil, opens)
+            XCTAssertEqual([try painter().reorder != nil, try XCTUnwrap((view.surface as? Screen)?.hostedPage).hasRow], [!opens, !opens])
             settle()
             XCTAssertEqual(events, opens ? ["open"] : ["open", "hold"])
             up(start)

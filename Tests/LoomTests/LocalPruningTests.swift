@@ -7,7 +7,8 @@ final class LocalPruningTests: XCTestCase {
         .record(["id": .int(1), "title": .string(title), "secret": .string(secret), "tags": .list([.string("one"), .string("two")])])
     }
 
-    private func tapAll(_ runtime: LoomRuntime) -> String {
+    private func tapAll(_ session: LoomLayoutSession) -> String {
+        let runtime = session.runtime
         var targets: [Element] = []
         runtime.root.forEachDescendant { if $0.style.id.hasPrefix("tap") { targets.append($0) } }
         var seen: [String] = []
@@ -43,14 +44,14 @@ final class LocalPruningTests: XCTestCase {
                         let session = LoomLayoutSession(document: document, state: ["rows": .list([row("Alpha", "old")])], measurer: FixedMeasurer(), trust: trust, visibleRowsOnly: true)
                         let runtime = session.runtime
                         _ = session.layout(in: CGSize(width: 500, height: 1000))
-                        XCTAssertTrue(tapAll(runtime).contains("old"), body)
+                        XCTAssertTrue(tapAll(session).contains("old"), body)
                         if whole {
                             runtime.set("rows", .list([row("Alpha", "new")]))
                         } else {
                             XCTAssertTrue(runtime.applyListOps("rows", [.patch(key: .int(1), fields: ["secret": .string("new")], at: 0)]))
                         }
                         _ = session.layout(in: CGSize(width: 500, height: 1000))
-                        let after = tapAll(runtime)
+                        let after = tapAll(session)
                         XCTAssertFalse(after.contains("old"), "\(body) lazy \(lazy) whole \(whole): \(after)")
                         XCTAssertTrue(after.contains("new"), "\(body) lazy \(lazy) whole \(whole): \(after)")
                     }

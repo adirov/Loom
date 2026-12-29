@@ -5,10 +5,8 @@ import XCTest
 @testable import LoomUI
 
 final class InteractionRulesTests: XCTestCase {
-    private func runtime(_ source: String) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app)
-        _ = runtime.flush()
-        return runtime
+    private func runtime(_ source: String) throws -> LoomTestPage {
+        LoomTestPage(document: try LoomCompiler.compile(source, trust: .app), trust: .app)
     }
 
     func testAHiddenOrTransparentProxyHoldsItsElement() {

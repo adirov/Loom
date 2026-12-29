@@ -353,7 +353,6 @@ public final class Painter {
         followPresented()
         (showsGuarded, isGuarded) = (false, false)
         if !beganAhead { strips.removeAll(keepingCapacity: true) }
-        presses.removeSettled(at: time)
         fades.update(pressed: pressLook, at: time)
         ripples.removeSettled(at: time)
         shakes.removeSettled(at: time)

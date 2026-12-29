@@ -83,7 +83,7 @@ final class ImageSourceCrossfadeTests: XCTestCase {
 
     func testCrossfadeArguments() throws {
         func style(_ modifier: String) throws -> (Double, Bool) {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("Image(\"a\")\(modifier)"))
+            let runtime = LoomTestPage(document: try LoomCompiler.compile("Image(\"a\")\(modifier)"))
             let style = try XCTUnwrap(runtime.root.children.first ?? runtime.root).style
             return (style.crossfade, style.crossfadesHosted)
         }

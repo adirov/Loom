@@ -4,7 +4,7 @@ import LoomGeometry
 import XCTest
 
 final class LazyRowRecycleAppearanceTests: XCTestCase {
-    private func open(_ source: String, height: CGFloat = 200) throws -> (LoomRuntime, () -> Element) {
+    private func open(_ source: String, height: CGFloat = 200) throws -> (LoomListPublisher, () -> Element) {
         let items = (0..<200).map { Value.record(["id": .int($0)]) }
         let session = LoomLayoutSession(document: try LoomCompiler.compile(source), state: ["items": .list(items)], measurer: FixedMeasurer(), trust: .app, visibleRowsOnly: true)
         return (session.runtime, {

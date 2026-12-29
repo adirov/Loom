@@ -164,6 +164,7 @@ struct Shown<'a> {
     session: Session<'a>,
     scene: Scene,
     size: Size,
+    grid: Grid,
     calm: bool,
 }
 
@@ -175,7 +176,7 @@ impl<'a> Shown<'a> {
         let session = Session::open(document, Trust::App).unwrap();
         let mut scene = Scene::default();
         scene.skip_keep = skip_keep;
-        Self { page, session, scene, size: Size { width: 420.0, height: 480.0 }, calm: false }
+        Self { page, session, scene, size: Size { width: 420.0, height: 480.0 }, grid: Grid::default(), calm: false }
     }
 
     fn wheel(&mut self, by: f64) {
@@ -191,7 +192,7 @@ impl<'a> Shown<'a> {
     fn draw(&mut self, time: f64) {
         self.session.show(&mut self.page, &mut FractionalLines, self.size).unwrap();
         let stage = Stage { reduces_motion: self.calm, ..Stage::at(time) };
-        self.page.scene_at(stage, self.size, Grid::default(), &mut self.scene);
+        self.page.scene_at(stage, self.size, self.grid, &mut self.scene);
         assert!(self.scene.is_complete());
     }
 }
@@ -460,4 +461,247 @@ fn a_blur_touching_the_clip_has_no_ink_inside() {
             }
         }
     }
+}
+
+const OFFSET_ROWS_PAGE: &str = concat!(
+    "4c4f4f4d09002c00056974656d73067069636b656402647802647905676c696465067475726e6564067a6f6f6d656406736b",
+    "657765640674696c746564046d6f7265066d61736b6564046461792005616e696d2003696e20046f75742005736b65772001",
+    "790576616c756504617869730b7065727370656374697665026d2004636172640773757266616365046d7367200a746f704c",
+    "656164696e670b6e756d657269635465787406616363656e74086475726174696f6e076f7061636974790672657065617405",
+    "626c61636b07636f6e74656e740570686f746f08696e66696e6974790a6261636b67726f756e6405736869667405736c6964",
+    "65047370696e047a6f6f6d04736b65770474696c740462756d70047665696c01031c1d1e000b010630030003020304030603",
+    "08030a030c030e03100312031403160318031a031c031e03200322032403260328032a032c032e0330033203340336033803",
+    "3a033c033e03400342034403460348034a034c034e03500352035403560358035a035c035e02030103031404030805030006",
+    "03000703000803000903000a03000b01001d0101000102000300050c02000a020101040300050d02000a020300050e02000a",
+    "02010105070106000302060508060004000000000000f43f07070003020300050f02000a020300051002000a020d01070003",
+    "020605080c0003020003000004000000000000d03f0003020003000003000b06070d0000040108000511000390030c031213",
+    "140801010200060508060109070702000a010300051502000a0205010a080400032007050003300902000003040604000300",
+    "0605080800051607090005170701010200060508060102070700031407010102000605080601030707000308030005180200",
+    "0a0209010102000605080801020003100600070900032409010102000605080801030003080600070900031005020000030c",
+    "060400030a060505020000030c0604000308060505020000030c060400030606050502000003180604000300060501020101",
+    "0202030109000302060002010a0500080300010100021900031a01000401010005010100060101000701010008010100091b",
+    "01000a1c2d110006110005160a000398020b00032c130003102c0003182d000304000300030001022c0003282d0003080002",
+    "0004020005190a000388040b0003388800020200011300000102110007110005160a0003e8020b000338130003102c01032d",
+    "0003082b00049a9999999999c93f000300030001042c0003202d00031000020003020005190a000388040b00034c02040513",
+    "00000106030001000105000100022c0003082d00030401080100022f01062e01070109030001000108000100022f01062e01",
+    "07010b0100022c0003a0012d000308010c030001000109000100042c0003c0022d00030854010a4e010b010e020003020005",
+    "190a000388040b00034c030a0d0f1300000110110006110005170a0003b8030b00033c130003102c0003102d000308000300",
+    "0500010c9500051a2b00049a9999999999c93f2c00031c2d000310001100061100051b0a00031c0b00031c48000800049a99",
+    "99999999e93f0603030204333333333333d33f0302022c0003a0012d0003140003000100010d000100000115120003110005",
+    "1f0a010e0b0003200002000161000201170200034f0005202c0003dc012d0003100216180400061d0005210a00031c0b0003",
+    "1c0204022c0003d4022d00031400020003020005190a000388040b00034c05121314191a130000011b11000611010f0a0003",
+    "b8030b00033c130003142c01102d0111000300030001122c01132d0114001100061100051b0a0003380b000320130003102c",
+    "0003fc022d00031400020003020005190a000388040b00034c031d1e1f13000001200f0001260115021c2113000001220f00",
+    "0126011602112313000001240f000126011702072513000001260f000126011802032710000227010028010101280d000101",
+    "00030001290c00020d0005220f000522012a0000020100030011000523012b2c082403002501012601022701032801042901",
+    "052a00062b000700070000",
+);
+
+#[test]
+fn offset_rows_are_kept_while_scrolling_and_match_fresh() {
+    let bytes = hex_bytes(OFFSET_ROWS_PAGE);
+    for (density, whole, frac) in [(1.0, 40.0, 13.3), (1.25, 40.0, 1.0), (1.5, 40.0, 1.0)] {
+        let mut kept = Shown::open(&bytes, false);
+        let mut fresh = Shown::open(&bytes, true);
+        let grid = Grid { factor: 1.0, backing: density };
+        for shown in [&mut kept, &mut fresh] {
+            shown.grid = grid;
+            shown.page.set_native_loops(true);
+            shown.draw(0.0);
+        }
+        let mut time = 0.0;
+        let mut kept_on_whole = 0usize;
+        let mut cmds_on_whole = 0usize;
+        for step in 0..6 {
+            time += FRAME;
+            let dy = if step % 2 == 0 { whole } else { -whole * 0.5 };
+            for shown in [&mut kept, &mut fresh] {
+                shown.wheel(dy);
+                shown.draw(time);
+            }
+            assert_eq!(fresh.scene.kept_commands(), 0);
+            assert_scenes_match(&kept.scene, &fresh.scene, &format!("density {density} whole {step}"));
+            kept_on_whole += kept.scene.kept_commands();
+            cmds_on_whole += kept.scene.commands.len();
+        }
+        assert!(
+            kept_on_whole * 3 > cmds_on_whole,
+            "density {density}: expected >33% kept on offset scroll, got {kept_on_whole} of {cmds_on_whole}"
+        );
+        time += FRAME;
+        for shown in [&mut kept, &mut fresh] {
+            shown.wheel(frac);
+            shown.draw(time);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("density {density} frac"));
+    }
+
+    let mut kept = Shown::open(&bytes, false);
+    let mut fresh = Shown::open(&bytes, true);
+    for shown in [&mut kept, &mut fresh] {
+        shown.page.set_native_loops(true);
+        shown.draw(0.0);
+    }
+    let mut time = 0.0;
+    let steps: Vec<(&str, f64, Option<(&str, Vec<Input<'static>>)>, Option<bool>)> = vec![
+        ("scroll-base", 60.0, None, None),
+        ("set-offset", 20.0, Some(("shift", vec![Input::Int(2), Input::Int(28), Input::Int(9)])), None),
+        ("after-set", 20.0, None, None),
+        ("anim-start", 20.0, Some(("slide", vec![Input::Int(24)])), None),
+        ("anim-mid", 20.0, None, None),
+        ("anim-end", 20.0, None, None),
+        ("rotate-on", 0.0, Some(("spin", vec![Input::Int(12)])), None),
+        ("rotate-scroll", 20.0, None, None),
+        ("scale-on", 0.0, Some(("zoom", vec![Input::Int(1)])), None),
+        ("scale-scroll", 20.0, None, None),
+        ("skew-on", 0.0, Some(("skew", vec![Input::Int(1)])), None),
+        ("skew-scroll", 20.0, None, None),
+        ("tilt-on", 0.0, Some(("tilt", vec![Input::Int(25)])), None),
+        ("tilt-scroll", 20.0, None, None),
+        ("clear-tilt", 0.0, Some(("tilt", vec![Input::Int(0)])), None),
+        ("clear-skew", 0.0, Some(("skew", vec![Input::Int(0)])), None),
+        ("clear-zoom", 0.0, Some(("zoom", vec![Input::Int(0)])), None),
+        ("clear-spin", 0.0, Some(("spin", vec![Input::Int(0)])), None),
+        ("swap-and-scroll", 20.0, Some(("bump", vec![])), None),
+        ("mask-and-scroll", 20.0, Some(("veil", vec![])), None),
+        ("rtl-on", 0.0, None, Some(true)),
+        ("rtl-scroll", 20.0, None, None),
+        ("ltr-restore", 0.0, None, Some(false)),
+        ("ltr-scroll", 20.0, None, None),
+    ];
+    for (label, dy, event, rtl) in steps {
+        time += if label == "anim-end" { 0.5 } else { FRAME };
+        for shown in [&mut kept, &mut fresh] {
+            if let Some(is_rtl) = rtl {
+                shown.page.layout.right_to_left = is_rtl;
+            }
+            if let Some((name, ref args)) = event {
+                shown.session.step(&[Event::Handler(name, args)]).unwrap();
+            }
+            if dy != 0.0 {
+                shown.wheel(dy);
+            }
+            shown.draw(time);
+        }
+        assert_scenes_match(&kept.scene, &fresh.scene, label);
+        if label == "rotate-scroll" || label == "scale-scroll" {
+            let distorted: Vec<u32> = fresh
+                .scene
+                .visited
+                .iter()
+                .copied()
+                .filter(|&e| {
+                    fresh
+                        .page
+                        .poses
+                        .get(&e)
+                        .is_some_and(|p| p.rotation != 0.0 || p.scale != [1.0; 3])
+                })
+                .collect();
+            assert!(!distorted.is_empty(), "{label}: expected distorted elements");
+            for e in distorted {
+                assert!(kept.scene.visited.contains(&e), "{label}: distorted element {e} must not be kept");
+            }
+        }
+        if label == "rtl-scroll" {
+            let flipped: Vec<u32> = fresh
+                .scene
+                .visited
+                .iter()
+                .copied()
+                .filter(|&e| fresh.page.poses.get(&e).is_some_and(|p| p.flips))
+                .collect();
+            assert!(!flipped.is_empty(), "rtl-scroll: expected flipped elements");
+            for e in flipped {
+                assert!(kept.scene.visited.contains(&e), "rtl-scroll: flipped element {e} must not be kept");
+            }
+        }
+    }
+}
+
+#[test]
+fn random_offset_scrolls_and_updates_match_fresh() {
+    let bytes = hex_bytes(OFFSET_ROWS_PAGE);
+    let mut kept = Shown::open(&bytes, false);
+    let mut fresh = Shown::open(&bytes, true);
+    let densities = [1.0, 1.25, 1.5, 2.0];
+    let whole_deltas = [120.0, -80.0, 40.0, -40.0, 20.0, -20.0, 12.0, -12.0];
+    let frac_deltas = [37.3, -51.7, 1.0, -1.0, 0.8, -13.3, 24.9, -19.1];
+    let mut time = 0.0;
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |limit: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % limit
+    };
+    let mut last = (0u64, Vec::new());
+    let mut scroll_kept = 0usize;
+    let mut scroll_cmds = 0usize;
+    for round in 0..2000 {
+        time += FRAME;
+        let choice = next(20);
+        let arg0 = next(48) as i64;
+        let arg1 = (next(30) as i64) - 10;
+        let arg2 = (next(16) as i64) - 4;
+        let density_pick = densities[next(densities.len() as u64) as usize];
+        let is_whole_scroll = choice < 8;
+        for shown in [&mut kept, &mut fresh] {
+            match choice {
+                0..=7 => shown.wheel(whole_deltas[choice as usize]),
+                8..=11 => shown.wheel(frac_deltas[(choice - 8) as usize + (round % 2) * 4]),
+                12 => {
+                    shown.session.step(&[Event::Handler("shift", &[Input::Int(arg0), Input::Int(arg1), Input::Int(arg2)])]).unwrap();
+                    if round % 2 == 0 {
+                        shown.wheel(whole_deltas[round % whole_deltas.len()]);
+                    }
+                }
+                13 => {
+                    shown.session.step(&[Event::Handler("slide", &[Input::Int((round % 5) as i64 * 8)])]).unwrap();
+                }
+                14 => {
+                    let angle = if round % 3 == 0 { 12 } else { 0 };
+                    shown.session.step(&[Event::Handler("spin", &[Input::Int(angle)])]).unwrap();
+                }
+                15 => {
+                    let zoom = i64::from(round % 3 == 0);
+                    shown.session.step(&[Event::Handler("zoom", &[Input::Int(zoom)])]).unwrap();
+                }
+                16 => {
+                    shown.session.step(&[Event::Handler("bump", &[])]).unwrap();
+                }
+                17 => {
+                    shown.session.step(&[Event::Handler("veil", &[])]).unwrap();
+                }
+                18 => {
+                    shown.grid = Grid { factor: 1.0, backing: density_pick };
+                }
+                _ => {
+                    match round % 4 {
+                        0 => shown.page.wear(Theme::standard(round % 8 == 0), &shown.session).unwrap(),
+                        1 => shown.page.set_native_loops(round % 8 == 1),
+                        2 => shown.size.height = 420.0 + (round % 3) as f64 * 60.0,
+                        _ => shown.page.layout.right_to_left = round % 8 == 3,
+                    }
+                }
+            }
+            shown.draw(time);
+        }
+        assert_eq!(fresh.scene.kept_commands(), 0);
+        assert_scenes_match(&kept.scene, &fresh.scene, &format!("offset round {round} choice {choice}"));
+        let ranges = kept.scene.kept_since(last.0);
+        for (range, at) in ranges.iter().flat_map(|range| (0..range.count).map(move |at| (range, at))) {
+            let [now, before] = [kept.scene.commands[(range.first + at) as usize], last.1[(range.before + at) as usize]];
+            assert_eq!((now.element, now.instance), (before.element, before.instance));
+            assert_eq!(std::mem::discriminant(&now.step), std::mem::discriminant(&before.step));
+        }
+        assert!(ranges.is_sorted_by(|a, b| a.first + a.count <= b.first));
+        last = (kept.scene.turn(), kept.scene.commands.clone());
+        if is_whole_scroll {
+            scroll_kept += kept.scene.kept_commands();
+            scroll_cmds += kept.scene.commands.len();
+        }
+    }
+    assert!(
+        scroll_kept * 4 > scroll_cmds,
+        "expected >25% kept across 2000 random offset steps, got {scroll_kept} of {scroll_cmds}"
+    );
 }

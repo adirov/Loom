@@ -4,10 +4,10 @@ import XCTest
 @testable import LoomUI
 
 final class RevealAlignmentTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
 
     private func rows(_ height: Int = 30, insets: String = "") throws -> (scroll: Element, rows: [Element]) {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        session = LoomLayoutSession(document: try LoomCompiler.compile("""
         state gone = -1
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 40)
@@ -15,16 +15,16 @@ final class RevealAlignmentTests: XCTestCase {
                 VStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 200, height: \(height)).hidden(n == gone) } }
             }\(insets).frame(height: 100)
         }
-        """))
+        """), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
         layout()
-        let scroll = try XCTUnwrap(runtime.root.children.last)
+        let scroll = try XCTUnwrap(session.runtime.root.children.last)
         XCTAssertEqual(scroll.frame, CGRect(x: 0, y: 40, width: 200, height: 100))
         return (scroll, try XCTUnwrap(scroll.layoutChildren.first).layoutChildren)
     }
 
     private func layout() {
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 140))
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 140))
     }
 
     private func alignment(_ row: Element, in scroll: Element, _ edge: LoomRevealEdge, previous: Element? = nil, presented: CGFloat? = nil) -> LoomMinimalRevealAlignment {
@@ -40,7 +40,7 @@ final class RevealAlignmentTests: XCTestCase {
         XCTAssertEqual(hidden(rows, by: scroll), Array(3..<20))
         scroll.scrollOffset.y = 20
         XCTAssertEqual(hidden(rows, by: scroll), [0] + Array(4..<20))
-        runtime.set("gone", 9)
+        session.runtime.set("gone", 9)
         layout()
         XCTAssertEqual(hidden(rows, by: scroll), [0] + Array(4..<20).filter { $0 != 9 })
         XCTAssertNil(LoomMinimalRevealAlignment.scroll(hiding: scroll))

@@ -392,7 +392,8 @@ pub struct PageLayout {
     serial: u64,
     pub(crate) paints: Vec<Paint>,
     pub(crate) raised: usize,
-    blend_paths: Option<std::sync::Arc<[bool]>>,
+    blend_paths: Option<std::sync::Arc<[crate::document::BlendPath]>>,
+    pub(crate) lists_children: bool,
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) scene_turn: u64,
@@ -595,6 +596,7 @@ impl Default for PageLayout {
             paints: Vec::new(),
             raised: 0,
             blend_paths: None,
+            lists_children: true,
             reaches: Vec::new(),
             effects: EffectTable::default(),
             chart_widths: [0.; 8],
@@ -1594,10 +1596,18 @@ impl PageLayout {
         self.bound[element as usize].instance
     }
 
+    fn blend_path(&self, element: u32) -> Option<&crate::document::BlendPath> {
+        let paths = self.blend_paths.as_deref()?;
+        if paths.is_empty() { return None; }
+        paths.get(self.bound.get(element as usize)?.node as usize)
+    }
+
     pub fn contains_blend(&self, element: u32) -> bool {
-        self.bound.get(element as usize)
-            .and_then(|bound| self.blend_paths.as_deref()?.get(bound.node as usize))
-            .copied().unwrap_or(false)
+        self.blend_path(element).is_some_and(|path| path.blends)
+    }
+
+    pub(crate) fn lists_children(&self, element: u32) -> bool {
+        self.lists_children && !self.blend_path(element).is_some_and(|path| path.holds_cut)
     }
 
     pub(super) fn node(&self, element: u32) -> u32 {

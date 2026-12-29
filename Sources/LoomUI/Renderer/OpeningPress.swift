@@ -8,6 +8,7 @@ extension Screen {
     }
 
     public func openingPressDidPresent() {
+        _ = hostedPage?.readMotion()
         cancelLongPress()
         cancelReorder()
     }

@@ -5,7 +5,7 @@ import XCTest
 
 final class RevealMenuPolicyTests: XCTestCase {
     func testFlashPlacement() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         ScrollView {
             VStack {
                 Rect()

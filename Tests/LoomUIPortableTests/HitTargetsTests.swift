@@ -10,7 +10,7 @@ final class HitTargetsTests: XCTestCase {
         var asked = 0
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .app))
             _ = runtime.flush()
         }
 
@@ -24,8 +24,7 @@ final class HitTargetsTests: XCTestCase {
     }
 
     private func element(_ source: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state v = 0.5\nstate on = false\nstate pick = 0\nVStack { \(source) }"), trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state v = 0.5\nstate on = false\nstate pick = 0\nVStack { \(source) }"), trust: .app)
         return try XCTUnwrap(runtime.root.children.first)
     }
 

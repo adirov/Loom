@@ -87,7 +87,7 @@ final class RowMotionLayersTests: XCTestCase {
     }
 
     func testARowCollectsItsTopmostLayersAndTheHostedOnesOutsideThem() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             VStack { Rect().id("inside") Rect().id("lifted") }.id("card")
             Rect().id("hidden")

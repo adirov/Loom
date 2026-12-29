@@ -16,7 +16,7 @@ final class DocumentModalSlotTests: XCTestCase {
     }
 
     func testBatchOnlyReportsChanges() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state hit = 0\nRect().onTap { hit = 1 }"))
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("state hit = 0\nRect().onTap { hit = 1 }"), trust: .untrusted))
         XCTAssertTrue(LoomDocumentModal.apply(["hit": .int(2)], to: runtime))
         XCTAssertFalse(LoomDocumentModal.apply(["hit": .int(2)], to: runtime))
     }

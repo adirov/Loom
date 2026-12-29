@@ -22,7 +22,7 @@ final class DocumentTokenStateTests: XCTestCase {
 
     func testOnlyAChangeOfTheTokenSlotMakesTheThemeStale() throws {
         let document = try compiled("palette", "\"day\"")
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         var tokens = LoomDocumentTokenState(document: document, initialState: [:])
         XCTAssertFalse(tokens.isStale(in: runtime))
         runtime.set("other", .string("y"))
@@ -36,7 +36,7 @@ final class DocumentTokenStateTests: XCTestCase {
 
     func testADocumentWithoutATokenSlotIsNeverStale() throws {
         let document = try compiled(nil, "\"day\"")
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         var tokens = LoomDocumentTokenState(document: document, initialState: ["palette": .string("night")])
         XCTAssertNil(tokens.value)
         XCTAssertFalse(tokens.isStale(in: runtime))
@@ -47,7 +47,7 @@ final class DocumentTokenStateTests: XCTestCase {
     func testAReplacedDocumentIsComparedWithTheTokensThatAreApplied() throws {
         let first = try compiled("palette", "\"day\""), next = try compiled("other")
         var tokens = LoomDocumentTokenState(document: first, initialState: [:])
-        let runtime = LoomRuntime(document: next)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: next, trust: .untrusted))
         tokens.follow(next)
         XCTAssertEqual(tokens.value, .string("day"))
         XCTAssertTrue(tokens.isStale(in: runtime))

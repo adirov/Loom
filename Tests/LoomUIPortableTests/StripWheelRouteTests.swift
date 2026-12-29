@@ -8,7 +8,7 @@ final class StripWheelRouteTests: XCTestCase {
     private var released: [InputEventStub] = []
 
     private func page(_ source: String, rightToLeft: Bool = false) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source)), engine = LoomHostLayout(measurer: ZeroTextMeasurer())
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted)), engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         engine.rightToLeft = rightToLeft
         engine.placePage(runtime, in: CGSize(width: 200, height: 200))
         return runtime.root

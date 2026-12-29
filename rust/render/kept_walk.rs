@@ -187,7 +187,7 @@ impl Painter<'_> {
         let origin = <[f64; 2]>::from(t.apply(x, y));
         let Some((clip, scale)) = stage(|s| Some((*s.clips.last()?, f64::from(s.scale)))) else { return Ok(None) };
         let resources = self.frame.resources;
-        if !(resources.hosted_pages().is_empty() && resources.hosted_pictures().is_empty())
+        if !(resources.hosted_pages().is_empty() && resources.hosted_pictures().is_empty() && resources.dust_layers().is_empty())
             && commands.iter().any(|command| self.frame.has_hosted_content(command.instance))
         {
             return Ok(None);

@@ -670,6 +670,13 @@ pub(super) fn draw(
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),
         }
     }
+    if let Some(dust) = resources.hosted_dust(layer.instance) {
+        let count = dust.count()?;
+        batch.spend(count)?;
+        return batch.plain_quads(exact.unwrap_or(Affine::IDENTITY), opacity, count, |quads| {
+            dust.draw(layer.frame, |frame, ink| quads.push(frame, ink))
+        });
+    }
     if input.hosted(layer.instance).is_none()
         && let Some(mut picture) = input.hosted_picture(layer.instance)
     {

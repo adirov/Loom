@@ -4,17 +4,16 @@ import LoomCore
 import XCTest
 
 final class InputGestureSliderRulesTests: XCTestCase {
-    private func compile(_ source: String, rightToLeft: Bool = false) throws -> LoomRuntime {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        _ = runtime.flush()
-        let engine = LoomHostLayout(measurer: ZeroMeasurer())
-        engine.rightToLeft = rightToLeft
-        engine.placePage(runtime, in: CGSize(width: 200, height: 100))
-        return runtime
+    private func compile(_ source: String, rightToLeft: Bool = false) throws -> LoomLayoutSession {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroMeasurer(), trust: .app, visibleRowsOnly: true)
+        _ = session.runtime.flush()
+        session.engine.rightToLeft = rightToLeft
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 100))
+        return session
     }
 
     func testDragGestureMirrorsHorizontalMotionAndGrabInRightToLeft() throws {
-        let runtime = try compile("VStack { Rect().frame(width: 120, height: 40) }", rightToLeft: true)
+        let runtime = try compile("VStack { Rect().frame(width: 120, height: 40) }", rightToLeft: true).runtime
         let element = try XCTUnwrap(runtime.root.children.first)
         var drag = LoomDragGesture(target: LoomGestureTarget(element, in: runtime), start: CGPoint(x: 50, y: 10), grab: CGPoint(x: 20, y: 5), time: 1.0)
         XCTAssertFalse(drag.activate(to: CGPoint(x: 51, y: 10), threshold: 3))
@@ -34,7 +33,7 @@ final class InputGestureSliderRulesTests: XCTestCase {
     }
 
     func testZeroThresholdDragFinishesAfterAnyMovement() throws {
-        let runtime = try compile("Rect().frame(width: 80, height: 40)")
+        let runtime = try compile("Rect().frame(width: 80, height: 40)").runtime
         let element = try XCTUnwrap(runtime.root)
         let drag = LoomDragGesture(target: LoomGestureTarget(element, in: runtime), start: CGPoint(x: 10, y: 10), grab: .zero, time: 0)
         XCTAssertFalse(drag.finishes(at: CGPoint(x: 10, y: 10), threshold: 0))
@@ -45,7 +44,7 @@ final class InputGestureSliderRulesTests: XCTestCase {
     }
 
     func testGestureTargetFollowDropsDetachedElements() throws {
-        let runtime = try compile("state shown = true\nVStack { if shown { Rect().frame(width: 40, height: 20).id(\"box\") } }")
+        let runtime = try compile("state shown = true\nVStack { if shown { Rect().frame(width: 40, height: 20).id(\"box\") } }").runtime
         var box: Element?
         runtime.root.forEachDescendant { if $0.style.id == "box" { box = $0 } }
         let child = try XCTUnwrap(box)
@@ -95,9 +94,9 @@ final class InputGestureSliderRulesTests: XCTestCase {
     }
 
     func testFocusedControlKeyActivationAndBusyRules() throws {
-        let button = try XCTUnwrap(try compile("Button(\"Go\") { }").root)
-        let disabledButton = try XCTUnwrap(try compile("Button(\"Go\") { }.disabled(true)").root)
-        let segments = try XCTUnwrap(try compile("Segments(titles: [\"A\", \"B\"], selected: 0)").root)
+        let button = try XCTUnwrap(try compile("Button(\"Go\") { }").runtime.root)
+        let disabledButton = try XCTUnwrap(try compile("Button(\"Go\") { }.disabled(true)").runtime.root)
+        let segments = try XCTUnwrap(try compile("Segments(titles: [\"A\", \"B\"], selected: 0)").runtime.root)
         XCTAssertTrue(LoomFocusedControlKey.canActivate(button))
         XCTAssertFalse(LoomFocusedControlKey.canActivate(disabledButton))
         XCTAssertFalse(LoomFocusedControlKey.canActivate(segments))

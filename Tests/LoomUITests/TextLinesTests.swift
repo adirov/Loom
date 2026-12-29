@@ -106,12 +106,12 @@ final class TextLinesTests: XCTestCase {
     ]
 
     func testADocumentPlacesCaptionsLikeCallCaptionPresentation() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), libraries: .standard, trust: .untrusted)
+        let runtime = LoomRule(document: try LoomCompiler.compile(source), libraries: .standard, trust: .untrusted)
         var compared = 0
         for text in Self.captions {
             for (width, height) in [(560, 72), (120, 72), (80, 36), (560, 42), (300.7, 54.5), (28, 72), (560, 33)] as [(CGFloat, CGFloat)] {
                 _ = runtime.handle("run", [.string(text), .double(Double(width)), .double(Double(height))])
-                XCTAssertNil(runtime.lastActionError)
+                XCTAssertNil(try XCTUnwrap(runtime.pageSession).actionError)
                 let value = runtime.value(of: "out")
                 let label = "\(text.debugDescription) \(width)x\(height)"
                 guard let expected = ReferenceCaption.make(text, width: width, height: height) else {
@@ -149,7 +149,7 @@ final class TextLinesTests: XCTestCase {
 
     func testLineRecords() throws {
         let doc = try LoomCompiler.compile("import text\nstate out = nil\non run(a, b, c) { out = text.lines(a, b, c) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, libraries: .standard)
+        let runtime = LoomRule(document: doc, libraries: .standard, trust: .untrusted)
         func lines(_ a: Value, _ b: Value = 15, _ c: Value = .null) -> Value? {
             _ = runtime.handle("run", [a, b, c])
             return runtime.value(of: "out")

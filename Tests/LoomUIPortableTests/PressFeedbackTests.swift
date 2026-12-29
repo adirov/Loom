@@ -19,12 +19,12 @@ final class PressFeedbackTests: XCTestCase {
         let duration: Double
     }
 
-    private var runtimes: [LoomRuntime] = []
+    private var runtimes: [LoomTestPage] = []
 
     override func tearDown() { runtimes = [] }
 
     private func views(_ source: String, undrawn: Set<String> = []) throws -> [String: Element] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         runtimes.append(runtime)
         var views: [String: Element] = [:]
         runtime.root.forEachDescendant { e in

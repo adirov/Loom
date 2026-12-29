@@ -1716,6 +1716,23 @@ fn a_hosted_theme_replaces_the_palette_without_resizing_or_changing_dark_mode() 
 }
 
 #[test]
+fn flight_knows_only_targets_present_when_the_event_was_emitted() {
+    use loom_runtime::session::Input;
+    let page = motion_tests::test_page(r#"
+        state rows = [1]
+        VStack { for row in rows key row { Rect().frame(width: 10, height: 10).flightTarget("send") } }
+        on append() { emit("launchFlight", "send"); rows.append(2) }
+    "#);
+    let known = |name| super::queries::query(page, &[Input::Text("flightKnown"), Input::Text(name)]).unwrap();
+    let old = known("send");
+    assert_eq!(old.len(), 8);
+    ask(page, &[text("send"), num(2.), list(&[int(1), text("append"), list(&[])])]).unwrap();
+    assert_eq!(known("send"), old);
+    assert!(known("other").is_empty());
+    assert!(crate::free(page));
+}
+
+#[test]
 fn flight_catches_new_history_row_and_samples_its_entire_path() {
     use loom_runtime::{display::{Effect, Op, Step}, session::Input};
     let page = motion_tests::test_page(r##"
@@ -2565,6 +2582,45 @@ fn a_page_is_drawn_again_when_its_host_places_other_rows() {
 }
 
 #[test]
+fn a_timer_that_its_host_scrolls_into_view_is_heard_once_after_its_row_moves() {
+    use loom_runtime::session::Input;
+    let page = motion_tests::test_page(r#"state deadline = 9999999999.0
+    state heard = ""
+    ScrollView { LazyVStack(spacing: 0) { for row in range(400) key row { ZStack {
+        if row == 151 { FireTimer(deadline: deadline, timeout: 20).frame(width: 16, height: 16).onChange { heard += newValue } }
+    }.frame(height: 20) } } }"#);
+    let surface = list(&[100, 80, 1, 1, 1, 0, 0, 0].map(int));
+    let options = list(&[vec![1], vec![1], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+    let render = |scrolls: &[Vec<u8>]| ask(page, &[text("render"), surface.clone(), list(scrolls)]).unwrap();
+    let place = |margin, offsets: &[Vec<u8>]| {
+        ask(page, &[text("place"), surface.clone(), options.clone(), list(offsets), list(&[]), vec![1], int(0), int(margin)]).unwrap();
+    };
+    let wall = |at| super::queries::query(page, &[Input::Text("timerWall"), Input::Double(at)]).unwrap();
+    let timer = || {
+        super::with_painted_page(page, |s| {
+            s.session.instances().iter().position(|i| i.kind == loom_runtime::layout::tree::Kind::FireTimer as u8)
+        }).unwrap().unwrap()
+    };
+    let heard = || ask(page, &[text("read"), int(1)]).unwrap();
+    ask(page, &[text("send"), int(1), list(&[int(0), int(0), int(115)])]).unwrap();
+    wall(115.5);
+    render(&[]);
+    let scroll = super::with_page_snapshot(page, |s| {
+        s.session.instances().iter().find(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).map(|i| i.node.0)
+    }).unwrap().unwrap();
+    place(40, &[list(&[int(scroll as usize), vec![0], int(0), int(3000), int(0), int(0), int(0), int(0), vec![1], vec![1]])]);
+    let first = timer();
+    place(0, &[]);
+    assert_ne!(timer(), first);
+    assert_eq!(heard(), text(""));
+    render(&[]);
+    assert_eq!(heard(), text("halftimeout"));
+    render(&[]);
+    assert_eq!(heard(), text("halftimeout"));
+    assert!(crate::free(page));
+}
+
+#[test]
 fn render_tracks_host_text_names_from_surface_field_13() {
     use loom_runtime::session::Input;
     let document = motion_tests::test_document(r#"
@@ -2777,4 +2833,44 @@ HStack {
     draw(5, 116., false);
     assert_eq!(read(1), text("halftimeout"));
     assert_eq!(read(2), text("halftimeout"));
+}
+
+#[test]
+fn pausing_a_frame_source_from_input_finishes_the_current_frame_without_delaying_a_restart() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    let document = motion_tests::test_document(r#"
+        import time
+        state running = true
+        state restart = 0
+        state ms = 0 from time.frame(0, restart, running)
+        on toggle() { running = !running }
+        on reset() { restart += 1; running = false }
+        Rect()
+    "#);
+    let bindings = list(&[list(&[text("time.frame"), int(2), int(0), int(0), int(4)])]);
+    let config = [b"LPI1".to_vec(), list(&[
+        list(&[100, 80, 0, 1, 1, 0, 0, 0].map(int)), bindings, list(&[list(&[int(2), int(0)])]),
+        vec![7, 0, 0, 0, 0], vec![0], vec![2],
+    ])].concat();
+    let page = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, noop)).id;
+    let subscription = |reply: Vec<u8>| {
+        let changed = u32::from_le_bytes(reply[12..16].try_into().unwrap()) as usize;
+        let effects = &reply[16 + 4 * changed..];
+        if effects == [0; 4] { return None; }
+        assert_eq!(&effects[..9], &[1, 0, 0, 0, 4, 2, 0, 0, 0]);
+        Some(u64::from_le_bytes(effects[9..17].try_into().unwrap()) as usize)
+    };
+    let generation = subscription(ask(page, &[text("resume")]).unwrap()).unwrap();
+    let send = |now, event| subscription(ask(page, &[text("send"), int(now), event]).unwrap());
+    let action = |i| list(&[int(9), int(i), list(&[]), text(""), vec![2]]);
+    let tick = |ms| list(&[int(4), int(2), int(generation), int(ms)]);
+    assert_eq!(send(1, tick(100)), None);
+    assert_eq!(send(2, action(0)), None);
+    let paused = send(3, tick(200)).unwrap();
+    assert!(paused > generation);
+    assert_eq!(ask(page, &[text("read"), int(2)]).unwrap(), int(200));
+    let resumed = send(4, action(0)).unwrap();
+    assert!(resumed > paused);
+    assert!(send(5, action(1)).unwrap() > resumed);
+    assert!(crate::free(page));
 }

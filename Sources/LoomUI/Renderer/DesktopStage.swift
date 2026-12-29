@@ -705,18 +705,8 @@ extension Screen: LoomViewSurface {
 extension LoomView: PressedHost {}
 
 private extension LoomDustLayer {
-    private var patches: [Dust.Patch] {
-        let bounds = CGRect(origin: .zero, size: bounds.size)
-        return words.map { Dust.Patch(rect: $0.rect, bounds: bounds, births: $0.births, seed: $0.seed, from: $0.from, until: $0.until) }
-    }
-
-    func specks(at time: Double, _ draw: (CGRect, Double) -> Void) {
-        for patch in patches {
-            patch.specks(at: time) { x, y, side, alpha in
-                let speck = CGRect(x: x, y: y, width: side, height: side)
-                if patch.bounds.contains(speck) { draw(speck, alpha) }
-            }
-        }
+    var patches: [Dust.Patch] {
+        words.map { Dust.Patch(rect: $0.rect, bounds: CGRect(origin: .zero, size: bounds.size), births: $0.births, seed: $0.seed, from: $0.from, until: $0.until) }
     }
 
     func painted(in frame: CGRect) -> (Canvas, CGRect) -> Bool {
@@ -1213,7 +1203,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomHostMotion.onNeedsFrame = { RenderWindows.redraw() }
         LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0) }
         if let presenter { LoomPresentedWindow.presenter = presenter }
-        LoomDustLayer.drawsSpecks = { $0.specks(at: $1, $2) }
+        LoomDustLayer.drawsSpecks = { layer, time, draw in for patch in layer.patches { patch.specks(at: time, draw) } }
         LoomFlights.host = { FlightDeck(holding($0)?.screen, in: $0) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomRedrawMarks.show = { loom_show_damage($0) }
@@ -1439,7 +1429,7 @@ public final class DesktopStage: LoomWindowSystem {
         let before = hosted
         hosted = [:]
         order = []
-        (screen.raised, screen.lifted, screen.painter.dusts) = ([:], [:], [:])
+        (screen.raised, screen.lifted, screen.painter.dusts, screen.wordLayers) = ([:], [:], [:], [:])
         var raising: [ObjectIdentifier: Set<RaisedPlane>] = [:]
         for item in all where item.presented == nil { if let plane = item.raises, let view = item.document { raising[ObjectIdentifier(view), default: []].insert(plane) } }
         let lifting = Set(all.compactMap { item in item.lifts ? item.document.map(ObjectIdentifier.init) : nil })
@@ -1512,6 +1502,7 @@ public final class DesktopStage: LoomWindowSystem {
                 pictureFrame = CGRect(origin: .zero, size: item.whole.size)
             }
             if let dust = item.dust {
+                screen.wordLayers[id] = dust
                 let size = CGRect(origin: .zero, size: item.frame.size)
                 screen.painter.dusts[id] = LayerPart(shape: size, pictureFrame: size, dust: dust.painted(in: size))
                 raises = true

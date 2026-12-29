@@ -4,14 +4,12 @@ import XCTest
 
 final class PointerPressTests: XCTestCase {
     private let start = CGPoint(x: 40, y: 60)
-    private var runtime: LoomRuntime?
+    private var runtime: LoomTestPage?
 
     private func element(_ modifiers: String) throws -> Element {
-        let made = LoomRuntime(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40).id(\"held\")\(modifiers)"))
+        let made = LoomTestPage(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40).id(\"held\")\(modifiers)"))
         runtime = made
-        var found: Element?
-        made.root.forEachDescendant { if $0.style.id == "held" { found = $0 } }
-        return try XCTUnwrap(found ?? (made.root.style.id == "held" ? made.root : nil))
+        return try XCTUnwrap(made.element("held"))
     }
 
     private func press(on element: Element) -> LoomPointerPress {
@@ -74,7 +72,7 @@ final class PointerPressTests: XCTestCase {
     }
 
     func testHoldActivationAndKeyboardScrollRules() throws {
-        let doc = LoomRuntime(document: try LoomCompiler.compile("VStack { Segments(titles: [\"A\", \"B\"], selected: 0).onLongPress {}.id(\"seg\"); Button(\"Go\") {}.disabled(true).id(\"btn\"); HStack {}.disabled(true).onTap {}.id(\"row\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).hidden(true).id(\"hidden\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).id(\"shown\") }"))
+        let doc = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("VStack { Segments(titles: [\"A\", \"B\"], selected: 0).onLongPress {}.id(\"seg\"); Button(\"Go\") {}.disabled(true).id(\"btn\"); HStack {}.disabled(true).onTap {}.id(\"row\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).hidden(true).id(\"hidden\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).id(\"shown\") }"), trust: .untrusted))
         _ = doc.flush()
         LoomHostLayout(measurer: ZeroMeasurer()).placePage(doc, in: CGSize(width: 200, height: 300))
         let seg = try XCTUnwrap(doc.root.descendant(id: "seg")), btn = try XCTUnwrap(doc.root.descendant(id: "btn")), row = try XCTUnwrap(doc.root.descendant(id: "row"))

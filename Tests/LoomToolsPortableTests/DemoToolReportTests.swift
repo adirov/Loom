@@ -7,7 +7,7 @@ import XCTest
 final class DemoToolReportTests: XCTestCase {
     private let plain = LoomRedactor(slots: [], secrets: [])
 
-    private func element(_ id: String, in runtime: LoomRuntime) throws -> Element { try XCTUnwrap(runtime.root.descendant(id: id)) }
+    private func element(_ id: String, in runtime: LoomTestPage) throws -> Element { try XCTUnwrap(runtime.element(id)) }
 
     func testTheRasterScaleStaysBetweenOneAndThree() {
         XCTAssertEqual([0.5, 2, 9].map { DemoToolReport.rasterScale($0) }, [1, 2, 3])
@@ -16,7 +16,7 @@ final class DemoToolReportTests: XCTestCase {
     }
 
     func testPropertiesHideSecrets() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state password = ""
         VStack {
             Text("my hunter2").id("a").opacity(0.5)
@@ -33,7 +33,7 @@ final class DemoToolReportTests: XCTestCase {
         XCTAssertEqual(lines[5], "layers        3")
         XCTAssertFalse(DemoToolReport.properties(text, frame: frame, layers: 3, redactor: LoomRedactor(slots: [], secrets: ["hunter2"])).contains("hunter2"))
         let field = DemoToolReport.properties(try element("b", in: runtime), frame: frame, layers: 1, redactor: plain)
-        XCTAssertTrue(field.contains("text          " + LoomRuntime.redacted))
+        XCTAssertTrue(field.contains("text          <redacted>"))
     }
 
     func testPresentationNamesTheDefaults() {
@@ -106,7 +106,7 @@ final class DemoToolReportTests: XCTestCase {
         last.children = [first]
         XCTAssertEqual(outline([first, last]), ["AXGroup  first    [1,2 3×4]", "  AXUnknown  last    [1,2 3×4]  Help"])
         XCTAssertEqual(outline([]), ["No accessible elements"])
-        XCTAssertEqual(outline([Node("hunter2")], redactor: LoomRedactor(slots: [], secrets: ["hunter2"])), ["AXGroup  \(LoomRuntime.redacted)    [1,2 3×4]"])
+        XCTAssertEqual(outline([Node("hunter2")], redactor: LoomRedactor(slots: [], secrets: ["hunter2"])), ["AXGroup  <redacted>    [1,2 3×4]"])
     }
 
     func testTheAccessibilityOutlineHasLimits() {
@@ -144,7 +144,7 @@ final class DemoToolReportTests: XCTestCase {
     }
 
     func testOnlyNamedViewsThatScrollAreRecorded() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             ScrollView { Text("a") }.id("v")
             ScrollView(.horizontal) { Text("b") }.id("h")

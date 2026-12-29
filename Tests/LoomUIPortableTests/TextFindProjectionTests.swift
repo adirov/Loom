@@ -31,9 +31,9 @@ final class TextFindProjectionTests: XCTestCase {
     private func texts(ofRow index: Int, in source: String, _ projection: LoomTextFindProjection) throws -> (texts: [String], unsupported: Bool, asked: Int) {
         let document = try LoomCompiler.compile(source)
         let live = Live()
-        let runtime = LoomRuntime(document: document, environment: live, trust: .app)
-        _ = runtime.flush()
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let runtime = LoomTestPage(document: document, environment: live, trust: .app)
+        runtime.flush()
+        let list = try XCTUnwrap(runtime.lists.first?.element)
         let asked = live.asked
         let environment = environment(projection, functions: document.functions, live: live)
         var reply = try XCTUnwrap(runtime.pageSession?.searchRow(list, index, width: nil, limit: 64, environment: environment, text: nil))

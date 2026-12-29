@@ -33,7 +33,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         state text = ""
         VStack { SearchField(text: $text) }
         """#)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         let element = try XCTUnwrap(runtime.root.children.first)
         XCTAssertEqual(element.kind, .searchField)
         enum Phase: CaseIterable { case factory, attachment, placement }
@@ -73,7 +73,7 @@ final class NativeSlotRegistryTests: XCTestCase {
             Media("b")
         }
         """#)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         let first = try XCTUnwrap(runtime.root.children.first)
         let second = try XCTUnwrap(runtime.root.children.last)
         XCTAssertFalse(first === second)
@@ -130,7 +130,7 @@ final class NativeSlotRegistryTests: XCTestCase {
 
     func testMediaLayerFactoryUsesTheProviderHandles() throws {
         let document = try LoomCompiler.compile(#"VStack { Media("video") }"#)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         let element = try XCTUnwrap(runtime.root.children.first)
         let artwork = Artwork(), host = Host()
         let factory: LoomHostedLayerFactory = { $0.kind == .media ? artwork : nil }
@@ -212,7 +212,7 @@ final class NativeSlotRegistryTests: XCTestCase {
     }
 
     func testReusedControlReceivesTheCurrentContextTheme() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Media(\"cover\") }"))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("VStack { Media(\"cover\") }"))
         let element = try XCTUnwrap(runtime.root.children.first)
         let host = Host(), child = Host()
         let control = HostedControl(child)
@@ -228,7 +228,7 @@ final class NativeSlotRegistryTests: XCTestCase {
     }
 
     func testOnlyAFieldIsUpdatedWhenNothingAboutItChanged() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         state name = "cover"
         state text = ""
         VStack {
@@ -255,14 +255,14 @@ final class NativeSlotRegistryTests: XCTestCase {
         XCTAssertEqual(host.childHosts.map(\.frame), [below, below])
         XCTAssertEqual(mount(below, .dark), [3, 4], "it has another theme")
         runtime.set("name", .string("back"))
-        _ = runtime.flush()
+        runtime.flush()
         XCTAssertEqual(mount(below, .dark), [4, 5], "its element changed")
         XCTAssertEqual(mount(below, .dark), [4, 6])
     }
 
     func testReplacingTheHostedControlViewMovesTheMountAndPreservesReentrantUnmount() throws {
         let document = try LoomCompiler.compile("VStack { Media(\"cover\") }")
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomTestPage(document: document)
         let element = try XCTUnwrap(runtime.root.children.first)
         let parent = Host(), original = Host(), external = Host(), duringUpdate = Host(), rejected = Host()
         let control = HostedControl(original), theme = LoomTheme.light

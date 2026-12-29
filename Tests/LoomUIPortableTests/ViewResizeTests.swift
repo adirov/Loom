@@ -12,8 +12,8 @@ final class ViewResizeTests: XCTestCase {
         resize.end(relayout: relayout, rowsWaited: rowsWaited, committed: committed)
     }
 
-    private func runtime(_ source: String) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile(source))
+    private func page(_ source: String) throws -> LoomLayoutSession {
+        LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
     }
 
     func testALiveResizeForgetsTextWidthsOnceWhenItEnds() {
@@ -106,7 +106,7 @@ final class ViewResizeTests: XCTestCase {
 
     func testRowsWaitOnlyWhileNoVerticalScrollViewAroundAListMoves() throws {
         let rows = "for i in range(3) key i { Rect().frame(width: 20, height: 20) }"
-        let runtime = try runtime("""
+        let runtime = try page("""
         VStack {
             ScrollView { List { \(rows) } }.id("chats")
             ScrollView {
@@ -117,7 +117,7 @@ final class ViewResizeTests: XCTestCase {
             }.id("page")
             List { \(rows) }
         }
-        """)
+        """).runtime
         XCTAssertEqual(runtime.lazyForEaches.count, 4)
         var asked: [String] = []
         func mayWait(moving: String) -> Bool {
@@ -158,7 +158,7 @@ final class ViewResizeTests: XCTestCase {
             ("meta widthState = \"wide\"\nmeta heightState = \"tall\"\n", 420, 520), ("meta widthState = \"wide\"\n", 420, 2),
             ("meta heightState = \"tall\"\n", 1, 520), ("meta widthState = \"other\"\nmeta heightState = 3\n", 1, 2), ("", 1, 2),
         ] {
-            let runtime = try runtime(meta + states)
+            let runtime = try page(meta + states).runtime
             runtime.publishViewSize(size)
             XCTAssertEqual(runtime.value(of: "wide"), .int(wide), meta)
             XCTAssertEqual(runtime.value(of: "tall"), .int(tall), meta)
@@ -166,7 +166,7 @@ final class ViewResizeTests: XCTestCase {
     }
 
     func testOnlyTheWallpaperIsPaintedAgainAndOnlyItsParentsAreVisited() throws {
-        let runtime = try runtime("""
+        let runtime = try page("""
         VStack {
             HStack {
                 Rect().id("wallpaper")
@@ -174,7 +174,7 @@ final class ViewResizeTests: XCTestCase {
             }.id("row")
             Rect().id("below")
         }.id("page")
-        """)
+        """).runtime
         var elements: [Element] = [runtime.root]
         runtime.root.forEachDescendant { elements.append($0) }
         for element in elements {

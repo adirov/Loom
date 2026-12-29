@@ -2194,7 +2194,10 @@ fn seen(t: Transform, clip: &Bounds<Pixels>) -> Option<Bounds<Pixels>> {
 fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color: Hsla) -> Option<media::Draw> {
     let group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn).filter(|group| !group.parts.is_empty())?;
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
-    let resolution = (CELLS_PER_SIGMA / sigma).min(s.scale.max(1.)).min(MAX_SIDE / size[0].max(size[1]));
+    let scale = s.scale.max(1.);
+    let limit = (CELLS_PER_SIGMA / sigma).min(scale).min(MAX_SIDE / size[0].max(size[1]));
+    let aligned = scale / (scale / limit).ceil();
+    let resolution = if aligned * sigma >= MOVING_CELLS_PER_SIGMA { aligned } else { limit };
     let mut key = std::mem::take(&mut s.layers.scratch_key);
     group.write_key(&mut key, resolution, sigma, &s.layers.drawn);
     key.extend([8, u32::from(Rgba::from(color))]);
@@ -2202,10 +2205,13 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
         held.painted = true;
         held.image.clone()
     } else {
-        let Some(shape) = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma) else {
+        let Some(mut shape) = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma) else {
             s.layers.put_scratch_key(key);
             return None;
         };
+        if resolution * sigma >= MOVING_CELLS_PER_SIGMA {
+            shape.cells = resolution * sigma;
+        }
         let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, false) else {
             s.layers.put_scratch_key(key);
             return None;

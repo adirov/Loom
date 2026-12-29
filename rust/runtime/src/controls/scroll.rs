@@ -1,6 +1,35 @@
 use super::{swift_max, swift_min};
 use crate::model::Frame;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Indicator {
+    pub width: f64,
+    pub expanded: f64,
+    pub radius: f64,
+    pub inset: f64,
+    pub top: Option<f64>,
+    pub bottom: Option<f64>,
+    pub hold: f64,
+    pub fade: f64,
+    pub color: Option<[f64; 4]>,
+}
+
+impl Indicator {
+    pub fn insets(self, scroll: [f64; 2], chrome: [f64; 2]) -> [f64; 2] {
+        Scroller::track_insets(scroll, chrome, [self.top, self.bottom])
+    }
+
+    pub fn reach(self) -> f64 {
+        Scroller::REACH.max(self.inset + self.width.max(self.expanded))
+    }
+
+    pub(crate) fn valid(self) -> bool {
+        [self.width, self.expanded, self.radius, self.inset, self.hold, self.fade]
+            .into_iter().chain(self.top).chain(self.bottom).all(|v| (0.0..=1e7).contains(&v))
+            && self.color.is_none_or(|rgba| rgba.into_iter().all(|v| (0.0..=1.).contains(&v)))
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollPosition {
     pub value: f64,
@@ -183,6 +212,12 @@ pub enum ScrollerPress {
 }
 
 impl Scroller {
+    pub fn track_insets(scroll: [f64; 2], chrome: [f64; 2], extra: [Option<f64>; 2]) -> [f64; 2] {
+        [0, 1].map(|i| extra[i].map_or(scroll[i], |by| scroll[i].max(chrome[i]) + by))
+    }
+    pub fn radius(width: f64, expanded: bool, radius: f64) -> f64 {
+        if expanded { width / 2. } else { radius.min(width / 2.) }
+    }
     pub(crate) fn over(s: &ScrollPosition, insets: [f64; 2], margin: f64) -> Option<Self> {
         let [top, bottom] = insets.map(|inset| swift_max(0., inset) + margin);
         let bar = Self {

@@ -960,25 +960,12 @@ impl IndicatorStyle {
         value_or(self.inset, Scroller::INSET)
     }
     pub fn radius(self, width: f64, hover: bool) -> f64 {
-        if hover {
-            width / 2.
-        } else {
-            value_or(self.radius, width / 2.).min(width / 2.)
-        }
+        Scroller::radius(width, hover, self.radius)
     }
     pub fn insets(self, top: f64, bottom: f64, chrome_top: f64, chrome_bottom: f64) -> ControlRect {
-        let inset = |scroll: f64, chrome: f64, extra: f64| {
-            if extra.is_nan() {
-                scroll
-            } else {
-                scroll.max(chrome) + extra
-            }
-        };
-        ControlRect {
-            x: inset(top, chrome_top, self.top),
-            y: inset(bottom, chrome_bottom, self.bottom),
-            ..Default::default()
-        }
+        let extra = [self.top, self.bottom].map(|v| (!v.is_nan()).then_some(v));
+        let [x, y] = Scroller::track_insets([top, bottom], [chrome_top, chrome_bottom], extra);
+        ControlRect { x, y, ..Default::default() }
     }
 }
 

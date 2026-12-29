@@ -4,8 +4,8 @@ import LoomCore
 import XCTest
 
 final class SecretCounterTests: XCTestCase {
-    private func counter(_ source: String, _ check: (LoomRuntime, Element, TextSystem) throws -> Void) throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+    private func counter(_ source: String, _ check: (LoomTestPage, Element, TextSystem) throws -> Void) throws {
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source), trust: .app)
         try withExtendedLifetime(runtime) { try check(runtime, XCTUnwrap(runtime.root), TextSystem(theme: .light)) }
     }
 
@@ -55,7 +55,7 @@ final class SecretCounterTests: XCTestCase {
                 XCTAssertTrue(system.setSecretText(secret, for: "code"))
                 for slot in ["", "code", ""] {
                     runtime.set("slot", .string(slot))
-                    _ = runtime.flush()
+                    runtime.flush()
                     XCTAssertEqual(shown(e, system), slot.isEmpty ? "1234" : secret)
                     XCTAssertTrue(system.counterBox(e).boxes.allSatisfy { $0.key.secret != slot.isEmpty }, slot)
                 }

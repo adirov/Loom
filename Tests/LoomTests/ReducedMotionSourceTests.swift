@@ -18,11 +18,11 @@ final class ReducedMotionSourceTests: XCTestCase {
             observers.append(changed)
             return { cancelled += 1 }
         })
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         import motion
         state reduce = false from motion.reduced()
         Text(str(reduce))
-        """), libraries: .standard)
+        """), libraries: .standard, trust: .untrusted))
         runtime.activateSources()
         XCTAssertEqual(runtime.value(of: "reduce"), .bool(true))
         XCTAssertEqual(observers.count, 1)

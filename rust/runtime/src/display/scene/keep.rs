@@ -6,6 +6,7 @@ use crate::display::mask::MaskOperand;
 use crate::display::outline::{PathSource, Traces};
 use crate::display::theme::{Ink, Rgba};
 use crate::layout::page::PageLayout;
+use crate::layout::tree::bit;
 use crate::model::Frame;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -349,6 +350,25 @@ impl Scene {
     }
 }
 
+#[inline(always)]
+fn is_pure_shift(t: Affine) -> bool {
+    t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0
+}
+
+fn turn_blocks_move(page: &PageLayout, command: &Command) -> bool {
+    let element = command.element;
+    let distorted_step = match command.step {
+        Step::Group { effect: Effect::Transform(t), .. } => !is_pure_shift(t),
+        Step::Group { effect: Effect::Blur(_), .. } => false,
+        _ => true,
+    };
+    let distorted_pose = page
+        .poses
+        .get(&element)
+        .is_some_and(|pose| pose.is_distorted(page.layout.tree.n(element).has(bit::RTL)));
+    distorted_step || distorted_pose || page.movers.moves_now(element)
+}
+
 pub(super) fn keep_scene_subtree(
     page: &mut PageLayout,
     e: u32,
@@ -376,8 +396,9 @@ pub(super) fn keep_scene_subtree(
     let turns = &into.last.turn_origins[seen.turn_first as usize..seen.turn_end as usize];
     let moves = dx != 0.0 || dy != 0.0;
     if moves && !turns.is_empty()
-        && ([dx, dy].iter().any(|by| (by * density).fract() != 0.0)
-            || turns.iter().any(|&(at, _)| page.poses.contains_key(&into.last.commands[at].element)))
+        && (!is_pure_shift(scope.transform())
+            || [dx, dy].iter().any(|by| (by * density).fract() != 0.0)
+            || turns.iter().any(|&(at, _)| turn_blocks_move(page, &into.last.commands[at])))
         || into.last.loops[loops.clone()].iter().any(|(_, known, _)| page.movers.shows_exits || known.is_over(page.movers.time))
     {
         return None;
@@ -489,7 +510,7 @@ pub(super) fn keep_scene_subtree(
                                 shift_frame(&mut shell.frame, dx, dy);
                             }
                         }
-                        Effect::Transform(turned) if moves => {
+                        Effect::Transform(turned) if moves && !is_pure_shift(*turned) => {
                             *turned = Affine::moved(-dx, -dy).then(*turned).then(Affine::moved(dx, dy));
                         }
                         Effect::Mask { bounds, stencil, operand, .. } => {

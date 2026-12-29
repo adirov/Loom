@@ -6,7 +6,7 @@ import XCTest
 
 final class MenuPointerTests: XCTestCase {
     func testRowsMatchIndividualLookupInEntryOrder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         ZStack {
             VStack { Text("first").id("menu.2") }
             Text("duplicate").id("menu.2")
@@ -54,7 +54,7 @@ final class MenuPointerTests: XCTestCase {
     }
 
     func testRowsFollowChangingFitAlternative() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         ViewThatFits {
             VStack { Text("first").id("menu.0") }
             VStack { Text("second").id("menu.0") }

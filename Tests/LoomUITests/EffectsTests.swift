@@ -199,8 +199,7 @@ final class EffectsTests: XCTestCase {
     func testEffectsRoundTripStayRareAndAreNotFlattened() throws {
         let doc = try LoomCompiler.compile("VStack { Rect().gradient(colors: [\"red\"]).blur(2).rotation3D(10).mask(\"capsule\").shadow(color: \"black\", radius: 3) Text(\"a\") }")
         XCTAssertEqual(try Document(data: doc.encoded()), doc)
-        let rt = LoomRuntime(document: doc)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: doc)
         var rect: Element?
         var text: Element?
         rt.root.forEachDescendant { if $0.kind == .rect { rect = $0 } else if $0.kind == .text { text = $0 } }
@@ -213,8 +212,7 @@ final class EffectsTests: XCTestCase {
 
     func testARowWithSegmentsIsNotFlattened() throws {
         let doc = try LoomCompiler.compile("state tab = 0\nHStack { Text(\"a\"); Segments(titles: [\"A\", \"B\"], binding: $tab) }")
-        let rt = LoomRuntime(document: doc)
-        _ = rt.flush()
+        let rt = LoomTestPage(document: doc)
         var text: Element?
         rt.root.forEachDescendant { if $0.kind == .text { text = $0 } }
         XCTAssertTrue(Flattener.isFlattenable(text!))

@@ -12,7 +12,7 @@ final class HostedClipPlanTests: XCTestCase {
     }
 
     func testClippingViewsAndHorizontalViewportsClip() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("""
         VStack {
             ZStack {}.id("clip").clip()
             ZStack {}.id("plain")

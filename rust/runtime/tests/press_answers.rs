@@ -179,6 +179,17 @@ fn a_dim_starts_with_the_frame_that_shows_it_and_turns_back_from_where_it_is() {
 }
 
 #[test]
+fn a_release_finishes_even_if_the_next_frame_is_late() {
+    let mut screen = Screen::open();
+    screen.press(1., 20.);
+    screen.at(1.);
+    check(screen.opacity(1.1, 0), 0.6);
+    screen.release(1.1, 20.);
+    check(screen.opacity(2., 0), 1.);
+    assert!(!screen.at(2.1));
+}
+
+#[test]
 fn a_press_and_a_release_between_two_frames_leave_no_dim() {
     let mut screen = Screen::open();
     let point = Point { x: 50., y: 20. };

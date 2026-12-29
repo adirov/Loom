@@ -1323,12 +1323,24 @@ impl<'a> Shaper<'a> {
         });
         // Core Text draws the truncation token without the line's underline or strikethrough.
         let bare = Style { underline: false, strike: false, ..base.clone() };
-        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), bare)]);
+        let tail = pieces(shown, before);
+        let styles = vec![(ELLIPSIS.len(), bare)];
+        let mut dots = if beside.is_ltr() && base.kern == 0. && base.gap == 0.
+            && let Some(next) = tail.first().filter(|s| !s.rtl)
+            && let Some((_, style)) = next.styles.first()
+            && style.font == base.font && style.size == base.size && style.kern == 0.
+            && let Some(letter) = next.text.chars().next().filter(|c| c.is_alphabetic())
+        {
+            let after = &next.text[..letter.len_utf8()];
+            let layout = self.layout_in_word(ELLIPSIS, "", after, &styles);
+            placed(ELLIPSIS, cut.start, false, layout, styles)
+        } else {
+            self.segment(ELLIPSIS, cut.start, beside.is_rtl(), styles)
+        };
         dots.len = 0;
         let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
         levels.push(beside);
-        let tail = pieces(shown, before);
         levels.extend(tail.iter().map(|s| level(s.start)));
         segments.extend(tail);
         let mut width = 0.;
@@ -2514,7 +2526,7 @@ fn text_style_with_state(
     kern: f32,
 ) -> Style {
     let (kern, family) = (finite(kern), shared_family(family));
-    let mut face = plain_font(family.clone(), weight, flags);
+    let mut face = plain_font(family.clone(), weight, flags, s.platform.as_deref());
     face.features = s.cached_features(flags, kern);
     Style {
         font: face,
@@ -2571,7 +2583,7 @@ fn installed(family: SharedString) -> SharedString {
     chosen.get_or_init(choose).clone()
 }
 
-fn plain_font(family: SharedString, weight: f32, flags: u32) -> Font {
+fn plain_font(family: SharedString, weight: f32, flags: u32, platform: Option<&dyn PlatformTextSystem>) -> Font {
     #[cfg(target_os = "linux")]
     let family = installed(family);
     let mut face: Font = font(family);
@@ -2581,15 +2593,20 @@ fn plain_font(family: SharedString, weight: f32, flags: u32) -> Font {
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }
+    if face.family.as_ref() != ".SystemUIFont" && platform.is_some_and(|platform| platform.font_id(&face).is_err()) {
+        face.family = SharedString::new_static(".SystemUIFont");
+    }
     face
 }
 
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
-    let mut face = plain_font(family, weight, flags);
-    if flags & 8 != 0 || (flags >> 16) != 0 || kern != 0. {
-        face.features = STATE.with_borrow_mut(|s| s.cached_features(flags, kern));
-    }
-    face
+    STATE.with_borrow_mut(|s| {
+        let mut face = plain_font(family, weight, flags, s.platform.as_deref());
+        if flags & 8 != 0 || (flags >> 16) != 0 || kern != 0. {
+            face.features = s.cached_features(flags, kern);
+        }
+        face
+    })
 }
 
 #[ffi_export]
@@ -2704,6 +2721,19 @@ fn finish_block(s: &mut State, system: Rc<WindowTextSystem>, base: Style, known_
         is_outdated: Cell::default(),
     }));
     store(s, Rc::new(block))
+}
+
+#[ffi_export]
+pub fn loom_text_private_end() -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
+    STATE.with_borrow_mut(|s| {
+        let text = std::mem::take(&mut s.text);
+        let spans = std::mem::take(&mut s.spans);
+        let Some(base) = s.base.take().or_else(|| spans.first().map(|span| span.style.clone())) else { return 0 };
+        let Some(system) = &s.system else { return 0 };
+        let block = Shaper::new(system, &text, &spans).block(&s.rows, &base, None);
+        store(s, Rc::new(block))
+    })
 }
 
 #[ffi_export]
@@ -3874,6 +3904,40 @@ pub mod tests {
         }
         assert_eq!(bars, 2);
         assert!(glyphs > 0);
+    }
+
+    #[test]
+    fn private_text_is_never_looked_up_or_published_by_content() {
+        reset();
+        install(system());
+        let make = |private| {
+            loom_text_begin();
+            loom_text_span(c"abcdef".into(), c".SystemUIFont".into(), 14., 400., 0, 0xff, 0., 0.);
+            loom_text_line(0, 6, false, 0, 0);
+            if private { loom_text_private_end() } else { loom_text_end() }
+        };
+        let first = make(true);
+        let held = block(first).unwrap();
+        STATE.with_borrow(|s| {
+            assert!(s.texts.is_empty() && s.sources.is_empty() && s.recent.is_empty());
+            assert!(s.text.is_empty() && s.spans.is_empty());
+        });
+        let public = make(false);
+        let second = make(true);
+        let shared = block(public).unwrap();
+        assert!(!Rc::ptr_eq(&held, &shared));
+        assert!(!Rc::ptr_eq(&block(second).unwrap(), &shared));
+        assert!(!Rc::ptr_eq(&block(second).unwrap(), &held));
+        assert_eq!(loom_text_line_width(first, 0), loom_text_line_width(public, 0));
+        let piece = loom_text_piece(second, 1, 4, false);
+        assert!(piece.count > 0);
+        loom_text_free(first);
+        loom_text_free(second);
+        loom_text_free(piece.id);
+        assert_eq!(Rc::strong_count(&held), 1);
+        assert_eq!(count(), 1);
+        loom_text_free(public);
+        assert_eq!(count(), 0);
     }
 
     #[test]

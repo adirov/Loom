@@ -37,7 +37,7 @@ final class SlotSetOverflowTests: XCTestCase {
         }
         """#
         let document = try Document(data: LoomCompiler.compile(source, trust: .untrusted).encoded())
-        let runtime = LoomRuntime(document: document)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .untrusted))
         func lines() -> [String] { texts(runtime.root) }
         XCTAssertEqual(lines(), Array(repeating: ["C0", "A0"], count: 4).flatMap { $0 })
         _ = runtime.flush()

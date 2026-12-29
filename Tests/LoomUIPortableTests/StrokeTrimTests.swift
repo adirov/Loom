@@ -36,7 +36,7 @@ final class StrokeTrimTests: XCTestCase {
     func testTheStrokeModifierIsRead() throws {
         let svg = "Svg(\"\"\"<svg viewBox=\"0 0 4 4\"></svg>\"\"\")"
         func style(_ modifier: String) throws -> Value {
-            try LoomRuntime(document: LoomCompiler.compile(svg + modifier)).root.style.stroke
+            try LoomTestPage(document: LoomCompiler.compile(svg + modifier)).root.style.stroke
         }
         check(try style(".stroke(0.25)"), 0, 0.25)
         check(try style(".stroke(start: 0.25, end: 0.75)"), 0.25, 0.75)

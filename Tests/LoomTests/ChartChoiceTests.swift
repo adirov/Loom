@@ -3,11 +3,11 @@ import LoomCompiler
 import XCTest
 
 final class ChartChoiceTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var root: Element!
 
     private func card(chart: String = "", preview: String = "", legend: String = "", listens: Bool = false) throws -> (chart: Element, preview: Element, legend: Element) {
         let action = listens ? ".onChange { other = newValue }" : ""
-        runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        root = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         state days = [1, 2, 3]
         state lines = [["id": "a", "name": "Joined", "values": [1, 2, 3]], ["id": "b", "name": "Left", "values": [3, 2, 1]]]
         state range = [0, 1]
@@ -18,11 +18,11 @@ final class ChartChoiceTests: XCTestCase {
             ChartPreview(type: .line, series: lines, x: days\(preview))\(action)
             ChartLegend(series: lines\(legend))\(action)
         }
-        """))
+        """), trust: .untrusted)).root
         func find(_ kind: NodeKind, in element: Element) -> Element? {
             element.kind == kind ? element : element.children.lazy.compactMap { find(kind, in: $0) }.first
         }
-        return (try XCTUnwrap(find(.chart, in: runtime.root)), try XCTUnwrap(find(.chartPreview, in: runtime.root)), try XCTUnwrap(find(.chartLegend, in: runtime.root)))
+        return (try XCTUnwrap(find(.chart, in: root)), try XCTUnwrap(find(.chartPreview, in: root)), try XCTUnwrap(find(.chartLegend, in: root)))
     }
 
     func testAChartWithTheSameRangeFollowsThePreviewAtOnce() throws {

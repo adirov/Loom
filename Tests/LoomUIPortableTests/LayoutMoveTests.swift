@@ -4,15 +4,15 @@ import LoomCompiler
 import XCTest
 
 final class LayoutMoveTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
 
     private func list(_ rows: Int = 4) throws -> Element {
         let source = "ScrollView { List(spacing: 0) { for n in range(\(rows)) key n { VStack(spacing: 0) { Rect().frame(width: 200, height: 12)  Rect().frame(width: 200, height: 8) } } } }"
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        for index in 0..<list.rowCount { runtime.realize(list, row: index) }
-        _ = runtime.flush()
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
+        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
+        _ = session.runtime.flush()
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200))
         return list
     }
 
@@ -83,7 +83,7 @@ final class LayoutMoveTests: XCTestCase {
         let list = try list(), row = try XCTUnwrap(list.lazyRows?[2])
         XCTAssertTrue(try part(list, row: 2, 1).enclosingRow === row)
         XCTAssertTrue(row.enclosingRow === row)
-        XCTAssertTrue(list.enclosingRow === runtime.root)
+        XCTAssertTrue(list.enclosingRow === session.runtime.root)
     }
 
     func testRowsMoveAsBlocksAroundTheAnchor() throws {
@@ -94,7 +94,7 @@ final class LayoutMoveTests: XCTestCase {
         XCTAssertEqual(origin.below, 20)
         XCTAssertNil(LoomRowMotionOrigin.blockShift(of: try part(list, row: 1), in: origins))
         XCTAssertNil(LoomRowMotionOrigin.blockShift(of: try part(list, row: 0), in: [:]))
-        XCTAssertNil(LoomRowMotionOrigin.blockShift(of: runtime.root, in: origins))
+        XCTAssertNil(LoomRowMotionOrigin.blockShift(of: session.runtime.root, in: origins))
         XCTAssertNil(LoomRowMotionOrigin.blockShift(of: try part(list, row: 0), in: [ObjectIdentifier(list): try self.origin([20, 20, 20], anchor: 1)]))
     }
 

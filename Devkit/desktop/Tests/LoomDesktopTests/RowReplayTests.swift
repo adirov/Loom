@@ -2,7 +2,7 @@
 @testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class RowReplayTests: ScreenTestCase {
@@ -958,14 +958,14 @@ final class RowReplayTests: ScreenTestCase {
     }
 
     func testARowThatScrolledAwayLetsGoOfASecret() throws {
-        let size = CGSize(width: 120, height: 200)
-        let screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()", size: size)
+        let size = CGSize(width: 120, height: 200), screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()", size: size)
         screen.setSecretText("a1234", for: "code")
         var texts: [UInt32] = [], kept: [UInt32]?
         _ = try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
             switch step {
             case 0:
-                XCTAssertFalse(screen.painter.rows.isEmpty)
+                var rows = screen.runtime.pageSession?.handle?.observe([.string("mountedRowCount")])
+                XCTAssertEqual(rows?.count(), 20)
                 screen.runtime.root.forEachDescendant { if $0.kind == .text { texts.append(screen.painter.look($0).text($0, screen.type, width: $0.frame.width).block.id) } }
                 screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: -200, precise: true)
             case 2: screen.setSecretText(nil, for: "code")

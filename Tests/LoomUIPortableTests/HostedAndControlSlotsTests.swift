@@ -44,7 +44,7 @@ final class HostedAndControlSlotsTests: XCTestCase {
     }
 
     func testSyncLayerPlacesPlainLayersAndAppliesResizeCurvesOnlyToMotionLayers() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"Media("clip").frame(width: 40, height: 20)"#))
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(#"Media("clip").frame(width: 40, height: 20)"#), trust: .untrusted))
         let element = try XCTUnwrap(runtime.root)
         let plain = PlainHostedLayer()
         let firstBounds = CGRect(x: 2, y: 3, width: 40, height: 20)
@@ -80,14 +80,14 @@ final class HostedAndControlSlotsTests: XCTestCase {
     }
 
     func testDispatchPlaybackEventVisibleAncestorAndWindowAllowanceRules() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         state seen = "none"
         VStack {
             HStack {
                 Media("clip").id("leaf").onChange { seen = newValue }
             }.id("row")
         }.id("outer")
-        """), trust: .app)
+        """), trust: .app))
         let outer = try XCTUnwrap(runtime.root)
         let row = try XCTUnwrap(outer.children.first)
         let leaf = try XCTUnwrap(row.children.first)

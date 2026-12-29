@@ -6,13 +6,12 @@ final class HiddenPageLayoutTests: XCTestCase {
     typealias Fuzz = RelayoutFuzzTests
 
     private struct Side {
-        let runtime: LoomRuntime
+        let session: LoomLayoutSession
         let measurer = Fuzz.Measurer()
-        let engine: LoomHostLayout
+        var engine: LoomHostLayout { session.engine }
 
         init(_ document: Document, holds: Bool = true, state: [String: Value] = [:]) {
-            runtime = LoomRuntime(document: document, initialState: state)
-            engine = LoomHostLayout(measurer: measurer)
+            session = LoomLayoutSession(document: document, state: state, measurer: measurer, visibleRowsOnly: true)
             engine.holdsHiddenPages = holds
         }
 
@@ -22,13 +21,13 @@ final class HiddenPageLayoutTests: XCTestCase {
                 for c in e.children { if let found = find(c) { return found } }
                 return nil
             }
-            return find(runtime.root)
+            return find(session.runtime.root)
         }
 
         func layout(_ size: CGSize) {
-            _ = runtime.flush()
-            engine.placePage(runtime, in: size)
-            settle(runtime.root)
+            _ = session.runtime.flush()
+            engine.placePage(session.runtime, in: size)
+            settle(session.runtime.root)
         }
 
         func shownPages() -> Fuzz.Shot {
@@ -56,7 +55,7 @@ final class HiddenPageLayoutTests: XCTestCase {
         let live = Side(document)
         let names = Fuzz.names()
         var state: [String: Value] = ["page": .int(0)]
-        for name in names { state[name] = live.runtime.value(of: name) }
+        for name in names { state[name] = live.session.runtime.value(of: name) }
         let eager = Side(document, holds: false)
         var gen = Fuzz.Generator(state: 0x9a6e_0000_1234_5678 &+ seed &* 0x2545_f491_4f6c_dd1d)
         var size = CGSize(width: 320, height: 500)
@@ -79,9 +78,9 @@ final class HiddenPageLayoutTests: XCTestCase {
                 let name = gen.pick(names)
                 state[name] = Fuzz.randomValue(name, &gen)
             }
-            for (name, value) in state where live.runtime.value(of: name) != value {
-                live.runtime.set(name, value)
-                eager.runtime.set(name, value)
+            for (name, value) in state where live.session.runtime.value(of: name) != value {
+                live.session.runtime.set(name, value)
+                eager.session.runtime.set(name, value)
             }
             live.layout(size)
             eager.layout(size)
@@ -140,19 +139,19 @@ final class HiddenPageLayoutTests: XCTestCase {
         let two = pager.layoutChildren[1]
         let calls = side.measurer.calls
         for i in 0..<20 {
-            side.runtime.set("second", .string(long + " \(i)"))
+            side.session.runtime.set("second", .string(long + " \(i)"))
             side.layout(size)
         }
         XCTAssertEqual(side.measurer.calls, calls)
         XCTAssertEqual(two.contentSize.height, 0)
         XCTAssertNil(two.measuredFor)
-        side.runtime.set("page", .int(1))
+        side.session.runtime.set("page", .int(1))
         side.layout(size)
         XCTAssertGreaterThan(two.contentSize.height, 0)
         XCTAssertEqual(texts(two)[1].layoutParent?.frame.minY, texts(two)[0].layoutParent?.frame.maxY)
         XCTAssertFalse(texts(two)[0].layoutParent?.layoutHeld ?? true)
         let grown = two.contentSize.height
-        side.runtime.set("second", .string("short"))
+        side.session.runtime.set("second", .string("short"))
         side.layout(size)
         XCTAssertLessThan(two.contentSize.height, grown)
     }
@@ -163,8 +162,8 @@ final class HiddenPageLayoutTests: XCTestCase {
         side.layout(size)
         let one = try XCTUnwrap(side.pager()).layoutChildren[0]
         let before = one.contentSize.height
-        side.runtime.set("first", .string(long))
-        side.runtime.set("page", .int(1))
+        side.session.runtime.set("first", .string(long))
+        side.session.runtime.set("page", .int(1))
         side.layout(size)
         XCTAssertGreaterThan(one.contentSize.height, before)
     }
@@ -174,13 +173,13 @@ final class HiddenPageLayoutTests: XCTestCase {
         let size = CGSize(width: 320, height: 480)
         weak var pager: Element?
         try autoreleasepool {
-            let original = LoomRuntime(document: try LoomCompiler.compile(Self.rows))
+            let original = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(Self.rows), trust: .untrusted))
             engine.holdsHiddenPages = true
             engine.placePage(original, in: size)
             XCTAssertTrue(original.root.isPager)
             pager = original.root
         }
-        let replacement = LoomRuntime(document: try LoomCompiler.compile(#"Text("replacement")"#))
+        let replacement = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(#"Text("replacement")"#), trust: .untrusted))
         engine.holdsHiddenPages = false
         engine.placePage(replacement, in: size)
         withExtendedLifetime(engine) { XCTAssertNil(pager) }
@@ -199,12 +198,12 @@ final class HiddenPageLayoutTests: XCTestCase {
         """))
         let tracker = LoomLoadMoreTracker()
         func requests(page: Int, rows: Int) -> [String] {
-            side.runtime.set("page", .int(page))
-            side.runtime.set("rows", .int(rows))
+            side.session.runtime.set("page", .int(page))
+            side.session.runtime.set("rows", .int(rows))
             side.layout(CGSize(width: 240, height: 200))
             side.pager()?.pagerKeep = -1
             var requested: [String] = []
-            tracker.check(side.runtime) { requested.append($0) }
+            tracker.check(side.session.runtime) { requested.append($0) }
             return requested
         }
         XCTAssertEqual(requests(page: 0, rows: 40), [])
@@ -231,14 +230,14 @@ final class HiddenPageLayoutTests: XCTestCase {
         try autoreleasepool {
             let page = try XCTUnwrap(side.pager()).layoutChildren[1]
             row = page.layoutChildren[0]
-            side.runtime.set("label", .string(long))
+            side.session.runtime.set("label", .string(long))
             side.layout(size)
         }
-        side.runtime.set("shown", .bool(false))
+        side.session.runtime.set("shown", .bool(false))
         side.layout(size)
-        side.runtime.set("page", .int(1))
+        side.session.runtime.set("page", .int(1))
         side.layout(size)
-        XCTAssertTrue(side.runtime.root.heldLayouts.isEmpty)
+        XCTAssertTrue(side.session.runtime.root.heldLayouts.isEmpty)
         XCTAssertNil(row)
         XCTAssertEqual(try XCTUnwrap(side.pager()).layoutChildren[1].layoutChildren.count, 1)
     }

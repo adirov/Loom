@@ -15,7 +15,7 @@ final class InteractionHostTests: XCTestCase {
     }
 
     private final class Host: LoomInteractionHost {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let interactionBounds = CGRect(x: 0, y: 0, width: 200, height: 200)
         let interactionScale: CGFloat = 2
         var interactionProxies: [String: Proxy] = [:]
@@ -27,15 +27,11 @@ final class InteractionHostTests: XCTestCase {
         var changes = 0
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app)
-            _ = runtime.flush()
+            runtime = LoomTestPage(document: try LoomCompiler.compile(source, trust: .app), trust: .app)
         }
 
         var interactionRoot: Element { runtime.root }
-        func interactionElement(_ id: String) -> Element? {
-            func find(_ element: Element) -> Element? { element.style.id == id ? element : element.children.lazy.compactMap(find).first }
-            return find(runtime.root)
-        }
+        func interactionElement(_ id: String) -> Element? { runtime.element(id) }
         func interactionFrame(_ element: Element) -> CGRect { frames[element.style.id] ?? CGRect(x: 10, y: 10, width: 40, height: 20) }
         func interactionRadius(_ element: Element) -> CGFloat { 6 }
         func makeInteractionProxy(_ id: String) -> Proxy { Proxy() }
@@ -102,7 +98,7 @@ final class InteractionHostTests: XCTestCase {
         let host = try Host(page)
         let gone = try XCTUnwrap(host.interactionProxy(id: "a", capturesSnapshot: true))
         host.runtime.set("shown", .bool(false))
-        _ = host.runtime.flush()
+        host.runtime.flush()
         XCTAssertNotNil(host.interactionProxy(id: "b", capturesSnapshot: true))
         XCTAssertEqual(gone.detached, 1)
         XCTAssertEqual(Array(host.interactionProxies.keys), ["b"])

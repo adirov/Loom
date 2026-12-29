@@ -101,7 +101,7 @@ final class CorePerfOptimizationTests: XCTestCase {
             .record(["id": .int(4), "tags": .string("fire flame spark")]),
             .record(["id": .int(5), "tags": .string("hello\r\nworld")]),
         ]
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
+        let rt = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app))
         _ = rt.flush()
         func find(_ e: Element, _ id: String) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find($0, id) }.first }
         for q in ["", "h", "he", "heart", "r", "rocket", "star", "xyz", "привет", "ёлка", "café", "🎉", "spark", "z", "f", "fl", "flame", "world", "\r", "\n", ""] {

@@ -88,6 +88,16 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
     whole.map(|whole| (whole, overlaps))
 }
 
+fn separate_text(items: &[Item]) -> Option<(usize, Bounds<Pixels>)> {
+    let count = items.iter().take_while(|item| matches!(item.shape, Shape::Text(..))).count();
+    if count == 0 || !matches!(items.get(count)?.shape, Shape::Group(Group::Keep { .. }, _)) {
+        return None;
+    }
+    let (letters, false) = covered(&items[..count])? else { return None };
+    let (rest, _) = covered(&items[count..])?;
+    (!letters.intersects(&rest)).then_some((count, rest))
+}
+
 #[derive(Clone, Copy)]
 struct Corner {
     square: Bounds<Pixels>,
@@ -323,6 +333,20 @@ impl Stage {
             }
             return is_done;
         }
+        let (start, region) = if let Group::Over(alpha) = group
+            && !records_fade && !mixes
+            && let Some((count, rest)) = separate_text(&self.frame.items[start..])
+            && let Some(region) = self.region(rest)
+        {
+            for item in &mut self.frame.items[start..start + count] {
+                if let Shape::Text(_, _, _, _, _, _, opacity, _) = &mut item.shape {
+                    *opacity *= alpha;
+                }
+            }
+            (start + count, region)
+        } else {
+            (start, region)
+        };
         self.keep(start, true, region);
         self.frame.items.push(placed(group, region));
         true

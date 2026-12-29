@@ -284,7 +284,7 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
                 && live.page.typing().is_some_and(|field| field.hold_selection(press, hit.index, &rows));
             if !moving {
                 let input = Typed::hit(hit, clicks, extends);
-                live.page.type_into(input, &rules, &rows, system, surface, &mut live.metrics).ok()?;
+                live.page.continue_edit(input, &rules, &rows, system, surface, &mut live.metrics, report).ok()?;
             }
         }
     }
@@ -1594,6 +1594,43 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_field_reports_each_change_of_responder_once() {
+        let id = open(r#"
+            state log = ""
+            state note = ""
+            VStack {
+                TextField("A", text: $note).onFocus { if focused && responder && animated { log += "A"; emit("focus", focused) } else { log += "a" } }
+                TextField("B", text: $note).onFocus { if focused { log += "B" } else { log += "b" } }
+            }
+        "#);
+        {
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let mut surface = live.surface;
+            surface.renders_frames = true;
+            perform(live, surface, &[], &[], Output::Advance).unwrap();
+        }
+        let steps = [(Some(0), "A"), (Some(0), "A"), (Some(1), "AaB"), (None, "AaBb")];
+        for (index, (field, expected)) in steps.into_iter().enumerate() {
+            type_field(id, Typed::Focus(field, None));
+            if index == 0 {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let at = Typed::hit(Caret { index: 0, upstream: false }, 1, false);
+                let rules = Segmented { clusters: character_ends, words: |_| vec![] };
+                live.page.continue_edit(at, &rules, &Rows::default(), System::Linux, live.surface, &mut live.metrics, true).unwrap();
+                assert_eq!(live.page.snapshot().unwrap().session.effects().len(), 1);
+            }
+            crate::with_page_snapshot(id, |s| {
+                assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), expected);
+            }).unwrap();
+        }
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn tab_from_a_key_entry_selects_the_first_text_field() {
         use Input::{Bool, Int, List};
         let id = open(
@@ -1626,6 +1663,74 @@ mod tests {
             assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "B");
         })
         .unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_focus_handler_can_add_and_remove_views() {
+        use Input::{Bool, Int, List, Null, Text};
+
+        install_field_host();
+        let search = r#"SearchField("Find", text: $find).id("find").frame(width: 200, height: 40)
+            .onFocus { searching = focused; log = "\(log)\(focused) \(responder), " }"#;
+        let view = "Rect().frame(width: 200, height: 20)";
+        let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        for (body, [closed, open]) in [
+            (format!("if !searching {{ {view} }}\n{search}"), [20., 0.]),
+            (format!("if searching {{ {view} }}\n{search}"), [0., 20.]),
+            (format!("{search}\nif !searching {{ {view} }}"), [0., 0.]),
+            (format!("{search}\nif searching {{ {view} }}"), [0., 0.]),
+        ] {
+            for focus in [&[Int(5), Bool(true)][..], &[Int(16), Text("find"), Int(0)]] {
+                let id = test_page(&format!(r#"
+                    state log = ""
+                    state find = ""
+                    state searching = false
+                    VStack(spacing: 0) {{
+                        {body}
+                        Spacer()
+                    }}.frame(width: 320, height: 240)
+                "#));
+                let check = |event: &[Input<'_>], place: f64, log: &str, find: &str| {
+                    let answer = hosted_input(id, &surface, 0., 0., &[List(event)]).unwrap_or_else(|| panic!("{body} {event:?}"));
+                    crate::with_page_snapshot(id, |s| {
+                        let text = |at: usize| s.session.values().text(s.session.state()[at]).unwrap();
+                        let at = s.layout.unique_instance(s.session, "find", None).unwrap()[0].unwrap();
+                        let top = s.layout.shifted_frame(s.layout.element(at as usize).unwrap()).y;
+                        assert_eq!((top, &*text(0), &*text(1)), (place, log, find), "{body} {event:?}");
+                    }).unwrap();
+                    answer[4] & 1
+                };
+                check(&[Int(10)], closed, "", "");
+                let taken = check(focus, open, "true true, ", "");
+                assert!(matches!(focus[0], Int(5)) || taken == 1, "{body}");
+                assert_eq!(check(&[Int(12), Text("X")], open, "true true, ", "X"), 1, "{body}");
+                assert!(crate::free(id));
+            }
+        }
+    }
+
+    #[test]
+    fn a_focus_handler_can_shut_its_own_field() {
+        use Input::{Bool, Int, List, Null};
+
+        install_field_host();
+        let id = test_page(r#"
+            state log = ""
+            state shut = false
+            state name = ""
+            TextField("Name", text: $name).disabled(shut).frame(width: 200, height: 40)
+                .onFocus { shut = focused; log = "\(log)\(focused) \(responder), " }
+        "#);
+        let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        for told in ["true true, false false, ", "true true, false false, true true, false false, "] {
+            for event in [&[Int(5), Bool(true)][..], &[Int(10)]] {
+                hosted_input(id, &surface, 0., 0., &[List(event)]).unwrap();
+                let log = crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[0]).unwrap().to_owned()).unwrap();
+                assert_eq!(log, told);
+            }
+            assert!(find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.focused_identity().is_none());
+        }
         assert!(crate::free(id));
     }
 

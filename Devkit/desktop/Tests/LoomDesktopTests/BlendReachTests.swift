@@ -1,7 +1,7 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class BlendReachTests: XCTestCase {
@@ -18,10 +18,11 @@ final class BlendReachTests: XCTestCase {
         }
         let screen = try open(source), hosted = try child.map(open)
         screen.embedded = { $0 == "screen:child" ? hosted : nil }
-                let picture = try film(screen, Self.size, 2, steps: steps) { step in
-            change(screen, step)
-        }
-        return (picture, screen.painter.listed + (hosted?.painter.listed ?? 0))
+        let picture = try film(screen, Self.size, 2, steps: steps) { change(screen, $0) }
+        return (picture, try [screen, hosted].compactMap { $0 }.reduce(0) { result, view in
+            var reply = view.hostedPage?.observe([.string("listedChildren")])
+            return result + (view.drawsRustPage ? try XCTUnwrap(reply?.count()) : view.painter.listed)
+        })
     }
 
     private func assertSameAsTheLongWay(_ name: String, _ document: @escaping (String) -> String, child: ((String) -> String)? = nil, steps: [Int] = [0],
@@ -37,25 +38,22 @@ final class BlendReachTests: XCTestCase {
                 for listed in [true, false] {
                     let other = try made(marker, listed: listed, steps: steps)
                     XCTAssertEqual(other.picture, long.picture, "\(name), step \(steps), marker \(!marker.isEmpty), listed \(listed)", file: file, line: line)
+                    if !listed { XCTAssertEqual(other.listed, 0, file: file, line: line) }
                     if marker.isEmpty, listed { shortest = other.listed }
                 }
             }
-            let marked = try made(mark, listed: true, steps: steps)
-            XCTAssertGreaterThan(shortest, marked.listed, "\(name): containers without a blend keep the short way", file: file, line: line)
+            XCTAssertGreaterThan(shortest, try made(mark, listed: true, steps: steps).listed, "\(name): containers without a blend keep the short way", file: file, line: line)
             return long.picture
         }
     }
 
-    private func plain(_ m: String) -> String {
-        "VStack(spacing: 2) { \(m) HStack(spacing: 2) { \(m) Rect().fill(\"#00ff00\").frame(width: 10, height: 6) Text(\"plain\") } }"
-    }
+    private func plain(_ m: String) -> String { "VStack(spacing: 2) { \(m) HStack(spacing: 2) { \(m) Rect().fill(\"#00ff00\").frame(width: 10, height: 6) Text(\"plain\") } }" }
 
     func testOnlyAContainerThatHoldsACutLeavesTheShortWay() throws {
         func listed(_ view: String) throws -> Int {
             try shot("state effect = \"normal\"\nstate on = false\nZStack { VStack { HStack { ZStack { \(Self.box) \(view) } } \(plain("")) } }").listed
         }
-        let without = try listed("Circle().frame(width: 8, height: 8)")
-        let perContainer = try listed("ZStack { Circle().frame(width: 8, height: 8) }") - without
+        let without = try listed("Circle().frame(width: 8, height: 8)"), perContainer = try listed("ZStack { Circle().frame(width: 8, height: 8) }") - without
         XCTAssertGreaterThan(perContainer, 0)
         XCTAssertEqual(try listed("Circle().frame(width: 8, height: 8).blend(\"multiply\")"), without)
         for view in ["Hole(size: 8)", "if on { Hole(size: 8) }", "for n in [1] key n { Circle().frame(width: 8, height: 8).blend(effect) }"] {

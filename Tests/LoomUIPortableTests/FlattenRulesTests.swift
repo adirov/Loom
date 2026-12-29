@@ -45,7 +45,7 @@ final class FlattenRulesTests: XCTestCase {
     }
 
     private func cellKind(_ cell: String, in container: String = "LazyGrid(columns: 3, cellHeight: 40)", margin: CGSize = .zero) throws -> Flattener.TextCellKind {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("ScrollView { \(container) { for n in [1] key n { \(cell) } } }"), trust: .app))
         for rows in runtime.lazyForEaches { runtime.realize(rows, row: 0) }
         _ = runtime.flush()
         LoomHostLayout(measurer: FixedTextMeasurer(text: CGSize(width: 10, height: 10), image: CGSize(width: 10, height: 10))).placePage(runtime, in: CGSize(width: 200, height: 400))

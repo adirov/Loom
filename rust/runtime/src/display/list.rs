@@ -1120,7 +1120,7 @@ impl PageLayout {
     }
 
     #[inline(always)]
-    pub(super) fn is_layered(&self, e: u32) -> bool {
+    pub(crate) fn is_layered(&self, e: u32) -> bool {
         self.raised != 0 && self.layers_children(e)
     }
 
@@ -1191,7 +1191,7 @@ impl PageLayout {
         }
     }
 
-    pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
+    pub(crate) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
         let first = order.len();
         if let Some(pages) = pages {
             order.extend_from_slice(pages);

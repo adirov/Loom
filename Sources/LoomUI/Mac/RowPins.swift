@@ -43,7 +43,7 @@ final class LoomRowPins: LoomViewPlugin {
         let source = view?.rowPinSource, scroll = source?.firstScroll()
         rowSlide = nil
         heldOrigin = scroll?.rowMotionOrigin ?? 0
-        state.hold(scroll: scroll, rows: source.flatMap { source in scroll.flatMap { rows($0, in: source) } })
+        state.hold(list: source.flatMap { source in scroll.flatMap { scroll in rows(scroll, in: source).map { (scroll, $0) } } })
     }
 
     func followRows(_ animation: CABasicAnimation, at origin: CGFloat) {
@@ -54,7 +54,7 @@ final class LoomRowPins: LoomViewPlugin {
         let animated = duration > 0 && view?.window != nil && !reducesMotion
         heldOrigin = nil; if !animated { rowSlide = nil }
         place()
-        let motions = state.release(animated: animated), slide = rowSlide
+        let motions = state.release(duration: duration, canAnimate: animated), slide = rowSlide
         guard let view, !motions.isEmpty else { rowSlide = nil; return }
         releasing = true
         let retiring = state.hasDepartingPins && slide != nil

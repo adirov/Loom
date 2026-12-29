@@ -57,7 +57,10 @@ fn link(paths: &ExternalPaths) -> Option<(&Path, Carry)> {
     let [path, marks @ ..] = paths.paths() else { return None };
     let is_promised = path.parent()?.file_name()?.to_str()?.starts_with(GPUI_DROP_FOLDER);
     let is_shortcut = path.extension()?.eq_ignore_ascii_case("url");
-    let is_alone = marks.iter().all(|mark| mark.to_string_lossy().ends_with(".url_Zone.Identifier"));
+    let is_alone = marks.iter().all(|mark| {
+        matches!(mark.as_os_str().as_encoded_bytes().strip_prefix(path.as_os_str().as_encoded_bytes()),
+            Some(b":Zone.Identifier" | b"_Zone.Identifier"))
+    });
     (is_promised && is_shortcut && is_alone).then_some(path.as_path()).zip(CARRY.get())
 }
 
@@ -375,6 +378,7 @@ mod tests {
             assert_eq!(drag(&["Telegram.url"], shortcut), ((text(), 0), (text(), 0)));
             assert_eq!(drag(&["Telegram.URL"], shortcut), ((text(), 0), (text(), 0)));
             assert_eq!(drag(&["Telegram.url", "Telegram.url:Zone.Identifier"], shortcut), ((text(), 0), (text(), 0)));
+            assert_eq!(drag(&["Telegram.url", "Other.url:Zone.Identifier"], shortcut), ((vec![], 2), (vec![], 2)));
             assert_eq!(drag(&["Telegram.url"], "[InternetShortcut]\r\n"), ((text(), 0), (vec![], 1)));
             assert_eq!(drag(&["notes.txt"], shortcut), ((vec![], 1), (vec![], 1)));
             assert_eq!(drag(&["a.url", "b.url"], shortcut), ((vec![], 2), (vec![], 2)));

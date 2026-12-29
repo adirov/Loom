@@ -65,8 +65,9 @@ final class UserPreludeHostTests: XCTestCase {
 
     func text(_ document: Document) -> String? {
         var found: String?
-        LoomRuntime(document: document).root.forEachDescendant { if found == nil, $0.kind == .text { found = $0.style.text } }
-        return found ?? LoomRuntime(document: document).root.style.text
+        let root = LoomTestPage(document: document).root
+        root?.forEachDescendant { if found == nil, $0.kind == .text { found = $0.style.text } }
+        return found ?? root?.style.text
     }
 
     func writeComponents(_ source: String) throws {

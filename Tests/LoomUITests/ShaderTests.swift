@@ -41,8 +41,7 @@ final class ShaderTests: XCTestCase {
             MetalView("aurora", animated: true).frame(width: 40, height: 40)
         }
         """)
-        let runtime = LoomRuntime(document: doc)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: doc)
         var styles: [Style] = []
         runtime.root.forEachDescendant { if $0.style.shader != .null { styles.append($0.style.snapshot) } }
         XCTAssertEqual(styles.count, 3)

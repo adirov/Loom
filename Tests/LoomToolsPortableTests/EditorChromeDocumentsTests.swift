@@ -17,23 +17,17 @@ final class EditorChromeDocumentsTests: XCTestCase {
         ]
         for (source, key, initial) in panels {
             let document = try LoomCompiler.compile(source, trust: .app)
-            let runtime = LoomRuntime(document: document, trust: .app)
+            let runtime = LoomRule(document: document, trust: .app)
             XCTAssertEqual(runtime.value(of: key), initial, key)
         }
     }
 
     func testToolbarStateEnablesInstallAndEmitsItsAction() throws {
         let document = try LoomCompiler.compile(EditorChromeDocuments.toolbar, trust: .app)
-        let runtime = LoomRuntime(document: document, trust: .app)
-        let sink = RuntimeSink()
+        let runtime = LoomTestPage(document: document, trust: .app)
         var events: [(String, [Value])] = []
-        sink.onEmit = { events.append(($0, $1)) }
-        runtime.delegate = sink
-        func installButton() -> Element? {
-            var button: Element?
-            runtime.root.forEachDescendant { if $0.style.id == "tb.install" { button = $0 } }
-            return button
-        }
+        runtime.onEmit = { events.append(($0, $1)) }
+        func installButton() -> Element? { runtime.element("tb.install") }
 
         var state = LoomEditorToolbarState()
         state.apply { key, initial in
@@ -46,7 +40,6 @@ final class EditorChromeDocumentsTests: XCTestCase {
         state.test = .passed
         state.testSummary = "3/3"
         state.apply(to: runtime.set)
-        _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "installTitle"), .string("Apply"))
         XCTAssertEqual(runtime.value(of: "testBadge"), .string("3/3"))
         XCTAssertEqual(runtime.value(of: "testState"), .string("passed"))

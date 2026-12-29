@@ -67,14 +67,14 @@ final class RowPinPlanTests: XCTestCase {
         on rowPinHeld(id, held, away) { log = log + ["\\(id) \\(held) \\(away)"] }
         Rect()
         """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
         var reported = LoomRowPinHeldState()
         XCTAssertTrue(LoomRowPinHeldState.report(reported.update(["z": false, "a": true]), to: runtime))
         XCTAssertEqual(runtime.value(of: "log")?.asList?.compactMap(\.asString), ["a true true", "z true false"])
         XCTAssertTrue(LoomRowPinHeldState.report(reported.update(["a": false]), to: runtime))
         XCTAssertEqual(runtime.value(of: "log")?.asList?.compactMap(\.asString), ["a true true", "z true false", "z false false", "a true false"])
         XCTAssertFalse(LoomRowPinHeldState.report(reported.update(["a": false]), to: runtime))
-        let plain = LoomRuntime(document: try LoomCompiler.compile("Rect()"), trust: .app)
+        let plain = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("Rect()"), trust: .app))
         var silent = LoomRowPinHeldState()
         XCTAssertFalse(LoomRowPinHeldState.report(silent.update(["a": true]), to: plain))
         XCTAssertEqual(silent.update(["a": true]), [])
@@ -270,18 +270,18 @@ final class RowPinPlanTests: XCTestCase {
         }
         XCTAssertEqual(hops, [])
 
-        state.hold(scroll: scroll, rows: list)
+        state.hold(list: LoomRowPinList(scroll: scroll, rows: list))
         scroll.scrollOffset.y = 460
         _ = state.place(scroll: scroll, rows: list, scale: 1, heldAlong: [460], awayAt: 460, allowHop: true) { _, step in
             if step.element === topic, let hop = step.hop { hops.append(hop) }
         }
         XCTAssertEqual(hops, [])
-        let released = state.release(animated: true)
+        let released = state.release(duration: 1, canAnimate: true)
         XCTAssertTrue(released.contains { $0.element === topic && $0.values == [-32, 0] })
         XCTAssertNil(state.before)
 
-        state.hold(scroll: scroll, rows: list)
-        XCTAssertEqual(state.release(animated: false).count, 0)
+        state.hold(list: LoomRowPinList(scroll: scroll, rows: list))
+        XCTAssertEqual(state.release(duration: 1, canAnimate: false).count, 0)
         XCTAssertNil(state.before)
 
         topic.updateStyle { $0.rowPin = .null }

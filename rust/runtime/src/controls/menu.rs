@@ -227,7 +227,7 @@ impl MenuKeyboard {
             } else if key.name == "left" || key.name == "right" {
                 let Some(row) = selected
                     .or(hovered)
-                    .filter(|&i| entries.get(i).is_some_and(|e| e.submenu))
+                    .filter(|&i| entries.get(i).is_some_and(|e| e.submenu && e.enabled && e.selectable()))
                 else {
                     return Ok(MenuAction::Consume);
                 };
@@ -402,4 +402,32 @@ mod visibility_tests {
         assert_ne!((&name, true), (&name, false));
         assert_eq!(Equivalent::CmdC.label(), "⌘C");
     }
+
+    #[test]
+    fn arrow_key_does_not_activate_disabled_or_unselectable_submenu() {
+        let mut kb = MenuKeyboard::new(true);
+        let disabled = [MenuEntry {
+            searchable: "More",
+            equivalent: "",
+            enabled: false,
+            separator: false,
+            inert: false,
+            submenu: true,
+        }];
+        let inert = [MenuEntry {
+            enabled: true,
+            inert: true,
+            ..disabled[0]
+        }];
+        let enabled = [MenuEntry {
+            enabled: true,
+            ..disabled[0]
+        }];
+        let key = |name| MenuKey { name, ..Default::default() };
+        assert_eq!(kb.press(&AsciiMenuText, key("right"), &disabled, None, Some(0), None, false).unwrap(), MenuAction::Consume);
+        assert_eq!(kb.press(&AsciiMenuText, key("left"), &disabled, None, Some(0), None, true).unwrap(), MenuAction::Consume);
+        assert_eq!(kb.press(&AsciiMenuText, key("right"), &inert, None, Some(0), None, false).unwrap(), MenuAction::Consume);
+        assert_eq!(kb.press(&AsciiMenuText, key("right"), &enabled, None, Some(0), None, false).unwrap(), MenuAction::Activate(0));
+    }
+
 }

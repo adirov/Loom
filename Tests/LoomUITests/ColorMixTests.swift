@@ -7,7 +7,7 @@ import XCTest
 final class ColorMixTests: XCTestCase {
     private func eval(_ expression: String) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc)
+        let runtime = LoomRule(document: doc, trust: .untrusted)
         _ = runtime.handle("run")
         return runtime.value(of: "out") ?? .null
     }

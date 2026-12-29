@@ -10,6 +10,10 @@ use std::ops::Range;
 pub use loom_pixels::Image as Bitmap;
 
 pub trait PictureSource {
+    fn edge_width(&self) -> loom_pixels::EdgeWidth {
+        loom_pixels::EdgeWidth::Fixed
+    }
+
     fn pixels(
         &self,
         handle: u32,

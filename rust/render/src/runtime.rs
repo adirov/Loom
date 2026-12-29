@@ -28,6 +28,11 @@ pub struct HostedPage<'a> {
 
 pub trait Bindings {
     fn background(&self) -> u32 { 0 }
+    fn dust_layers(&self) -> &[(u32, &crate::word_dust::HostedDust)] { &[] }
+    fn hosted_dust(&self, instance: u32) -> Option<&crate::word_dust::HostedDust> {
+        let layers = self.dust_layers();
+        layers.binary_search_by_key(&instance, |p| p.0).ok().map(|i| layers[i].1)
+    }
     fn token_field(&self, _instance: u32) -> Option<&crate::token_field::Layer> {
         None
     }
@@ -278,7 +283,7 @@ pub struct RuntimeFrame<'a> {
 
 impl<'a> RuntimeFrame<'a> {
     pub fn has_hosted_content(&self, instance: u32) -> bool {
-        self.hosted(instance).is_some() || self.hosted_picture(instance).is_some()
+        self.hosted(instance).is_some() || self.hosted_picture(instance).is_some() || self.resources.hosted_dust(instance).is_some()
     }
 
     pub fn hosted_picture(&self, instance: u32) -> Option<Picture> {

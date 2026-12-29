@@ -470,6 +470,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { inactivePauseChanged() } } }
     let windowObservations = LoomHostObservations()
     var insetsScrollers = false
+    var insetScrollersTop: CGFloat?
+    var insetScrollersBottom: CGFloat?
+    var insetScrollersChildGeneration = -1
+    var insetScrollersHierarchyGeneration = -1
+    weak var insetScrollersRuntime: LoomRuntime?
     public var routesKeys = true
     public var routesShortcutKeys = true
     public var isAccessibilityHidden = false

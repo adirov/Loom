@@ -299,33 +299,6 @@ pub fn area(word: Frame) -> f64 {
     (word.width - 4.) * (word.height - 4.)
 }
 
-#[inline]
-fn eval_seed(
-    seed: &mut Seed,
-    word: Frame,
-    span_w: f64,
-    span_h: f64,
-    word_right: f64,
-    word_bottom: f64,
-    age: f64,
-) -> Option<(f64, f64, f64)> {
-    let alpha = (seed.base_alpha + twinkle(age)).min(1.);
-    if alpha <= 0. {
-        return None;
-    }
-    let left = word.x + 2. + seed.u0 * span_w;
-    let top = word.y + 2. + seed.u1 * span_h;
-    let travel = seed.vel * age;
-    let (sin, cos) = seed.unit_vector();
-    let x = left + cos * travel - SIDE / 2.;
-    let y = top + sin * travel - SIDE / 2.;
-    if x >= word.x && y >= word.y && x + SIDE <= word_right && y + SIDE <= word_bottom {
-        Some((x, y, alpha))
-    } else {
-        None
-    }
-}
-
 fn for_each_seed_slice<E>(
     seeds: &mut VecDeque<Seed>,
     offset: usize,
@@ -456,53 +429,97 @@ pub fn specks(
     mut draw: impl FnMut(f64, f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let births = area(word) * rate;
-    let last = (time * births).floor() as i64;
-    let first = ((time - 1.) * births).floor() as i64;
-    if first >= last {
-        return Ok(());
-    }
-    if last.saturating_sub(first) > MAX_SPECKS as i64 {
-        return Err(Error::Limit);
-    }
-    let from = first + 1;
-    let span_w = word.width - 4.;
-    let span_h = word.height - 4.;
-    let word_right = word.x + word.width;
-    let word_bottom = word.y + word.height;
-    if stream >= 1 && stream <= MAX_STREAMS as u64 {
-        return SEEDS.with_borrow_mut(|cache| {
-            let (seeds, offset, count) = cache.prepare(stream, from, last);
-            for_each_seed_slice(seeds, offset, count, from, |slice, start_num| {
-                let mut number = start_num;
-                for seed in slice.iter_mut() {
-                    let age = time - number as f64 / births;
-                    number += 1;
-                    if let Some((x, y, alpha)) =
-                        eval_seed(seed, word, span_w, span_h, word_right, word_bottom, age)
-                    {
-                        draw(x, y, alpha)?;
-                    }
-                }
-                Ok(())
-            })
-        });
-    }
-    for number in from..=last {
-        let mut seed = Seed::new(stream, number);
-        let age = time - number as f64 / births;
-        if let Some((x, y, alpha)) = eval_seed(
-            &mut seed,
-            word,
-            span_w,
-            span_h,
-            word_right,
-            word_bottom,
-            age,
-        ) {
+    HostedWord {
+        rect: [word.x + 2., word.y + 2., word.width - 4., word.height - 4.],
+        births,
+        stream,
+        from: f64::NEG_INFINITY,
+        until: f64::INFINITY,
+    }.specks(time, |x, y, alpha| {
+        if x >= word.x && y >= word.y && x + SIDE <= word.x + word.width && y + SIDE <= word.y + word.height {
             draw(x, y, alpha)?;
         }
+        Ok(())
+    })
+}
+
+#[derive(Clone, PartialEq)]
+pub struct HostedWord {
+    pub rect: [f64; 4],
+    pub births: f64,
+    pub stream: u64,
+    pub from: f64,
+    pub until: f64,
+}
+
+#[derive(PartialEq)]
+pub struct HostedDust {
+    pub size: [f64; 2],
+    pub time: f64,
+    pub color: u32,
+    pub words: Vec<HostedWord>,
+}
+
+impl HostedWord {
+    fn range(&self, time: f64) -> Result<(i64, i64, usize), Error> {
+        let start = ((time - 1.).max(self.from) * self.births).floor() as i64;
+        let last = (time.min(self.until) * self.births).floor() as i64;
+        let count = last.saturating_sub(start).max(0);
+        if count > MAX_SPECKS as i64 { return Err(Error::Limit); }
+        Ok((start.saturating_add(1), last, count as usize))
     }
-    Ok(())
+
+    pub fn specks(&self, time: f64, mut draw: impl FnMut(f64, f64, f64) -> Result<(), Error>) -> Result<(), Error> {
+        let (first, last, count) = self.range(time)?;
+        if count == 0 { return Ok(()); }
+        let [x, y, width, height] = self.rect;
+        let mut emit = |seed: &Seed, number| {
+            let age = time - number as f64 / self.births;
+            let alpha = (seed.base_alpha + twinkle(age)).min(1.);
+            if alpha > 0. {
+                let travel = seed.vel * age;
+                let (sin, cos) = seed.unit_vector();
+                draw(x + seed.u0 * width + cos * travel - SIDE / 2., y + seed.u1 * height + sin * travel - SIDE / 2., alpha)?;
+            }
+            Ok(())
+        };
+        if (1..=MAX_STREAMS as u64).contains(&self.stream) {
+            return SEEDS.with_borrow_mut(|cache| {
+                let (seeds, offset, count) = cache.prepare(self.stream, first, last);
+                for_each_seed_slice(seeds, offset, count, first, |slice, start| {
+                    for (i, seed) in slice.iter().enumerate() { emit(seed, start + i as i64)?; }
+                    Ok(())
+                })
+            });
+        }
+        for number in first..=last { emit(&Seed::new(self.stream, number), number)?; }
+        Ok(())
+    }
+}
+
+impl HostedDust {
+    pub fn count(&self) -> Result<usize, Error> {
+        let mut total = 0;
+        for word in &self.words {
+            total += word.range(self.time)?.2;
+            if total > MAX_SPECKS + self.words.len() { return Err(Error::Limit); }
+        }
+        Ok(total)
+    }
+
+    pub fn draw(&self, frame: Frame, mut draw: impl FnMut(Frame, u32) -> Result<(), Error>) -> Result<(), Error> {
+        let [width, height] = self.size;
+        let [sx, sy] = [frame.width / width, frame.height / height];
+        for word in &self.words {
+            word.specks(self.time, |x, y, alpha| {
+                if x < 0. || y < 0. || x + SIDE > width || y + SIDE > height { return Ok(()); }
+                let dot = Frame { x: frame.x + x * sx, y: frame.y + y * sy, width: SIDE * sx, height: SIDE * sy };
+                let color = self.color & !255 | (f64::from(self.color & 255) * alpha).round() as u32;
+                draw(dot, color)
+            })?;
+        }
+        Ok(())
+    }
 }
 
 pub fn visible_words(
@@ -527,4 +544,45 @@ pub fn visible_words(
     let total: f64 = visible.clone().map(area).sum();
     let rate = (6000. / total.max(1.)).min(0.35);
     (visible, total, rate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word() -> HostedWord {
+        HostedWord { rect: [10., 10., 40., 20.], births: 100., stream: 1, from: 0., until: 1. }
+    }
+
+    #[test]
+    fn hosted_words_keep_their_own_birth_and_expiry_times() {
+        let word = word();
+        assert_eq!(word.range(0.).unwrap().2, 0);
+        assert_eq!(word.range(0.25).unwrap(), (1, 25, 25));
+        assert_eq!(word.range(1.).unwrap(), (1, 100, 100));
+        assert_eq!(word.range(1.75).unwrap(), (76, 100, 25));
+        assert_eq!(word.range(2.).unwrap().2, 0);
+        let oversized = HostedWord { births: MAX_SPECKS as f64 + 1., ..word };
+        assert_eq!(oversized.range(1.), Err(Error::Limit));
+    }
+
+    #[test]
+    fn adding_another_word_keeps_the_original_specks_in_place() {
+        let mut dust = HostedDust { size: [160., 40.], time: 0.75, color: 0xfe000080, words: vec![word()] };
+        let presented = |dust: &HostedDust| {
+            let mut points = Vec::new();
+            dust.draw(Frame { x: 8., y: 10., width: 320., height: 80. }, |rect, ink| {
+                assert_eq!(rect.width, 2. * SIDE);
+                assert_eq!(ink >> 8, 0xfe0000);
+                assert!(ink & 255 <= 128);
+                if rect.x < 160. { points.push((rect, ink)); }
+                Ok(())
+            }).unwrap();
+            points
+        };
+        let first = presented(&dust);
+        assert!(!first.is_empty());
+        dust.words.insert(0, HostedWord { stream: 2, rect: [100., 10., 40., 20.], ..word() });
+        assert_eq!(first, presented(&dust));
+    }
 }

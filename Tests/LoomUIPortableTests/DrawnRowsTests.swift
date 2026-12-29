@@ -4,16 +4,16 @@ import LoomCompiler
 import XCTest
 
 final class DrawnRowsTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var session: LoomLayoutSession!
     private let window = LoomDrawnRows(createMargin: 100, keepMargin: 300, prefetchSlack: 50, deferredDetach: 2)
 
     private func rows(_ source: String, rightToLeft: Bool = false) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        let rows = try XCTUnwrap(runtime.lazyForEaches.first), engine = LoomHostLayout(measurer: ZeroTextMeasurer())
-        for index in 0..<rows.rowCount { runtime.realize(rows, row: index) }
-        _ = runtime.flush()
-        engine.rightToLeft = rightToLeft
-        engine.placePage(runtime, in: CGSize(width: 200, height: 200))
+        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        for index in 0..<rows.rowCount { session.runtime.realize(rows, row: index) }
+        _ = session.runtime.flush()
+        session.engine.rightToLeft = rightToLeft
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
         return rows
     }
 
@@ -151,7 +151,7 @@ final class DrawnRowsTests: XCTestCase {
         XCTAssertNotNil(covers(400))
         XCTAssertNil(covers(400, padding: 1))
         XCTAssertNil(covers(400, margin: 1))
-        for index in 0..<100 { runtime.realize(rows, row: index) }
+        for index in 0..<100 { session.runtime.realize(rows, row: index) }
         let whole = LoomDrawnRows(createMargin: 300, keepMargin: 300, prefetchSlack: 50, deferredDetach: 2)
         settle(rows, at: 400, by: whole)
         XCTAssertNotNil(covers(400, by: whole))

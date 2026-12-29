@@ -74,7 +74,7 @@ impl Scene<'_> {
                 .parent
                 .filter(|p| *p < above)?;
         }
-        let edge = self.tree.nodes[hit.instance as usize].frame.width - Scroller::REACH;
+        let edge = self.tree.nodes[hit.instance as usize].frame.width - Scroller::REACH.max(self.targets[hit.instance as usize].scroller_reach);
         (hit.point.x >= edge && hit.point.y >= bar.start && hit.point.y < bar.start + bar.track)
             .then_some((hit.instance, hit.point.y, s, bar))
     }

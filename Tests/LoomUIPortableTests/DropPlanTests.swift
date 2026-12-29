@@ -19,7 +19,7 @@ final class DropPlanTests: XCTestCase {
     }
 
     private func elements(_ source: String) throws -> [String: Element] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         var found: [String: Element] = [:]
         func visit(_ e: Element) {
             if !e.style.id.isEmpty { found[e.style.id] = e }

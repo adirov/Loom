@@ -78,13 +78,12 @@ final class ThemeColourTests: XCTestCase {
     }
 
     func testDynamicColourEvaluates() throws {
-        let rt = LoomRuntime(document: try LoomCompiler.compile("state on = true\nVStack { Text(\"a\").color(on ? .accent : .muted, opacity: 0.4) }"))
-        _ = rt.flush()
+        let rt = LoomTestPage(document: try LoomCompiler.compile("state on = true\nVStack { Text(\"a\").color(on ? .accent : .muted, opacity: 0.4) }"))
         var text: Element?
         rt.root.forEachDescendant { if $0.kind == .text { text = $0 } }
         XCTAssertEqual(text?.style.foreground, .alpha(.token("accent"), 0.4))
         rt.set("on", .bool(false))
-        _ = rt.flush()
+        rt.flush()
         XCTAssertEqual(text?.style.foreground, .alpha(.token("muted"), 0.4))
     }
 

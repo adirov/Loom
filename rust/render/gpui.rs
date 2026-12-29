@@ -10,12 +10,16 @@ pub use loom_render::{Frame, TableRange, list::*};
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
 pub use soft::with_glyphs;
 use loom_render::drawing::EffectFrames;
-use loom_render::software::{Bitmap, PaintError, PictureSource};
+use loom_render::software::{Bitmap, EdgeWidth, PaintError, PictureSource};
 use std::sync::Arc;
 
 pub struct DesktopPictures;
 
 impl PictureSource for DesktopPictures {
+    fn edge_width(&self) -> EdgeWidth {
+        if cfg!(target_os = "macos") { EdgeWidth::Projected } else { EdgeWidth::Fixed }
+    }
+
     fn pixels(
         &self,
         handle: u32,

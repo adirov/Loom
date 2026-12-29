@@ -211,6 +211,7 @@ impl Answers {
                 self.begin_ripple(e, center, size, style.ripple, time);
             }
         }
+        self.release_fades(next.map(|(e, _)| e), time);
         (self.press, self.is_due) = (next, true);
     }
 
@@ -235,18 +236,22 @@ impl Answers {
         }
     }
 
+    fn release_fades(&mut self, held: Option<u32>, time: f64) {
+        for (e, fade) in &mut self.fades {
+            if fade.to < 1.0 && held != Some(*e) {
+                *fade = match self.interrupted.take() {
+                    Some((id, old)) if id == *e && fade.start == time => old,
+                    _ => PressFade { from: fade.opacity(time, false), to: 1., start: time },
+                };
+            }
+        }
+    }
+
     fn follow(&mut self, stage: &Stage) {
         let time = stage.time;
         let held = self.press.map(|(e, style)| (e, style.pressed_opacity(stage.reduces_motion)));
         let turned = |fade: &PressFade, to| PressFade { from: fade.opacity(time, false), to, start: time };
-        for (e, fade) in &mut self.fades {
-            if fade.to < 1.0 && held.is_none_or(|held| held.0 != *e) {
-                *fade = match self.interrupted.take() {
-                    Some((id, old)) if id == *e && fade.start == time => old,
-                    _ => turned(fade, 1.0),
-                };
-            }
-        }
+        self.release_fades(held.map(|(e, _)| e), time);
         self.fades.retain(|(_, fade)| fade.to != 1.0 || fade.is_running(time, false));
         if let Some((e, to)) = held {
             match self.fades.iter_mut().find(|fade| fade.0 == e) {

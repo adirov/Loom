@@ -487,6 +487,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.count(scene.kept_commands())?;
             if redraw { page.show_rows_again(); }
         }
+        [Input::Text("listChildren"), Input::Bool(enabled)] => page.list_children(enabled),
+        [Input::Text("listedChildren")] => w.count(page.snapshot().ok()?.display.drawing()?.listed)?,
         [Input::Text("fillDraws")] => w.u64(page.snapshot().ok()?.display.drawing()?.fill_draws.load(std::sync::atomic::Ordering::Relaxed))?,
         [Input::Text("particleLayer")] => {
             let s = page.snapshot().ok()?;
@@ -852,6 +854,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if !id.is_empty() { w.string(&id)?; }
                 pending.extend_from_slice(tree.children(element));
             }
+        }
+        [Input::Text("keepPressedHost"), way] => {
+            let id = match way {
+                Input::Null => None,
+                _ => row_ways::rows(page, &[way])?.pop()?,
+            };
+            page.keep_pressed_host(id);
+            w.byte(1)?;
         }
         [Input::Text("keepSpokenRow"), Input::Text(name)] => {
             page.keep_spoken_row(name);
@@ -1322,8 +1332,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("movingOffset"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
-            let layout = page.snapshot().ok()?.layout;
+            let snapshot = page.snapshot().ok()?;
+            if loom_runtime::controls::field_capture::protected_ancestor(snapshot.session, at as usize) { return None; }
+            let layout = snapshot.layout;
             w.floats(&layout.moving_offset_delta(layout.element(at as usize)?))?;
+        }
+        [Input::Text("shownIndicator"), way] => {
+            let id = row_ways::rows(page, &[way])?.pop()??;
+            w.floats(&[page.indicator_strength(id)?])?;
         }
         [Input::Text("shownOpacity"), way, time] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
@@ -1791,6 +1807,15 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 _ => return None,
             };
             inspect(page, root, usize::try_from(skip).ok()?, usize::try_from(limit).ok()?.min(256), details, &mut w)?;
+        }
+        [Input::Text("mountedRowCount")] => {
+            let snapshot = page.snapshot().ok()?;
+            let layout = snapshot.layout;
+            let tree = &layout.layout.tree;
+            let count = snapshot.session.instances().iter().enumerate().filter(|(index, item)| {
+                item.row_key.is_some() && layout.element(*index).is_some_and(|e| tree.is_live(e) && !layout.is_hidden(e))
+            }).count();
+            w.count(count)?;
         }
         [Input::Text("renderedRows"), ref args @ ..] => {
             let (scope, slide, filter) = match args {

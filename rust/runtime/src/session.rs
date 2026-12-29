@@ -305,6 +305,7 @@ pub enum Event<'a> {
         property: u16,
     },
     LeaveHovered,
+    LeaveFocused,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -339,6 +340,7 @@ struct FrameState {
     search_row: bool,
     search_state: Option<u64>,
     hovered: appearance::Hovered,
+    focused: Option<appearance::View>,
     views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
@@ -521,6 +523,7 @@ pub struct Session<'a> {
     settled: settle::Settled,
     projecting: bool,
     projects_changes: bool,
+    pub(crate) batches_activations: bool,
     pub(crate) keeps_measured: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
@@ -798,7 +801,7 @@ impl<'a> Turn<'a, '_> {
                 self.trust,
             )?;
             self.state.reads.clear();
-            let args = self.arguments(call.arguments, &[])?;
+            let mut args = self.arguments(call.arguments, &[])?;
             let mut reads = self.state.reads.clone();
             reads.sort_unstable_by_key(|s| s.0);
             reads.dedup();
@@ -808,7 +811,8 @@ impl<'a> Turn<'a, '_> {
                 changed = s.args.len() != args.len();
                 if !changed {
                     let mark = self.state.arena.mark();
-                    for (&old, &new) in s.args.iter().zip(&args) {
+                    for (index, &old) in s.args.iter().enumerate() {
+                        let new = args[index];
                         let old = match v {
                             Some(values) => values.transfer(old, &mut self.state.arena, 0)?,
                             None => old,
@@ -816,6 +820,16 @@ impl<'a> Turn<'a, '_> {
                         if std::mem::discriminant(&old) != std::mem::discriminant(&new)
                             || !self.values().equivalent(old, new)?
                         {
+                            if user_action && index == 2 && old == Value::Bool(true) && new == Value::Bool(false)
+                                && s.args.get(3) == args.get(3)
+                                && self.doc.constants.string(self.doc.functions[call.function as usize]) == Some("time.frame")
+                            {
+                                args[index] = old;
+                                if let Err(at) = reads.binary_search_by_key(&source.slot.0, |slot| slot.0) {
+                                    reads.insert(at, source.slot);
+                                }
+                                continue;
+                            }
                             changed = true;
                             break;
                         }
@@ -823,23 +837,6 @@ impl<'a> Turn<'a, '_> {
                     self.state.arena.rewind(mark);
                 }
                 generation = s.generation;
-            }
-            if changed && user_action && args.get(2) == Some(&Value::Bool(false))
-                && let Some((old, values)) = prior
-                && old.args.get(2) == Some(&Value::Bool(true))
-                && self.doc.constants.string(self.doc.functions[call.function as usize]) == Some("time.frame")
-            {
-                let mut pending = old.clone();
-                if let Some(values) = values {
-                    for arg in &mut pending.args {
-                        *arg = values.transfer(*arg, &mut self.state.arena, 0)?;
-                    }
-                }
-                if let Err(at) = pending.reads.binary_search_by_key(&source.slot.0, |slot| slot.0) {
-                    pending.reads.insert(at, source.slot);
-                }
-                self.state.subscriptions.push(pending);
-                continue;
             }
             if changed {
                 let highest = |list: &[Subscription]| {
@@ -1442,7 +1439,7 @@ impl<'a> Turn<'a, '_> {
                     } else {
                         self.journal(Moment::Emitted { name: label, arguments: &args });
                         self.state.animation_ms = self.state.animation_ms.max(self.animation_ms);
-                        self.state.effects.push(Effect::Emit { name, args, direct: false });
+                        self.state.effects.push(Effect::Emit { name, args, direct: false, next_identity: self.ids.next() });
                     }
                 }
                 ActionOp::Toggle(id) => {
@@ -1717,6 +1714,7 @@ impl<'a> Session<'a> {
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             projects_changes: false,
+            batches_activations: false,
             keeps_measured: false,
             environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
@@ -2359,9 +2357,9 @@ impl<'a> Session<'a> {
             };
             next.edit_positions = self.frame.edit_positions.as_ref().map(|_| Vec::new());
             next.records_handlers = self.frame.records_handlers;
-            if self.projects_changes
-                && !self.frame.watches.is_empty()
-                && events.iter().any(|e| matches!(e, Event::Set(..)))
+            if !self.frame.watches.is_empty()
+                && (self.projects_changes && events.iter().any(|e| matches!(e, Event::Set(..)))
+                    || self.batches_activations && events.iter().any(|e| matches!(e, Event::UserActivation { .. })))
             {
                 next.deferred_changes = Some(Box::default());
             }
@@ -2464,6 +2462,7 @@ impl<'a> Session<'a> {
             list_nodes: self.frame.list_nodes.clone(),
             moved: self.frame.moved.clone(),
             hovered: self.frame.hovered.clone(),
+            focused: self.frame.focused.clone(),
             views: self.frame.views.clone(),
             timers: self.frame.timers.clone(),
             pending: self.frame.pending.clone(),
@@ -2504,6 +2503,12 @@ impl<'a> Session<'a> {
                 .push(view.transfer(self.values(), &mut next.arena)?);
         }
         next.hovered = self.frame.hovered.transfer(self.values(), &mut next.arena)?;
+        next.focused = self
+            .frame
+            .focused
+            .as_ref()
+            .map(|view| view.transfer(self.values(), &mut next.arena))
+            .transpose()?;
         next.usage = self.frame.usage.clone();
         next.list_nodes.clone_from(&self.frame.list_nodes);
         next.moved.clone_from(&self.frame.moved);
@@ -2638,6 +2643,12 @@ impl<'a> Session<'a> {
                 Event::Reorder { .. } => (),
                 Event::LeaveHovered => {
                     if let Some(mut view) = turn.state.hovered.left.take() && let Some(action) = view.leave {
+                        turn.target = Some(view.id);
+                        turn.action(action, &mut view.locals, 0)?;
+                    }
+                }
+                Event::LeaveFocused => {
+                    if let Some(mut view) = turn.state.focused.take() && let Some(action) = view.leave {
                         turn.target = Some(view.id);
                         turn.action(action, &mut view.locals, 0)?;
                     }

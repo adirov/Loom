@@ -4,26 +4,6 @@
   - reads.name "abni"
   + reads.name "xyz"
 
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-drag: the field of the text disappears
-> {"at": 25.6, "kind": "set", "state": "shown", "to": false}
-  - ! focus "extra" false
-
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-focus: a field disappears while it has the focus
-> {"at": 0.3, "kind": "set", "state": "shown", "to": false}
-  - ! focus "extra" false
-
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-focus: a field disappears during a composition
-> {"at": 1.4, "kind": "set", "state": "shown", "to": false}
-  - ! focus "extra" false
-
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-focus: a field in a dialog
-> {"at": 2.5, "kind": "set", "state": "asks", "to": false}
-  - ! focus "reason" false
-
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-limits: a composition longer than the field allows
 > {"at": 1.7, "kind": "mark", "text": "abc"}
@@ -46,16 +26,6 @@
 > {"at": 2.9, "kind": "mark", "text": "6"}
   - reads.digits "124536"
   + reads.digits "12453"
-
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-rows: the field leaves while one types
-> {"at": 6.6, "kind": "type", "text": "c"}
-  - ! focus "extra" false
-
-# `.onFocus` hears in Swift that a field with the focus is gone. In Rust it doesn't.
-== typing-rows: the field leaves with a row that comes above it
-> {"at": 7.6, "kind": "type", "text": "c"}
-  - ! focus "extra" false
 
 # A screen reader is told what stands in the field in Swift, in Rust what the page has saved.
 == typing-search: a search field

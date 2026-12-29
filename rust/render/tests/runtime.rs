@@ -3925,6 +3925,53 @@ Pager(selection: page) {
 }
 
 #[test]
+fn a_pager_that_the_host_scrolls_stays_there_when_it_is_placed_again() {
+    use loom_runtime::{
+        layout::tree::Kind,
+        model::SlotId,
+        page::{HostPlacement, Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(r#"
+state page = 1
+Pager(selection: page) {
+    Text("A").frame(width: 320, height: 80)
+    Text("B").frame(width: 320, height: 80)
+    Text("C").frame(width: 320, height: 80)
+}.frame(width: 320, height: 80)
+"#);
+    let turn = |page| Event::Set(SlotId(0), Input::Int(page));
+    for (right_to_left, first, last) in [(false, 0., 640.), (true, 640., 0.)] {
+        let surface = Surface { viewport: Size { width: 320., height: 80. }, right_to_left, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let mut place = |events: &[Event], to: Option<f64>| {
+            page.with_session(|session| session.step(events)).unwrap();
+            let shown = page.snapshot().unwrap();
+            let tree = &shown.layout.layout.tree;
+            let e = tree.nodes.iter().position(|node| node.kind == Kind::HScroll).unwrap() as u32;
+            let (at, state) = (shown.layout.instance(e).unwrap() as usize, tree.scroll(e).unwrap());
+            let item = &shown.session.instances()[at];
+            let values = [to.unwrap_or(state.offset.x), 0., state.pager_shown as f64, state.pager_keep as f64, state.pager_offset, state.reveal_from];
+            let previous = [(item.node.0, Some(item.identity.0), values, state.elastic, state.sticks_to_bottom)];
+            let options = HostPlacement {
+                heights: Vec::new(), curve: None, holds_hidden_pages: false, resize: false, reflow: false, fractional: false,
+                margin: 250., least_pass_limit: 16_384, measures_per_view: 64,
+            };
+            page.place_host_frames(&mut Lines, surface, options, &previous, Vec::new(), (false, 0, None)).unwrap();
+            page.snapshot().unwrap().layout.layout.offset(e).x
+        };
+        assert_eq!(place(&[], None), 320.);
+        for moved in [560., 80., 320., 400.] {
+            assert_eq!(place(&[], Some(moved)), moved);
+            assert_eq!(place(&[], None), moved);
+        }
+        assert_eq!(place(&[turn(2)], None), last);
+        assert_eq!(place(&[], Some(240.)), 240.);
+        assert_eq!(place(&[turn(0)], None), first);
+    }
+}
+
+#[test]
 fn a_strip_that_glides_far_has_every_row_it_shows() {
     use loom_runtime::{
         layout::tree::Kind,

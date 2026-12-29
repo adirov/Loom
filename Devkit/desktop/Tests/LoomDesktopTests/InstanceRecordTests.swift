@@ -17,8 +17,7 @@ final class InstanceRecordTests: XCTestCase {
     """
 
     private func shot(_ source: String, scale: Int = 1, trust: LoomTrust = .app, state: [String: Value] = [:]) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(source, trust: trust), title: "", size: CGSize(width: 16, height: 16), state: state)
-        screen.runtime.trust = trust
+        let screen = try Screen(document: LoomCompiler.compile(source, trust: trust), title: "", size: CGSize(width: 16, height: 16), state: state, trust: trust)
         let id = loom_image_create()
         defer { loom_image_close(id) }
         screen.images.host = { name, _ in

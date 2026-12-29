@@ -13,10 +13,10 @@ SCRIPT = Path(__file__).with_name("code_editor.py").resolve()
 
 
 class CodeEditorCoverageTests(unittest.TestCase):
-    def run_comparison(self, swift_mode="complete", rust_mode="complete", strict=False):
+    def run_comparison(self, swift_mode="complete", rust_mode="complete", strict=False, steps=2):
         with tempfile.TemporaryDirectory() as folder:
             destination = Path(folder).resolve()
-            argv = [str(SCRIPT), str(destination), "--built", "--scripts", "1", "--steps", "2"]
+            argv = [str(SCRIPT), str(destination), "--built", "--scripts", "1", "--steps", str(steps)]
             if strict:
                 argv.append("--strict-search")
 
@@ -38,6 +38,10 @@ class CodeEditorCoverageTests(unittest.TestCase):
                     rows[0] = ""
                 elif mode == "search":
                     rows[0] = "text=- mi=1 mw=0"
+                elif mode == "mixed":
+                    rows[0] = "text=61 mi=1 mw=2"
+                elif mode == "many_search":
+                    rows = [row.replace("mi=0", "mi=1") for row in rows]
                 elif mode == "different":
                     rows[0] = "text=61 mi=0 mw=0"
                 elif mode == "error_after_end":
@@ -84,8 +88,26 @@ class CodeEditorCoverageTests(unittest.TestCase):
         code, output = self.run_comparison(rust_mode="search")
         self.assertEqual(code, 0)
         self.assertIn("search matches: 1 steps differ", output)
-        code, _ = self.run_comparison(rust_mode="search", strict=True)
+        self.assertNotIn("\nstep ", output)
+        code, output = self.run_comparison(rust_mode="search", strict=True)
         self.assertEqual(code, 1)
+        self.assertIn("\nstep 1: S loom ", output)
+        self.assertIn("  swift mi=0\n  rust  mi=1", output)
+
+    def test_mixed_strict_difference_prints_both_kinds_once(self):
+        code, output = self.run_comparison(rust_mode="mixed", strict=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(output.count("\nstep 1: "), 1)
+        for pair in ("text=-\n  rust  text=61", "mi=0\n  rust  mi=1", "mw=0\n  rust  mw=2"):
+            self.assertIn("  swift " + pair, output)
+
+    def test_strict_search_examples_are_bounded(self):
+        code, output = self.run_comparison(rust_mode="many_search", strict=True, steps=11)
+        self.assertEqual(code, 1)
+        self.assertIn("search matches: 12 steps differ", output)
+        self.assertEqual(output.count("\nstep "), 8)
+        self.assertIn("\nstep 8: ", output)
+        self.assertNotIn("\nstep 9: ", output)
 
 
 if __name__ == "__main__":

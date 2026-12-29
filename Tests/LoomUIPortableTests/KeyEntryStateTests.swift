@@ -5,7 +5,7 @@ import XCTest
 
 final class KeyEntryStateTests: XCTestCase {
     private func style(_ text: String, _ selection: [Int], _ modifiers: String = "") throws -> ElementStyle {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("KeyEntry(text: \"\(text)\", selection: \(selection))\(modifiers)"), trust: .app)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("KeyEntry(text: \"\(text)\", selection: \(selection))\(modifiers)"), trust: .app)
         var found: Element?
         func visit(_ e: Element) {
             if e.kind == .keyEntry { found = e }

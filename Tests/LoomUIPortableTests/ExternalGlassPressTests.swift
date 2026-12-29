@@ -5,7 +5,7 @@ import LoomCore
 
 final class ExternalGlassPressTests: XCTestCase {
     func testMatchingRootIsTheFallbackWhenNoGlassMatches() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(#"""
         ZStack {
             Rect().id("send")
             Rect().glass(radius: 6, interactive: true).id("other")
@@ -26,7 +26,7 @@ final class ExternalGlassPressTests: XCTestCase {
     }
 
     func testFirstInteractiveOrHostedMatchWinsInTreeOrder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(#"""
         ZStack {
             Rect().id("send")
             ZStack {

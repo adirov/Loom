@@ -278,7 +278,7 @@ impl<'a> Viewport<'a> {
     pub fn scroll(&mut self, i: usize, distance: f64) -> bool {
         self.page.element(i).is_some_and(|e| {
             self.page.cancel_scroll(e);
-            self.page.scroll_by(e, distance)
+            self.page.follow_scroll(e, distance)
         })
     }
     pub fn furthest(&self, i: usize) -> f64 {

@@ -625,12 +625,15 @@ pub(super) fn rows(
                     }
                 }
                 let shown = cs[tail..stop].iter().rposition(|c| !c.blank()).map_or(tail, |i| tail + i + 1);
-                let prefix = cs[start..head].iter().fold(0., advance);
-                cut_width = Some(inset + cs[tail..shown].iter().fold(prefix + token, advance));
                 row = Row {
                     bytes: range(byte(start), byte(stop)),
                     cut: Some(range(byte(head), byte(tail))),
                 };
+                cut_width = Some(inset + if tail < shown {
+                    resources::ShapedText::prepare(text, face, spans, &[row])?.measured_line(0, false)?.width
+                } else {
+                    cs[start..head].iter().fold(0., advance) + token
+                });
             }
         }
         if row.cut.is_none() {

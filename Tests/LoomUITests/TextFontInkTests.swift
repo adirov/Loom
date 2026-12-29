@@ -15,9 +15,9 @@ private extension Value {
 final class TextFontInkTests: XCTestCase {
     private func run(_ expression: String, _ arguments: [Value] = [], trust: LoomTrust = .untrusted) throws -> Value {
         let doc = try LoomCompiler.compile("import text\nstate out = nil\non run(a, b, c) { out = \(expression) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, libraries: .standard, trust: trust)
+        let runtime = LoomRule(document: doc, libraries: .standard, trust: trust)
         _ = runtime.handle("run", arguments + [Value](repeating: .null, count: 3 - arguments.count))
-        XCTAssertNil(runtime.lastActionError)
+        XCTAssertNil(try XCTUnwrap(runtime.pageSession).actionError)
         return runtime.value(of: "out") ?? .null
     }
 

@@ -47,15 +47,14 @@ final class ControlTimelinesTests: XCTestCase {
     }
 
     private let host = Host()
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
 
     private func element(_ keyframes: String) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("state goal = 100\nstate runs = true\nVStack { Rect().keyframes(\(keyframes)) }"))
+        runtime = LoomTestPage(document: try LoomCompiler.compile("state goal = 100\nstate runs = true\nVStack { Rect().keyframes(\(keyframes)) }"))
         return try element()
     }
 
     private func element() throws -> Element {
-        _ = runtime.flush()
         var last: Element?
         runtime.root.forEachDescendant { last = $0 }
         return try XCTUnwrap(last)

@@ -12,14 +12,6 @@ public final class LoomDustLayer: SimpleLayer {
         public internal(set) var until = Double.infinity
     }
 
-    private struct Still {
-        let step: Int
-        let words: [Word]
-        let size: CGSize
-        let scale: CGFloat
-        let image: LoomPixelImage?
-    }
-
     @_spi(LoomDesktop) public static var drawsSpecks: ((LoomDustLayer, Double, (CGRect, Double) -> Void) -> Void)?
     private static let limit = 6000.0
     private static let pictures = 30.0
@@ -30,7 +22,7 @@ public final class LoomDustLayer: SimpleLayer {
     private var speed: Float = 1
     private var timeOffset = 0.0
     private var beginTime = 0.0
-    private var still: Still?
+    private var still: (step: Int, words: [Word], size: CGSize, scale: CGFloat, image: LoomPixelImage?)?
 
     private var localTime: Double { (LoomHostMotion.now() - beginTime) * Double(speed) + timeOffset }
 
@@ -94,7 +86,7 @@ public final class LoomDustLayer: SimpleLayer {
                          LoomColor(red: 1, green: 1, blue: 1, alpha: CGFloat(alpha)))
         }
         let image = drawing.image()
-        still = Still(step: step, words: words, size: bounds.size, scale: contentsScale, image: image)
+        still = (step: step, words: words, size: bounds.size, scale: contentsScale, image: image)
         return image
     }
 }

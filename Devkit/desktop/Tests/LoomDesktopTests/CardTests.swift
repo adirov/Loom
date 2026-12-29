@@ -107,16 +107,16 @@ final class CardTests: DocumentsCase {
         state on = false
         ZStack(alignment: .topLeading) { Rect().fill("#ff0000").frame(width: 40, height: 40).offset(x: on ? 100 : 0).id("box") }.fillWidth().frame(height: 100).onTap { withAnimation(1) { on = !on } }.id("area")
         """)
+        top?.clock.uptime = { 0 }
+        draw()
         try tap("area")
-        let modal = try XCTUnwrap(top)
-        XCTAssertNotNil(modal.painter.wake)
+        let page = try XCTUnwrap(top?.hostedPage)
+        XCTAssertNotNil(page.nextWake)
         for (seconds, x) in [(0.0, 0.0), (0.5, 100 * LoomCurve(kind: .timing("easeOut"), duration: 1, delay: 0).progress(at: 0.5)), (0.5, 100), (0, 100)] {
             draw(after: seconds)
-            var box: Element?
-            modal.runtime.root.forEachDescendant { if $0.style.id == "box" { box = $0 } }
-            XCTAssertEqual(modal.painter.shown(try XCTUnwrap(box)).look.turn.x, x, accuracy: 1e-6)
+            XCTAssertEqual(try XCTUnwrap(page.presentation("box")).x, x, accuracy: 1e-6)
         }
-        XCTAssertNil(modal.painter.wake)
+        XCTAssertNil(page.nextWake)
     }
 
     func testTheListScrollsUnderTheHeaderAndShowsItsEdge() throws {

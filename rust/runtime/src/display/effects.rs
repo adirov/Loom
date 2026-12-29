@@ -1151,19 +1151,25 @@ impl Effects {
             || self.extra.as_deref().is_some_and(ExtraEffects::paints_self)
     }
 
-    pub(crate) fn blend_paths(tree: &crate::model::NodeTable) -> Vec<bool> {
+    pub(crate) fn blend_paths(document: &crate::document::Document<'_>) -> Vec<crate::document::BlendPath> {
+        use crate::model::PropertyValue;
+        let tree = &document.tree;
         if !tree.properties.iter().any(|p| p.key == key::BLEND) {
             return Vec::new();
         }
         let mut parents = vec![Vec::new(); tree.nodes.len()];
-        let mut paths = vec![false; tree.nodes.len()];
+        let mut paths = vec![crate::document::BlendPath::default(); tree.nodes.len()];
         let mut pending = Vec::new();
         for (i, node) in tree.nodes.iter().enumerate() {
-            if node.properties.slice(&tree.properties).is_some_and(|props| {
-                props.iter().any(|p| p.key == key::BLEND)
-            }) {
-                paths[i] = true;
-                pending.push(i);
+            for p in node.properties.slice(&tree.properties).unwrap_or_default().iter().filter(|p| p.key == key::BLEND) {
+                let cuts = match p.value {
+                    PropertyValue::Constant(Value::String(id)) => matches!(document.constants.string(id).and_then(mixing),
+                        Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut)),
+                    PropertyValue::Constant(_) => false,
+                    _ => true,
+                };
+                paths[i].blends = true;
+                pending.push((i, cuts));
             }
             for child in node.children.slice(&tree.children).unwrap_or_default() {
                 if let Some(list) = parents.get_mut(child.0 as usize) {
@@ -1171,11 +1177,13 @@ impl Effects {
                 }
             }
         }
-        while let Some(child) = pending.pop() {
+        while let Some((child, cuts)) = pending.pop() {
             for &parent in &parents[child] {
-                if !paths[parent] {
-                    paths[parent] = true;
-                    pending.push(parent);
+                let path = &mut paths[parent];
+                if !path.blends || cuts && !path.holds_cut {
+                    path.blends = true;
+                    path.holds_cut |= cuts;
+                    pending.push((parent, cuts && Kind::from_code(tree.nodes[parent].kind).is_some_and(Kind::transparent)));
                 }
             }
         }

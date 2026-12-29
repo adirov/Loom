@@ -9,7 +9,7 @@ use loom_runtime::{
     display::{Display, Theme},
     environment::{Answer, Environment, Fact},
     host::{Effect, Kind, Reply},
-    layout::{box_model::Size, page::{PageLayout, TextHost}, request::ScrollRequest, style::flag, tree::Kind as Element},
+    layout::{box_model::Size, page::{PageLayout, TextHost}, request::ScrollRequest, style::flag, tree::{Kind as Element, NIL}},
     session::Event,
 };
 use loom_runtime::page::Snapshot;
@@ -199,15 +199,29 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         current.push_str(text);
         updated = current;
         changed = [Input::Text(&updated)];
+        let on_change = activates(36);
+        let change = |instance| Event::ActivateWith {
+            instance,
+            property: 36,
+            arguments: &changed,
+        };
         if let Some(slot) = binding {
-            events.push(Event::Set(slot, changed[0]));
+            let field = session.instances()[index as usize];
+            let write = Event::Set(slot, changed[0]);
+            if on_change && field.kind == Element::TextField as u8
+                && !loom_runtime::controls::field_capture::protected_ancestor(session, index as usize)
+            {
+                let error = |e| format!("type #{id}: {e:?}");
+                session.step(&[write]).map_err(error)?;
+                let target = session.instances().iter()
+                    .position(|node| node.identity == field.identity)
+                    .ok_or_else(|| format!("missing element #{id} after typing"))?;
+                return session.project(|s| s.step(&[change(target as u32)])).map_err(error);
+            }
+            events.push(write);
         }
-        if activates(36) {
-            events.push(Event::ActivateWith {
-                instance: index,
-                property: 36,
-                arguments: &changed,
-            });
+        if on_change {
+            events.push(change(index));
         }
     } else {
         if op == "select" {
@@ -290,9 +304,11 @@ fn scroll_target(page: &PageLayout, e: u32, area: [f64; 4], x: f64, y: f64, opti
     }
     let area = if scrolls || paint.clips { shown } else { area };
     let offset = tree.offset(e);
-    tree.children(e)
-        .iter()
-        .find_map(|&child| scroll_target(page, child, area, x - offset.x, y - offset.y, optional))
+    let inside = |child| scroll_target(page, child, area, x - offset.x, y - offset.y, optional);
+    if node.kind == Element::Fits {
+        return Some(tree.chosen(e)).filter(|&child| child != NIL).and_then(inside);
+    }
+    tree.children(e).iter().copied().find_map(inside)
 }
 
 fn hover(frame: &[u8]) -> Result<loom_runtime::controls::Point> {
@@ -360,18 +376,8 @@ fn scroll(frame: &[u8], page: &mut PageLayout, session: &Session<'_>, size: Size
             point.y
         };
     }
-    move_scroll(page, e, distance);
+    page.follow_scroll(e, distance);
     Ok(())
-}
-
-fn move_scroll(page: &mut PageLayout, e: u32, distance: f64) {
-    if !page.layout.is_pager(e) {
-        page.follow_scroll(e, distance);
-        return;
-    }
-    let furthest = (page.layout.content(e).width - page.layout.n(e).frame.width).max(0.0);
-    let offset = &mut page.layout.own_scroll(e).offset;
-    offset.x = (offset.x + distance).clamp(0.0, furthest);
 }
 
 fn row(path: &str, key: &str, value: String) -> [String; 3] {
@@ -1107,7 +1113,7 @@ impl Report {
                                     && step_name(&text).as_deref() == Some("scrollIfPresent") =>
                             {
                                 if let Some(e) = scrollable(&page, page.root(), size, 0.0, 0.0, true) {
-                                    move_scroll(&mut page, e, 240.0);
+                                    page.follow_scroll(e, 240.0);
                                 }
                             }
                             _ => {}

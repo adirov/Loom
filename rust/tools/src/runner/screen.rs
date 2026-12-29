@@ -1630,7 +1630,11 @@ impl Screen<'_> {
         if index == from as i64 {
             return Ok(());
         }
-        self.activate(owner, PropKey::OnMove, &[Value::Int(from as i64), Value::Int(index)])
+        self.step(&[Event::Move {
+            instance: owner as u32,
+            from,
+            to: index as u32,
+        }])
     }
     pub(super) fn control_value(&self, i: usize) -> Value {
         self.property(i, PropKey::Binding)

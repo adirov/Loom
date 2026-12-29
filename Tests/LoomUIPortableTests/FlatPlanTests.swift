@@ -56,7 +56,7 @@ final class FlatPlanTests: XCTestCase {
     private typealias Op = FlatOp<Palette>
 
     private func plan(_ source: String, scale: CGFloat = 2, factor: CGFloat = 1, shaper: Shaper? = nil, lifts: Bool = false) throws -> FlatDrawing<Palette> {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("HStack(alignment: .top, spacing: 0) { \(source)\n Spacer() }.padding(leading: 11, top: 5)"), trust: .app)
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("HStack(alignment: .top, spacing: 0) { \(source)\n Spacer() }.padding(leading: 11, top: 5)"), trust: .app))
         return try withExtendedLifetime(runtime) {
             _ = runtime.flush()
             LoomHostLayout(measurer: FixedTextMeasurer(image: CGSize(width: 20, height: 20))).placePage(runtime, in: CGSize(width: 200, height: 100))
@@ -122,8 +122,7 @@ final class FlatPlanTests: XCTestCase {
     }
 
     func testBareSearchOmitsSurfaceAndBorder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state name = \"\"\n" + #"SearchField("Name", text: $name, chrome: false).border(.red, 1)"#), trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state name = \"\"\n" + #"SearchField("Name", text: $name, chrome: false).border(.red, 1)"#), trust: .app)
         let field = try XCTUnwrap(runtime.root)
         var drawing = FlatDrawing<Palette>()
         drawing.paint(field, field.style, in: CGRect(x: 0, y: 0, width: 40, height: 16), alpha: 1,
@@ -133,8 +132,7 @@ final class FlatPlanTests: XCTestCase {
     }
 
     func testFieldSurfaceUsesTheSameRadiusForFillAndBorder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state name = \"\"\n" + #"TextField("Name", text: $name).border(.red, 1)"#), trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: try LoomCompiler.compile("state name = \"\"\n" + #"TextField("Name", text: $name).border(.red, 1)"#), trust: .app)
         let field = try XCTUnwrap(runtime.root)
         var drawing = FlatDrawing<Palette>()
         drawing.paint(field, field.style, in: CGRect(x: 0, y: 0, width: 40, height: 16), alpha: 1,

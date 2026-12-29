@@ -4,10 +4,10 @@ import LoomCompiler
 import XCTest
 
 final class LazyTextFindTreeTests: XCTestCase {
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
 
     private func row(_ source: String) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
         return runtime.root
     }
 

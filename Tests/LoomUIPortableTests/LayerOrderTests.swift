@@ -14,7 +14,7 @@ final class LayerOrderTests: XCTestCase {
     }
 
     private let host = Layer("host", in: nil)
-    private var runtime: LoomRuntime?
+    private var session: LoomLayoutSession?
     private var named: [String: Element] = [:]
 
     private func make(_ kind: NodeKind, _ name: String = "", _ children: [Element] = []) -> Element {
@@ -91,17 +91,17 @@ final class LayerOrderTests: XCTestCase {
     }
 
     func testAPartOfALazyRowLooksOnlyInsideItsRow() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("ScrollView { List { for n in range(3) key n { HStack { Rect().id(\"a\\(n)\") VStack { Rect().id(\"b\\(n)\") Rect().id(\"d\\(n)\") } Rect().id(\"c\\(n)\") } } } }"))
-        let rows = try XCTUnwrap(runtime.lazyForEaches.first)
-        for index in 0..<3 { runtime.realize(rows, row: index) }
-        _ = runtime.flush()
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("ScrollView { List { for n in range(3) key n { HStack { Rect().id(\"a\\(n)\") VStack { Rect().id(\"b\\(n)\") Rect().id(\"d\\(n)\") } Rect().id(\"c\\(n)\") } } } }"), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        let rows = try XCTUnwrap(session.runtime.lazyForEaches.first)
+        for index in 0..<3 { session.runtime.realize(rows, row: index) }
+        _ = session.runtime.flush()
         func visit(_ e: Element) {
             e.rendered = true
             named[e.style.id] = e
             e.children.forEach(visit)
         }
         visit(rows)
-        self.runtime = runtime
+        self.session = session
         try draw("a0", "b0", "c0")
         XCTAssertEqual(try slot("a1"), "append", "the rows before it do not count")
         try draw("c1")

@@ -150,10 +150,10 @@ final class OverrideAccessTests: XCTestCase {
         on go() { host.search("a"); host.logout() }
         Text("x")
         """, libraries: libraries, trust: .app)
-        let refused = LoomRuntime(document: document, libraries: libraries.refusingSensitive(), trust: .app)
+        let refused = LoomTestPage(document: document, libraries: libraries.refusingSensitive(), trust: .app)
         XCTAssertTrue(refused.handle("go"))
         XCTAssertEqual(calls, ["search"])
-        let bundled = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let bundled = LoomTestPage(document: document, libraries: libraries, trust: .app)
         XCTAssertTrue(bundled.handle("go"))
         XCTAssertEqual(calls, ["search", "search", "logout"])
     }

@@ -77,7 +77,7 @@ final class ShaderTrailTests: XCTestCase {
             let sprites = (0..<8).map { _ in sprite(&generator) }
             let cap = generator.between(10, 30)
             let frame = [1.0 / 120, 1.0 / 60, 1.0 / 30, 1.0 / 240, 0.013][round % 5]
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRule(document: document, trust: .untrusted)
             XCTAssertTrue(runtime.handle("run", [.list(sprites), .double(cap), .double(frame)]))
             let quads = try XCTUnwrap(runtime.value(of: "quads")?.asList)
             let trails = try XCTUnwrap(runtime.value(of: "trails")?.asList)

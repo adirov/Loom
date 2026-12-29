@@ -31,7 +31,7 @@ final class PageMeasurementTests: XCTestCase {
         let done = expectation(description: "isolated measurement")
         Thread.detachNewThread {
             XCTAssertEqual(layout.proposedSize(runtime, limit), .zero)
-            let isolated = LoomRuntime(document: document, trust: .app)
+            guard let isolated = LoomHeadlessPage.open(document: document, trust: .app) else { done.fulfill(); return XCTFail("isolated page") }
             XCTAssertEqual(LoomHostLayout(measurer: TextSystem(theme: .light)).proposedSize(isolated, limit), size)
             done.fulfill()
         }

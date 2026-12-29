@@ -165,10 +165,10 @@ final class AssistantDropTargetTests: XCTestCase {
 
     func testOnlyADocumentOfTheAppSharesTheTextThatItNames() throws {
         let shared = try LoomCompiler.compile("meta agentVisibleTextState = \"note\"\nstate note = \"Draft\"\nText($note)")
-        XCTAssertEqual(AssistantContextPolicy.sharedText(of: LoomRuntime(document: shared, trust: .app), trust: .app), "Draft")
-        XCTAssertNil(AssistantContextPolicy.sharedText(of: LoomRuntime(document: shared, trust: .user), trust: .user))
+        XCTAssertEqual(AssistantContextPolicy.sharedText(of: try XCTUnwrap(LoomHeadlessPage.open(document: shared, trust: .app)), trust: .app), "Draft")
+        XCTAssertNil(AssistantContextPolicy.sharedText(of: try XCTUnwrap(LoomHeadlessPage.open(document: shared, trust: .user)), trust: .user))
         let silent = try LoomCompiler.compile("state note = \"Draft\"\nText($note)")
-        XCTAssertNil(AssistantContextPolicy.sharedText(of: LoomRuntime(document: silent, trust: .app), trust: .app))
+        XCTAssertNil(AssistantContextPolicy.sharedText(of: try XCTUnwrap(LoomHeadlessPage.open(document: silent, trust: .app)), trust: .app))
     }
 
     func testATargetFindsItsWindowAndTheScreenRectOfItsHighlight() {

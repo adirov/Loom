@@ -9,7 +9,7 @@ final class NotedListMovesTests: XCTestCase {
         var shown: [Element] = []
         var updates: [LoomAnimatedUpdate] = []
         var isDrawn = false
-        var runtime: LoomRuntime { session.runtime }
+        private(set) lazy var runtime = session.runtime
 
         init(axis: String = "", list: String = "List", offset: CGFloat = 0) throws {
             session = LoomLayoutSession(document: try LoomCompiler.compile("""

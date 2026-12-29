@@ -37,12 +37,12 @@ final class EditorBreakpointTests: XCTestCase {
         button.selectItem(withTitle: "Break on confirm")
         XCTAssertTrue(button.sendAction(button.action, to: button.target))
         let item = try XCTUnwrap(button.selectedItem)
-        func compile(_ text: String) throws -> LoomRuntime {
+        func compile(_ text: String) throws -> LoomView {
             editor.codeView.string = text
             editor.codeView.rebuildLineIndex()
             editor.compile(immediately: true)
             XCTAssertEqual(editor.compilation?.source, text)
-            return try XCTUnwrap(editor.preview?.runtime)
+            return try XCTUnwrap(editor.preview)
         }
         let next = try compile("""
         state total = 0
@@ -50,15 +50,15 @@ final class EditorBreakpointTests: XCTestCase {
         on confirm() { total = 42 }
         Text(total).onTap { total = 3 }
         """)
-        let current = try XCTUnwrap(next.document.handlers.last?.action)
+        let current = try XCTUnwrap(next.pageDocument.handlers.last?.action)
         XCTAssertNotEqual(current, first)
         XCTAssertNil(debugger.pausedAction)
         XCTAssertTrue(button.selectedItem === item)
         XCTAssertEqual(debugger.breakpoints, [current])
-        XCTAssertTrue(next.handle("confirm"))
+        XCTAssertTrue(next.runtime.handle("confirm"))
         XCTAssertEqual(debugger.pausedAction, current)
         debugger.continueExecution()
-        XCTAssertEqual(next.value(of: "total"), .int(42))
+        XCTAssertEqual(next.runtime.value(of: "total"), .int(42))
 
         let moved = try compile("""
         state total = 0
@@ -68,7 +68,7 @@ final class EditorBreakpointTests: XCTestCase {
         """)
         XCTAssertEqual(button.itemTitles, ["No breakpoint", "Break on confirm", "Break on cancel"])
         XCTAssertEqual(button.indexOfSelectedItem, 1)
-        XCTAssertEqual(debugger.breakpoints, [try XCTUnwrap(moved.document.handlers.first?.action)])
+        XCTAssertEqual(debugger.breakpoints, [try XCTUnwrap(moved.pageDocument.handlers.first?.action)])
         let retained = try XCTUnwrap(button.selectedItem)
         _ = try compile("""
         state total = 0

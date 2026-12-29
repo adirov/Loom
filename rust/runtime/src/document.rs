@@ -94,6 +94,12 @@ pub struct Source {
     pub call: HostCall,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BlendPath {
+    pub blends: bool,
+    pub holds_cut: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct DocumentFacts {
     pub(crate) heard: crate::display::PhysicsHeard,
@@ -114,7 +120,7 @@ pub(crate) struct DocumentFacts {
     pub(crate) holds_hidden_pages: bool,
     pub(crate) has_segments: bool,
     pub(crate) has_sinking_exits: bool,
-    pub(crate) blend_paths: std::sync::Arc<[bool]>,
+    pub(crate) blend_paths: std::sync::Arc<[BlendPath]>,
 }
 
 #[derive(Debug, Default)]
@@ -227,7 +233,7 @@ impl Document<'_> {
                 .operations
                 .iter()
                 .any(|op| matches!(op, ActionOp::Animate(..)));
-            let blend_paths = crate::display::Effects::blend_paths(&self.tree).into();
+            let blend_paths = crate::display::Effects::blend_paths(self).into();
             DocumentFacts {
                 heard: crate::display::PhysicsHeard::of(self),
                 has_appearance,
