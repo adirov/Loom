@@ -266,23 +266,6 @@ public enum LoomKeyframeGeometry {
         )
     }
 
-    public static func maskPaths(_ k: LoomKeyframes, layer l: CALayer) -> [CGPath]? {
-        guard let rects = LoomKeyframeGeometryMath.maskRects(k) else { return nil }
-        let poses = matrices(k, model: l.transform).flatMap { LoomKeyframeMaskPolicy.usesPoseMatrices(poseCount: $0.count, rectCount: rects.count) ? $0 : nil }
-        let bounds = l.bounds
-        let anchor = LoomKeyframeMaskPolicy.anchorPoint(in: bounds, normalized: l.anchorPoint)
-        let planars = poses?.map(planar) ?? [planar(l.transform)]
-        var paths: [CGPath] = []
-        paths.reserveCapacity(rects.count)
-        LoomKeyframeGeometryMath.forEachMaskFrame(rects, bounds: bounds, anchor: anchor, matrices: planars, origin: bounds.origin) { ring in
-            let p = CGMutablePath()
-            p.addLines(between: ring)
-            p.closeSubpath()
-            paths.append(p)
-        }
-        return paths
-    }
-
     public static func path(_ points: [CGPoint], origin: CGPoint) -> CGPath {
         let path = CGMutablePath()
         path.addLines(between: LoomKeyframeGeometryMath.paddedVertices(points, origin: origin, limit: LoomKeyframeMaskPolicy.vertices))
