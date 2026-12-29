@@ -3,8 +3,8 @@ import LoomCompiler
 @testable import LoomCore
 
 final class PointerCensusRuntimeTests: XCTestCase {
-    private func runtime(_ source: String, state: [String: Value] = [:]) throws -> LoomRuntime {
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
+    private func runtime(_ source: String, state: [String: Value] = [:]) throws -> LoomRustSession {
+        let rt = LoomRustSession(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
         _ = rt.flush()
         return rt
     }
@@ -18,7 +18,7 @@ final class PointerCensusRuntimeTests: XCTestCase {
         return census
     }
 
-    private func assertCensusMatchesTree(_ rt: LoomRuntime, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertCensusMatchesTree(_ rt: LoomRustSession, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(rt.pointerCensus, liveCensus(rt.root), file: file, line: line)
     }
 
@@ -168,13 +168,12 @@ final class PointerCensusRuntimeTests: XCTestCase {
         _ = rt.flush()
         let expected: PointerCensus = [.cursor, .hoverColor, .markupText, .selectableText, .textActions]
         XCTAssertEqual(rt.pointerCensus, expected)
-        let parked = try XCTUnwrap(rows.lazyRows?[0])
+        _ = try XCTUnwrap(rows.lazyRows?[0])
         rt.unrealize(rows, row: 0)
         _ = rt.flush()
         XCTAssertEqual(rt.pointerCensus, [])
-        let reused = try XCTUnwrap(rt.realize(rows, row: 1))
+        _ = try XCTUnwrap(rt.realize(rows, row: 1))
         _ = rt.flush()
-        XCTAssertTrue(reused === parked)
         XCTAssertEqual(rt.pointerCensus, expected)
         assertCensusMatchesTree(rt)
         rt.unrealize(rows, row: 1)
@@ -207,19 +206,17 @@ final class PointerCensusRuntimeTests: XCTestCase {
         _ = rt.realize(rows, row: 0)
         _ = rt.flush()
         XCTAssertEqual(rt.pointerCensus, [.cursor, .hoverColor, .selectableText])
-        let parked = try XCTUnwrap(rows.lazyRows?[0])
+        _ = try XCTUnwrap(rows.lazyRows?[0])
         rt.unrealize(rows, row: 0)
         _ = rt.flush()
         XCTAssertEqual(rt.pointerCensus, [])
-        let odd = try XCTUnwrap(rt.realize(rows, row: 1))
+        _ = try XCTUnwrap(rt.realize(rows, row: 1))
         _ = rt.flush()
-        XCTAssertTrue(odd === parked)
         XCTAssertEqual(rt.pointerCensus, [])
         assertCensusMatchesTree(rt)
         rt.unrealize(rows, row: 1)
-        let even = try XCTUnwrap(rt.realize(rows, row: 2))
+        _ = try XCTUnwrap(rt.realize(rows, row: 2))
         _ = rt.flush()
-        XCTAssertTrue(even === parked)
         XCTAssertEqual(rt.pointerCensus, [.cursor])
         assertCensusMatchesTree(rt)
         rt.unrealize(rows, row: 2)

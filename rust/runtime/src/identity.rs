@@ -181,6 +181,10 @@ impl Identities {
         self.found.map(|at| at as usize)
     }
 
+    pub(crate) fn upcoming(&self) -> Option<usize> {
+        (!self.indexed).then_some(self.matched).filter(|&at| at < self.known.len())
+    }
+
     pub(crate) fn found_origin(&self) -> Option<usize> {
         self.found.map(|at| self.known[at as usize].origin as usize)
     }
@@ -348,10 +352,27 @@ impl Identities {
         index: usize,
         values: Values<'_>,
     ) -> Result<InstanceId> {
+        let item = &instances[index];
+        self.assign_under(item, item.parent.map(|p| instances[p as usize].identity), values)
+    }
+
+    pub(crate) fn previous(mut self, instances: &[Instance], values: Values<'_>) -> Result<Vec<InstanceId>> {
+        self.moved.clear();
+        self.indexed = false;
+        self.matched = 0;
+        self.left = STATE_BYTES;
+        let mut ids = Vec::with_capacity(instances.len());
+        for item in instances {
+            let parent = item.parent.map(|p| ids[p as usize]);
+            let id = self.assign_under(item, parent, values)?;
+            ids.push(if self.found.is_some() { id } else { InstanceId::default() });
+        }
+        Ok(ids)
+    }
+
+    fn assign_under(&mut self, i: &Instance, parent: Option<InstanceId>, values: Values<'_>) -> Result<InstanceId> {
         self.found = None;
         if !self.known.is_empty() {
-            let i = &instances[index];
-            let parent = i.parent.map(|p| instances[p as usize].identity);
             let start = self.keys.len();
             if let Some(key) = i.row_key {
                 encode(values, key, &mut self.keys, &mut self.left, 0)?;

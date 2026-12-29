@@ -451,6 +451,7 @@ pub(crate) struct Reach {
     pub(super) scene_seen: u32,
     pub(super) layered: bool,
     pub(super) ordered: bool,
+    pub(super) masked: bool,
     stirs: Option<bool>,
 }
 
@@ -464,6 +465,7 @@ impl Reach {
         scene_seen: NIL,
         layered: false,
         ordered: false,
+        masked: false,
         stirs: None,
     };
 
@@ -1334,6 +1336,8 @@ impl PageLayout {
         };
         let mut drawn = if matches!(kind, Kind::Image | Kind::Media) && sides != NOWHERE && !empty(frame) { around(frame) } else { sides };
         let (mut roams, mut ordered) = (false, false);
+        let rows = kind == Kind::ForEach && count > 0 && !self.layout.tree.is_lazy(e);
+        let mut masked = rows || initial_effects.is_some_and(|effects| effects.mask().is_some());
         let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
         let mut far = false;
         let layered = count > MANY && self.is_layered(e);
@@ -1345,7 +1349,8 @@ impl PageLayout {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
                 let child = self.layout.tree.children(e)[at];
-                let Reach { sides: inner, drawn: seen, still: rest, .. } = *self.reached(child, depth + 1);
+                let Reach { sides: inner, drawn: seen, still: rest, masked: cut, .. } = *self.reached(child, depth + 1);
+                masked = if rows { masked && cut } else { masked || cut };
                 roams |= self.layout.tree.n(child).has(bit::ROAMS);
                 sides = joined(sides, moved(inner, by));
                 drawn = joined(drawn, moved(seen, by));
@@ -1382,7 +1387,7 @@ impl PageLayout {
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
         let only_moved = std::mem::take(&mut node.only_moved) && !self.movers.motions.contains_key(&e);
         let scene_seen = if only_moved { self.reaches[e as usize].scene_seen } else { NIL };
-        self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, stirs: None, seen: NIL, scene_seen, nap: NIL };
+        self.reaches[e as usize] = Reach { sides, drawn, still, layered, ordered, masked, stirs: None, seen: NIL, scene_seen, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

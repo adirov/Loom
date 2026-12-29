@@ -3,7 +3,7 @@ import LoomGeometry
 
 #if LOOM_PORTABLE
 public final class LoomLayoutSession {
-    public let runtime: LoomRuntime
+    public let runtime: LoomRustSession
     public let engine: LoomHostLayout
     public var keptElements: [Element] = []
     public private(set) var rowGeneration = 0
@@ -36,10 +36,9 @@ public final class LoomLayoutSession {
         self.visibleRowsOnly = visibleRowsOnly
         margins = LoomRowMargins(document)
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
-        runtime = LoomRuntime(document: document, environment: environment, initialState: state,
+        runtime = LoomRustSession(document: document, environment: environment, initialState: state,
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
-                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes, projectsElements: !LoomSwiftTrial.rustOnly,
-                              openSession: { LoomRustSession($0, text: measurer, drawsPins: true) })
+                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes, text: measurer, drawsPins: true, mode: LoomSwiftTrial.rustOnly ? .platform : .hosted)
         engine = LoomHostLayout(measurer: measurer)
         engine.fractionalFrames = document.usesFractionalFrames
     }
@@ -186,7 +185,7 @@ public final class LoomLayoutSession {
             let pending = runtime.lazyForEaches.filter { visited.insert(ObjectIdentifier($0)).inserted }
             guard !pending.isEmpty else { return }
             for rows in pending where template(rows, contains: kinds) {
-                for index in 0..<rows.rowCount { runtime.realize(rows, row: index) }
+                runtime.show(rows)
                 rows.orderRealizedRows()
             }
         }

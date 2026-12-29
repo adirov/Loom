@@ -47,6 +47,7 @@ pub(super) struct Plans {
 #[derive(Clone, Copy)]
 pub(super) struct Before<'a> {
     pub frame: &'a FrameState,
+    pub refreshing: bool,
     pub plans: &'a Plans,
 }
 
@@ -58,7 +59,7 @@ impl Plans {
         if elements.look(doc, frame, written).is_none() {
             elements.needs.clear();
         }
-        Before { frame, plans: self }
+        Before { frame, plans: self, refreshing: false }
     }
 }
 
@@ -297,7 +298,7 @@ impl<'a> Turn<'a, '_> {
     }
 
     pub(super) fn keep_row(&mut self, row: u32, scope: &[Value]) -> Result<bool> {
-        let (Some(before), Some(from)) = (self.before, self.ids.found()) else {
+        let (Some(before), Some(from)) = (self.before.filter(|old| !old.refreshing), self.ids.found()) else {
             return Ok(false);
         };
         let list_node = self.state.instances[row as usize].node;

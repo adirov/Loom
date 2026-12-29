@@ -5,7 +5,7 @@ import XCTest
 
 final class FieldLimitTests: XCTestCase {
     private func field(_ limit: Int, own: String = "", secret: String = "") -> Element {
-        let e = Element(node: 0, kind: .textField, scope: .empty)
+        let e = Element(node: 0, kind: .textField)
         e.storedStyle.limit = limit
         e.storedStyle.rawText = own
         e.storedStyle.secretField = secret

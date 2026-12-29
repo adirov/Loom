@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCore
 
 final class LazyTotalReproTests: XCTestCase {
-    private func lazyList(_ runtime: LoomRuntime) -> Element? {
+    private func lazyList(_ runtime: LoomRustSession) -> Element? {
         var found: Element?
         func walk(_ e: Element) {
             if found == nil, e.isLazy { found = e }
@@ -13,20 +13,20 @@ final class LazyTotalReproTests: XCTestCase {
         return found
     }
 
-    private func realize(_ runtime: LoomRuntime) {
+    private func realize(_ runtime: LoomRustSession) {
         guard let list = lazyList(runtime) else { return }
         for row in 0..<list.rowCount { runtime.realize(list, row: row) }
         _ = runtime.flush()
     }
 
-    private func layout(_ runtime: LoomRuntime, _ engine: LoomHostLayout, _ size: CGSize) {
+    private func layout(_ runtime: LoomRustSession, _ engine: LoomHostLayout, _ size: CGSize) {
         realize(runtime)
         engine.placePage(runtime, in: size, realizedRowsOnly: true)
         settle(runtime.root)
     }
 
-    private func make(_ document: Document) -> (LoomRuntime, LoomHostLayout) {
-        (LoomRuntime(document: document), LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()))
+    private func make(_ document: Document) -> (LoomRustSession, LoomHostLayout) {
+        (LoomRustSession(document: document), LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()))
     }
 
     func testLazyRowsBesideRewrapTextKeepTheirTotalHeight() throws {

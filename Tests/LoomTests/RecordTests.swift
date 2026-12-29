@@ -280,8 +280,8 @@ final class RecordTests: XCTestCase {
         XCTAssertFalse(first.shape === second.shape)
         XCTAssertEqual(first, second)
         XCTAssertEqual(Set([first, second, changed]).count, 2)
-        XCTAssertEqual(LoomRuntime.changedKeys(first, second), [])
-        XCTAssertEqual(LoomRuntime.changedKeys(first, changed), ["id5"])
+        XCTAssertNil(LoomListMerge.diffUpdateOp(key: 0, old: .record(first), new: .record(second), at: 0))
+        XCTAssertEqual(LoomListMerge.diffUpdateOp(key: 0, old: .record(first), new: .record(changed), at: 0), .patch(key: 0, fields: ["id5": 7], at: 0))
         let site = LoomFieldSite.make("id5")
         XCTAssertEqual([first, changed, second].map(site.read), [0, 7, 0])
         var fewer = first
@@ -400,7 +400,7 @@ final class RecordTests: XCTestCase {
         let back = try Document(data: doc.encoded())
         XCTAssertEqual(back, doc)
         for d in [doc, back] {
-            let runtime = LoomRuntime(document: d)
+            let runtime = LoomRustSession(document: d)
             _ = runtime.root
             XCTAssertTrue(runtime.handle("calc"))
             XCTAssertEqual(runtime.value(of: "total"), 531)
@@ -419,7 +419,7 @@ final class RecordTests: XCTestCase {
         Text("\\(last)")
         on flip(i) { rows[i].on = true; last = ["k": rows[i].id, "j": i]; last["z"] = 3 }
         """)
-        let runtime = LoomRuntime(document: try Document(data: doc.encoded()))
+        let runtime = LoomRustSession(document: try Document(data: doc.encoded()))
         _ = runtime.root
         XCTAssertTrue(runtime.handle("flip", [0]))
         _ = runtime.flush()
@@ -488,10 +488,6 @@ final class RecordTests: XCTestCase {
         XCTAssertFalse(original.sameStorage(as: mutated))
         XCTAssertNotEqual(original, mutated)
 
-        let scope = LocalScope.make([.record(original), .int(0)])
-        XCTAssertFalse(scope.adopt([.record(copy), .int(0)]))
-        XCTAssertTrue(scope.adopt([.record(mutated), .int(0)]))
-
         let doc = try LoomCompiler.compile("""
         state data = ["rows": []]
         ScrollView {
@@ -502,7 +498,7 @@ final class RecordTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: try Document(data: doc.encoded()))
+        let runtime = LoomRustSession(document: try Document(data: doc.encoded()))
         let list: [Value] = (0..<2000).map { i in
             var f = baseFields
             f["id"] = .int(i)
@@ -515,8 +511,8 @@ final class RecordTests: XCTestCase {
         let fe = try XCTUnwrap(runtime.lazyForEaches.first)
         for i in 0..<30 { _ = runtime.realize(fe, row: i) }
         _ = runtime.flush()
-        runtime.clearDirty(runtime.root)
-        runtime.root.forEachDescendant { runtime.clearDirty($0) }
+        runtime.root.dirty = []
+        runtime.root.forEachDescendant { $0.dirty = [] }
         fe.rowOffsets = (0..<2000).map { CGFloat($0) * 44 }
         fe.rowHeights = [CGFloat](repeating: 44, count: 2000)
         fe.offsetsValid = true

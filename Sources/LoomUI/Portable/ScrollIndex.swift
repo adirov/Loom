@@ -7,9 +7,9 @@ struct LoomScrollIndex {
     var live: ((String?) -> Element?)?
 
     mutating func reset() { self = LoomScrollIndex() }
-    mutating func first(in runtime: LoomRuntime) -> Element? { scroll(id: nil, in: runtime, committed: true) }
+    mutating func first(in runtime: LoomRustSession) -> Element? { scroll(id: nil, in: runtime, committed: true) }
 
-    mutating func scroll(id: String?, in runtime: LoomRuntime, committed: Bool) -> Element? {
+    mutating func scroll(id: String?, in runtime: LoomRustSession, committed: Bool) -> Element? {
         if let live { return live(id) }
         if generation != runtime.scrollTargetGeneration {
             found.removeAll(keepingCapacity: true); missing.removeAll(keepingCapacity: true)

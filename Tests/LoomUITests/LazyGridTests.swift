@@ -133,7 +133,7 @@ final class LazyGridTests: LoomUITestCase {
         view.updateNow()
         let fe = try gridRows(view)
         XCTAssertEqual(fe.sectionRows, [0, 100, 200])
-        XCTAssertEqual(fe.stickyRows, [0, 100, 200])
+        XCTAssertEqual(try view.runtime.headers(fe).sticky, [0, 100, 200])
         XCTAssertNotNil(fe.pinnedHeader)
     }
 

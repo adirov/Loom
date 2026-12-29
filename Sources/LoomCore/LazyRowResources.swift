@@ -22,79 +22,48 @@ final class LazyRowResources {
 
     final class Lease {
         let lifetime: LoomLazyRowLifetime
-        let list: ObjectIdentifier
         let retire: (LoomLazyRowLifetime) -> Void
-        var owners = 1
 
-        init(_ list: ObjectIdentifier, key: Value, binding: Binding) {
-            self.list = list; lifetime = LoomLazyRowLifetime(key: key); retire = binding.retire
+        init(key: Value, binding: Binding) {
+            lifetime = LoomLazyRowLifetime(key: key)
+            retire = binding.retire
         }
 
-        func end() { owners -= 1; if owners == 0 { retire(lifetime) } }
-    }
-
-    struct Removal {
-        let root: Element
-        let leases: [Lease]
+        func end() { retire(lifetime) }
     }
 
     var bindings: [ObjectIdentifier: Binding] = [:]
-    var live: [ObjectIdentifier: Lease] = [:], pageRows: [UInt64: Lease] = [:]
-
-    func prepare<Peer: Sequence>(_ binding: Binding, list: ObjectIdentifier, key: Value, item: Value, peers: Peer, store: (Lease) -> Void) where Peer.Element == Lease {
-        if let lease = peers.first(where: { $0.list == list && $0.lifetime.key == key }) {
-            lease.owners += 1; store(lease); return
-        }
-        let lease = Lease(list, key: key, binding: binding)
-        store(lease)
-        preparing = true
-        binding.prepare(lease.lifetime, item)
-        preparing = false
-    }
-    var removals: [ObjectIdentifier: Removal] = [:]
-    var ending: [Lease] = []
+    var pageRows: [UInt64: Lease] = [:]
+    var removals: [ObjectIdentifier: Element] = [:]
     var recycled: [Lease] = []
     var preparing = false
     var retiringBatches = 0
 
     var awaitsRetirement: Bool { !removals.isEmpty || !recycled.isEmpty }
+    var isActive: Bool { !bindings.isEmpty || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0 }
 
-    var isActive: Bool {
-        !bindings.isEmpty || !live.isEmpty || !pageRows.isEmpty || awaitsRetirement || retiringBatches > 0
+    func prepare(_ id: UInt64, binding: Binding, key: Value, item: Value) {
+        guard pageRows[id] == nil else { return }
+        let lease = Lease(key: key, binding: binding)
+        pageRows[id] = lease
+        preparing = true
+        binding.prepare(lease.lifetime, item)
+        preparing = false
     }
 
-    func recycle(_ row: Element) {
-        guard let removal = removals.removeValue(forKey: ObjectIdentifier(row)) else { return }
-        recycled += removal.leases
+    func detach(_ root: Element) {
+        var bound = sequence(first: root, next: { $0.parent }).contains { bindings[ObjectIdentifier($0)] != nil }
+        root.forEachInSubtree { element in
+            if element.isLazy, self.bindings.removeValue(forKey: ObjectIdentifier(element)) != nil { bound = true }
+        }
+        if bound { removals[ObjectIdentifier(root)] = root }
     }
 
     func takeRetiring(_ removed: [Element]) -> [Lease] {
         var leases: [Lease] = []
         swap(&leases, &recycled)
-        for root in removed {
-            guard let removal = removals.removeValue(forKey: ObjectIdentifier(root)) else { continue }
-            leases += removal.leases
-        }
+        for root in removed { removals.removeValue(forKey: ObjectIdentifier(root)) }
         return leases
-    }
-
-    func unregister(_ element: Element) {
-        let id = ObjectIdentifier(element)
-        if let lease = live.removeValue(forKey: id) { ending.append(lease) }
-        if element.isLazy { bindings[id] = nil }
-    }
-
-    func removed(_ root: Element) {
-        if ending.isEmpty {
-            guard !live.isEmpty else { return }
-            var ancestor = root.parent
-            while let element = ancestor, live[ObjectIdentifier(element)] == nil {
-                ancestor = element.parent
-            }
-            guard ancestor != nil else { return }
-        }
-        removals[ObjectIdentifier(root)] = Removal(root: root, leases: ending)
-        ending = []
     }
 }
 
@@ -107,7 +76,7 @@ package final class LoomLazyRowRetirement<Request> {
 
     package var isRetiring: Bool { depth > 0 }
 
-    package func retire(_ removed: [Element], from runtime: LoomRuntime) {
+    package func retire(_ removed: [Element], from runtime: LoomRustSession) {
         depth += 1
         runtime.finishLazyRowRemovals(removed)
         depth -= 1

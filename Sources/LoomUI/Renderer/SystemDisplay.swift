@@ -29,7 +29,7 @@ public enum SystemDisplay {
         settings.refresh()
     }
 
-    static func adopt(_ runtime: LoomRuntime, given state: [String: Value]) {
+    static func adopt(_ runtime: LoomRustSession, given state: [String: Value]) {
         guard state[LoomDisplaySettings.motionSlot] == nil, state[LoomDisplaySettings.transparencySlot] == nil else { return }
         _ = settings.adopt(runtime)
     }

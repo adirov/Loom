@@ -106,6 +106,31 @@ impl Art {
     }
 }
 
+const SHOWN_RECTS: usize = 32;
+
+pub(super) struct ShownRect {
+    name: String,
+    skips_hidden: bool,
+    id: loom_runtime::identity::InstanceId,
+    frame: Frame,
+}
+
+impl ShownRect {
+    pub(super) fn follow(&mut self, page: &mut loom_runtime::page::Page<'_>) -> Option<()> {
+        let snapshot = page.snapshot().ok()?;
+        let [Some(at), None] = snapshot.layout.unique_instance(snapshot.session, &self.name, None).ok()? else { return None };
+        if snapshot.session.instances().get(at as usize)?.identity != self.id { return None }
+        if self.skips_hidden && is_hidden(page, at)? { return None }
+        self.frame = page.scroll_frame(at, None).ok()??;
+        Some(())
+    }
+}
+
+fn is_hidden(page: &loom_runtime::page::Page<'_>, at: u32) -> Option<bool> {
+    let layout = page.snapshot().ok()?.layout;
+    Some(layout.layout.tree.style(layout.element(at as usize)?).has(loom_runtime::layout::style::flag::HIDDEN))
+}
+
 fn unique(snapshot: &loom_runtime::page::Snapshot<'_, '_>, name: &str, root: Option<u32>, reason: &mut Reason) -> Option<u32> {
     match snapshot.layout.unique_instance(snapshot.session, name, root).ok()? {
         [Some(at), None] => Some(at),
@@ -767,6 +792,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let mut nodes = std::collections::HashSet::new();
             for (_, item) in all.iter().enumerate().filter(|(at, _)| keep[*at]) {
                 if !nodes.insert(item.node) { return None }
+                w.u64(item.identity.0)?;
                 w.u32(item.node.0)?;
                 w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
                 let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
@@ -996,13 +1022,38 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("gridEdit"), Input::Int(id), offset] => {
             page.capture_host_grid(loom_runtime::identity::InstanceId(id as u64), number(offset).filter(|n| n.is_finite())?);
         }
-        [Input::Text("moveDisplayRow"), list, from, to] => {
+        [Input::Text("moveDisplayRow"), list, from, to, ref options @ ..] => {
+            let (held, _profile) = match options {
+                [] => (false, false),
+                [Input::Bool(held), Input::Bool(profile)] => (*held, *profile),
+                _ => return None,
+            };
             let id = identity(page, list)?;
-            let at = instance(page, id)?;
+            #[cfg(feature = "language-server")]
+            let probe = _profile.then(loom_runtime::probe::Probe::start);
+            let instance = instance(page, id)?;
+            let id = loom_runtime::identity::InstanceId(id as u64);
             let (from, to) = (integer(from)?, integer(to)?);
-            let list = loom_runtime::identity::InstanceId(id as u64);
-            if !page.drags_rows_of(list) && !page.take_cancelled_row_move(list, from, to) {
-                page.with_session(|session| session.move_display_row(at, from, to)).ok()?;
+            if !page.drags_rows_of(id) && !page.take_cancelled_row_move(id, from, to) {
+                let sized = page.with_session(|s| {
+                    let node = s.instances()[instance as usize].node;
+                    let tree = &s.document().tree;
+                    let sized = tree.node(node).and_then(|n| n.properties.slice(&tree.properties))
+                        .is_some_and(|props| props.iter().any(|p| p.key == 290));
+                    s.step(&[loom_runtime::session::Event::Reorder { instance, from, to }])?;
+                    if !held { s.release_display_order(id); }
+                    Ok(sized && s.lazy_rows(id).is_some())
+                }).ok()?;
+                if sized { page.host_row_facts(id).ok()?; }
+            }
+            w.byte(1)?;
+            #[cfg(feature = "language-server")]
+            if let Some(probe) = probe { w.profile(probe)?; }
+        }
+        [Input::Text("releaseDisplayOrder"), Input::Int(id)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            if !page.drags_rows_of(id) {
+                page.with_session(|s| { s.release_display_order(id); Ok(()) }).ok()?;
             }
             w.byte(1)?;
         }
@@ -1307,6 +1358,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(1)?;
         }
         [Input::Text("editorWheel")] => w.floats(&[page.take_editor_wheel()?])?,
+        [Input::Text("searchState"), way] => {
+            let field = row_ways::rows(page, &[way])?.pop()??;
+            let (text, open, responder) = page.search_state(field)?;
+            w.u64(field.0)?;
+            w.string(&text)?;
+            w.byte(open.into())?;
+            w.byte(responder.into())?;
+        }
         [Input::Text("tokenRect"), way, Input::Int(id), Input::List(removed)] => {
             let field = row_ways::rows(page, &[way])?.pop()??;
             let removed = removed.iter().copied().map(integer).collect::<Option<Vec<usize>>>()?;
@@ -1542,6 +1601,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("gameRunning")] => {
             let snapshot = page.snapshot().ok()?;
             w.byte((snapshot.session.scene_moving() || snapshot.display.drawing()?.physics_stats()?.5).into())?;
+        }
+        [Input::Text("p2d.keys"), ref args @ ..] => {
+            return super::scene_keys::command(page.snapshot().ok()?, "p2d.keys", args);
         }
         [Input::Text("gameKey"), ref args @ ..] => {
             let reply = super::scene_keys::named(page.snapshot().ok()?, args)?;
@@ -2290,6 +2352,48 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.floats(&[target])?;
             }
         }
+        [Input::Text("boundLists"), slot, field] => {
+            let session = page.snapshot().ok()?.session;
+            let field = match field { Input::Null => None, Input::Text(name) => Some(name), _ => return None };
+            for at in session.bound_lists(loom_runtime::model::SlotId(integer(slot)?), field).ok()? {
+                w.u64(session.instances().get(at as usize)?.identity.0)?;
+            }
+        }
+        [Input::Text(mode @ ("listFacts" | "stickyRows")), Input::Int(id)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let facts = page.host_row_facts(id).ok()?;
+            if mode == "stickyRows" {
+                w.byte(facts.fixed.into())?;
+                w.count(facts.sticky.len())?;
+                for &row in &facts.sticky { w.count(row)?; }
+            } else {
+                w.count(facts.heights.len())?;
+                w.floats(&facts.heights)?;
+                w.count(facts.sections.len())?;
+                for &row in &facts.sections { w.count(row)?; }
+            }
+        }
+        [Input::Text("listKeys"), Input::Int(id)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let count = page.snapshot().ok()?.session.lazy_rows(id)?.0;
+            w.u32(count)?;
+            page.with_session(|s| s.with_row_keys(id, 0..count, |values, keys| {
+                keys.iter().try_for_each(|&key| w.value(values, key, 0))
+            })).ok()??;
+        }
+        [Input::Text("listIndex"), Input::Int(id), key, hint] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let hint = super::optional_integer(hint)?;
+            w.u32(page.with_session(|s| s.lazy_index_in(id, key, hint)).ok()??)?;
+        }
+        [Input::Text("listRow"), Input::Int(id), Input::Text(name)] => {
+            let id = loom_runtime::identity::InstanceId(id as u64);
+            let (index, evaluations) = page.with_session(|s| {
+                s.row_with_id(id, name).map(|row| (row, s.evaluations()))
+            }).ok()?;
+            w.u64(evaluations)?;
+            if let Some(index) = index { w.u32(index)?; }
+        }
         [Input::Text("rowIndex"), scope @ Input::List(_), key, hint] => {
             let snapshot = page.snapshot().ok()?;
             let root = row_scope(&snapshot, id, scope, reason)??;
@@ -2356,16 +2460,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rowReadsIndex"), node, Input::Bool(actions)] => {
             let node = integer(node)?;
             w.byte(page.with_session(|s| s.row_reads_index(node, actions)).ok()?.into())?;
-        }
-        [Input::Text("rowContaining"), node, Input::Text(name), displayed, Input::List(locals),
-         Input::List(built), Input::Bool(bind)] => {
-            let node = integer(node)?;
-            let built = built.iter().copied().map(integer).collect::<Option<Vec<_>>>()?;
-            let (found, reads) = page.with_session(|s| s.projected_row_with_id(
-                node, name, displayed, locals, &built, bind
-            )).ok()?;
-            w.u32(reads)?;
-            if let Some(index) = found { w.u32(index)?; }
         }
         [Input::Text("rowIndex"), node, key, hint] => {
             let node = integer(node)?;
@@ -2604,7 +2698,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     | u8::from(measured) << 4 | u8::from(pager) << 5 | u8::from(table.is_some()) << 6
                     | u8::from(placement && tree.sticks_to_bottom(element)) << 7)?;
                 w.u32(u32::from(node.choice))?;
-                let f = node.frame;
+                let f = if placement && tree.style(element).has(loom_runtime::layout::style::flag::HIDDEN)
+                    && tree.host(element).is_none_or(|parent| tree.n(parent).kind != Kind::Fits)
+                {
+                    Frame::default()
+                } else {
+                    node.frame
+                };
                 w.floats(&[f.x, f.y, f.width, f.height])?;
                 if let Some(s) = scroll {
                     told.push((item.identity, [s.offset.x, s.offset.y]));
@@ -2635,6 +2735,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     w.count(r.heights.len())?;
                     w.floats(&r.offsets)?;
                     w.floats(&r.heights)?;
+                    w.count(r.headers.len())?;
+                    for &header in &r.headers { w.count(header)?; }
                 }
                 if host_list {
                     let (visible, pin) = if list {
@@ -2647,6 +2749,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     if placement {
                         w.u64(item.identity.0)?;
                         w.byte(snapshot.layout.has_headers(element).into())?;
+                        let nodes = snapshot.layout.header_nodes(element);
+                        w.count(nodes.len())?;
+                        for &node in nodes { w.u32(node)?; }
                     }
                     w.u32(visible.start)?;
                     w.u32(visible.end)?;
@@ -2687,28 +2792,32 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
-            let at = if placement.is_empty() {
-                page.named_instance(name)?
-            } else {
-                let snapshot = page.snapshot().ok()?;
-                if Some(snapshot.revision) != live.presented { *reason = Reason::Pending; return None }
-                unique(&snapshot, name, None, reason)?
-            };
-            if skip_hidden {
-                let snapshot = page.snapshot().ok()?;
-                let element = snapshot.layout.element(at as usize)?;
-                if snapshot.layout.layout.tree.style(element).has(loom_runtime::layout::style::flag::HIDDEN) {
-                    return None;
-                }
-            }
-            let f = match placement {
-                [] => page.inspected_frame(at).ok()?,
-                [scroll, distance] => {
-                    let slide = slide(*scroll, *distance)?;
-                    page.scroll_frame(at, slide).ok()??
-                }
+            let slide = match placement {
+                [] => None,
+                [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
+            let stays = matches!(slide, Some(None));
+            let known = live.shown_rects.iter().position(|shown| stays && shown.name == name && shown.skips_hidden == skip_hidden);
+            if slide.is_some() && Some(page.revision().ok()?) != live.presented {
+                *reason = Reason::Pending;
+                live.presented?;
+                let f = live.shown_rects.get(known?)?.frame;
+                w.floats(&[f.x, f.y, f.width, f.height])?;
+                return Some(w.0);
+            }
+            if let Some(known) = known { live.shown_rects.remove(known); }
+            let at = if slide.is_none() { page.named_instance(name)? } else { unique(&page.snapshot().ok()?, name, None, reason)? };
+            if skip_hidden && is_hidden(page, at)? { return None; }
+            let f = match slide {
+                None => page.inspected_frame(at).ok()?,
+                Some(slide) => page.scroll_frame(at, slide).ok()??,
+            };
+            if stays {
+                let id = page.snapshot().ok()?.session.instances().get(at as usize)?.identity;
+                if live.shown_rects.len() == SHOWN_RECTS { live.shown_rects.remove(0); }
+                live.shown_rects.push(ShownRect { name: name.to_owned(), skips_hidden: skip_hidden, id, frame: f });
+            }
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
         [Input::Text("style"), Input::Text(name)] => {
@@ -2724,16 +2833,69 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let frames = props.iter().rev().find(|p| p.key == host::KEYFRAMES_KEY)?;
             w.value(session.values(), frames.value, 0)?;
         }
-        [Input::Text("testTree")] => {
+        [Input::Text("elements"), since] => {
             let snapshot = page.snapshot().ok()?;
             let session = snapshot.session;
+            let prior = match since {
+                Input::Int(n) => Some(n as u64),
+                Input::Null => None,
+                _ => return None,
+            };
             w.u64(session.evaluations())?;
-            w.count(session.instances().len())?;
-            for item in session.instances() {
-                w.u64(item.identity.0)?;
-                w.u32(session.lazy_rows(item.identity).map_or(u32::MAX, |(count, _)| count))?;
+            w.u64(session.row_updates())?;
+            w.u64(session.revision())?;
+            if prior == Some(session.revision()) { return Some(w.0); }
+            let immediate = prior.and_then(|revision| revision.checked_add(1)) == Some(session.revision());
+            let previous = session.previous_elements(prior);
+            let delta = session.host_changes(prior);
+            w.byte(match delta { None => 1, Some((_, true)) => 2, _ => 0 })?;
+            let changes = delta.map(|(indices, _)| indices);
+            let mut changed = vec![changes.is_none(); session.instances().len()];
+            for &index in changes.unwrap_or_default() { *changed.get_mut(index as usize)? = true; }
+            if let Some(indices) = changes {
+                let mut inherited = vec![false; changed.len()];
+                for &index in indices {
+                    let item = &session.instances()[index as usize];
+                    inherited[index as usize] = item.properties.slice(session.properties())?.iter().any(|p| host::is_inherited(p.key));
+                }
+                if inherited.contains(&true) {
+                    for (at, item) in session.instances().iter().enumerate() {
+                        if item.parent.is_some_and(|parent| inherited[parent as usize]) {
+                            inherited[at] = true;
+                            changed[at] = true;
+                        }
+                    }
+                }
             }
-            write_tree(session, snapshot.layout, 0, &mut w, host::append_inspected)?;
+            let mut kept = Vec::new();
+            if changes.is_some() {
+                kept.extend(session.instances().iter().zip(&changed).map(|(item, &dirty)| !dirty && item.locals.count == 0));
+            } else if immediate && let Some(window) = session.rearranged().filter(|e| !e.from_list_ops && e.dirty.is_empty() && !e.reused_in_fresh) {
+                kept = window.order.iter().cloned().flatten().map(|at| at < window.before).collect();
+                if kept.len() != changed.len() { return None; }
+                for ((keep, item), flag) in kept.iter().zip(session.instances()).zip(&mut changed) {
+                    if *keep { *flag = item.kind == 16 && window.lists.contains(&item.identity); }
+                }
+            }
+            w.count(changed.len())?;
+            for (at, (item, changed)) in session.instances().iter().zip(changed).enumerate() {
+                w.u64(item.identity.0)?;
+                let origin = previous.as_ref().map(|ids| ids[at]).filter(|&id| id != item.identity);
+                let rows = (item.kind == 16).then(|| session.lazy_rows(item.identity)).flatten();
+                w.u32(rows.map_or(u32::MAX, |(count, _)| count))?;
+                let order = (item.kind == 16).then(|| session.display_order(item.identity)).flatten();
+                let inserted = item.row_index.zip(item.parent).is_some_and(|(row, at)| {
+                    snapshot.layout.gained_row(session.instances()[at as usize].identity, row)
+                });
+                w.byte(u8::from(item.row_key.is_some()) | (u8::from(changed) << 1) | (u8::from(order.is_some()) << 2) | (u8::from(inserted) << 3) | (u8::from(origin.is_some()) << 4))?;
+                if let Some(id) = origin { w.u64(id.0)?; }
+                if let Some(key) = item.row_key { w.value(session.values(), key, 0)?; }
+                if let Some(order) = order {
+                    w.count(order.len())?;
+                    for &index in order { w.u32(index)?; }
+                }
+            }
+            write_tree(session, snapshot.layout, 0, &mut w, &kept, host::append_inspected)?;
         }
         [Input::Text("placedTree")] => {
             let snapshot = page.snapshot().ok()?;
@@ -2888,7 +3050,7 @@ fn write_hit_frame(page: &loom_runtime::page::Page<'_>, hit: loom_runtime::contr
 }
 
 pub(super) fn write_row_tree(session: &super::Session<'_>, layout: &loom_runtime::layout::page::PageLayout, at: u32, w: &mut Writer) -> Option<()> {
-    write_tree(session, layout, at, w, host::append_element)
+    write_tree(session, layout, at, w, &[], host::append_element)
 }
 
 fn write_tree(
@@ -2896,19 +3058,25 @@ fn write_tree(
     layout: &loom_runtime::layout::page::PageLayout,
     at: u32,
     w: &mut Writer,
+    kept: &[bool],
     append: impl Fn(&super::Session<'_>, u32, &mut Vec<u8>) -> Option<()>,
 ) -> Option<()> {
     let tree = &layout.layout.tree;
+    let mut lists = Map::default();
     for (index, item) in session.instances().iter().enumerate().skip(at as usize) {
         if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
             break;
         }
-        let node = layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
         w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
+        if kept.get(index) == Some(&true) {
+            w.u32(u32::MAX)?;
+            continue;
+        }
+        let node = layout.element(index).filter(|element| tree.is_live(*element)).map(|element| tree.n(element));
         write_page_frame(item, node, false, w)?;
         let start = w.0.len();
         w.u32(0)?;
-        write_locals(session, index as u32, w)?;
+        write_locals(session, index as u32, w, Some(&mut lists))?;
         append(session, index as u32, &mut w.0)?;
         close_record(&mut w.0, start)?;
     }
@@ -2916,14 +3084,28 @@ fn write_tree(
 }
 
 pub(super) fn write_target(session: &loom_runtime::session::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
-    write_locals(session, at, w)?;
+    write_locals(session, at, w, None)?;
     host::append_element(session, at, &mut w.0)
 }
 
-fn write_locals(session: &super::Session<'_>, at: u32, w: &mut Writer) -> Option<()> {
+fn write_locals(
+    session: &super::Session<'_>, at: u32, w: &mut Writer,
+    mut lists: Option<&mut Map<(u32, u32), usize>>,
+) -> Option<()> {
     let locals = session.instance_locals(at)?;
     w.count(locals.len())?;
-    for &value in locals { w.value(session.values(), value, 0)?; }
+    for &value in locals {
+        if let (Some(lists), loom_runtime::model::Value::List(range)) = (&mut lists, value) {
+            let key = (range.start, range.count);
+            if let Some(&index) = lists.get(&key) {
+                w.byte(255)?;
+                w.count(index)?;
+                continue;
+            }
+            lists.insert(key, lists.len());
+        }
+        w.value(session.values(), value, 0)?;
+    }
     Some(())
 }
 
@@ -3145,6 +3327,27 @@ fn write_slots(w: &mut Writer, slots: &[Frame]) -> Option<()> {
     w.count(slots.len())?;
     for s in slots { w.floats(&[s.x, s.y, s.width, s.height])?; }
     Some(())
+}
+
+#[test]
+fn only_an_ordinary_search_gives_the_host_its_draft() {
+    use Input::{Int, List, Null, Text};
+    for (field, readable) in [
+        (r#"SearchField("Find", text: $word)"#, true),
+        (r#"SearchField("Find", text: $word).secure()"#, false),
+        (r#"TextField("Name", text: $word)"#, false),
+    ] {
+        let id = super::motion_tests::test_page(&format!("state word = \"cat\"\n{field}"));
+        let node = super::with_page_snapshot(id, |s| s.session.instances()[0].node.0).unwrap();
+        let path = [Int(node.into()), Int(0), Null];
+        let answer = query(id, &[Text("searchState"), List(&path)]);
+        if readable {
+            assert_eq!(&answer.unwrap()[8..], b"\x03\0\0\0cat\0\0");
+        } else {
+            assert!(answer.is_none());
+        }
+        assert!(crate::free(id));
+    }
 }
 
 #[test]

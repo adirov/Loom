@@ -14,7 +14,7 @@ final class ThemeBindingsTests: XCTestCase {
     private let bindings = LoomThemeBindings<Layer>()
 
     private func element(_ kind: NodeKind, _ children: [Element] = [], hidden: Bool = false) -> Element {
-        let element = Element(node: 0, kind: kind, scope: .empty)
+        let element = Element(node: 0, kind: kind)
         element.children = children
         for child in children { child.parent = element }
         element.updateStyle { $0.hidden = hidden }

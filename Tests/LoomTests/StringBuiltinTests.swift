@@ -216,7 +216,7 @@ final class StringBuiltinTests: XCTestCase {
         }
         XCTAssertEqual(VM.call(.contains, [.string("a\0й"), .string("\0")], nil), .bool(true))
         let source = "state result = nil\non go() { result = contains(\"й\", jsonParse(\"\\\"й\\\\u0000\\\"\")) }\nText(\"\")"
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .untrusted), trust: .untrusted)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(source, trust: .untrusted), trust: .untrusted)
         _ = runtime.handle("go")
         XCTAssertEqual(runtime.value(of: "result"), .bool(false))
     }

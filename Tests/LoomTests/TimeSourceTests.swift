@@ -116,7 +116,7 @@ final class TimeSourceTests: XCTestCase {
         defer { LoomStandardLibrary.clockFactory = nil }
         let source = "import time\nstate t = -1 from time.tick(10, 3)\nstate now = 0 from time.now(1000)\nText(\"\\(t)\")"
         let doc = try LoomCompiler.compile(source, libraries: .standard, trust: .untrusted)
-        var runtime: LoomRuntime? = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        var runtime: LoomRustSession? = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         runtime!.activateSources()
         XCTAssertEqual(runtime!.value(of: "t"), .int(0))
         let now = try XCTUnwrap(runtime!.value(of: "now")?.asDouble)
@@ -184,10 +184,10 @@ final class SourceRestartTests: XCTestCase {
         return l.merged(with: .standard)
     }
 
-    func runtime(_ source: String, _ probe: Probe) throws -> LoomRuntime {
+    func runtime(_ source: String, _ probe: Probe) throws -> LoomRustSession {
         let libs = libraries(probe)
         let doc = try LoomCompiler.compile(source, libraries: libs, trust: .untrusted)
-        let r = LoomRuntime(document: doc, libraries: libs, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: libs, trust: .untrusted)
         r.activateSources()
         _ = r.flush()
         return r
@@ -235,7 +235,7 @@ final class SourceRestartTests: XCTestCase {
 
     func testResubscribedRuntimeIsReleased() throws {
         let probe = Probe()
-        var r: LoomRuntime? = try runtime("import probe\nimport time\nstate run = 0\nstate v = 0 from probe.watch(run)\nstate t = 0 from time.tick(33, 0, run)\nText(\"\\(v) \\(t)\")", probe)
+        var r: LoomRustSession? = try runtime("import probe\nimport time\nstate run = 0\nstate v = 0 from probe.watch(run)\nstate t = 0 from time.tick(33, 0, run)\nText(\"\\(v) \\(t)\")", probe)
         for i in 1...5 {
             r!.set("run", .int(i))
             _ = r!.flush()
@@ -254,7 +254,7 @@ final class SourceRestartTests: XCTestCase {
         LoomStandardLibrary.clockFactory = clock.make
         defer { LoomStandardLibrary.clockFactory = nil }
         let doc = try LoomCompiler.compile("import time\nstate run = 0\nstate on = true\nstate t = 0 from time.tick(33, 0, run, on)\nText(\"\\(t)\")", libraries: .standard, trust: .untrusted)
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.activateSources()
         for _ in 0..<3 { clock.tickUnaligned() }
         _ = r.flush()
@@ -289,8 +289,8 @@ final class SourceRestartTests: XCTestCase {
         var ticks: [(Double) -> Void] = []
         var maxFps: [Double] = []
         var cancelled = 0
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {}
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
+        func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {}
+        func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {}
         func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
             self.maxFps.append(maxFps)
             ticks.append(tick)
@@ -301,7 +301,7 @@ final class SourceRestartTests: XCTestCase {
     func testFrameSourceCountsVisibleTimeFromItsDriver() throws {
         let doc = try LoomCompiler.compile("import time\nstate run = 0\nstate on = true\nstate ms = 0 from time.frame(60, run, on)\nText(\"\\(ms)\")", libraries: .standard, trust: .untrusted)
         let host = FrameHost()
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.delegate = host
         r.activateSources()
         XCTAssertEqual(host.maxFps, [60])
@@ -333,7 +333,7 @@ final class SourceRestartTests: XCTestCase {
     func testExactFrameSourceKeepsFractionalMilliseconds() throws {
         let doc = try LoomCompiler.compile("import time\nstate ms = 0 from time.frame(0, 0, true, true)\nText(\"\\(ms)\")", libraries: .standard, trust: .untrusted)
         let host = FrameHost()
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.delegate = host
         r.activateSources()
         host.ticks[0](1.0 / 120)
@@ -345,7 +345,7 @@ final class SourceRestartTests: XCTestCase {
 
     func testFrameSourceWithoutDriverStaysIdle() throws {
         let doc = try LoomCompiler.compile("import time\nstate ms = 5 from time.frame()\nText(\"\\(ms)\")", libraries: .standard, trust: .untrusted)
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.activateSources()
         XCTAssertEqual(r.value(of: "ms"), .int(0))
         r.stopSources()
@@ -362,7 +362,7 @@ final class SourceRestartTests: XCTestCase {
         Text("\\(ms)")
         """, libraries: .standard, trust: .untrusted)
         let host = FrameHost()
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.delegate = host
         r.activateSources()
         XCTAssertTrue(r.handle("bump"))
@@ -396,7 +396,7 @@ final class SourceRestartTests: XCTestCase {
         on resume() { on = true }
         Text("\\(t)")
         """, libraries: .standard, trust: .untrusted)
-        let r = LoomRuntime(document: doc, libraries: .standard, trust: .untrusted)
+        let r = LoomRustSession(document: doc, libraries: .standard, trust: .untrusted)
         r.activateSources()
         XCTAssertTrue(r.handle("bumpMax"))
         _ = r.flush()

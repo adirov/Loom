@@ -97,7 +97,7 @@ All trust levels also share these limits:
 A view with an effect budget (`LoomView.effectBudget`; Telegram sets `LoomEffectBudget.plugin` on plugin pages, panels and tabs) runs physics only in one-shot runs, whatever its trust:
 
 - a run ends by itself after 2 s of visible time, 240 solver steps or 240 ms of frame time, or after 8 frames in a row over 4 ms; the world then freezes (no steps, particles released) instead of pausing for good. Debug builds run the solver unoptimized (about 30–60× slower: 280 falling boxes take about 1 ms a frame in Release and 35–60 ms in Debug), so there the two frame-time limits are 16× larger (`LoomPhysicsPlugin.unoptimizedSlowdown`); the time, step, frame and size limits are the same;
-- each run needs a user action handled by that view (`LoomRuntime.userActions` counts clicks, keys and commands; the plugin counts drags on bodies). The first run of a view is free, and a user action during a run starts a fresh run in its place. `LoomUserActionGate` holds the credit;
+- each run needs a user action handled by that view (`LoomRustSession.userActions` counts clicks, keys and commands; the plugin counts drags on bodies). The first run of a view is free, and a user action during a run starts a fresh run in its place. `LoomUserActionGate` holds the credit;
 - at most 300 bodies, 100 joints, 300 live particles, 30 fps, a 120 Hz solver, 4 substeps, 4 steps per frame and `timeScale` ≤ 1;
 - Core Animation emitters in the same view are one-shot (0.5 s of emission, lifetime ≤ 2 s, 300 particles per burst, 4 bursts per user action). `BoundedPhysicsTests` and `BoundedEmitterTests` cover both.
 

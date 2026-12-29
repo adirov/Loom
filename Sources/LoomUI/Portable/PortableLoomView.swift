@@ -353,7 +353,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
     public private(set) var context: LoomUIContext
-    public var runtime: LoomRuntime { surface.session.runtime }
+    public var runtime: LoomRustSession { surface.session.runtime }
     public var layoutEngine: LoomHostLayout { surface.session.engine }
     public var images: LoomImageSource? {
         didSet {
@@ -474,7 +474,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var insetScrollersBottom: CGFloat?
     var insetScrollersChildGeneration = -1
     var insetScrollersHierarchyGeneration = -1
-    weak var insetScrollersRuntime: LoomRuntime?
+    weak var insetScrollersRuntime: LoomRustSession?
     public var routesKeys = true
     public var routesShortcutKeys = true
     public var isAccessibilityHidden = false
@@ -659,7 +659,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return self.runtime === runtime
     }
 
-    private func retireRows(of retired: LoomRuntime) {
+    private func retireRows(of retired: LoomRustSession) {
         retiringRuntime = true
         _ = retired.endLazyRowResources { _ in }
         retiringRuntime = false
@@ -914,7 +914,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     func performHandling<R>(_ body: () -> R) -> R { body() }
-    func publishTargetRuntime() -> LoomRuntime { runtime }
+    func publishTargetRuntime() -> LoomRustSession { runtime }
     func completedLibraries(_ libraries: LoomLibraries) -> LoomLibraries { surface.completed(libraries) }
     func didBindLazyRowResources() {}
 
@@ -1678,7 +1678,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return policy == .view && !slots.hitPolicy(for: target).passes(isHitItself: target === hit, isClipped: false)
     }
 
-    public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { enqueue() }
+    public func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { enqueue() }
 }
 
 extension LoomHostView {

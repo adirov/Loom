@@ -126,7 +126,7 @@ public struct LoomRowPinHeldState {
             + changed.map { LoomRowPinHeldChange(id: $0, held: true, away: now[$0] == true) }
     }
 
-    public static func report(_ changes: [LoomRowPinHeldChange], to runtime: LoomRuntime) -> Bool {
+    public static func report(_ changes: [LoomRowPinHeldChange], to runtime: LoomRustSession) -> Bool {
         guard !changes.isEmpty, runtime.hasHandler("rowPinHeld") else { return false }
         for change in changes { runtime.handle("rowPinHeld", [.string(change.id), .bool(change.held), .bool(change.away)]) }
         return true
@@ -172,23 +172,23 @@ public struct LoomRowPinScrollState {
 }
 
 public struct LoomRowPinRowCache {
-    private var keys: (list: ObjectIdentifier, generation: Int, count: Int, rows: LoomRuntime.RowKeyIndices)?
+    private var keys: (list: ObjectIdentifier, generation: Int, count: Int, rows: [Value: Int])?
     private var stale = false
 
     public mutating func reset() { stale = true }
 
-    public mutating func rows(of scroll: Element, in runtime: LoomRuntime) -> LoomPinRows? {
+    public mutating func rows(of scroll: Element, in runtime: LoomRustSession) -> LoomPinRows? {
         for list in runtime.lazyForEaches {
             guard let (owner, origin) = list.verticalListPlace, owner === scroll, list.offsetsLaidOut else { continue }
             let offsets = list.rowOffsets, heights = list.rowHeightList
             guard offsets.count == list.rowCount, heights.count == list.rowCount else { return nil }
             let id = ObjectIdentifier(list)
             if stale || keys?.list != id || keys?.generation != runtime.childGeneration || keys?.count != list.rowCount {
-                let rows = runtime.rowKeyIndices(list, reusing: keys?.list == id ? keys?.rows : nil)
+                let rows = Dictionary(runtime.rowKeys(list).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
                 keys = (id, runtime.childGeneration, list.rowCount, rows)
                 stale = false
             }
-            return LoomPinRows(offsets: offsets, heights: heights, origin: origin, indices: keys?.rows.indices ?? [:])
+            return LoomPinRows(offsets: offsets, heights: heights, origin: origin, indices: keys?.rows ?? [:])
         }
         return nil
     }
@@ -327,7 +327,7 @@ public final class LoomRowPinState {
         if before == nil { before = (placed, list?.rows, list?.scroll.scrollOffset.y ?? 0, list?.scroll.frame.height ?? 0) }
     }
 
-    public func updateWindow(rows: LoomPinRows, at offset: CGFloat, viewport: CGFloat, in runtime: LoomRuntime) -> Bool? {
+    public func updateWindow(rows: LoomPinRows, at offset: CGFloat, viewport: CGFloat, in runtime: LoomRustSession) -> Bool? {
         guard runtime.hasHandler("rowPinRows"), let near = window.moved(over: rows, at: offset, viewport: viewport) else { return nil }
         return runtime.handle("rowPinRows", [.int(near.lowerBound), .int(near.upperBound)])
     }

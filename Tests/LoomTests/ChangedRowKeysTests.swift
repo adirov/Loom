@@ -119,11 +119,11 @@ final class ChangedRowKeysTests: XCTestCase {
         XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
     }
 
-    private func wave(_ rows: String, _ state: String = "") throws -> LoomRuntime {
+    private func wave(_ rows: String, _ state: String = "") throws -> LoomRustSession {
         try runtime("state wave = 0\n\(state)\nVStack { \(rows) }")
     }
 
-    private func change(_ runtime: LoomRuntime, _ values: (String, Value)...) {
+    private func change(_ runtime: LoomRustSession, _ values: (String, Value)...) {
         for (name, value) in values { runtime.set(name, value) }
         _ = runtime.flush()
     }
@@ -252,7 +252,7 @@ final class ChangedRowKeysTests: XCTestCase {
             _ = runtime.flush()
             XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
             let drag = try XCTUnwrap(RowDrag(list, list.children[0], in: runtime, down: .zero, slot: .zero))
-            runtime.holdDisplayOrder(for: drag)
+            XCTAssertTrue(drag.lift(at: .zero))
             let held = try shown()
             XCTAssertEqual(held, ["0:1", "0:2", "0:0"], "lazy \(lazy)")
             change(runtime, ("wave", 2))
@@ -288,17 +288,24 @@ final class ChangedRowKeysTests: XCTestCase {
     }
 
     func testAKeyOfItsOwnRowIsNotComparedWhenOtherStateChanges() throws {
-        let runtime = try runtime("""
-        state picked = 0
-        state rows = [["id": 1], ["id": 2], ["id": 3]]
-        VStack { let shown = picked + 1; for r in rows key "row_\\(r.id)_\\(r.id)" { Text("\\(shown)") } }
-        """)
-        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
-        let evaluations = runtime.stats.evaluations
-        change(runtime, ("picked", 1))
-        XCTAssertEqual(texts(list), ["2", "2", "2"])
-        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
-        XCTAssertEqual(runtime.stats.evaluations - evaluations, 4)
+        func update(_ key: String) throws -> (keys: [Value], evaluations: Int) {
+            let runtime = try runtime("""
+            state picked = 0
+            state rows = [["id": 1], ["id": 2], ["id": 3]]
+            VStack { let shown = picked + 1; for r in rows\(key) { Text("\\(shown)") } }
+            """)
+            let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+            let evaluations = runtime.stats.evaluations
+            change(runtime, ("picked", 1))
+            XCTAssertEqual(texts(list), ["2", "2", "2"])
+            XCTAssertEqual(before.count, 3)
+            XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+            return (list.children.map(\.key), runtime.stats.evaluations - evaluations)
+        }
+        let keyed = try update(" key \"row_\\(r.id)_\\(r.id)\"")
+        XCTAssertEqual(keyed.keys, ["row_1_1", "row_2_2", "row_3_3"])
+        XCTAssertGreaterThan(keyed.evaluations, 0)
+        XCTAssertEqual(keyed.evaluations, try update("").evaluations)
     }
 
     func testAFullRefreshDoesNotCompareKeysOfTheirOwnRow() throws {
@@ -451,9 +458,9 @@ final class ChangedRowKeysTests: XCTestCase {
         .list(order.map { .record(["id": .string(String($0)), "n": 0]) })
     }
 
-    private func folderList(lazy: Bool) throws -> (LoomRuntime, Element) {
+    private func folderList(lazy: Bool) throws -> (LoomRustSession, Element) {
         let rows = "for i in range(count(folders)) key folders[i].id { Text(folders[i].id + str(folders[i].n)) }.onMove { log = from }"
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state folders = []
         state log = 0
         \(lazy ? "ScrollView { List { \(rows) } }" : "VStack { \(rows) }")
@@ -461,7 +468,7 @@ final class ChangedRowKeysTests: XCTestCase {
         return (runtime, try XCTUnwrap(loop(runtime.root)))
     }
 
-    private func shown(_ runtime: LoomRuntime, _ list: Element) throws -> String {
+    private func shown(_ runtime: LoomRustSession, _ list: Element) throws -> String {
         let rows = list.isLazy ? try (0..<list.rowCount).map { try XCTUnwrap(runtime.realize(list, row: $0)) } : list.children
         return rows.flatMap(texts).compactMap(\.first).map(String.init).joined()
     }
@@ -518,7 +525,7 @@ final class ChangedRowKeysTests: XCTestCase {
             """)
             let list = try XCTUnwrap(loop(runtime.root))
             let drag = try XCTUnwrap(RowDrag(list, list.children[0], in: runtime, down: .zero, slot: .zero))
-            if held { runtime.holdDisplayOrder(for: drag) }
+            if held { XCTAssertTrue(drag.lift(at: .zero)) }
             XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
             _ = runtime.flush()
             let rows = list.children
@@ -541,7 +548,7 @@ final class ChangedRowKeysTests: XCTestCase {
             state wave = 0
             VStack { for i in range(60) key "\(key)" { HStack { Text("\\(wave):\\(i)") } } }
             """)
-            let runtime = LoomRuntime(document: document, trust: .untrusted, maximumElements: 200)
+            let runtime = LoomRustSession(document: document, trust: .untrusted, maximumElements: 200)
             let list = try XCTUnwrap(loop(runtime.root))
             for wave in 1...5 {
                 change(runtime, ("wave", .int(wave)))
@@ -556,7 +563,7 @@ final class ChangedRowKeysTests: XCTestCase {
         state shift = 0
         VStack { for i in range(60) key i + shift { HStack { Text("\\(i)") } } }
         """)
-        let runtime = LoomRuntime(document: document, trust: .untrusted, maximumElements: 200)
+        let runtime = LoomRustSession(document: document, trust: .untrusted, maximumElements: 200)
         let list = try XCTUnwrap(loop(runtime.root)), before = list.children
         change(runtime, ("shift", 20))
         XCTAssertEqual(texts(list), (0..<60).map(String.init))

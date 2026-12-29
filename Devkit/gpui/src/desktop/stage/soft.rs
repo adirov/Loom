@@ -1964,11 +1964,12 @@ fn stepped(resolution: f32) -> f32 {
     ((resolution.log2() * 2.).ceil() / 2.).exp2()
 }
 
-pub(super) fn blur_items(s: &mut super::Stage, start: usize, sigma: f32, output: &mut Arc<RenderImage>) -> Option<f32> {
+pub(super) fn blur_items(s: &mut super::Stage, start: usize, sigma: f32, output: &mut Arc<RenderImage>) -> Option<(f32, Bounds<Pixels>)> {
     let group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn);
     let drawn = group.and_then(|group| {
         let sigma = sigma.max(blur::Shape::least_sigma([group.bounds.size.width, group.bounds.size.height].map(f32::from)));
-        paint_group(s, start, group, Effect::Blur(sigma, None), Some(output)).then_some(sigma)
+        let bounds = group.bounds;
+        paint_group(s, start, group, Effect::Blur(sigma, None), Some(output)).then_some((sigma, bounds))
     });
     s.frame.items.truncate(start);
     s.layers.forget(start);
@@ -2216,7 +2217,7 @@ fn projected(place: &Placement, picture: PixmapRef, area: &Bounds<Pixels>, [left
     Some((sheet, [x0 as i32, y0 as i32]))
 }
 
-fn boundless() -> Bounds<Pixels> {
+pub(super) fn boundless() -> Bounds<Pixels> {
     rect(-BOUNDLESS, -BOUNDLESS, 2. * BOUNDLESS, 2. * BOUNDLESS)
 }
 

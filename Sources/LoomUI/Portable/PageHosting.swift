@@ -104,7 +104,7 @@ extension LoomTestPage: LoomStateSession {
     public func detachDelegate() { origin = nil; onEmit = nil; onNeedsFlush = nil }
 }
 
-extension LoomRuntime: LoomStateSession {
+extension LoomRustSession: LoomStateSession {
     public func fitsStateBudget(_ maximum: Int) -> Bool { LoomRuntimeLimits.fitsValueBudget(slots, maximum: maximum) }
     public func detachDelegate() { delegate = nil }
 }
@@ -136,7 +136,7 @@ extension TextSystem {
     }
 }
 
-public extension LoomRuntime {
+public extension LoomRustSession {
     func inspectLayout(_ body: (String, CGRect, Bool, String?, FontSpec) -> Void) {
         func visit(_ node: Element, _ origin: CGPoint) {
             var point = origin

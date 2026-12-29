@@ -5,7 +5,7 @@ import XCTest
 
 final class PagerStageTests: XCTestCase {
     private final class Stage: PagerStage, LoomRuntimeDelegate {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var size = CGSize(width: 200, height: 100)
         var held: [Element] = []
@@ -17,7 +17,7 @@ final class PagerStageTests: XCTestCase {
         var glide: CGFloat?
 
         init(_ source: String, rightToLeft: Bool = false) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .untrusted))
             engine.rightToLeft = rightToLeft
             runtime.delegate = self
             layOut()
@@ -78,12 +78,11 @@ final class PagerStageTests: XCTestCase {
         }
 
         var loomCallOrigin: AnyObject { self }
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
+        func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {
             log.append("\(name) \(args[0].asDouble ?? .nan)\(args.contains(.bool(true)) ? " animated" : "")")
         }
 
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-        func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+        func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {}
 
         func takeLog() -> [String] {
             defer { log = [] }
@@ -212,7 +211,7 @@ final class PagerStageTests: XCTestCase {
     func testOnlyAnOpenRowWithAnEdgeKeepsThePager() throws {
         for (edge, turns) in [("", 1), (", edge: 40", 0)] {
             let stage = try stage()
-            let rows = LoomRuntime(document: try LoomCompiler.compile("Rect().reveal(trailing: [[\"id\": \"pin\", \"title\": \"Pin\"]]\(edge)) {}"))
+            let rows = LoomTestPage(document: try LoomCompiler.compile("Rect().reveal(trailing: [[\"id\": \"pin\", \"title\": \"Pin\"]]\(edge)) {}"))
             stage.revealedElement = rows.root
             swipe(stage, [-30, -50])
             XCTAssertEqual(stage.runtime.value(of: "page"), .int(turns), edge)
@@ -418,10 +417,10 @@ final class PagerStageTests: XCTestCase {
 
     func testAPagerHoldsTheSwipeBackOnlyWhenItIsShownAndPastItsFirstPage() throws {
         func holds(page: Int, _ modifiers: String = "", outer: String = "", rendered: Bool = true) throws -> Bool {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
             state page = \(page)
             VStack { VStack { Pager(selection: $page) { Rect(); Rect() }\(modifiers) }\(outer) }
-            """))
+            """), trust: .untrusted))
             func pager(in e: Element) -> Element? { e.isPager ? e : e.children.lazy.compactMap(pager).first }
             try XCTUnwrap(pager(in: runtime.root)).rendered = rendered
             return runtime.root.holdsTurnedPager(isRendered: \.rendered)
@@ -435,9 +434,9 @@ final class PagerStageTests: XCTestCase {
     }
 
     func testAPagerInsideOneThatIsNotShownStillHoldsTheSwipeBack() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile("""
         Pager(selection: 1) { Rect(); Pager(selection: 1) { Rect(); Rect() } }
-        """))
+        """), trust: .untrusted))
         let inner = try XCTUnwrap(runtime.root.children.first { $0.isPager })
         inner.rendered = true
         XCTAssertFalse(runtime.root.rendered)
@@ -447,7 +446,7 @@ final class PagerStageTests: XCTestCase {
 
 final class HorizontalSwipeOwnerTests: XCTestCase {
     private func elements() throws -> (strip: Element, short: Element, pager: Element, row: Element, plain: Element) {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
         VStack(spacing: 0) {
             ScrollView(.horizontal) { Rect().frame(width: 300, height: 20) }.fillWidth()
             ScrollView(.horizontal) { Rect().frame(width: 100, height: 20) }.fillWidth()
@@ -455,9 +454,9 @@ final class HorizontalSwipeOwnerTests: XCTestCase {
             VStack { Rect().frame(height: 20) }.fillWidth().reveal(trailing: [["id": "pin", "title": "Pin"]]) { }
             Rect().frame(height: 20)
         }.fillWidth()
-        """))
-        LoomHostLayout(measurer: ZeroTextMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 200))
-        let views = runtime.root.layoutChildren
+        """), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        session.engine.placePage(session.runtime, in: CGSize(width: 200, height: 200))
+        let views = session.runtime.root.layoutChildren
         return (views[0], views[1], views[2], views[3], views[4])
     }
 

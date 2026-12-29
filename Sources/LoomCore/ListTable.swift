@@ -183,7 +183,7 @@ public protocol LoomListPublisher: AnyObject {
     func publishList(_ slot: String, updates: [LoomListOp]?, count: Int, fallback: () -> [Value]) -> (rows: [Value], incremental: Bool)
 }
 
-extension LoomRuntime: LoomListPublisher {}
+extension LoomRustSession: LoomListPublisher {}
 extension LoomTestPage: LoomListPublisher {
     public func applyListOps(_ name: String, _ edits: [LoomListOp]) -> Bool {
         guard let slot = document.slot(named: name), !edits.isEmpty else { return false }

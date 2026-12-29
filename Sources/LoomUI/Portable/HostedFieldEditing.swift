@@ -1,7 +1,7 @@
 import LoomCore
 
 extension LoomHostedField {
-    static func edit(_ field: Element, in source: LoomRuntime, editor: Value?, text: @autoclosure () -> String,
+    static func edit(_ field: Element, in source: LoomRustSession, editor: Value?, text: @autoclosure () -> String,
                      secret: (Value) -> Void, current: @autoclosure () -> Bool) -> (text: String, replace: Bool)? {
         if !field.style.secretField.isEmpty {
             secret(.string(text()))

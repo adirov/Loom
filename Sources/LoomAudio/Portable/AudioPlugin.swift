@@ -47,7 +47,7 @@ public enum LoomAudio {
 
 public protocol LoomAudioHost: LoomFrameDriver {
     var trust: LoomTrust { get }
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var bounds: CGRect { get }
     var sounds: LoomAudioAssetSource? { get }
     var spatialAudioSources: [LoomSpatialAudioSource] { get }

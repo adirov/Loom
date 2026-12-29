@@ -72,7 +72,7 @@ Motion is per cell:
 - **Starting a drag.** The drag starts after the pointer moves more than 4 pt. The lifted cell follows the pointer on both axes.
 - **Picking the hole.** The hole is the slot under the pointer (`Element.gridIndex(at:)`: binary search on the offsets for the row, then the column from x).
 - **Range.** A cell moves only within its section, so headers stay in place.
-- **Reflow.** While dragging, `LoomRuntime.moveRow` reorders through `displayOrder`, and the other cells slide with the reorder curve. On drop, `onMove` gets `from` and `to`.
+- **Reflow.** While dragging, `LoomRustSession.moveRow` asks the page to change the display order, and the other cells slide with the reorder curve. On drop, `onMove` gets `from` and `to`.
 - **Accessibility.** The Move Earlier / Move Later accessibility actions use the same index.
 
 ## Tests

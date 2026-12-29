@@ -24,7 +24,7 @@ public final class LoomLazyTextSearch {
     public var isCurrent: Bool { precondition(Thread.isMainThread); return validate() }
     public var totalRows: Int { buffer.totalRows }
     private let id = UUID()
-    private weak var view: LoomView?, list: Element?, runtime: LoomRuntime?
+    private weak var view: LoomView?, list: Element?, runtime: LoomRustSession?
     private let scope: LoomTextFindScope, themeIdentity: Int, visibilityGeneration: UInt64
     private let viewSize: CGSize, query: String, projection: LoomTextFindProjection
     private var buffer: LoomLazyTextFindBuffer, retainsSelection = true
@@ -77,7 +77,7 @@ public final class LoomLazyTextSearch {
         }
         buffer.finishBatchIfComplete()
     }
-    private func readRow(_ index: Int, of list: Element, in runtime: LoomRuntime, for view: LoomView) -> LoomLazyTextFindRow? {
+    private func readRow(_ index: Int, of list: Element, in runtime: LoomRustSession, for view: LoomView) -> LoomLazyTextFindRow? {
         let environment = LoomFindProjectionEnvironment(functions: runtime.document.functions, projection: projection, live: runtime.environment)
         #if LOOM_PORTABLE
         guard let text = view.surface.textMeasurer(view.projectionTheme(images: projection.image)),

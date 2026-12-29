@@ -21,7 +21,7 @@ public struct LoomDragGesture {
     public var last: CGPoint? { samples.last }
 
     @discardableResult
-    public mutating func follow(in runtime: LoomRuntime) -> Element? { target.follow(in: runtime) }
+    public mutating func follow(in runtime: LoomRustSession) -> Element? { target.follow(in: runtime) }
     public mutating func sample(_ p: CGPoint, at time: Double) { samples.add(p, at: time) }
     public func reaches(_ p: CGPoint, threshold: CGFloat) -> Bool { LoomPressTravel.reaches(p, from: start, threshold: threshold) }
 

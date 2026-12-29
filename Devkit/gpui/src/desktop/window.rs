@@ -510,6 +510,27 @@ pub fn loom_host_painted_image(index: u32) -> LoomPaintedImage {
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
+pub fn loom_host_page_kept_picture(handle: u64, index: u32) -> LoomKeptPicture {
+    RUST_PAGE.with_borrow(|pages| {
+        let (rows, count, [id, tint, stamp]) = pages.kept_picture(handle, index as usize).unwrap_or_default();
+        LoomKeptPicture { rows: rows as u32, count: count as u32, id, tint, stamp }
+    })
+}
+
+#[cfg(feature = "desktop")]
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LoomKeptPicture {
+    pub rows: u32,
+    pub count: u32,
+    pub id: u32,
+    pub tint: u32,
+    pub stamp: u32,
+}
+
+#[cfg(feature = "desktop")]
+#[ffi_export]
 pub fn loom_host_page_guarded() -> bool {
     RUST_PAGE.with_borrow(|pages| pages.is_guarded())
 }

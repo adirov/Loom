@@ -14,7 +14,7 @@ public struct LoomTextActionHit {
     }
 
     @discardableResult
-    public func perform(_ phase: String, in runtime: LoomRuntime, directInput: Bool = false) -> Bool {
+    public func perform(_ phase: String, in runtime: LoomRustSession, directInput: Bool = false) -> Bool {
         guard let element, let (owner, action) = LoomTextActionRules.handler(of: element) else { return false }
         runtime.perform(action: action, on: owner, arguments: LoomTextActionRules.arguments(phase: phase, id: id, payload: payload, frame: frame), directInput: directInput)
         return true

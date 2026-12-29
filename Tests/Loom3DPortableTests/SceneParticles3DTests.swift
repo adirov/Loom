@@ -118,7 +118,7 @@ final class SceneParticles3DTests: XCTestCase {
         var samples = [Float](repeating: 1.5 / scale, count: (side + 1) * (side + 1))
         for index in [0, 1, side + 1, side + 2] { samples[index] = 1024 }
         terrain.grid.useHeights(samples)
-        let node = Node3D(Element(node: 0, kind: .rect, scope: .empty))
+        let node = Node3D(Element(node: 0, kind: .rect))
         node.kind = .terrain
         node.terrain = terrain
         node.size = F3(1, scale, 1)

@@ -37,6 +37,10 @@ mod counting {
 
     pub struct Probe(Option<State>);
 
+    pub(crate) fn active() -> bool {
+        STATE.with_borrow(Option::is_some)
+    }
+
     impl Probe {
         pub fn start() -> Self {
             STATE.with_borrow_mut(|state| Self(state.replace(State::default())))
@@ -124,6 +128,8 @@ mod counting {
 
     pub(crate) struct Span;
 
+    pub(crate) fn active() -> bool { false }
+
     #[inline(always)]
     pub(crate) fn evaluation(_: ExprId) -> Span {
         Span
@@ -148,6 +154,6 @@ mod counting {
     }
 }
 
-pub(crate) use counting::{Tail, call, evaluation, resumed};
+pub(crate) use counting::{Tail, active, call, evaluation, resumed};
 #[cfg(feature = "probe")]
 pub use counting::{Count, Counts, Probe};

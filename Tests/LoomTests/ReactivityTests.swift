@@ -128,23 +128,27 @@ enum FarmShape {
         ])
     }
 
-    static func runtime(_ source: String, _ initial: Value = state(), trust: LoomTrust = .app) throws -> LoomRuntime {
+    static func runtime(_ source: String, _ initial: Value = state(), trust: LoomTrust = .app) throws -> LoomRustSession {
         let rt = try loomRuntime(source, state: ["farm": initial], trust: trust, encoded: true)
         _ = rt.flush()
         return rt
     }
 
-    static func snapshot(_ rt: LoomRuntime) -> [String] {
-        var out: [String] = []
+    struct ViewState: Equatable {
+        let depth: Int, node: Int32, style: Style, locals: [Value]
+    }
+
+    static func snapshot(_ rt: LoomRustSession) -> [ViewState] {
+        var out: [ViewState] = []
         func visit(_ e: Element, _ depth: Int) {
-            out.append("\(depth) \(e.node) \(e.values)")
+            out.append(ViewState(depth: depth, node: e.node, style: e.storedStyle, locals: Array(e.locals)))
             for c in e.children { visit(c, depth + 1) }
         }
         visit(rt.root, 0)
         return out
     }
 
-    static func evaluations(_ rt: LoomRuntime, _ change: () -> Void) -> Int {
+    static func evaluations(_ rt: LoomRustSession, _ change: () -> Void) -> Int {
         let before = rt.stats.evaluations
         change()
         _ = rt.flush()
@@ -153,7 +157,7 @@ enum FarmShape {
 }
 
 final class ReactivityTests: XCTestCase {
-    private func assertMatchesFresh(_ rt: LoomRuntime, _ source: String, _ state: Value, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertMatchesFresh(_ rt: LoomRustSession, _ source: String, _ state: Value, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let fresh = try FarmShape.runtime(source, state)
         let a = FarmShape.snapshot(rt), b = FarmShape.snapshot(fresh)
         XCTAssertEqual(a.count, b.count, message, file: file, line: line)
@@ -254,8 +258,8 @@ final class FieldTrackingTests: XCTestCase {
         try Document(data: LoomCompiler.compile(functions + body).encoded())
     }
 
-    private func run(_ doc: Document, _ state: Value) -> LoomRuntime {
-        let rt = LoomRuntime(document: doc, initialState: ["s": state])
+    private func run(_ doc: Document, _ state: Value) -> LoomRustSession {
+        let rt = LoomRustSession(document: doc, initialState: ["s": state])
         _ = rt.flush()
         return rt
     }
@@ -266,9 +270,9 @@ final class FieldTrackingTests: XCTestCase {
         return .record(LoomRecord(r))
     }
 
-    private func text(_ rt: LoomRuntime, _ id: String) -> String? { rt.root.descendant(id: id)?.style.text }
+    private func text(_ rt: LoomRustSession, _ id: String) -> String? { rt.root.descendant(id: id)?.style.text }
 
-    private func check(_ doc: Document, _ rt: LoomRuntime, _ state: Value, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func check(_ doc: Document, _ rt: LoomRustSession, _ state: Value, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let fresh = run(doc, state)
         let a = FarmShape.snapshot(rt), b = FarmShape.snapshot(fresh)
         XCTAssertEqual(a.count, b.count, label, file: file, line: line)
@@ -319,7 +323,7 @@ final class FieldTrackingTests: XCTestCase {
     }
     """
 
-    private func cost(_ rt: LoomRuntime, _ state: Value) -> Int {
+    private func cost(_ rt: LoomRustSession, _ state: Value) -> Int {
         let before = rt.stats.evaluations
         rt.set("s", state)
         _ = rt.flush()
@@ -417,7 +421,7 @@ final class FieldTrackingTests: XCTestCase {
                 rt.set("s", state)
                 if next(3) == 0 { rt.set("s", base(a: next(4), b: next(4))) }
                 _ = rt.flush()
-                let fresh = LoomRuntime(document: doc, initialState: ["s": rt.value(of: "s") ?? .null, "other": rt.value(of: "other") ?? .null])
+                let fresh = LoomRustSession(document: doc, initialState: ["s": rt.value(of: "s") ?? .null, "other": rt.value(of: "other") ?? .null])
                 _ = fresh.flush()
                 let a = FarmShape.snapshot(rt), b = FarmShape.snapshot(fresh)
                 XCTAssertEqual(a, b, "step \(step)")

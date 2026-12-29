@@ -13,7 +13,7 @@ extension Element {
 }
 
 protocol LoomTextHitHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)?
     func activeTextInteractionOccluder() -> String?
 }

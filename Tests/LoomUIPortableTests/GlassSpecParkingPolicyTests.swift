@@ -5,8 +5,8 @@ import XCTest
 final class GlassSpecParkingPolicyTests: XCTestCase {
     func testScrollAndParkingThresholds() {
         typealias Policy = LoomHostedGlassParkingPolicy
-        let scroll = Element(node: 0, kind: .scroll, scope: .empty)
-        let child = Element(node: 1, kind: .vstack, scope: .empty)
+        let scroll = Element(node: 0, kind: .scroll)
+        let child = Element(node: 1, kind: .vstack)
         scroll.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
         child.frame = CGRect(x: 0, y: 130, width: 10, height: 10)
         XCTAssertNil(Policy.hostedGlassNear(child, margin: 0))
@@ -31,7 +31,7 @@ final class GlassSpecParkingPolicyTests: XCTestCase {
     private let screen = CGRect(x: 0, y: 0, width: 100, height: 100)
 
     private func glass(rendered: Bool = true) -> Element {
-        let e = Element(node: 1, kind: .vstack, scope: .empty)
+        let e = Element(node: 1, kind: .vstack)
         e.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
         e.rendered = rendered
         return e
@@ -64,7 +64,7 @@ final class GlassSpecParkingPolicyTests: XCTestCase {
 
     func testAGlassInAListIsMeasuredAgainstTheList() {
         typealias Policy = LoomHostedGlassParkingPolicy
-        let list = Element(node: 0, kind: .scroll, scope: .empty)
+        let list = Element(node: 0, kind: .scroll)
         list.frame = screen
         let row = glass()
         row.parent = list

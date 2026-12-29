@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 extension LoomHeldRow {
-    init?(firstShownIn scroll: Element, of runtime: LoomRuntime) {
+    init?(firstShownIn scroll: Element, of runtime: LoomRustSession) {
         for rows in runtime.lazyForEaches {
             guard let (owner, top) = rows.verticalListPlace, owner === scroll,
                   let (key, offset) = LoomRowSearch.firstShown(in: rows, from: scroll.scrollOffset.y - top, height: scroll.frame.height, key: { runtime.rowKey(of: $0) }) else { continue }

@@ -56,6 +56,9 @@ pub fn style(kind: u32) -> CursorStyle {
         16 => CursorStyle::ResizeDown,
         17 => CursorStyle::IBeamCursorForVerticalLayout,
         18 => CursorStyle::DragLink,
+        19 => CursorStyle::ScrollUpDown,
+        20 => CursorStyle::ScrollUp,
+        21 => CursorStyle::ScrollDown,
         CONCEALED => CursorStyle::ResizeColumn,
         _ => CursorStyle::Arrow,
     }

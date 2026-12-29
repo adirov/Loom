@@ -14,7 +14,7 @@ enum DemoToolReport {
     static func properties(_ element: Element, frame: CGRect, layers: Int, redactor: LoomRedactor) -> String {
         let style = element.style
         let layout = String(format: "%.1f, %.1f · %.1f × %.1f", Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height))
-        let text = style.secure ? LoomRuntime.redacted : redactor.text(style.text)
+        let text = style.secure ? LoomRustSession.redacted : redactor.text(style.text)
         return [
             EditorTreeModel.label(element) + "  ·  node #\(element.node)",
             "frame         " + layout,

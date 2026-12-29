@@ -39,7 +39,7 @@ public extension LoomView {
         runtime.cancelPendingAwaits()
     }
 
-    func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
+    func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {
         onEmit?(name, args)
     }
 

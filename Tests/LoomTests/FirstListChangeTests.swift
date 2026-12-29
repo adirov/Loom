@@ -131,13 +131,13 @@ final class FirstListChangeTests: XCTestCase {
         """)
     }
 
-    private func open(_ document: Document, _ model: Model, _ layout: Layout) -> LoomRuntime {
-        let runtime = LoomRuntime(document: document, initialState: ["items": .list(model.items), "tint": .string(model.tint), "other": .int(model.other)], trust: .app)
+    private func open(_ document: Document, _ model: Model, _ layout: Layout) -> LoomRustSession {
+        let runtime = LoomRustSession(document: document, initialState: ["items": .list(model.items), "tint": .string(model.tint), "other": .int(model.other)], trust: .app)
         settle(runtime, layout)
         return runtime
     }
 
-    private func settle(_ runtime: LoomRuntime, _ layout: Layout) {
+    private func settle(_ runtime: LoomRustSession, _ layout: Layout) {
         _ = runtime.flush()
         for list in runtime.lazyForEaches {
             for row in 0..<list.rowCount where list.lazyRows?[row] == nil { runtime.realize(list, row: row) }
@@ -146,14 +146,14 @@ final class FirstListChangeTests: XCTestCase {
         if layout != .unplaced { LoomHostLayout(measurer: ListDiffFuzzTests.Measurer()).placePage(runtime, in: CGSize(width: 300, height: 400)) }
     }
 
-    private func change(_ runtime: LoomRuntime, from old: Model, to new: Model, _ layout: Layout) {
+    private func change(_ runtime: LoomRustSession, from old: Model, to new: Model, _ layout: Layout) {
         if old.items != new.items || old == new { runtime.set("items", .list(new.items)) }
         runtime.set("tint", .string(new.tint))
         runtime.set("other", .int(new.other))
         settle(runtime, layout)
     }
 
-    private func apply(_ operations: [LoomListOp], to runtime: LoomRuntime, _ model: Model, _ layout: Layout) {
+    private func apply(_ operations: [LoomListOp], to runtime: LoomRustSession, _ model: Model, _ layout: Layout) {
         XCTAssertEqual(runtime.applyListOps("items", operations), !operations.isEmpty)
         XCTAssertEqual(runtime.value(of: "items"), .list(model.items))
         runtime.set("tint", .string(model.tint))
@@ -175,7 +175,7 @@ final class FirstListChangeTests: XCTestCase {
         return ["\(element.kind) \(element.key.text) \(element.style.text) \(frame) \(locals)"] + shown(element).flatMap { describe($0, layout, comparesLocals) }
     }
 
-    private func picks(_ runtime: LoomRuntime) -> [Value?] {
+    private func picks(_ runtime: LoomRustSession) -> [Value?] {
         targets(runtime.root).map { target in
             runtime.set("picked", .null)
             runtime.perform(action: target.style.onTap ?? -1, on: target)
@@ -183,18 +183,13 @@ final class FirstListChangeTests: XCTestCase {
         }
     }
 
-    private func check(_ runtime: LoomRuntime, _ document: Document, _ model: Model, _ layout: Layout, comparesLocals: Bool = true, _ message: String) -> Bool {
+    private func check(_ runtime: LoomRustSession, _ document: Document, _ model: Model, _ layout: Layout, comparesLocals: Bool = true, _ message: String) -> Bool {
         let fresh = open(document, model, layout)
         let views = describe(runtime.root, layout, comparesLocals), freshViews = describe(fresh.root, layout, comparesLocals)
         XCTAssertEqual(views, freshViews, message)
         let picked = picks(runtime), freshPicked = picks(fresh)
         XCTAssertEqual(picked, freshPicked, message)
         return views == freshViews && picked == freshPicked
-    }
-
-    private func walkedLists(_ runtime: LoomRuntime, _ name: String = "rowTemplates") throws -> Int {
-        let answers = try XCTUnwrap(Mirror(reflecting: runtime).descendant(name))
-        return Mirror(reflecting: answers).children.count
     }
 
     func testTwoChangesOfAListMatchAFreshScreen() throws {
@@ -217,28 +212,6 @@ final class FirstListChangeTests: XCTestCase {
                         change(runtime, from: changed, to: model, layout)
                         guard check(runtime, document, model, layout, "\(layout), \(body), \(first.name), \(second.name)") else { return }
                     }
-                }
-            }
-        }
-    }
-
-    func testRowsAreOnlyExaminedWhenAShownOuterValueChanges() throws {
-        for layout in Layout.allCases {
-            for body in Self.bodies {
-                let document = try document(body, layout)
-                for name in ["append", "rename", "remove last", "equal items"] where name != "rename" || !body.contains("for tag") {
-                    let change = try XCTUnwrap(Self.changes.first { $0.name == name })
-                    var model = Self.start
-                    let runtime = open(document, model, layout)
-                    let old = model
-                    change.apply(&model)
-                    self.change(runtime, from: old, to: model, layout)
-                    XCTAssertEqual(try walkedLists(runtime), 0, "\(layout), \(body), \(name)")
-                    let next = model
-                    model.tint += "z"
-                    self.change(runtime, from: next, to: model, layout)
-                    guard body.contains("+ shade") || body.contains("Text(shade)") else { continue }
-                    XCTAssertGreaterThan(try walkedLists(runtime), 0, "\(layout), \(body), \(name)")
                 }
             }
         }
@@ -301,29 +274,6 @@ final class FirstListChangeTests: XCTestCase {
                         apply(next, to: runtime, model, layout)
                         guard check(runtime, document, model, layout, comparesLocals: false, "\(layout), \(body), \(first.name), \(second.name)") else { return }
                     }
-                }
-            }
-        }
-    }
-
-    func testRowsAreNotExaminedWhenAnOperationMovesNoRow() throws {
-        let answers = ["rowTemplates", "indexReaders", "indexActionReaders"]
-        for layout in Layout.allCases {
-            for body in Self.bodies {
-                let document = try document(body, layout)
-                for name in ["append", "append two", "remove last", "replace the last", "insert and remove the last", "update", "append with other state"] where name != "update" || !body.contains("for tag") {
-                    let batch = try XCTUnwrap(Self.batches.first { $0.name == name })
-                    var model = Self.long
-                    let runtime = open(document, model, layout)
-                    let operations = batch.apply(&model)
-                    apply(operations, to: runtime, model, layout)
-                    for answer in answers {
-                        XCTAssertEqual(try walkedLists(runtime, answer), 0, "\(answer), \(layout), \(body), \(name)")
-                    }
-                    guard layout != .unplaced else { continue }
-                    let first = model.insert(model.make("top"), at: 0)
-                    apply([first], to: runtime, model, layout)
-                    XCTAssertGreaterThan(try walkedLists(runtime, "indexReaders"), 0, "\(layout), \(body), \(name)")
                 }
             }
         }

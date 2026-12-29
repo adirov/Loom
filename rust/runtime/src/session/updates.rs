@@ -64,6 +64,7 @@ impl FrameState {
         self.kept.clear();
         self.rearranged = None;
         self.altered = None;
+        self.paint_only = update.local.is_none();
         let changed = self.changed.get_or_insert_with(Vec::new);
         changed.clear();
         if let Some(local) = update.local {
@@ -84,6 +85,8 @@ impl FrameState {
             let old = &mut self.properties[consumer.property];
             let new = EvaluatedProperty { value, ..*old };
             if old.key != 38 && !changes::same_property(values, &new, old, &mut remaining) {
+                self.paint_only &= !crate::layout::page::resizes(self.instances[consumer.instance as usize].kind, old.key)
+                    || old.key == 125 && crate::builtins::spans::highlight::paint_only(values, old.value, value).unwrap_or(false);
                 changed.push(consumer.instance);
             }
             *old = new;
@@ -93,6 +96,20 @@ impl FrameState {
         }
         changed.sort_unstable();
         changed.dedup();
+        let mut last = None;
+        for &id in changed.iter() {
+            let mut item = &self.instances[id as usize];
+            while let Some(parent) = item.parent {
+                if item.row_index.is_some() {
+                    if last != Some(item.identity) {
+                        self.row_updates = self.row_updates.wrapping_add(1);
+                        last = Some(item.identity);
+                    }
+                    break;
+                }
+                item = &self.instances[parent as usize];
+            }
+        }
     }
 }
 
@@ -129,7 +146,7 @@ impl Turn<'_, '_> {
         }
         let mut ids = tree.dependencies.affected_by(written);
         if let Some(changes) = parts::Changes::new(written, before, &self.state.slots) {
-            ids.to_mut().retain(|&id| changes.reach(self.values(), &self.doc.program, tree.dependencies.consumer(id)));
+            ids.to_mut().retain(|&id| changes.reaches_target(self.values(), &self.doc.program, tree, tree.dependencies.consumer(id)));
         }
         let mut update = Update {
             values: Vec::with_capacity(ids.len()),
@@ -141,6 +158,9 @@ impl Turn<'_, '_> {
         for &id in ids.iter().filter(condition).chain(others) {
             let consumer = tree.dependencies.consumer(id);
             let instance = &tree.instances[consumer.instance as usize];
+            if instance.kind == 28 && matches!(tree.properties[consumer.property].value, Value::Record(_)) {
+                return Ok(None);
+            }
             self.state.reads.clear();
             let value = match consumer.source {
                 PropertyValue::Expression(expr) => {

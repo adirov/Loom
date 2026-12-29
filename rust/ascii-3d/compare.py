@@ -64,7 +64,7 @@ def reference(out, bridge=False):
         section(config, '        if let l = r["levels"]', "        (outline, outlineColor)"),
         section(config, "        focus = Self.number", "    static func outline"), "}",
         section(ascii_file("Pass"), "struct AsciiMasks3D", "final class AsciiPass3D"),
-        section(tests / "SceneStage.swift", "struct AsciiRandom", "extension LoomRuntime"),
+        section(tests / "SceneStage.swift", "struct AsciiRandom", "extension LoomTestPage"),
     ]
     if bridge:
         source.append(swift_source(sources / "LoomBridge/LoomBridge.swift"))

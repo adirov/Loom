@@ -3,7 +3,7 @@ import LoomCore
 import LoomUI
 
 public protocol LoomPhysicsHost: LoomFrameDriver {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var trust: LoomTrust { get }
     var effectBudget: LoomEffectBudget? { get }
     var physicsSimulation: LoomPhysicsSimulation? { get }

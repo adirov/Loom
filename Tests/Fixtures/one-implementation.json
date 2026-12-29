@@ -111,7 +111,6 @@
     "ScreenParts.swift": "what a document is opened with",
     "ScreenSecrets.swift": "forgets the laid out texts of a secret",
     "ShaderChain.swift": "shader passes",
-    "ShaderCode.swift": "shader programs for GPUI",
     "ShaderEffect.swift": "shader effects",
     "ShaderFill.swift": "shader fills",
     "ShaderInputs.swift": "shader textures",

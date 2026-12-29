@@ -20,7 +20,7 @@ final class RevealSearchTests: XCTestCase {
         ])])
         var reads = 0
         libraries.implement("probe.cells") { _ in reads += 1; return ["first", "second"] }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         import probe
         List {
             for section in range(5) key section {
@@ -46,7 +46,7 @@ final class RevealSearchTests: XCTestCase {
         libraries.implement("probe.title") { reads.append($0[0].asInt ?? -1); return "title" }
         libraries.implement("probe.cells") { reads.append($0[0].asInt ?? -1); return ["1", "2", "3"] }
         for id in [#""a." + section + "." + item"#, #""a.\(section).\(item)""#, #"start + item"#, #"mark + section + "." + str(item)"#] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
             import probe
             state mark = "a."
             state sections = range(50)
@@ -86,7 +86,7 @@ final class RevealSearchTests: XCTestCase {
     func testASearchThatCanSkipNothingReadsNoMoreThanBefore() throws {
         for (id, cells, more) in [(#"row.kind + "." + cell"#, 1, 0), (#"mark + "." + cell"#, 3, 1)] {
             let evaluations = try [LoomTrust.app, .untrusted].map { trust -> Int in
-                let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+                let runtime = LoomRustSession(document: try LoomCompiler.compile("""
                 state mark = "k"
                 state rows = []
                 List { for row in rows key row.key { VStack { for cell in range(\(cells)) key cell { Text("Cell").id(\(id)) } } } }
@@ -101,14 +101,14 @@ final class RevealSearchTests: XCTestCase {
 
     func testARowAtTheEndOfALongChoiceIsFound() throws {
         let kinds = (0..<40).map { "if row == \($0) { Text(\"Row\").id(\"row-\" + row) }" }.joined(separator: " else ")
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("List { for row in range(40) key row { \(kinds) } }"), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("List { for row in range(40) key row { \(kinds) } }"), trust: .app)
         for row in [39, 35, 1] { XCTAssertEqual(runtime.realizeRow(withId: "row-\(row)").flatMap(runtime.rowKey), .int(row)) }
     }
 
     func testAnIDThatLosesOrChangesItsStartIsFound() throws {
         func key(of asked: String, _ id: String, _ start: Value, _ cells: [Value]) throws -> Value? {
             let rows: [Value] = [.record(["key": 0, "start": "other", "cells": ["1", "2"]]), .record(["key": 1, "start": start, "cells": .list(cells)])]
-            let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+            let runtime = LoomRustSession(document: try LoomCompiler.compile("""
             state rows = []
             List { for row in rows key row.key { VStack { for cell in row.cells { VStack { Text("Cell").id(\(id)) }.id("fixed") } } } }
             """), initialState: ["rows": .list(rows)], trust: .app)
@@ -135,11 +135,11 @@ final class RevealSearchTests: XCTestCase {
         (element.style.id.isEmpty ? [] : [element.style.id]) + element.children.flatMap(ids)
     }
 
-    private func builtRows(_ runtime: LoomRuntime) -> [[Bool]] {
+    private func builtRows(_ runtime: LoomRustSession) -> [[Bool]] {
         runtime.lazyForEaches.map { ($0.lazyRows ?? []).map { $0 != nil } }
     }
 
-    private func place(of row: Element?, in runtime: LoomRuntime) -> [Int]? {
+    private func place(of row: Element?, in runtime: LoomRustSession) -> [Int]? {
         guard let row, let list = runtime.lazyForEaches.firstIndex(where: { $0 === row.parent }) else { return nil }
         return [list, runtime.lazyForEaches[list].lazyRows?.firstIndex { $0 === row } ?? -1]
     }
@@ -211,8 +211,8 @@ final class RevealSearchTests: XCTestCase {
             let document: Document
             do { document = try LoomCompiler.compile(source) } catch { return XCTFail("\(error)\n\(source)") }
             var state: [String: Value] = ["sections": .list((0..<count).map { record($0, 2) })]
-            func runtime(_ trust: LoomTrust) -> LoomRuntime {
-                let runtime = LoomRuntime(document: document, initialState: state, trust: trust)
+            func runtime(_ trust: LoomTrust) -> LoomRustSession {
+                let runtime = LoomRustSession(document: document, initialState: state, trust: trust)
                 LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 200, height: 30))
                 return runtime
             }
@@ -232,7 +232,7 @@ final class RevealSearchTests: XCTestCase {
                 switch random.below(8) {
                 case 0:
                     let from = random.below(count), to = random.below(count)
-                    for runtime in runtimes { for list in runtime.lazyForEaches { runtime.moveRow(list, from: from, to: to) } }
+                    for runtime in runtimes { for list in runtime.lazyForEaches { _ = runtime.moveRow(list, from: from, to: to) } }
                 case 1:
                     let change = random.below(2) == 0 ? ("mark", Value.string(random.pick(["u.", "a", ""]))) : ("sections", .list((0..<count).map { record($0, 2) }))
                     state[change.0] = change.1

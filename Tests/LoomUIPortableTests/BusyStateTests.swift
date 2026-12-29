@@ -4,7 +4,7 @@ import XCTest
 
 final class BusyStateTests: XCTestCase {
     func testHiddenBranchesDoNotCountAsBusy() {
-        func node() -> Element { Element(node: 0, kind: .button, scope: .empty) }
+        func node() -> Element { Element(node: 0, kind: .button) }
         let root = node(), hidden = node(), busy = node(), sibling = node()
         root.children = [hidden, sibling]
         hidden.children = [busy]

@@ -12,7 +12,7 @@ final class ListOpsCoreTests: XCTestCase {
         }
         """
         let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         runtime.rowHeightHint = { _, _ in 99 }
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         XCTAssertEqual(list.rowHeights, [23, 36])
@@ -38,7 +38,7 @@ final class ListOpsCoreTests: XCTestCase {
         }
         """)
         var rows: [Value] = (0..<6).map { ["id": .string("row\($0)"), "read": false] }
-        let runtime = LoomRuntime(document: document, initialState: ["rows": .list(rows)])
+        let runtime = LoomRustSession(document: document, initialState: ["rows": .list(rows)])
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         for index in rows.indices { runtime.realize(list, row: index) }
         let engine = LoomHostLayout(measurer: FixedMeasurer())
@@ -53,7 +53,7 @@ final class ListOpsCoreTests: XCTestCase {
 
     func testListEditsChangeTheRowTablesInPlace() throws {
         let document = try LoomCompiler.compile("state rows = range(200)\nList { for row in rows key row { Text(str(row)).frame(height: 20) } }")
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         let engine = LoomHostLayout(measurer: FixedMeasurer()), size = CGSize(width: 300, height: 400), reserved = 4_000
         for index in 0..<20 { runtime.realize(list, row: index) }
@@ -109,7 +109,7 @@ final class ListOpsCoreTests: XCTestCase {
             }
         }
         """#, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         XCTAssertTrue(runtime.bindLazyRowResources(to: list, prepare: { _, value in
             prepared.append(value.asInt ?? -1)
@@ -149,7 +149,7 @@ final class ListOpsCoreTests: XCTestCase {
             }
         }
         """#, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: .app)
         XCTAssertNil(runtime.realizeRow(withId: "odd-998"))
         XCTAssertEqual(reads, 0)
         let even = try XCTUnwrap(runtime.realizeRow(withId: "even-998-997"))
@@ -174,7 +174,7 @@ final class ListOpsCoreTests: XCTestCase {
             }
         }
         """#)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         XCTAssertNil(runtime.realizeRow(withId: "499"))
         let row = try XCTUnwrap(runtime.realizeRow(withId: "999"))
         XCTAssertEqual(runtime.rowKey(of: row), 999)
@@ -194,7 +194,7 @@ final class ListOpsCoreTests: XCTestCase {
             }
         }
         """#)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         let stringRow = try XCTUnwrap(runtime.realizeRow(withId: "even-12"))
         XCTAssertEqual(runtime.rowKey(of: stringRow), 12)
 
@@ -218,7 +218,7 @@ final class ListOpsCoreTests: XCTestCase {
         state rows = range(40)
         List { for i in rows key i { Text("Item").id(probe.rowId(i)) } }
         """, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: .app)
         reads = 0
 
         XCTAssertNil(runtime.realizeRow(withId: "missing"))
@@ -576,7 +576,7 @@ final class ListOpsCoreTests: XCTestCase {
         .record(["id": .int(id), "h": .int(20 + abs(id) % 7)])
     }
 
-    private func heightList(_ ids: [Int]) throws -> (LoomRuntime, Element) {
+    private func heightList(_ ids: [Int]) throws -> (LoomRustSession, Element) {
         let runtime = try loomRuntime("""
         state rows = []
         ScrollView {
@@ -699,7 +699,7 @@ final class ListOpsCoreTests: XCTestCase {
         }
         """
         let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = LoomRustSession(document: doc, trust: .app)
         _ = runtime.flush()
 
         XCTAssertTrue(runtime.applyListOps("names", [.remove(key: .string("a")), .insert(at: 1, record: .string("c"))]))
@@ -739,17 +739,6 @@ final class ListOpsCoreTests: XCTestCase {
         runtime.set("panel", .record(LoomRecord(shape: panelShape, values: [.list([row1]), .string("three")])))
         _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "panel"), .record(LoomRecord(shape: panelShape, values: [.list([row1]), .string("three")])))
-
-        let slotTarget = ListTarget(slot: 2, field: nil)
-        XCTAssertTrue(slotTarget.matches(slot: 2, fields: nil))
-        XCTAssertTrue(slotTarget.matches(slot: 2, fields: ["other"]))
-        XCTAssertFalse(slotTarget.matches(slot: 3, fields: nil))
-
-        let fieldTarget = ListTarget(slot: 2, field: "rows")
-        XCTAssertTrue(fieldTarget.matches(slot: 2, fields: nil))
-        XCTAssertTrue(fieldTarget.matches(slot: 2, fields: ["rows"]))
-        XCTAssertFalse(fieldTarget.matches(slot: 2, fields: ["title"]))
-        XCTAssertFalse(fieldTarget.matches(slot: 3, fields: ["rows"]))
 
         XCTAssertEqual(ListKeyExtractor.identity.keyPath, [])
         XCTAssertEqual(ListKeyExtractor.field(LoomFieldSite.make("id")).keyPath, ["id"])

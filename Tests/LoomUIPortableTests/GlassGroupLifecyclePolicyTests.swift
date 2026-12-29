@@ -55,8 +55,8 @@ final class GlassGroupLifecyclePolicyTests: XCTestCase {
     }
 
     func testExitStopsAtRootThenUsesOwnFadeOrDuration() {
-        let root = Element(node: 0, kind: .zstack, scope: .empty)
-        let child = Element(node: 1, kind: .rect, scope: .empty)
+        let root = Element(node: 0, kind: .zstack)
+        let child = Element(node: 1, kind: .rect)
         child.parent = root
         let own = LoomCurve(kind: .timing("easeOut"), duration: 0.25, delay: 0)
         root.updateStyle { $0.transition = "fade|fade" }

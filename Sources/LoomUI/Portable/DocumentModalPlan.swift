@@ -91,7 +91,7 @@ extension LoomDocumentModal {
         return frame.offsetBy(dx: -origin.minX, dy: -origin.minY)
     }
 
-    static func apply(_ values: [String: Value], to runtime: LoomRuntime) -> Bool {
+    static func apply(_ values: [String: Value], to runtime: LoomRustSession) -> Bool {
         var changed = false
         for (key, value) in values where runtime.value(of: key) != value {
             runtime.set(key, value)

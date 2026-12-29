@@ -138,7 +138,7 @@ update: 12 evaluations, 1176 function calls, 2.353 ms evaluating
 - The profiler runs every expression in the bytecode interpreter, so function boundaries stay visible; the optimized tiers (expression trees, kernels, fused code) are off while it records. Absolute times are higher than in a normal run: compare shares and counts, and use the instruction-counter lines for the real cost.
 - `--top N` sets how many rows each table prints (default 15). `--json` prints the whole report, with every row, as JSON (`functions[].rows[]` with `name`, `kind`, `site`, `calls`, `evaluations`, `selfMs`, `totalMs`).
 
-In code, attach a `LoomProfiler` to a runtime: `LoomRuntime(document:…, profiler:)`, `LoomUIContext.profiler` for a `LoomView`, or set `runtime.profiler` at any time. `profiler.report(document, label:)` returns the table, `reset()` starts a new interval and `runtime.profiler = nil` detaches it. A detached profiler costs one branch per evaluation and per function call and allocates nothing.
+In code, attach a `LoomProfiler` to a runtime: `LoomRustSession(document:…, profiler:)`, `LoomUIContext.profiler` for a `LoomView`, or set `runtime.profiler` at any time. `profiler.report(document, label:)` returns the table, `reset()` starts a new interval and `runtime.profiler = nil` detaches it. A detached profiler costs one branch per evaluation and per function call and allocates nothing.
 
 ## Runtime errors and Loom stacks
 

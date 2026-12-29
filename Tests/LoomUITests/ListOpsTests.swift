@@ -85,18 +85,10 @@ final class ListOpsTests: XCTestCase {
         return out
     }
 
-    private func firstForEach(in root: Element) -> Element? {
-        if root.kind == .forEach { return root }
-        for c in root.children {
-            if let f = firstForEach(in: c) { return f }
-        }
-        return nil
-    }
-
-    private func firstScroll(in root: Element) -> Element? {
-        if root.kind == .scroll { return root }
-        for c in root.children {
-            if let s = firstScroll(in: c) { return s }
+    private func first(_ kind: NodeKind, in root: Element) -> Element? {
+        if root.kind == kind { return root }
+        for child in root.children {
+            if let match = first(kind, in: child) { return match }
         }
         return nil
     }
@@ -211,7 +203,7 @@ final class ListOpsTests: XCTestCase {
             let fullView = try makeView(src, initial: ["items": initialVals])
 
             for step in 0..<180 {
-                if rng.bool(35), let s1 = firstScroll(in: opsView.runtime.root), let s2 = firstScroll(in: fullView.runtime.root) {
+                if rng.bool(35), let s1 = first(.scroll, in: opsView.runtime.root), let s2 = first(.scroll, in: fullView.runtime.root) {
                     let dy = CGFloat(rng.int(600) - 250)
                     opsView.scroll(s1, by: dy)
                     fullView.scroll(s2, by: dy)
@@ -263,16 +255,16 @@ final class ListOpsTests: XCTestCase {
                 fullView.updateNow()
                 XCTAssertTrue(adoptPlacedRows(opsView)); XCTAssertTrue(adoptPlacedRows(fullView))
                 XCTAssertEqual(opsView.runtime.value(of: "items"), fullView.runtime.value(of: "items"), "step \(step) value mismatch")
-                let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
-                let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
-                let sc1 = try XCTUnwrap(firstScroll(in: opsView.runtime.root))
-                let sc2 = try XCTUnwrap(firstScroll(in: fullView.runtime.root))
+                let fe1 = try XCTUnwrap(first(.forEach, in: opsView.runtime.root))
+                let fe2 = try XCTUnwrap(first(.forEach, in: fullView.runtime.root))
+                let sc1 = try XCTUnwrap(first(.scroll, in: opsView.runtime.root))
+                let sc2 = try XCTUnwrap(first(.scroll, in: fullView.runtime.root))
                 XCTAssertEqual(fe1.rowCount, fe2.rowCount, "step \(step) count mismatch")
                 XCTAssertEqual(fe1.totalHeight, fe2.totalHeight, accuracy: 0.5, "step \(step) totalHeight mismatch")
                 XCTAssertEqual(sc1.scrollOffset.y, sc2.scrollOffset.y, accuracy: 0.5, "step \(step) scrollOffset mismatch")
                 let expectedSticky = next.enumerated().compactMap { $0.element.sticky ? $0.offset : nil }
                 if anchor.isEmpty {
-                    XCTAssertEqual(fe1.stickyRows ?? [], expectedSticky, "step \(step) sticky ground-truth mismatch")
+                    XCTAssertEqual(try opsView.runtime.headers(fe1).sticky ?? [], expectedSticky, "step \(step) sticky ground-truth mismatch")
                     XCTAssertEqual(fe1.sectionRows ?? [], expectedSticky, "step \(step) section ground-truth mismatch")
                 }
                 XCTAssertEqual(snapshot(opsView.runtime.root), snapshot(fullView.runtime.root), "step \(step) tree mismatch")
@@ -423,7 +415,7 @@ final class ListOpsTests: XCTestCase {
 
         expected = applyLocally(expected, ops)
         XCTAssertEqual(view.runtime.value(of: "rows"), .list(expected)); XCTAssertTrue(adoptPlacedRows(view))
-        let fe = try XCTUnwrap(firstForEach(in: view.runtime.root))
+        let fe = try XCTUnwrap(first(.forEach, in: view.runtime.root))
         XCTAssertEqual(fe.rowCount, expected.count)
         XCTAssertEqual(view.element(id: "u4999")?.style.text, "User 4999:")
         XCTAssertEqual(view.element(id: "u2")?.style.text, "Changed 2:8")
@@ -467,22 +459,22 @@ final class ListOpsTests: XCTestCase {
             let ops = LoomListMerge.diff(left: current, right: next, id: { $0 }, isEqual: { $0 == $1 }, key: { .string("r\($0)") }, record: rec)
             XCTAssertTrue(opsView.runtime.applyListOps("rows", ops))
             fullView.runtime.set("rows", .list(next.map(rec)))
-            let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
-            let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
+            let fe1 = try XCTUnwrap(first(.forEach, in: opsView.runtime.root))
+            let fe2 = try XCTUnwrap(first(.forEach, in: fullView.runtime.root))
             let unrealized = (fe1.lazyRows ?? []).enumerated().filter { $0.element == nil && $0.offset < 80 }.map(\.offset)
             for i in unrealized.prefix(4) {
                 let row = opsView.runtime.realize(fe1, row: i)
                 _ = fullView.runtime.realize(fe2, row: i)
                 if let row { XCTAssertEqual(opsView.runtime.rowKey(of: row), .string("r\(current[i])"), "step \(step) realized \(i) before the flush") }
             }
-            let s1 = try XCTUnwrap(firstScroll(in: opsView.runtime.root))
-            let s2 = try XCTUnwrap(firstScroll(in: fullView.runtime.root))
+            let s1 = try XCTUnwrap(first(.scroll, in: opsView.runtime.root))
+            let s2 = try XCTUnwrap(first(.scroll, in: fullView.runtime.root))
             let dy = CGFloat(rng.int(900) - 300)
             opsView.scroll(s1, by: dy)
             fullView.scroll(s2, by: dy)
             opsView.updateNow()
             fullView.updateNow()
-            let fe = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
+            let fe = try XCTUnwrap(first(.forEach, in: opsView.runtime.root))
             for (i, row) in (fe.lazyRows ?? []).enumerated() {
                 guard let row else { continue }
                 XCTAssertEqual(opsView.runtime.rowKey(of: row), .string("r\(next[i])"), "step \(step) row \(i)")
@@ -600,7 +592,7 @@ final class ListOpsTests: XCTestCase {
             fullView.updateNow()
 
             for step in 0..<140 {
-                if rng.bool(35), let s1 = firstScroll(in: opsView.runtime.root), let s2 = firstScroll(in: fullView.runtime.root) {
+                if rng.bool(35), let s1 = first(.scroll, in: opsView.runtime.root), let s2 = first(.scroll, in: fullView.runtime.root) {
                     let dy = CGFloat(rng.int(500) - 220)
                     opsView.scroll(s1, by: dy)
                     fullView.scroll(s2, by: dy)
@@ -658,7 +650,7 @@ final class ListOpsTests: XCTestCase {
 
                 let published = overrideValue ?? .list(next.map(\.value))
                 deliverSymmetric(on: bgQueue, ops: { opsEmit?(published) }, full: { fullEmit?(published) })
-                if rng.bool(20), let s1 = firstScroll(in: opsView.runtime.root), let s2 = firstScroll(in: fullView.runtime.root) {
+                if rng.bool(20), let s1 = first(.scroll, in: opsView.runtime.root), let s2 = first(.scroll, in: fullView.runtime.root) {
                     let dy = CGFloat(rng.int(400) - 200)
                     opsView.scroll(s1, by: dy)
                     fullView.scroll(s2, by: dy)
@@ -667,10 +659,10 @@ final class ListOpsTests: XCTestCase {
                 fullView.updateNow()
                 XCTAssertTrue(adoptPlacedRows(opsView)); XCTAssertTrue(adoptPlacedRows(fullView))
                 XCTAssertEqual(opsView.runtime.value(of: "items"), fullView.runtime.value(of: "items"), "anchor=\(anchor) spacing=\(spacing) step=\(step) value mismatch")
-                let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
-                let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
-                let sc1 = try XCTUnwrap(firstScroll(in: opsView.runtime.root))
-                let sc2 = try XCTUnwrap(firstScroll(in: fullView.runtime.root))
+                let fe1 = try XCTUnwrap(first(.forEach, in: opsView.runtime.root))
+                let fe2 = try XCTUnwrap(first(.forEach, in: fullView.runtime.root))
+                let sc1 = try XCTUnwrap(first(.scroll, in: opsView.runtime.root))
+                let sc2 = try XCTUnwrap(first(.scroll, in: fullView.runtime.root))
                 XCTAssertEqual(fe1.rowCount, fe2.rowCount, "anchor=\(anchor) step=\(step) rowCount")
                 XCTAssertEqual(fe1.totalHeight, fe2.totalHeight, accuracy: 0.5, "anchor=\(anchor) step=\(step) totalHeight")
                 XCTAssertEqual(sc1.scrollOffset.y, sc2.scrollOffset.y, accuracy: 0.5, "anchor=\(anchor) step=\(step) scrollOffset")
@@ -678,8 +670,8 @@ final class ListOpsTests: XCTestCase {
                     if case let .record(r) = v, r["sticky"] == .bool(true) { return i }
                     return nil
                 }
-                XCTAssertEqual(fe1.stickyRows ?? [], expectedSticky, "anchor=\(anchor) step=\(step) ops stickyRows")
-                XCTAssertEqual(fe2.stickyRows ?? [], expectedSticky, "anchor=\(anchor) step=\(step) full stickyRows")
+                XCTAssertEqual(try opsView.runtime.headers(fe1).sticky ?? [], expectedSticky, "anchor=\(anchor) step=\(step) ops stickyRows")
+                XCTAssertEqual(try fullView.runtime.headers(fe2).sticky ?? [], expectedSticky, "anchor=\(anchor) step=\(step) full stickyRows")
                 XCTAssertEqual(fe1.sectionRows ?? [], fe2.sectionRows ?? [], "anchor=\(anchor) step=\(step) sectionRows")
                 XCTAssertEqual(snapshot(opsView.runtime.root), snapshot(fullView.runtime.root), "anchor=\(anchor) step=\(step) tree")
 
@@ -745,7 +737,7 @@ final class ListOpsTests: XCTestCase {
         fullView.prefetchBudget = 0
 
         for step in 0..<120 {
-            if rng.bool(35), let s1 = firstScroll(in: opsView.runtime.root), let s2 = firstScroll(in: fullView.runtime.root) {
+            if rng.bool(35), let s1 = first(.scroll, in: opsView.runtime.root), let s2 = first(.scroll, in: fullView.runtime.root) {
                 let dy = CGFloat(rng.int(400) - 180)
                 opsView.scroll(s1, by: dy)
                 fullView.scroll(s2, by: dy)
@@ -787,10 +779,10 @@ final class ListOpsTests: XCTestCase {
             fullView.updateNow()
 
             XCTAssertEqual(opsView.runtime.value(of: "data"), fullView.runtime.value(of: "data"), "grid step \(step) value")
-            let fe1 = try XCTUnwrap(firstForEach(in: opsView.runtime.root))
-            let fe2 = try XCTUnwrap(firstForEach(in: fullView.runtime.root))
-            let sc1 = try XCTUnwrap(firstScroll(in: opsView.runtime.root))
-            let sc2 = try XCTUnwrap(firstScroll(in: fullView.runtime.root))
+            let fe1 = try XCTUnwrap(first(.forEach, in: opsView.runtime.root))
+            let fe2 = try XCTUnwrap(first(.forEach, in: fullView.runtime.root))
+            let sc1 = try XCTUnwrap(first(.scroll, in: opsView.runtime.root))
+            let sc2 = try XCTUnwrap(first(.scroll, in: fullView.runtime.root))
             XCTAssertEqual(fe1.rowCount, fe2.rowCount, "grid step \(step) count")
             XCTAssertEqual(fe1.totalHeight, fe2.totalHeight, accuracy: 0.5, "grid step \(step) height")
             XCTAssertEqual(sc1.scrollOffset.y, sc2.scrollOffset.y, accuracy: 0.5, "grid step \(step) offset")

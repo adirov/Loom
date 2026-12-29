@@ -13,12 +13,8 @@ public struct LoomTimeValue: Equatable {
     }
 
     public init(_ value: Value) {
-        guard case let .record(r) = value else {
-            self.init(hours: 0, minutes: 0)
-            return
-        }
-        let seconds = r["seconds"] ?? .null
-        self.init(hours: r["hours"]?.asInt ?? 0, minutes: r["minutes"]?.asInt ?? 0, seconds: seconds == .null ? nil : seconds.asInt)
+        let fields = try? LoomRecordFields(value)
+        self.init(hours: fields?["hours"]?.asInt ?? 0, minutes: fields?["minutes"]?.asInt ?? 0, seconds: fields?["seconds"]?.asInt)
     }
 
     public static func limit(_ field: Int) -> Int { loom_time_limit(field) }
@@ -33,15 +29,7 @@ public struct LoomTimeValue: Equatable {
 
     public func field(at index: Int) -> Int? { fields.indices.contains(index) ? fields[index] : nil }
 
-    public func setting(_ field: Int, _ v: Int) -> LoomTimeValue {
-        var t = self
-        switch field {
-        case 0: t.hours = v
-        case 1: t.minutes = v
-        default: t.seconds = v
-        }
-        return t
-    }
+    public func setting(_ field: Int, _ v: Int) -> LoomTimeValue { loom_time_setting(clock, field, Int64(v)).value }
 }
 
 public struct LoomTimePickerState {
@@ -83,7 +71,21 @@ public struct LoomTimePickerState {
         return key(loom_time_key_name(bytes, bytes.count, shift, busy, enabled))
     }
 
-    public mutating func beginFocus(enabled: Bool) -> Bool { update(loom_time_begin(state, -1, enabled)) }
+    public mutating func press(_ code: UInt16, shift: Bool, busy: Bool, enabled: Bool) -> Key {
+        let result = loom_time_press(state, code, shift, busy, enabled)
+        state = result.state
+        return Self.key(result.action)
+    }
+
+    public mutating func press(_ name: String, shift: Bool, busy: Bool, enabled: Bool) -> Key {
+        let bytes = Array(name.utf8.prefix(7))
+        let result = loom_time_press_name(state, bytes, bytes.count, shift, busy, enabled)
+        state = result.state
+        return Self.key(result.action)
+    }
+
+    public mutating func beginFocus(enabled: Bool) -> Bool { beginFocus(at: nil, enabled: enabled) }
+    public mutating func beginFocus(at field: Int?, enabled: Bool) -> Bool { update(loom_time_begin(state, field ?? -1, enabled)) }
     public mutating func show(_ next: LoomTimeValue) -> Bool { update(loom_time_show(state, next.clock)) }
     public mutating func apply(_ next: LoomTimeValue) { state = loom_time_apply(state, next.clock) }
     public mutating func aim(at field: Int?) { state.focused = field ?? -1 }
@@ -151,18 +153,27 @@ public struct LoomTimePickerPalette<Color: Equatable>: Equatable {
 }
 
 public struct LoomTimePickerLayout: Equatable {
-    public let fields: [CGRect]
-    public let separators: [CGRect]
+    public let fields, separators: [CGRect]
+
+    private static let metrics = loom_time_metrics()
+    public static let fontSize = metrics.fontSize, weight = metrics.weight, radius = metrics.radius
+    public static let padding = CGSize(width: metrics.paddingX, height: metrics.paddingY)
 
     public init?(size: CGSize, fields sizes: [CGSize], separator: CGSize) {
         guard sizes.count >= 2 else { return nil }
-        func frame(_ s: CGSize, x: CGFloat) -> CGRect { CGRect(x: x, y: ((size.height - s.height) / 2).rounded(), width: s.width, height: s.height) }
-        let hours = sizes[0], minutes = sizes[1]
-        let x = sizes.count < 3 ? size.width - minutes.width - 30 : ((size.width - minutes.width) / 2).rounded()
-        let seconds = sizes.dropFirst(2).map { frame($0, x: x + minutes.width + separator.width + 5) }
-        fields = [frame(hours, x: x - hours.width - separator.width - 5), frame(minutes, x: x)] + seconds
-        separators = [frame(separator, x: x - separator.width - 2), frame(separator, x: x + minutes.width + 3)]
+        func point(_ s: CGSize) -> LoomVectorPoint { .init(x: s.width, y: s.height) }
+        func rect(_ f: LoomControlRect) -> CGRect { CGRect(x: f.x, y: f.y, width: f.width, height: f.height) }
+        func layout(_ last: CGSize) -> LoomTimeFrames {
+            loom_time_frames(point(size), point(separator), point(sizes[0]), point(sizes[1]), point(last), sizes.count > 2)
+        }
+        let f = layout(sizes.count > 2 ? sizes[2] : .zero)
+        var frames = sizes.count > 2 ? [rect(f.hours), rect(f.minutes), rect(f.seconds)] : [rect(f.hours), rect(f.minutes)]
+        for extra in sizes.dropFirst(3) { frames.append(rect(layout(extra).seconds)) }
+        fields = frames
+        separators = [rect(f.separators.first), rect(f.separators.second)]
     }
 
-    public func field(at point: CGPoint) -> Int? { fields.firstIndex { $0.contains(point) } }
+    public func field(at point: CGPoint) -> Int? {
+        fields.firstIndex { loom_time_contains(.init(x: $0.origin.x, y: $0.origin.y, width: $0.size.width, height: $0.size.height), point.x, point.y) }
+    }
 }

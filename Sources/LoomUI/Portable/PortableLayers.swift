@@ -617,7 +617,7 @@ public final class LoomLayerHost {
                   startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
-    public var runtime: LoomRuntime { view.runtime }
+    public var runtime: LoomRustSession { view.runtime }
     public var layoutEngine: LoomHostLayout { view.layoutEngine }
     public var hasPendingUpdate: Bool { view.hasPendingUpdate }
 

@@ -10,9 +10,9 @@ public final class LoomDocumentScope {
     ])
 
     private final class Destination {
-        weak var runtime: LoomRuntime?
+        weak var runtime: LoomRustSession?
 
-        init(_ runtime: LoomRuntime) {
+        init(_ runtime: LoomRustSession) {
             self.runtime = runtime
         }
     }
@@ -33,7 +33,7 @@ public final class LoomDocumentScope {
         return entries
     }
 
-    public func attach(_ runtime: LoomRuntime) -> Bool {
+    public func attach(_ runtime: LoomRustSession) -> Bool {
         guard Thread.isMainThread, runtime.documentScope == nil || runtime.documentScope === self else { return false }
         lock.lock()
         defer { lock.unlock() }
@@ -45,7 +45,7 @@ public final class LoomDocumentScope {
         return true
     }
 
-    public func detach(_ runtime: LoomRuntime) {
+    public func detach(_ runtime: LoomRustSession) {
         guard Thread.isMainThread, runtime.documentScope === self else { return }
         lock.lock()
         defer { lock.unlock() }

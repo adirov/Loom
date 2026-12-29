@@ -29,6 +29,7 @@ LoomBridgeAnswer loom_shader_fields(uint64_t program);
 double loom_shader_work(uint64_t program);
 LoomBridgeAnswer loom_shader_metal(uint64_t program, const uint8_t *_Nonnull name, size_t count);
 LoomBridgeAnswer loom_shader_wgsl(uint64_t program);
+LoomBridgeAnswer loom_shader_words(uint64_t program);
 LoomBridgeAnswer loom_shader_machine(uint64_t program);
 uint32_t loom_shader_info(uint64_t machine, uint64_t *_Nonnull output, size_t length);
 uint32_t loom_shader_run(uint64_t machine, uint64_t changes, const void *_Nonnull slots, size_t count,

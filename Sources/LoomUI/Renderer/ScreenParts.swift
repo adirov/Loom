@@ -8,13 +8,13 @@ import LoomUI
 extension Screen {
     public struct Probe {
         var libraries: (LoomLibraries) -> LoomLibraries = { $0 }
-        var prepare: (LoomRuntime) -> Void = { _ in }
+        var prepare: (LoomRustSession) -> Void = { _ in }
         var diagnostics: LoomDiagnostics?
         var profiler: LoomProfiler?
         var keepsSizeSlots = false
         var moves = false
 
-        public init(libraries: @escaping (LoomLibraries) -> LoomLibraries = { $0 }, prepare: @escaping (LoomRuntime) -> Void = { _ in }, diagnostics: LoomDiagnostics? = nil, profiler: LoomProfiler? = nil, keepsSizeSlots: Bool = false, moves: Bool = false) {
+        public init(libraries: @escaping (LoomLibraries) -> LoomLibraries = { $0 }, prepare: @escaping (LoomRustSession) -> Void = { _ in }, diagnostics: LoomDiagnostics? = nil, profiler: LoomProfiler? = nil, keepsSizeSlots: Bool = false, moves: Bool = false) {
             (self.libraries, self.prepare, self.diagnostics, self.profiler, self.keepsSizeSlots, self.moves) = (libraries, prepare, diagnostics, profiler, keepsSizeSlots, moves)
         }
     }

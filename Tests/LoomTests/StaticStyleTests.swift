@@ -1,7 +1,6 @@
 import XCTest
 import LoomCompiler
 @testable import LoomCore
-@_spi(LoomBench) import LoomCore
 
 final class StaticStyleTests: XCTestCase {
     private struct Generator {
@@ -107,77 +106,81 @@ final class StaticStyleTests: XCTestCase {
     private struct Snapshot: Equatable {
         var styles: [Style] = []
         var frames: [CGRect] = []
-        var stamps: [UInt32] = []
         var nodes: [Int32] = []
+        var tooltips = 0
     }
 
-    private func snapshot(_ runtime: LoomRuntime) -> Snapshot {
+    private func snapshot(_ runtime: LoomRustSession) -> Snapshot {
+        _ = runtime.flush()
         LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 320, height: 2000))
         var result = Snapshot()
         runtime.root.forEachDescendant {
             _ = $0.alignCode
             result.styles.append($0.storedStyle)
             result.frames.append($0.frame)
-            result.stamps.append($0.styleStamp)
             result.nodes.append($0.node)
         }
+        result.tooltips = runtime.realizedTooltipCount
         return result
     }
 
-    func testRandomDocumentsMatchUnsharedApplication() {
-        var shared = 0
+    func testRandomDocumentsMatchFreshPages() {
         for seed in UInt64(6202)..<6266 {
             let fixture = StaticStyleTests.fixture(seed: seed)
-            let reference = LoomRuntime(document: fixture.document, trust: .app, sharesStaticStyles: false)
-            let candidate = LoomRuntime(document: fixture.document, trust: .app, sharesStaticStyles: true)
-            XCTAssertEqual(reference.staticStyleCount, 0)
+            let candidate = LoomRustSession(document: fixture.document, trust: .app)
+            var state: [String: Value] = [:]
             var g = Generator(state: seed &* 31)
             for step in 0..<8 {
                 if step > 0 {
                     let change = g.next(3)
                     let value = change == 0 ? fixture.global(&g) : fixture.rows(&g, change == 1 ? 12 : 4 + g.next(20))
-                    for runtime in [reference, candidate] {
-                        runtime.set(change == 0 ? "global" : "rows", value)
-                        _ = runtime.flush()
-                    }
+                    let name = change == 0 ? "global" : "rows"
+                    state[name] = value
+                    candidate.set(name, value)
                 }
-                let a = snapshot(reference), b = snapshot(candidate)
-                guard a == b else { return XCTFail("seed \(seed) step \(step)") }
-                XCTAssertEqual(reference.realizedTooltipCount, candidate.realizedTooltipCount)
+                let reference = LoomRustSession(document: fixture.document, initialState: state, trust: .app)
+                let fresh = snapshot(reference), current = snapshot(candidate)
+                guard fresh == current else {
+                    let label = "seed \(seed) step \(step)"
+                    XCTAssertEqual(current.nodes, fresh.nodes, label)
+                    XCTAssertEqual(current.frames, fresh.frames, label)
+                    XCTAssertEqual(current.tooltips, fresh.tooltips, label)
+                    if let i = (0..<min(current.styles.count, fresh.styles.count)).first(where: { current.styles[$0] != fresh.styles[$0] }) {
+                        XCTAssertEqual(current.styles[i], fresh.styles[i], "\(label) style \(i)")
+                    }
+                    return
+                }
             }
-            shared += candidate.staticStyleCount
         }
-        XCTAssertGreaterThan(shared, 64)
     }
 
-    func testRepeatedSitesShareOneAppearancePerSite() {
+    func testRepeatedSitesMatchFreshPages() {
+        func color(_ n: Int) -> Value { .string(String(format: "#%06x", n)) }
+        let data = (0..<40).map { row in
+            Value.record(LoomRecord(Dictionary(uniqueKeysWithValues: (0..<10).map { ("c\($0)", color(row * 10 + $0 + 50)) })))
+        }
         for unique in [false, true] {
-            let document = LoomBenchStyleFixture.document(unique: unique)
-            weak var released: LoomRuntime?
+            var expressions = [Expr(code: [.slot(0)])]
+            var nodes: [Node] = []
+            for i in 0..<10 {
+                expressions.append(Expr(code: [.local(0), .field(.make("c\(i)"))]))
+                let border: PropValue = unique ? .expr(Int32(i + 1)) : .constant(color(i * 200_000 + 51))
+                nodes.append(Node(kind: .rect, props: [Prop(.borderColor, border), Prop(.borderWidth, .constant(.int(i % 3 + 1))),
+                    Prop(.shadow, .constant(.double(0.25))), Prop(.padding, .constant(.int(2))), Prop(.background, .constant(.string("#101010")))]))
+            }
+            nodes += [Node(kind: .forEach, props: [Prop(.items, .expr(0))], children: Array(0..<10)), Node(kind: .vstack, children: [10])]
+            let document = Document(state: [StateSlot(name: "rows", initial: .list(data))], exprs: expressions, nodes: nodes, root: 11)
+            weak var released: LoomRustSession?
             do {
-                let reference = LoomBenchStyleFixture.make(document: document, shared: false)
-                let candidate = LoomBenchStyleFixture.make(document: document, shared: true)
+                let candidate = LoomRustSession(document: document, trust: .app)
                 released = candidate
                 for version in 0..<6 {
-                    if version > 0 {
-                        for runtime in [reference, candidate] {
-                            runtime.set("rows", .list((0..<40).map { .string("#\(String(format: "%06x", version * 1024 + $0))") }))
-                            _ = runtime.flush()
-                        }
-                    }
-                    XCTAssertEqual(snapshot(reference), snapshot(candidate))
-                }
-                let counts = LoomBenchStyleFixture.counts(candidate)
-                let baseline = LoomBenchStyleFixture.counts(reference)
-                XCTAssertGreaterThanOrEqual(counts.elements, 400)
-                XCTAssertEqual(counts.elements, baseline.elements)
-                if unique {
-                    XCTAssertEqual(counts.staticStyles, 0)
-                    XCTAssertEqual(counts.rareBoxes, baseline.rareBoxes)
-                } else {
-                    XCTAssertEqual(counts.staticStyles, 10)
-                    XCTAssertEqual(baseline.rareBoxes, 400)
-                    XCTAssertLessThanOrEqual(counts.rareBoxes, 20)
+                    let rows: Value = .list(version == 0 ? data : (0..<40).map { color(version * 1024 + $0) })
+                    if version > 0 { candidate.set("rows", rows) }
+                    let reference = LoomRustSession(document: document, initialState: ["rows": rows], trust: .app)
+                    let current = snapshot(candidate)
+                    XCTAssertGreaterThanOrEqual(current.nodes.count, 400)
+                    XCTAssertEqual(snapshot(reference), current)
                 }
             }
             XCTAssertNil(released)
@@ -185,7 +188,7 @@ final class StaticStyleTests: XCTestCase {
     }
 
     func testNullFontInheritsTheParentFontAgain() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state titled = false
         VStack { Text("a").font(titled ? "title" : null) }.font(size: 30)
         """))
@@ -200,7 +203,7 @@ final class StaticStyleTests: XCTestCase {
         XCTAssertNil(text.style.font.style)
     }
 
-    func testDynamicTextSharesModifiersAndKeepsLaterValuesInOrder() throws {
+    func testDynamicTextKeepsModifiersAndLaterValuesInOrder() throws {
         let document = try Document(data: LoomCompiler.compile("""
         state rows = ["one", "two", "three"]
         state size = 80
@@ -210,28 +213,24 @@ final class StaticStyleTests: XCTestCase {
             }
         }
         """).encoded())
-        let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
-        let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
-        func rows(_ runtime: LoomRuntime) -> [Element] { runtime.root.children[0].children.flatMap(\.children) }
+        let runtime = LoomRustSession(document: document, trust: .app)
+        func rows(_ runtime: LoomRustSession) -> [Element] { runtime.root.children[0].children.flatMap(\.children) }
         let initial = rows(runtime)
         XCTAssertEqual(initial.map { $0.storedStyle.text }, ["one", "two", "three"])
-        let shared = try XCTUnwrap(initial[1].storedStyle.rare)
-        XCTAssertTrue(initial[2].storedStyle.rare === shared)
-        for target in [reference, runtime] {
-            target.set("rows", .list(["", "два", "ثلاثة", "four"].map(Value.string)))
-            target.set("size", .int(120))
-            _ = target.flush()
-        }
+        runtime.set("rows", .list(["", "два", "ثلاثة", "four"].map(Value.string)))
+        runtime.set("size", .int(120))
+        _ = runtime.flush()
+        let reference = LoomRustSession(document: document, initialState: ["rows": .list(["", "два", "ثلاثة", "four"].map(Value.string)), "size": .int(120)], trust: .app)
         XCTAssertEqual(rows(runtime).map { $0.storedStyle.text }, ["", "два", "ثلاثة", "four"])
         for (actual, expected) in zip(rows(runtime), rows(reference)) {
             XCTAssertEqual(actual.storedStyle, expected.storedStyle)
-            XCTAssertEqual(actual.values, expected.values)
+            XCTAssertEqual(Array(actual.locals), Array(expected.locals))
             XCTAssertEqual(actual.storedStyle.padding.top, 120)
         }
     }
 
     func testNullMonospacedKeepsTheParentSetting() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state plain = false
         VStack { Text("a").monospaced(plain ? false : null) }.monospaced()
         """))
@@ -250,19 +249,18 @@ final class StaticStyleTests: XCTestCase {
             let node = Node(kind: .text, props: [Prop(.text, .expr(0)), Prop(.lineLimit, .constant(.int(1))), override])
             let document = Document(state: [StateSlot(name: "title", initial: .string("initial"))],
                                     exprs: [Expr(code: [.slot(0)])], nodes: [node], root: 0)
-            let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
-            let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
-            XCTAssertEqual(runtime.root.storedStyle, reference.root.storedStyle)
-            for target in [reference, runtime] {
-                target.set("title", .string("changed"))
-                _ = target.flush()
-            }
+            let runtime = LoomRustSession(document: document, trust: .app)
+            let initial = LoomRustSession(document: document, trust: .app)
+            XCTAssertEqual(runtime.root.storedStyle, initial.root.storedStyle)
+            runtime.set("title", .string("changed"))
+            _ = runtime.flush()
+            let reference = LoomRustSession(document: document, initialState: ["title": .string("changed")], trust: .app)
             XCTAssertEqual(runtime.root.storedStyle, reference.root.storedStyle)
         }
     }
 
     func testNullFocusAndScrollIndicatorValuesKeepTheDefaults() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state locked = false
         VStack {
             Rect().takesFocus(locked ? false : null)
@@ -293,33 +291,26 @@ final class StaticStyleTests: XCTestCase {
             }
         }
         """).encoded())
-        let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
-        let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
-        func rows(_ runtime: LoomRuntime) -> [Element] { runtime.root.children[0].children.flatMap(\.children) }
+        let runtime = LoomRustSession(document: document, trust: .app)
+        func rows(_ runtime: LoomRustSession) -> [Element] { runtime.root.children[0].children.flatMap(\.children) }
         let rects = rows(runtime)
         XCTAssertEqual(rects.count, 3)
-        XCTAssertEqual(runtime.staticStyleCount, 1)
-        let shared = try XCTUnwrap(rects[1].storedStyle.rare)
-        XCTAssertTrue(rects[2].storedStyle.rare === shared)
+        let shared = try XCTUnwrap(rects[2].storedStyle.rare)
         rects[1].updateStyle { $0.borderWidth = 9 }
-        XCTAssertFalse(rects[1].storedStyle.rare === shared)
-        XCTAssertTrue(rects[2].storedStyle.rare === shared)
         XCTAssertEqual(rects[1].storedStyle.borderWidth, 9)
         XCTAssertEqual(rects[2].storedStyle.borderWidth, 2)
         XCTAssertEqual(rects[0].storedStyle.borderWidth, 2)
         XCTAssertEqual(shared.v.borderWidth, 2)
-        for target in [reference, runtime] {
-            target.set("rows", .list([1, 2, 3, 4, 5].map { .int($0) }))
-            _ = target.flush()
-        }
+        runtime.set("rows", .list([1, 2, 3, 4, 5].map { .int($0) }))
+        _ = runtime.flush()
+        let reference = LoomRustSession(document: document, initialState: ["rows": .list([1, 2, 3, 4, 5].map { .int($0) })], trust: .app)
         let grown = rows(runtime)
-        XCTAssertTrue(grown[4].storedStyle.rare === shared)
         XCTAssertEqual(grown[4].storedStyle, rows(reference)[4].storedStyle)
         XCTAssertEqual(grown[2].storedStyle.opacity, 1)
         XCTAssertEqual(grown[1].storedStyle.opacity, 0.5)
     }
 
-    func testMovingOneElementKeepsItsSharedStyle() throws {
+    func testMovingOneElementKeepsItsStyle() throws {
         let document = try Document(data: LoomCompiler.compile("""
         state moved = null
         state shown = null
@@ -335,20 +326,18 @@ final class StaticStyleTests: XCTestCase {
             }
         }
         """).encoded())
-        let reference = LoomRuntime(document: document, trust: .app, sharesStaticStyles: false)
-        let runtime = LoomRuntime(document: document, trust: .app, sharesStaticStyles: true)
-        func rects(_ runtime: LoomRuntime) -> [Element] { runtime.root.children.flatMap(\.children).flatMap(\.children) }
+        let runtime = LoomRustSession(document: document, trust: .app)
+        func rects(_ runtime: LoomRustSession) -> [Element] { runtime.root.children.flatMap(\.children).flatMap(\.children) }
         let still = rects(runtime)[2].storedStyle, stillStretched = rects(runtime)[5].storedStyle
         let values: [(Value, CGFloat?)] = [
             (.double(0.25), 0.25), (.int(3), 3), (.null, nil), (.double(.nan), nil), (.int(3), 3), (.double(.infinity), nil), (.string("2"), 2), (.double(-0.5), -0.5),
         ]
         for ((value, number), (tall, height)) in zip(values, values.reversed()) {
-            for target in [reference, runtime] {
-                target.set("moved", value)
-                target.set("shown", value)
-                target.set("tall", tall)
-                _ = target.flush()
-            }
+            runtime.set("moved", value)
+            runtime.set("shown", value)
+            runtime.set("tall", tall)
+            _ = runtime.flush()
+            let reference = LoomRustSession(document: document, initialState: ["moved": value, "shown": value, "tall": tall], trust: .app)
             let shown = rects(runtime)[1].storedStyle
             XCTAssertEqual(shown.offsetX, number ?? 0, "\(value)")
             XCTAssertEqual(shown.offsetY, number ?? 0, "\(value)")
@@ -364,21 +353,5 @@ final class StaticStyleTests: XCTestCase {
             XCTAssertEqual(stretched, rects(reference)[4].storedStyle, "\(value) \(tall)")
             XCTAssertEqual(rects(runtime)[5].storedStyle, stillStretched, "\(value)")
         }
-    }
-
-    func testOpenCloseReleasesSharedStyles() {
-        let document = LoomBenchStyleFixture.document(unique: false)
-        var boxes: [() -> StyleBox<Rare>?] = []
-        for _ in 0..<24 {
-            let runtime = LoomBenchStyleFixture.make(document: document, shared: true)
-            var last: StyleBox<Rare>?
-            runtime.root.forEachDescendant { if let rare = $0.storedStyle.rare { last = rare } }
-            if let box = last {
-                boxes.append { [weak box] in box }
-            }
-            XCTAssertEqual(runtime.staticStyleCount, 10)
-        }
-        XCTAssertEqual(boxes.count, 24)
-        XCTAssertTrue(boxes.allSatisfy { $0() == nil })
     }
 }

@@ -51,7 +51,7 @@ final class StickyHeaderTests: LoomUITestCase {
     func testStickyIndexAndPinning() throws {
         let view = try make(Self.rows(sections: 12))
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertEqual(fe.stickyRows, Array(stride(from: 0, to: 72, by: 6)))
+        XCTAssertEqual(try view.runtime.headers(fe).sticky, Array(stride(from: 0, to: 72, by: 6)))
         scroll(view, to: 100)
         let pinned = try XCTUnwrap(fe.pinnedHeader)
         XCTAssertTrue(pinned.row === fe.lazyRows?[0])
@@ -104,7 +104,7 @@ final class StickyHeaderTests: LoomUITestCase {
         view.updateNow(); project(view)
         var expected: [Int] = []
         for (i, v) in items.enumerated() { if case let .record(r) = v, r["header"]?.isTruthy == true { expected.append(i) } }
-        XCTAssertEqual(fe.stickyRows, expected)
+        XCTAssertEqual(try view.runtime.headers(fe).sticky, expected)
     }
 
     private static let mixed = """
@@ -186,7 +186,7 @@ final class StickyHeaderTests: LoomUITestCase {
         """
         let view = try make(Self.rows(sections: 12), source: source)
         let fe = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertEqual(fe.stickyRows, Array(stride(from: 0, to: 72, by: 6)))
+        XCTAssertEqual(try view.runtime.headers(fe).sticky, Array(stride(from: 0, to: 72, by: 6)))
         scroll(view, to: 235)
         _ = try XCTUnwrap(fe.lazyRows?[0])
         let l = try XCTUnwrap(headerLayer(view, row: 0))

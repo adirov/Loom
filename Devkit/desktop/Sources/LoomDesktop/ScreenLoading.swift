@@ -23,7 +23,7 @@ extension Screen {
         let scenario: Scenario
         let registry: LoomLibraries
         let libraries: (LoomLibraries) -> LoomLibraries
-        let prepare: (LoomRuntime) -> Void
+        let prepare: (LoomRustSession) -> Void
         var diagnostics: LoomDiagnostics? = nil
         var profiler: LoomProfiler? = nil
         var keepsSizeSlots = false

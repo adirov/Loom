@@ -13,6 +13,7 @@ public final class HostStatusBus: StatusNotifierBus {
     private let observers = HostEventObservers<StatusNotifierEvent>()
     private var numbers: [String: Int32] = [:]
     private var names: [Int32: String] = [:]
+    private var nextID: Int32 = 1
     private let addSeparator: (Int32, Int32) -> Void
     private let addCommand: (Int32, Int32, String, Bool, Bool) -> Void
     private let publishItem: (String, String, String, String) -> Void
@@ -83,19 +84,29 @@ public final class HostStatusBus: StatusNotifierBus {
 
     private func publish(_ item: StatusNotifierItemDescriptor) {
         var separators = 0
-        add(item.menu, to: 0, separators: &separators)
+        var activeKeys: Set<String> = []
+        add(item.menu, to: 0, separators: &separators, activeKeys: &activeKeys)
+        lock.withLock {
+            numbers = numbers.filter { activeKeys.contains($0.key) }
+            let activeIDs = Set(numbers.values)
+            names = names.filter { activeIDs.contains($0.key) }
+        }
         publishItem(item.id, item.title, item.iconName ?? "", item.tooltip)
     }
 
-    private func add(_ items: [PlatformStatusMenuItem], to parent: Int32, separators: inout Int) {
+    private func add(_ items: [PlatformStatusMenuItem], to parent: Int32, separators: inout Int, activeKeys: inout Set<String>) {
         for item in items {
             if item.isSeparator {
                 separators += 1
-                addSeparator(number("separator \(separators)", nil), parent)
+                let key = "separator \(separators)"
+                activeKeys.insert(key)
+                addSeparator(number(key, nil), parent)
             } else {
-                let id = number("\(parent) item \(item.id)", item.id)
+                let key = "\(parent) item \(item.id)"
+                activeKeys.insert(key)
+                let id = number(key, item.id)
                 addCommand(id, parent, item.title.replacingOccurrences(of: "_", with: "__"), item.isChecked, item.isEnabled)
-                add(item.children, to: id, separators: &separators)
+                add(item.children, to: id, separators: &separators, activeKeys: &activeKeys)
             }
         }
     }
@@ -103,7 +114,8 @@ public final class HostStatusBus: StatusNotifierBus {
     private func number(_ key: String, _ name: String?) -> Int32 {
         lock.withLock {
             if let number = numbers[key] { return number }
-            let number = Int32(numbers.count + 1)
+            let number = nextID
+            nextID += 1
             numbers[key] = number
             names[number] = name
             return number

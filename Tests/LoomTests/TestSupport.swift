@@ -44,15 +44,19 @@ func texts(_ e: Element) -> [String] {
     (e.kind == .text ? [e.style.text] : []) + e.children.flatMap(texts)
 }
 
-func texts(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
+func texts(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
 
-func diagnostic(_ source: String) -> String {
-    do {
-        _ = try LoomCompiler.compile(source)
-        return "compiled"
-    } catch {
-        return "\(error)"
-    }
+private func compilationFailure(_ source: String) -> Error? {
+    do { _ = try LoomCompiler.compile(source) }
+    catch { return error }
+    return nil
+}
+
+func diagnostic(_ source: String) -> String { compilationFailure(source).map { String(describing: $0) } ?? "compiled" }
+func compileError(_ source: String) -> CompileError? { compilationFailure(source) as? CompileError }
+
+func compileErrorMessage(_ source: String) -> String? {
+    compilationFailure(source).map { ($0 as? CompileError)?.message ?? String(describing: $0) }
 }
 
 func same(_ a: Value?, _ b: Value?) -> Bool {
@@ -63,7 +67,7 @@ func same(_ a: Value?, _ b: Value?) -> Bool {
     }
 }
 
-func open(_ row: String, state: String = "") throws -> (runtime: LoomRuntime, list: Element) {
+func open(_ row: String, state: String = "") throws -> (runtime: LoomRustSession, list: Element) {
     let source = """
     state items = []
     \(state)
@@ -74,7 +78,7 @@ func open(_ row: String, state: String = "") throws -> (runtime: LoomRuntime, li
     }
     """
     let items = (0..<8).map { Value.record(["id": .int($0), "title": .string("t\($0)")]) }
-    let runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
+    let runtime = LoomRustSession(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
     return (runtime, try XCTUnwrap(runtime.lazyForEaches.first))
 }
 
@@ -82,26 +86,6 @@ func settle(_ e: Element) {
     e.dirty = []
     e.touched = false
     for c in e.children { settle(c) }
-}
-
-func compileErrorMessage(_ source: String) -> String? {
-    do {
-        _ = try LoomCompiler.compile(source)
-        return nil
-    } catch let error as CompileError {
-        return error.message
-    } catch {
-        return String(describing: error)
-    }
-}
-
-func compileError(_ source: String) -> CompileError? {
-    do {
-        _ = try LoomCompiler.compile(source)
-        return nil
-    } catch {
-        return error as? CompileError
-    }
 }
 
 func same(_ a: Value, _ b: Value) -> Bool {
@@ -134,18 +118,18 @@ func testPage(_ source: String, state: [String: Value] = [:], libraries: LoomLib
     return LoomTestPage(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust)
 }
 
-func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, encoded: Bool = false) throws -> LoomRuntime {
+func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, encoded: Bool = false) throws -> LoomRustSession {
     let document = try LoomCompiler.compile(source, libraries: libraries)
-    return LoomRuntime(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust, maximumElements: maximumElements)
+    return LoomRustSession(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust, maximumElements: maximumElements)
 }
 
-func runtime(_ source: String) throws -> LoomRuntime { try loomRuntime(source, trust: .app, encoded: true) }
+func runtime(_ source: String) throws -> LoomRustSession { try loomRuntime(source, trust: .app, encoded: true) }
 
 func root(_ source: String, _ state: [String: Value] = [:], trust: LoomTrust = .untrusted) throws -> Element {
     try loomRuntime(source, state: state, trust: trust).root
 }
 
-func list(_ rt: LoomRuntime) throws -> Element {
+func list(_ rt: LoomRustSession) throws -> Element {
     try XCTUnwrap(rt.lazyForEaches.first)
 }
 
@@ -174,7 +158,7 @@ func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Boo
 
 extension LoomHostLayout {
     @discardableResult
-    func probe(_ runtime: LoomRuntime, _ element: Element, _ proposal: CGSize, at origin: CGPoint? = nil) -> CGSize {
+    func probe(_ runtime: LoomRustSession, _ element: Element, _ proposal: CGSize, at origin: CGPoint? = nil) -> CGSize {
         var paths: [ObjectIdentifier: [Value]] = [:]
         guard let session = page(runtime), let path = runtime.pagePath(to: element, &paths) else { XCTFail("Missing page element"); return .zero }
         defer { session.measuring = nil }
@@ -190,7 +174,28 @@ extension LoomHostLayout {
         return size
     }
 
-    func place(_ runtime: LoomRuntime, _ element: Element, _ frame: CGRect) {
+    func place(_ runtime: LoomRustSession, _ element: Element, _ frame: CGRect) {
         probe(runtime, element, frame.size, at: frame.origin)
+    }
+}
+
+extension LoomRustSession {
+    func projectedLocals(_ list: Element) -> [[Value]]? {
+        var result: [[Value]] = []
+        for i in 0..<list.rowCount where !list.isLazyRowRealized(i) {
+            guard var reply = handle?.observe([.string("findRowTree"), .int(Int(list.node)), .int(i), .null, .int(2048)]),
+                  reply.value() != nil, let row = reply.readTree(document) else { return nil }
+            result.append(row.locals)
+        }
+        return result
+    }
+
+    func headers(_ list: Element) throws -> (sticky: [Int]?, fixed: Bool) {
+        let id = try XCTUnwrap(list.scrollInstance)
+        var reply = try XCTUnwrap(handle?.observe([.string("stickyRows"), .int(Int(truncatingIfNeeded: id))]))
+        let fixed = try XCTUnwrap(reply.byte()) != 0
+        let sticky = try XCTUnwrap(reply.counts())
+        XCTAssertTrue(reply.isAtEnd)
+        return (sticky.isEmpty && list.sectionRows?.isEmpty == false ? nil : sticky, fixed)
     }
 }

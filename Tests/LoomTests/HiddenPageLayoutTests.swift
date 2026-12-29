@@ -149,7 +149,7 @@ final class HiddenPageLayoutTests: XCTestCase {
         side.layout(size)
         XCTAssertGreaterThan(two.contentSize.height, 0)
         XCTAssertEqual(texts(two)[1].layoutParent?.frame.minY, texts(two)[0].layoutParent?.frame.maxY)
-        XCTAssertFalse(texts(two)[0].layoutParent?.layoutHeld ?? true)
+        XCTAssertNotNil(texts(two)[0].layoutParent)
         let grown = two.contentSize.height
         side.session.runtime.set("second", .string("short"))
         side.layout(size)
@@ -237,7 +237,6 @@ final class HiddenPageLayoutTests: XCTestCase {
         side.layout(size)
         side.session.runtime.set("page", .int(1))
         side.layout(size)
-        XCTAssertTrue(side.session.runtime.root.heldLayouts.isEmpty)
         XCTAssertNil(row)
         XCTAssertEqual(try XCTUnwrap(side.pager()).layoutChildren[1].layoutChildren.count, 1)
     }

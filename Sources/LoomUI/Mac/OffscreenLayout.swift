@@ -37,7 +37,7 @@ extension TextSystem: LoomRustMeasurer {
 }
 
 extension LoomHostLayout {
-    func placePage(_ runtime: LoomRuntime, in size: CGSize) -> Bool {
+    func placePage(_ runtime: LoomRustSession, in size: CGSize) -> Bool {
         guard let page = detachedPage(runtime, size: size), var reader = page.handle?.observe([.string("openingFrames")]) else { return false }
         return LoomRustPage.adoptFrame(runtime.root, &reader) && reader.isAtEnd
     }

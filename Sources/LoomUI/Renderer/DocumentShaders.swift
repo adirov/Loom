@@ -32,7 +32,7 @@ final class DocumentShader {
         }
         kind = program.kind
         do {
-            let words = try ShaderCode(program).words
+            let words = try program.hostWords()
             id = loom_program_load(words, words.count)
         } catch {
             Log.note("no drawing for shader \(info.name): \(error)")

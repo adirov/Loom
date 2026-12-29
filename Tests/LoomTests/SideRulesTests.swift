@@ -52,7 +52,7 @@ final class SideRulesTests: XCTestCase {
     }
 
     func testARemovedViewPlaysTheNearestExitUpToItsRoot() {
-        let root = Element(node: 0, kind: .zstack, scope: .empty), parent = Element(node: 1, kind: .zstack, scope: .empty), child = Element(node: 2, kind: .rect, scope: .empty)
+        let root = Element(node: 0, kind: .zstack), parent = Element(node: 1, kind: .zstack), child = Element(node: 2, kind: .rect)
         (child.parent, parent.parent) = (parent, root)
         func plays(_ transitions: [String], root top: Element, ownFade: LoomCurve? = nil, animation: Double = 0) -> String {
             for (element, transition) in zip([root, parent, child], transitions) { element.updateStyle { $0.transition = transition } }

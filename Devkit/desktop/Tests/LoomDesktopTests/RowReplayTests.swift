@@ -154,10 +154,9 @@ final class RowReplayTests: ScreenTestCase {
                         let id = loom_image_create()
                         XCTAssertTrue(loom_image_show(id, 1, 1, [255, 255, 255, 255], 4))
                         screen.images.host = { asked, _ in asked == name ? HostPicture(id: id) : nil }
-                        screen.painter.rows = [:]
                     }
                     guard step == 7, reuses else { return }
-                    for picture in screen.painter.rows.values.filter({ $0.number == loom_replay_number() }).flatMap(\.pictures) where picture.id != 0 {
+                    for picture in self.keptPictures(screen.hostedPage?.handle ?? 0) where picture.id != 0 {
                         XCTAssertNotEqual(picture.tint, 0, name)
                         XCTAssertEqual(loom_image_keep(picture.id, picture.tint), picture.stamp, "\(name) \(color)")
                     }
@@ -272,6 +271,10 @@ final class RowReplayTests: ScreenTestCase {
         }
         counts.append(screen.replayedRows)
         return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
+    }
+
+    private func keptPictures(_ handle: UInt64) -> [LoomKeptPicture] {
+        (0..<loom_host_page_kept_picture(handle, 0).count).map { loom_host_page_kept_picture(handle, $0) }
     }
 
     private func numbers(_ values: some Sequence<Int>) -> Value { .list(values.map(Value.int)) }
@@ -461,6 +464,16 @@ final class RowReplayTests: ScreenTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(replays[4...].min()), 5)
     }
 
+    private func scrollAtEdge(_ step: Int, _ screen: Screen, lastDelta: Double) {
+        switch step {
+        case 4, 5: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -7, precise: true)
+        case 9: screen.change(0) { $0.set("tall", .double(231)) }
+        case 13: screen.change(0) { $0.set("tall", .double(190)) }
+        case 17: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: lastDelta, precise: true)
+        default: break
+        }
+    }
+
     func testRowsCutByTheEdgeReplayInTheirPlace() throws {
         let source = """
         state rows = []
@@ -481,15 +494,7 @@ final class RowReplayTests: ScreenTestCase {
             }.fillWidth().frame(height: tall)
         }.fillWidth().fillHeight()
         """
-        func act(_ step: Int, _ screen: Screen) {
-            switch step {
-            case 4, 5: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -7, precise: true)
-            case 9: screen.change(0) { $0.set("tall", .double(231)) }
-            case 13: screen.change(0) { $0.set("tall", .double(190)) }
-            case 17: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -80.4, precise: true)
-            default: break
-            }
-        }
+        func act(_ step: Int, _ screen: Screen) { self.scrollAtEdge(step, screen, lastDelta: -80.4) }
         for scale in [1.0, 1.25, 1.5, 2] { try compare(of: source, [3, 5, 6, 7, 10, 11, 14, 15] + (scale == scale.rounded() ? [18, 19, 22] : []), scale: scale, act) }
         let replays = try play(of: source, 22, reuses: true, act).replays
         XCTAssertEqual(replays[2], 6)
@@ -521,11 +526,15 @@ final class RowReplayTests: ScreenTestCase {
         for name in ["sample.png", "sample.gif"] { try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/" + name), to: folder.appendingPathComponent(name)) }
         try #"{"still": "sample.png", "moving": "sample.gif"}"#.write(to: media, atomically: true, encoding: .utf8)
         let screen = try Screen(document: document, title: "", size: size, state: [:], images: Images(icons: nil, media: media))
-        var time = 0.0, now = size
-        screen.painter.reusesRows = reuses
-        screen.clock.uptime = { time }
+        var time = 0.0, now = size, kept = 0
+        (screen.painter.reusesRows, screen.clock.uptime) = (reuses, { time })
         let picture = try captureData(size, scale, frame: { screen.frame(now, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
+            guard step < steps else {
+                guard let page = screen.hostedPage?.handle else { XCTFail("Missing hosted page"); return false }
+                kept = Int(loom_host_page_kept_picture(page, 0).rows)
+                if reuses, part.contains("still") { XCTAssertEqual(Set(self.keptPictures(page).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
+                return false
+            }
             time = Double(step + 1) / 60
             if resizes.contains(step) {
                 now.width = size.width - CGFloat(step * 7 % 60)
@@ -535,9 +544,8 @@ final class RowReplayTests: ScreenTestCase {
             if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
             return true
         })
-        let rows = screen.painter.rows.values; var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")]))
-        if reuses, part.contains("still") { XCTAssertEqual(Set(rows.flatMap(\.pictures).map(\.tint)).subtracting([0]).count, 2, "each color of the mask is kept") }
-        return (picture, try XCTUnwrap(counts.count()), rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, try XCTUnwrap(counts.count()))
+        var counts = try XCTUnwrap(screen.hostedPage?.observe([.string("rowReplay")]))
+        return (picture, try XCTUnwrap(counts.count()), kept, try XCTUnwrap(counts.count()))
     }
 
     private let raised = #"Rect().fill("red").frame(width: 50, height: 20).zIndex(1) Rect().fill("accent").frame(width: 30, height: 30)"#
@@ -630,15 +638,7 @@ final class RowReplayTests: ScreenTestCase {
     }
 
     func testMasksAndRaisedChildrenAtTheEdgeAreCopiedInTheirPlace() throws {
-        func act(_ step: Int, _ screen: Screen) {
-            switch step {
-            case 4, 5: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -7, precise: true)
-            case 9: screen.change(0) { $0.set("tall", .double(231)) }
-            case 13: screen.change(0) { $0.set("tall", .double(190)) }
-            case 17: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -81, precise: true)
-            default: break
-            }
-        }
+        func act(_ step: Int, _ screen: Screen) { self.scrollAtEdge(step, screen, lastDelta: -81) }
         for scale in [1.0, 1.5, 2] { try compare(of: lively(), [3, 5, 6, 7, 10, 11, 14, 15] + (scale == 1.5 ? [] : [18, 19, 22]), scale: scale, act) }
         let replays = try play(of: lively(), 22, reuses: true, act).replays
         XCTAssertEqual([replays[2], replays[8], replays[12], replays[21]], [40, 40, 40, 40])

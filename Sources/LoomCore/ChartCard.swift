@@ -43,14 +43,14 @@ public struct ChartCard<Chart: ChartDisplaying, Preview: ChartPreviewDisplaying>
         preview?.showPie(zoom)
     }
 
-    public func choose(_ range: ClosedRange<Double>, in element: Element, on strip: Preview?, dragging: Bool, runtime: LoomRuntime) {
+    public func choose(_ range: ClosedRange<Double>, in element: Element, on strip: Preview?, dragging: Bool, runtime: LoomRustSession) {
         let showsPie = strip?.isPieZoomed == true
         let choice = ChartChoice.range(in: element, chart: chartElement, showsPie: showsPie)
         if choice.movesSiblings { chart?.applyInteractiveRange(range, dragging: dragging && !showsPie) }
         if choice.isReported { runtime.writeChartRange(element, range) }
     }
 
-    public func choose(_ ids: [String], in legend: Element, runtime: LoomRuntime) {
+    public func choose(_ ids: [String], in legend: Element, runtime: LoomRustSession) {
         let choice = ChartChoice.series(in: legend)
         if choice.isReported { runtime.writeChartVisible(legend, ids) }
         guard choice.movesSiblings else { return }
@@ -59,7 +59,7 @@ public struct ChartCard<Chart: ChartDisplaying, Preview: ChartPreviewDisplaying>
     }
 }
 
-extension LoomRuntime {
+extension LoomRustSession {
     public func performChartClick(_ click: ChartClick, on element: Element) {
         switch click {
         case let .zoom(x, index): performChartZoom(element, x: x, index: index)

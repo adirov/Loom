@@ -11,7 +11,7 @@ final class LoomViewPaging {
 
 protocol PagerStage: AnyObject {
     var inputPage: LoomInputPage? { get }
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var paging: LoomViewPaging { get }
     var revealedElement: Element? { get }
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)?

@@ -149,7 +149,7 @@ final class SpriteHostTests: XCTestCase {
     }
 
     func testHostsAreReusedAndDetachedWhenHiddenCulledOrRemoved() throws {
-        let elements = (0..<3).map { Element(node: Int32($0), kind: .particles, scope: .empty) }
+        let elements = (0..<3).map { Element(node: Int32($0), kind: .particles) }
         let sprites = Dictionary(uniqueKeysWithValues: elements.map { (ObjectIdentifier($0), $0) })
         var views: [ObjectIdentifier: Host] = [:]
         var attached = 0

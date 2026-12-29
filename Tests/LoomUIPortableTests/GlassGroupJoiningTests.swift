@@ -32,13 +32,11 @@ final class GlassGroupJoiningTests: XCTestCase {
         }
     }
 
-    private var runtime: LoomRuntime!
+    private var runtime: LoomTestPage!
 
     private func element(_ id: String, in source: String) throws -> Element {
-        runtime = LoomRuntime(document: try LoomCompiler.compile(source))
-        var found = runtime.root.style.id == id ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
+        runtime = LoomTestPage(document: try LoomCompiler.compile(source))
+        return try XCTUnwrap(runtime.element(id))
     }
 
     private func group(above id: String, in source: String, live: Set<String> = ["group"]) throws -> String? {

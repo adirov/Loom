@@ -14,14 +14,14 @@ final class LayoutWorkCountTests: XCTestCase {
     }
 
     final class Page {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         let measurer = RelayoutFuzzTests.Measurer()
         let engine: LoomHostLayout
         var size: CGSize
         var realized = 0
 
         init(_ source: String, size: CGSize, state: [String: Value] = [:]) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
+            runtime = LoomRustSession(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
             engine = LoomHostLayout(measurer: measurer)
             self.size = size
             layout()
@@ -461,7 +461,7 @@ final class LayoutWorkCountTests: XCTestCase {
     }
 
     func testAGrowingTextIsShapedAtItsWidestSizeFirst() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state answer = ""
         VStack(alignment: .leading, spacing: 0) {
             Text(answer)
@@ -513,7 +513,7 @@ final class LayoutWorkCountTests: XCTestCase {
         }.padding(h: 12, v: 4)
         """
         let doc = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = LoomRustSession(document: doc, trust: .app)
         let log = WideningLog()
         let engine = LoomHostLayout(measurer: log)
         let viewport = CGSize(width: 520, height: 1000)
@@ -524,7 +524,7 @@ final class LayoutWorkCountTests: XCTestCase {
             runtime.set("answer", .string(text))
             _ = runtime.flush()
             engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
-            let fresh = LoomRuntime(document: doc, initialState: ["answer": .string(text)], trust: .app)
+            let fresh = LoomRustSession(document: doc, initialState: ["answer": .string(text)], trust: .app)
             let freshLog = WideningLog()
             freshLog.stepWidth = width
             LoomHostLayout(measurer: freshLog).placePage(fresh, in: viewport, realizedRowsOnly: true)
@@ -561,7 +561,7 @@ final class LayoutWorkCountTests: XCTestCase {
         }
         """
         let doc = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = LoomRustSession(document: doc, trust: .app)
         let measurer = RelayoutFuzzTests.Measurer()
         let engine = LoomHostLayout(measurer: measurer)
         let viewport = CGSize(width: 520, height: 600)
@@ -579,7 +579,7 @@ final class LayoutWorkCountTests: XCTestCase {
             runtime.set("wide", .bool(wide))
             _ = runtime.flush()
             engine.placePage(runtime, in: viewport, realizedRowsOnly: true)
-            let fresh = LoomRuntime(document: doc, initialState: ["wide": .bool(wide)], trust: .app)
+            let fresh = LoomRustSession(document: doc, initialState: ["wide": .bool(wide)], trust: .app)
             LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).placePage(fresh, in: viewport, realizedRowsOnly: true)
             XCTAssertEqual(runtime.root.layoutDescendant(id: "bubble")?.frame, fresh.root.layoutDescendant(id: "bubble")?.frame)
         }

@@ -58,7 +58,7 @@ public struct LoomLoadMore: Equatable {
 public final class LoomLoadMoreTracker {
     public init() {}
 
-    public func check(_ runtime: LoomRuntime, scrolled _: Element? = nil, request: (String) -> Void) {
+    public func check(_ runtime: LoomRustSession, scrolled _: Element? = nil, request: (String) -> Void) {
         guard runtime.hasLoadMore, let page = runtime.pageSession,
               var ids = page.handle?.observe([.string("loadMore")]) else { return }
         while let id = ids.text() { request(id) }

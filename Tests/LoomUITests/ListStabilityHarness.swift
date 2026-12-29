@@ -239,7 +239,7 @@ final class ListStabilityHarness {
             }
             let f = modelLayerFrame(l)
             if abs(f.minY - m.minY) > 0.51 || abs(f.height - m.height) > 0.51 {
-                fail("\(what): row \(id) layer model at \(f.minY)/\(f.height) but element at \(m.minY)/\(m.height) (layer \(ObjectIdentifier(l).hashValue % 100000), owner ok \((l as? LoomLayer)?.owner === e), index \(row.locals.last?.asInt ?? -1), touched \(e.touched)/\(row.touched), rendered \(e.rendered), renderedRange \(fe.renderedRange), createdRange \(fe.createdRange), content \(scrollLayer?.content.position.y ?? 0) offset \(scroll.scrollOffset.y) layer.y \(l.frame.minY) e.frame \(e.frame.minY) super \(l.superlayer === scrollLayer?.content), sticky \(fe.stickyRows?.contains(row.locals.last?.asInt ?? -1) ?? false), pinned \(fe.pinnedRow.map { $0.row.locals.last?.asInt ?? -1 } ?? -1), z \(l.zPosition))")
+                fail("\(what): row \(id) layer model at \(f.minY)/\(f.height) but element at \(m.minY)/\(m.height) (layer \(ObjectIdentifier(l).hashValue % 100000), owner ok \((l as? LoomLayer)?.owner === e), index \(row.locals.last?.asInt ?? -1), touched \(e.touched)/\(row.touched), rendered \(e.rendered), renderedRange \(fe.renderedRange), createdRange \(fe.createdRange), content \(scrollLayer?.content.position.y ?? 0) offset \(scroll.scrollOffset.y) layer.y \(l.frame.minY) e.frame \(e.frame.minY) super \(l.superlayer === scrollLayer?.content), sticky \((try? view.runtime.headers(fe).sticky)?.contains(row.locals.last?.asInt ?? -1) ?? false), pinned \(fe.pinnedRow.map { $0.row.locals.last?.asInt ?? -1 } ?? -1), z \(l.zPosition))")
                 return
             }
         }

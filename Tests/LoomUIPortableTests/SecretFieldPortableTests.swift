@@ -104,7 +104,7 @@ final class SecretFieldPortableTests: XCTestCase {
 
     func testOnlyATextShowsASecretEvenAsTheRoot() {
         for (kind, shows) in [(NodeKind.text, true), (.textField, false), (.vstack, false)] {
-            let root = Element(node: 0, kind: kind, scope: .empty)
+            let root = Element(node: 0, kind: kind)
             root.storedStyle.secretText = "word"
             var reshaped = 0
             XCTAssertEqual(LoomSecretText.change("word", in: root, stored: true) { _ in reshaped += 1 }, shows)
@@ -113,7 +113,7 @@ final class SecretFieldPortableTests: XCTestCase {
     }
 
     func testASecretThatStaysTheSameOrHasNoNameChangesNothing() {
-        let root = Element(node: 0, kind: .vstack, scope: .empty), plain = Element(node: 1, kind: .text, scope: .empty), word = Element(node: 2, kind: .text, scope: .empty)
+        let root = Element(node: 0, kind: .vstack), plain = Element(node: 1, kind: .text), word = Element(node: 2, kind: .text)
         word.storedStyle.secretText = "word"
         root.children = [plain, word]
         var asked: [String] = [], reshaped = 0

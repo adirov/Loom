@@ -41,6 +41,14 @@ final class HotUpdateTests: XCTestCase {
         for c in e.children { clearAsRenderer(c, keepChildrenTouched: keepChildrenTouched) }
     }
 
+    private func assertFrames(_ page: LoomRustSession, match fresh: LoomRustSession, in size: CGSize, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        LoomHostLayout(measurer: M()).placePage(fresh, in: size)
+        var actual: [CGRect] = [], expected: [CGRect] = []
+        frames(page.root, &actual)
+        frames(fresh.root, &expected)
+        XCTAssertEqual(actual, expected, message, file: file, line: line)
+    }
+
     func testRandomUpdatesLayOutLikeAFreshRuntime() throws {
         let doc = try LoomCompiler.compile(HotUpdateTests.source)
         let rt = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .untrusted))
@@ -62,39 +70,35 @@ final class HotUpdateTests: XCTestCase {
             var state: [String: Value] = [:]
             for name in ["tick", "show", "hide", "items"] { state[name] = rt.value(of: name) }
             let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: state, trust: .untrusted))
-            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "step \(step)")
+            assertFrames(rt, match: fresh, in: size, "step \(step)")
         }
     }
 
     func testEveryChangedElementIsTouchedUpToTheRootInEachFlush() throws {
         let rt = try loomRuntime(HotUpdateTests.source)
         let le = LoomHostLayout(measurer: M())
-        le.placePage(rt, in: CGSize(width: 320, height: 600))
+        let size = CGSize(width: 320, height: 600)
+        le.placePage(rt, in: size)
         for step in 1...6 {
             clearAsRenderer(rt.root, keepChildrenTouched: step % 2 == 1)
             rt.set("tick", .int(step))
             let r = rt.flush()
             XCTAssertTrue(r.needsLayout)
             XCTAssertFalse(r.changed.isEmpty)
-            let boundaries = Set(rt.root.pendingBoundaries.map(ObjectIdentifier.init))
             for e in r.changed {
+                if e.dirty.contains(.layout) {
+                    XCTAssertNil(e.measuredFor)
+                    XCTAssertTrue(e.subtreeNeedsLayout)
+                }
                 var p: Element? = e
-                var invalid = e.dirty.contains(.layout)
                 while let x = p {
                     XCTAssertTrue(x.touched)
-                    if invalid {
-                        XCTAssertNil(x.measuredFor)
-                        XCTAssertTrue(x.subtreeNeedsLayout)
-                        if boundaries.contains(ObjectIdentifier(x)) { invalid = false }
-                    }
                     p = x.parent
                 }
             }
-            le.placePage(rt, in: CGSize(width: 320, height: 600))
+            le.placePage(rt, in: size)
+            let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: rt.document, initialState: ["tick": .int(step)], trust: .untrusted))
+            assertFrames(rt, match: fresh, in: size, "step \(step)")
         }
     }
 
@@ -184,11 +188,7 @@ final class HotUpdateTests: XCTestCase {
             rt.set("b", .string(b))
             if rt.flush().needsLayout { le.placePage(rt, in: size) }
             let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["a": .string(a), "b": .string(b)], trust: .untrusted))
-            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
-            var x: [CGRect] = [], y: [CGRect] = []
-            frames(rt.root, &x)
-            frames(fresh.root, &y)
-            XCTAssertEqual(x, y, "\(a) \(b)")
+            assertFrames(rt, match: fresh, in: size, "\(a) \(b)")
             XCTAssertEqual(fresh.root.alignment(axis: 0), Align(.string(b), axis: 0))
             XCTAssertEqual(fresh.root.children[0].alignment(axis: 1), Align(.string(a), axis: 1))
         }
@@ -228,11 +228,7 @@ final class HotUpdateTests: XCTestCase {
             if rt.flush().needsLayout { le.placePage(rt, in: size) }
             XCTAssertLessThanOrEqual(m.calls, 20 * 10, "tick \\(t)")
             let fresh = try XCTUnwrap(LoomHeadlessPage.open(document: doc, initialState: ["tick": .int(t)], trust: .untrusted))
-            LoomHostLayout(measurer: M()).placePage(fresh, in: size)
-            var a: [CGRect] = [], b: [CGRect] = []
-            frames(rt.root, &a)
-            frames(fresh.root, &b)
-            XCTAssertEqual(a, b, "tick \\(t)")
+            assertFrames(rt, match: fresh, in: size, "tick \\(t)")
         }
     }
 }

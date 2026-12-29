@@ -23,10 +23,20 @@ fn has_features(value: &Value) -> bool {
     }
 }
 
-impl Font {
-    pub fn of<'a>(screen: &Screen<'a>, index: usize) -> Self {
-        let (mut style, mut size, mut weight) = (None, None, None);
-        let (mut design, mut spacing) = (None, None);
+#[derive(Default)]
+struct FontSpec {
+    style: Option<String>,
+    size: Option<f64>,
+    weight: Option<String>,
+    design: Option<String>,
+    spacing: Option<Value>,
+    is_featured: bool,
+    is_set: bool,
+}
+
+impl FontSpec {
+    fn local(screen: &Screen<'_>, index: usize) -> Self {
+        let mut spec = Self::default();
         let limited = |v: &Value| {
             v.as_double()
                 .filter(|n| n.is_finite())
@@ -34,17 +44,55 @@ impl Font {
         };
         let filled = |v: &Value| (*v != Value::Null).then(|| v.text());
         for (key, value) in screen.fonts(index) {
+            spec.is_set = true;
             match key {
                 PropKey::Font => match limited(&value) {
-                    Some(points) if value.as_str().is_none() => size = Some(points),
-                    _ => style = filled(&value),
+                    Some(points) if value.as_str().is_none() => spec.size = Some(points),
+                    _ => spec.style = filled(&value),
                 },
-                PropKey::FontSize => size = limited(&value),
-                PropKey::FontWeight => weight = filled(&value),
-                PropKey::FontDesign => design = value.as_str().map(str::to_owned),
-                _ => spacing = value.is_truthy().then(|| value.text()),
+                PropKey::FontSize => spec.size = limited(&value),
+                PropKey::FontWeight => spec.weight = filled(&value),
+                PropKey::FontDesign => {
+                    spec.design = value
+                        .as_str()
+                        .filter(|name| {
+                            matches!(
+                                *name,
+                                "default" | "app" | "rounded" | "serif" | "monospaced" | "mono"
+                            )
+                        })
+                        .map(str::to_owned)
+                }
+                PropKey::Monospaced => spec.spacing = (value != Value::Null).then_some(value),
+                PropKey::FontFeatures => spec.is_featured = has_features(&value),
+                _ => {}
             }
         }
+        spec
+    }
+
+    fn inherit(mut self, parent: Self) -> Self {
+        if self.style.is_none() {
+            self.style = parent.style;
+            self.size = self.size.or(parent.size);
+            self.weight = self.weight.or(parent.weight);
+        }
+        self.design = self.design.or(parent.design);
+        self.spacing = self.spacing.or(parent.spacing);
+        self.is_featured |= parent.is_featured;
+        self
+    }
+}
+
+impl Font {
+    pub fn of<'a>(screen: &Screen<'a>, index: usize) -> Self {
+        let spec = screen
+            .ancestors(index)
+            .skip(1)
+            .fold(FontSpec::local(screen, index), |child, parent| {
+                child.inherit(FontSpec::local(screen, parent))
+            });
+        let style = spec.style;
         let of_theme = |styles: &'a TextStyles| {
             let own = style.as_deref().and_then(|name| styles.get(name));
             let font = own.or_else(|| styles.get("body"));
@@ -61,25 +109,16 @@ impl Font {
             _ => (13., "regular"),
         };
         let (points, base) = screen.styles.map_or_else(standard, of_theme);
-        const OTHERS: [PropKey; 3] = [
-            PropKey::FontFeatures,
-            PropKey::LineHeight,
-            PropKey::LineHeightPoints,
-        ];
-        let is_set = screen.fonts(index).next().is_some()
-            || OTHERS.iter().any(|&key| screen.prop(index, key).is_some());
         Self {
             style,
-            size: size.unwrap_or(points).clamp(1., 200.),
-            weight: weight.unwrap_or_else(|| base.to_owned()),
-            design: design.filter(|name| {
-                matches!(name.as_str(), "rounded" | "serif" | "monospaced" | "mono")
-            }),
-            spacing,
-            is_featured: screen
-                .property(index, PropKey::FontFeatures)
-                .is_some_and(|value| has_features(&value)),
-            is_set,
+            size: spec.size.unwrap_or(points).clamp(1., 200.),
+            weight: spec.weight.unwrap_or_else(|| base.to_owned()),
+            design: spec
+                .design
+                .filter(|name| !matches!(name.as_str(), "default" | "app")),
+            spacing: spec.spacing.filter(Value::is_truthy).map(|v| v.text()),
+            is_featured: spec.is_featured,
+            is_set: spec.is_set,
         }
     }
     pub fn source(&self) -> &str {
@@ -88,7 +127,8 @@ impl Font {
     }
     pub fn is_bold(&self) -> bool {
         self.weight == "bold"
-            || self.weight == "semibold" && (self.spacing.is_some() || self.design.is_some())
+            || self.weight == "semibold"
+                && (self.spacing.is_some() || self.design.is_some() || self.is_featured)
     }
     pub fn name(&self) -> String {
         const WEIGHTS: [(&str, &str, &str); 9] = [

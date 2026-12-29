@@ -77,7 +77,7 @@ final class TabGroup: LoomTabGroupSession {
     var isHeld: Bool { gesture != nil }
     private var freshLens: TabLens { TabLens(followsTabs: container !== group) }
 
-    override var runtime: LoomRuntime? { screen?.runtime }
+    override var runtime: LoomRustSession? { screen?.runtime }
     override var pixelScale: CGFloat { screen?.painter.scale ?? 2 }
     override var rightToLeft: Bool { screen?.rightToLeft == true }
     override var reducesMotion: Bool { screen?.stillsTabs == true }

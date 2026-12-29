@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCore
 
 final class ElementLifetimeTests: XCTestCase {
-    private func lazyList(_ rows: Int = 1000) throws -> (LoomRuntime, Element) {
+    private func lazyList(_ rows: Int = 1000) throws -> (LoomRustSession, Element) {
         let rt = try loomRuntime("""
         state rows = \(rows)
         state selected = -1
@@ -34,7 +34,7 @@ final class ElementLifetimeTests: XCTestCase {
         XCTAssertNil(row.parent)
         XCTAssertTrue(leaf.parent?.parent === row)
         checkParents(rt.root)
-        rt = LoomRuntime(document: rt.document)
+        rt = LoomRustSession(document: rt.document)
         fe = rt.root
         XCTAssertNil(row.parent)
         XCTAssertTrue(leaf.parent?.parent === row)
@@ -75,8 +75,8 @@ final class ElementLifetimeTests: XCTestCase {
             top += 1
             if step % 50 == 0 { rt.set("selected", .int(top + 5)) }
             let r = rt.flush()
-            if r.needsLayout { engine.placePage(rt, in: CGSize(width: 300, height: 600)) }
-            for e in r.changed { rt.clearDirty(e) }
+            if r.needsLayout { engine.placePage(rt, in: CGSize(width: 300, height: 600), realizedRowsOnly: true) }
+            for e in r.changed { e.dirty = [] }
             if step % 13 == 0 { kept.removeFirst(min(3, kept.count)) }
         }
         checkParents(rt.root)
@@ -89,7 +89,7 @@ final class ElementLifetimeTests: XCTestCase {
 
     func testReorderedLazyRowsRealizeTheirDisplayItems() throws {
         let (rt, fe) = try lazyList(100)
-        XCTAssertEqual(rt.itemCount(fe), 100)
+        XCTAssertEqual(fe.rowCount, 100)
         XCTAssertTrue(rt.moveRow(fe, from: 0, to: 5))
         XCTAssertTrue(rt.moveRow(fe, from: 99, to: 0))
         for i in [0, 1, 4, 5, 6, 99] { rt.realize(fe, row: i) }
@@ -115,7 +115,7 @@ final class ElementLifetimeTests: XCTestCase {
             for it in items key it { HStack { Text("\\(it)") } }
         }
         """)
-        let rt = LoomRuntime(document: doc, lazy: false)
+        let rt = LoomRustSession(document: doc, lazy: false)
         var branch: Element?
         var rows: [Element] = []
         rt.root.forEachDescendant { e in

@@ -533,23 +533,11 @@ public final class Model3DAsset {
     }
 
     func posedBounds(_ skin: [M4], hidden: Set<ObjectIdentifier>) -> (F3, F3)? {
-        guard skin.count == jointRank.count else { return nil }
-        var lo = F3(repeating: .greatestFiniteMagnitude), hi = F3(repeating: -.greatestFiniteMagnitude)
-        for sub in submeshes where !hidden.contains(ObjectIdentifier(sub)) {
-            guard sub.isSkinned, sub.rankBounds.count == skin.count * 2, sub.rankOffsets.count == skin.count + 1 else {
-                lo = simd_min(lo, sub.lo)
-                hi = simd_max(hi, sub.hi)
-                continue
-            }
-            for joint in 0 ..< skin.count {
-                let rank = Int(jointRank[joint])
-                guard rank >= 0, rank < skin.count, sub.rankOffsets[rank + 1] > sub.rankOffsets[rank] else { continue }
-                let box = M3D.transformBounds(skin[joint], sub.rankBounds[rank * 2], sub.rankBounds[rank * 2 + 1])
-                lo = simd_min(lo, box.0)
-                hi = simd_max(hi, box.1)
-            }
-        }
-        return lo.x <= hi.x ? (lo, hi) : nil
+        guard let poses, skin.count == jointRank.count else { return nil }
+        let mask = submeshes.map { UInt8(hidden.contains(ObjectIdentifier($0)) ? 1 : 0) }
+        var out = LoomPoseBounds()
+        let state = poses.use { loom_pose_bounds($0, skin, skin.count, mask, mask.count, &out) }
+        return state == LOOM_BRIDGE_DONE ? (out.lo.vector, out.hi.vector) : nil
     }
 
     public convenience init(id: String, payload: ModelPreviewPayload, limits: ModelPreviewLimits = .standard) throws {
@@ -617,10 +605,26 @@ public final class Model3DAsset {
         if let skel, !skel.joints.isEmpty {
             let joints = skel.joints.enumerated().map { i, j in
                 let pose = LoomRigPose(translation: .init(j.bindTranslation), rotation: .init(j.bindRotation), scale: .init(j.bindScale))
-                return LoomPoseJoint(pose: pose, rank: ranks[i], size: sizes[i])
+                let (x, y, z, w) = j.inverseBindMatrix.columns
+                let inverseBind = LoomRigMatrix(columns: (.init(x), .init(y), .init(z), .init(w)))
+                return LoomPoseJoint(pose: pose, inverse_bind: inverseBind, parent: Int32(j.parentIndex))
+            }
+            var boxes: [LoomPoseBox] = []
+            boxes.reserveCapacity(subs.count * jointCount)
+            for (s, sub) in subs.enumerated() {
+                let bounds = sub.rankBounds, offsets = sub.rankOffsets
+                if sub.isSkinned, bounds.count == jointCount * 2, offsets.count == jointCount + 1 {
+                    for (j, rank) in ranks.enumerated() {
+                        let r = Int(rank)
+                        guard offsets[r + 1] > offsets[r] else { continue }
+                        boxes.append(LoomPoseBox(bounds: .init(lo: .init(bounds[r * 2]), hi: .init(bounds[r * 2 + 1])), submesh: UInt32(s), joint: Int32(j)))
+                    }
+                } else {
+                    boxes.append(LoomPoseBox(bounds: .init(lo: .init(sub.lo), hi: .init(sub.hi)), submesh: UInt32(s), joint: -1))
+                }
             }
             poses = try withExtendedLifetime(clipList) {
-                try LoomBridgeObject(loom_pose_set(joints, joints.count, clipList.map(\.data.id), clipList.count))
+                try LoomBridgeObject(loom_pose_set(joints, joints.count, clipList.map(\.data.id), clipList.count, boxes, boxes.count))
             }
         } else {
             poses = nil
@@ -701,54 +705,13 @@ public final class Model3DAsset {
                 }
             }
             for j in squares.indices where squares[j] > 0 { squares[j] = squares[j].squareRoot() }
-            let jointRadii = squares
-            var cardLo = bLo, cardHi = bHi
-            var gPose = [M4](repeating: M3D.identity, count: jointCount)
-            var pose = [LoomRigPose](repeating: LoomRigPose(), count: jointCount)
-            for (index, clip) in clipList.enumerated() {
-                let sampleCount = 8
-                for step in 0 ... sampleCount {
-                    let t = clip.duration > 0 ? clip.duration * Float(step) / Float(sampleCount) : 0
-                    var sample = LoomPoseSample(clip: Int32(index), root: -1, time: t, weight: 1, mode: LOOM_POSE_BASE)
-                    let state = poses.use { loom_pose_evaluate($0, &sample, 1, [], 0, &pose, jointCount) }
-                    precondition(state == LOOM_BRIDGE_DONE)
-                    for j in skel.order {
-                        let joint = skel.joints[j]
-                        let local = M3D.tqs(pose[j].translation.vector, simd_quatf(vector: pose[j].rotation.vector), pose[j].scale.vector)
-                        gPose[j] = joint.parentIndex >= 0 ? gPose[joint.parentIndex] * local : local
-                        if cardReach > 0 {
-                            let (x, y, z, t) = gPose[j].columns
-                            let scale = max(simd_length(F3(x.x, x.y, x.z)),
-                                            simd_length(F3(y.x, y.y, y.z)), simd_length(F3(z.x, z.y, z.z)))
-                            let radius = F3(repeating: scale * max(0, jointRadii[j]))
-                            let jointPosition = F3(t.x, t.y, t.z)
-                            cardLo = simd_min(cardLo, jointPosition - radius)
-                            cardHi = simd_max(cardHi, jointPosition + radius)
-                        }
-                        guard jointRadii[j] >= 0 else { continue }
-                        let skin = gPose[j] * joint.inverseBindMatrix
-                        let center = skin * F4(bindPos[j], 1)
-                        let pos = F3(center.x, center.y, center.z)
-                        let (x, y, z, _) = skin.columns
-                        let ext = F3(
-                            simd_length(F3(x.x, y.x, z.x)),
-                            simd_length(F3(x.y, y.y, z.y)),
-                            simd_length(F3(x.z, y.z, z.z))
-                        ) * jointRadii[j]
-                        animLo = simd_min(animLo, pos - ext)
-                        animHi = simd_max(animHi, pos + ext)
-                    }
-                }
-            }
-            if minWeightSum != 1 || maxWeightSum != 1 {
-                animLo = simd_min(animLo * minWeightSum, animLo * maxWeightSum)
-                animHi = simd_max(animHi * minWeightSum, animHi * maxWeightSum)
-            }
-            if cardReach > 0 {
-                let reach = F3(repeating: cardReach)
-                animLo = simd_min(cardLo, animLo - reach)
-                animHi = simd_max(cardHi, animHi + reach)
-            }
+            let durations = clipList.map(\.duration)
+            var out = LoomPoseBounds()
+            let reach = LoomPoseReach(bind: .init(lo: .init(bLo), hi: .init(bHi)), least_weight: minWeightSum, most_weight: maxWeightSum, card: cardReach)
+            let state = poses.use { loom_pose_animated_bounds($0, durations, durations.count, squares, jointCount, reach, &out) }
+            precondition(state == LOOM_BRIDGE_DONE)
+            animLo = out.lo.vector
+            animHi = out.hi.vector
         }
         lo = animLo
         hi = animHi
@@ -888,11 +851,7 @@ public final class AnimationPlayer3D {
         local = asset.skeleton?.joints.map { LoomRigPose(translation: .init($0.bindTranslation), rotation: .init($0.bindRotation), scale: .init($0.bindScale)) } ?? []
         globalPose = asset.skeleton?.bindGlobal ?? []
         skinMatrices = [M4](repeating: M3D.identity, count: n)
-        if let skel = asset.skeleton {
-            for i in 0 ..< n {
-                skinMatrices[i] = globalPose[i] * skel.joints[i].inverseBindMatrix
-            }
-        }
+        skinGlobals()
         poseDirty = false
     }
 
@@ -1164,7 +1123,7 @@ public final class AnimationPlayer3D {
         }
     }
 
-    private func evaluateLocalPose(baseOnly: Bool = false) {
+    private func evaluateLocalPose(baseOnly: Bool = false, compose: Bool = false) {
         guard let poses = asset.poses else { return }
         samples.removeAll(keepingCapacity: true)
         samples.append(LoomPoseSample(clip: Int32(clipIndex), root: -1, time: time, weight: 1, mode: LOOM_POSE_BASE))
@@ -1184,25 +1143,33 @@ public final class AnimationPlayer3D {
                                                mode: layer.additive ? LOOM_POSE_ADD : LOOM_POSE_REPLACE))
             }
         }
-        let state = poses.use { loom_pose_evaluate($0, samples, samples.count, snapshot, snapshot.count, &local, local.count) }
+        let count = local.count
+        let state = poses.use { id in
+            if !compose { return loom_pose_evaluate(id, samples, samples.count, snapshot, snapshot.count, &local, count) }
+            return loom_pose_frame(id, samples, samples.count, snapshot, snapshot.count, &local, &globalPose, &skinMatrices, count)
+        }
         precondition(state == LOOM_BRIDGE_DONE)
     }
 
     public func evaluatePose() {
         evaluateMorphs()
-        guard let skel = asset.skeleton else {
+        guard asset.skeleton != nil else {
             poseDirty = false
             return
         }
-        evaluateLocalPose()
-        if rig?.apply(to: self) != true { composeGlobals() }
-        Self.skin(skel, globalPose, into: &skinMatrices)
+        evaluateLocalPose(compose: rig == nil)
+        if rig != nil {
+            if rig?.apply(to: self) != true { composeGlobals() }
+            skinGlobals()
+        }
         poseDirty = false
     }
 
-    private static func skin(_ skel: Skeleton3D, _ globals: [M4], into matrices: inout [M4]) {
-        let joints = skel.joints
-        for j in joints.indices { matrices[j] = globals[j] * joints[j].inverseBindMatrix }
+    private func skinGlobals() {
+        guard let poses = asset.poses else { return }
+        let count = skinMatrices.count
+        let state = poses.use { loom_pose_skin($0, globalPose, &skinMatrices, count) }
+        precondition(state == LOOM_BRIDGE_DONE)
     }
 
     func readGlobals(_ matrices: [LoomRigMatrix]) -> Bool {
@@ -1213,16 +1180,11 @@ public final class AnimationPlayer3D {
         return true
     }
 
-    func composeGlobals(from joint: Int) { composeGlobals(asset.subtree(of: joint)) }
-
-    func composeGlobals(_ joints: ArraySlice<Int>? = nil) {
-        guard let skel = asset.skeleton else { return }
-        for j in joints ?? skel.order[...] {
-            let pose = local[j]
-            let matrix = M3D.tqs(pose.translation.vector, simd_quatf(vector: pose.rotation.vector), pose.scale.vector)
-            let parent = skel.joints[j].parentIndex
-            globalPose[j] = parent >= 0 ? globalPose[parent] * matrix : matrix
-        }
+    func composeGlobals() {
+        guard let poses = asset.poses else { return }
+        let count = globalPose.count
+        let state = poses.use { loom_pose_compose($0, local, &globalPose, count) }
+        precondition(state == LOOM_BRIDGE_DONE)
     }
 
     public static func skinPoint(

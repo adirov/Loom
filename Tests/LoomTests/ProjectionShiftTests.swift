@@ -16,7 +16,7 @@ final class ProjectionShiftTests: XCTestCase {
         for ranks in cases {
             var keys = (0..<180).map { ranks[$0 % ranks.count] }
             var records = keys.indices.map { Value.record(["id": .int($0), "rank": keys[$0]]) }
-            let runtime = LoomRuntime(document: doc, initialState: ["rows": .list(records)], trust: .app)
+            let runtime = LoomRustSession(document: doc, initialState: ["rows": .list(records)], trust: .app)
             _ = runtime.flush()
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             for count in [1, 96, 96, 1] {
@@ -31,7 +31,7 @@ final class ProjectionShiftTests: XCTestCase {
                 }
                 _ = runtime.flush()
                 let expected = keys.indices.sorted { (VM.compare(keys[$0], keys[$1]) ?? 0) < 0 }.map { records[$0] }
-                let actual = runtime.rowTextSources(list, range: 0..<list.rowCount)?.rows.map { $0[$0.count - 2] }
+                let actual = runtime.projectedLocals(list)?.compactMap { $0.dropLast().last }
                 XCTAssertEqual(actual, expected)
             }
         }
@@ -48,7 +48,7 @@ final class ProjectionShiftTests: XCTestCase {
                 .record(["id": .int(id), "visible": .bool(id % 3 != 0), "rank": .int(id % 11)])
             }
             var records = (0..<800).map(row)
-            let runtime = LoomRuntime(document: document, initialState: ["rows": .list(records)], trust: .app)
+            let runtime = LoomRustSession(document: document, initialState: ["rows": .list(records)], trust: .app)
             _ = runtime.flush()
             var loop: Element?
             runtime.root.forEachDescendant { if $0.kind == .forEach { loop = $0 } }
@@ -61,7 +61,7 @@ final class ProjectionShiftTests: XCTestCase {
                     guard case let .record(left) = lhs, case let .record(right) = rhs else { return false }
                     return (left["rank"]?.asInt ?? 0) < (right["rank"]?.asInt ?? 0)
                 }
-                let projected = runtime.rowTextSources(list, range: 0..<list.rowCount)?.rows.map { $0[$0.count - 2] }
+                let projected = runtime.projectedLocals(list)?.compactMap { $0.dropLast().last }
                 XCTAssertEqual(projected, expected)
             }
             XCTAssertTrue(runtime.applyListOps("rows", [.insert(at: 800, record: row(801))]))

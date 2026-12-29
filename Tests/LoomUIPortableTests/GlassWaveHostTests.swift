@@ -153,7 +153,7 @@ final class GlassWaveHostTests: XCTestCase {
     }
 
     private func configure(_ wave: Wave, level: Double = 0, dark: Bool = false, foreground: ColorRef? = nil, _ fields: [String: Value] = [:]) {
-        let e = Element(node: 0, kind: .glassWave, scope: .empty)
+        let e = Element(node: 0, kind: .glassWave)
         var fields = fields
         fields["seed"] = fields["seed"] ?? .int(5)
         e.storedStyle.glassWave = .record(LoomRecord(fields))

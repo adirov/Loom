@@ -349,7 +349,7 @@ extension LoomEditorView {
 }
 
 extension DemoReplayLog.Step {
-    func apply(_ view: LoomView, runtime: LoomRuntime) -> Bool {
+    func apply(_ view: LoomView, runtime: LoomRustSession) -> Bool {
         switch self {
         case let .tap(id):
             return view.element(id: id).map { view.automationTap($0) } ?? false

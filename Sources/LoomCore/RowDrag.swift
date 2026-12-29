@@ -5,10 +5,11 @@ open class RowDrag {
     public enum Fate: UInt8 { case goesOn, reverts, ends }
     public let loop: Element, row: Element, container: Element
     public var drag: ReorderDrag
-    private let runtime: LoomRuntime
+    private let runtime: LoomRustSession
     private var order: [Int]?, slots: [CGRect] = []
+    private var held: UInt64?
 
-    public init?(_ loop: Element, _ row: Element, in runtime: LoomRuntime, down: CGPoint, slot: CGRect) {
+    public init?(_ loop: Element, _ row: Element, in runtime: LoomRustSession, down: CGPoint, slot: CGRect) {
         guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index) else { return nil }
         (self.loop, self.row, self.container, self.runtime) = (loop, row, container, runtime)
         drag = ReorderDrag(from: index, range: range, down: down, row: slot, horizontal: container.rowLineIsHorizontal, hold: loop.style.hold,
@@ -30,7 +31,6 @@ open class RowDrag {
         guard isCurrent else { return false }
         if !drag.lazy { slots = loop.rowSlots(in: container) }
         drag.lift(at: origin)
-        runtime.holdDisplayOrder(for: self)
         return true
     }
 
@@ -41,7 +41,8 @@ open class RowDrag {
     }
 
     public func moveHole(to index: Int, tellsPage: Bool = true) -> Bool {
-        guard runtime.moveRow(loop, from: drag.hole, to: index, tellsPage: tellsPage) else { return false }
+        guard runtime.moveRow(loop, from: drag.hole, to: index, holding: true, tellsPage: tellsPage) else { return false }
+        held = loop.scrollInstance
         drag.moveHole(to: index)
         order = loop.displayOrder
         return true
@@ -49,9 +50,17 @@ open class RowDrag {
 
     public func land() { drag.land() }
 
+    deinit { releaseOrder() }
+
+    private func releaseOrder() {
+        guard let held else { return }
+        self.held = nil
+        _ = runtime.handle?.observe([.string("releaseDisplayOrder"), .int(Int(truncatingIfNeeded: held))])
+    }
+
     public func finish(emit: Bool) {
         let moves = loom_row_emit(emit, drag.from, drag.hole, isCurrent)
-        runtime.releaseDisplayOrder()
+        releaseOrder()
         if moves { runtime.performMove(loop, from: drag.from, to: drag.hole) }
     }
 }

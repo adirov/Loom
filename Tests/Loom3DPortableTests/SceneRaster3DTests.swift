@@ -163,7 +163,7 @@ final class SceneRaster3DTests: XCTestCase {
     }
 
     private func light(_ kind: Node3D.LightKind, color: F3 = F3(1, 1, 1), intensity: Float = 1, direction: F3 = F3(0, -1, 0), at: F3 = .zero, range: Float = 8) -> Node3D {
-        let node = Node3D(Element(node: 0, kind: .rect, scope: .empty))
+        let node = Node3D(Element(node: 0, kind: .rect))
         (node.kind, node.lightKind, node.lightColor, node.intensity, node.direction, node.range) = (.light, kind, color, intensity, direction, range)
         node.world = place(at)
         return node
@@ -315,7 +315,7 @@ final class SceneRaster3DTests: XCTestCase {
         var view = perspective(fov: 45, from: F3(0, 1, 6), aspect: Float(width) / Float(height))
         let lights = [light(.directional, color: F3(1, 0.9, 0.7), direction: F3(-0.5, -1, -0.6)), light(.ambient, intensity: 0.3),
                       light(.point, color: F3(0.3, 0.6, 1), at: F3(1, 1, 3), range: 6)]
-        let walker = Node3D(Element(node: 0, kind: .rect, scope: .empty)), rig = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
+        let walker = Node3D(Element(node: 0, kind: .rect)), rig = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
         (walker.kind, walker.modelAsset, walker.hasBounds, walker.lo, walker.hi) = (.model, rig, true, F3(0.1, -1, -0.5), F3(1.1, 1, 0.5))
         var bar = surface()
         bar.casts = false

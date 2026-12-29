@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod code_digit;
-mod counter_roll;
+pub mod counter_roll;
 mod counter_text;
 mod curve;
 mod fire_timer;

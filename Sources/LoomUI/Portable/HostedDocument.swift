@@ -19,7 +19,7 @@ struct LoomPosedLayer: Equatable {
 }
 
 struct LoomHostedDocument<Host: LoomHitWalkHost> {
-    let runtime: LoomRuntime
+    let runtime: LoomRustSession
     let host: Host
     var pageOffset: CGFloat?
 

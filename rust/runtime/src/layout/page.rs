@@ -5,7 +5,7 @@ use super::flights::Flights;
 use super::geometry::{Report, Target};
 use super::legend::Legend;
 use super::shapes;
-use super::rows::NONE_ROW;
+use super::rows::{NONE_ROW, is_measured};
 use super::style::{Align, Input, LayoutStyle, flag};
 use super::templates::NodeTemplates;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
@@ -52,6 +52,10 @@ const PAINT_ONLY: [u64; 5] = [
     0xea8ffffe7e377fc6,
     0x33bf7e5d8c,
 ];
+
+pub(crate) fn resizes(kind: u8, key: u16) -> bool {
+    (kind == Kind::Scroll as u8 && key == super::style::key::ANCHOR) || affects_layout(key)
+}
 
 pub fn affects_layout(key: u16) -> bool {
     PAINT_ONLY
@@ -1820,8 +1824,9 @@ impl PageLayout {
                     && let Some(list) = self.live(id) && self.layout.tree.is_lazy(list) {
                     let rows = self.layout.tree.rows_mut(list);
                     let mut reset = false;
+                    let hinted = self.host_heights.iter().any(|(list, _)| *list == node);
                     for i in span.start..span.new_end.min(rows.count()) {
-                        if rows.elements[i] == NIL && rows.heights[i] != 0. {
+                        if rows.elements[i] == NIL && (hinted || is_measured(rows.heights[i])) {
                             rows.heights[i] = 0.;
                             rows.request_reflow(i, i, false);
                             reset = true;
@@ -1854,7 +1859,7 @@ impl PageLayout {
                 }
             };
             if let Some(edit) = edit
-                && self.entrances.observes()
+                && (self.frames_only || self.entrances.observes())
                 && let Some(&list) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id)
                 && let Some((_, keys)) = self.keys.get(&list)
             {
@@ -2670,7 +2675,8 @@ impl PageLayout {
         {
             let rows = tree.rows_mut(e);
             for (at, &height) in hints.iter().enumerate() {
-                if height != 0. && rows.heights[at] != height {
+                let previous = rows.heights[at];
+                if (height != 0. && previous != height) || (!is_measured(previous) && is_measured(height)) {
                     rows.heights[at] = height;
                     rows.request_reflow(at, at, false);
                 }

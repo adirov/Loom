@@ -3,8 +3,8 @@ import LoomCompiler
 import XCTest
 
 final class GeometryPublishingTests: XCTestCase {
-    private func make(_ source: String, width: CGFloat = 100, rightToLeft: Bool = false) throws -> (LoomRuntime, () -> Void) {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+    private func make(_ source: String, width: CGFloat = 100, rightToLeft: Bool = false) throws -> (LoomRustSession, () -> Void) {
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(source))
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.rightToLeft = rightToLeft
         let layout = {
@@ -15,7 +15,7 @@ final class GeometryPublishingTests: XCTestCase {
         return (runtime, layout)
     }
 
-    private func field(_ runtime: LoomRuntime, _ state: String, _ name: String) -> Double? {
+    private func field(_ runtime: LoomRustSession, _ state: String, _ name: String) -> Double? {
         guard case let .record(record)? = runtime.value(of: state) else { return nil }
         return record[name]?.asDouble
     }

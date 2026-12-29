@@ -7,14 +7,14 @@ import XCTest
 
 final class SceneDriverGameTests: XCTestCase {
     private final class Stage {
-        let runtime: LoomRuntime
+        let runtime: LoomTestPage
         let driver: SceneDriver3D
 
         init(_ source: String, trust: LoomTrust = .app) throws {
             let document = try LoomCompiler.compile(source)
-            weak var receiver: LoomRuntime?
+            weak var receiver: LoomTestPage?
             let driver = SceneDriver3D(trust: trust, handlers: Set(document.handlers.map(\.name))) { _ = receiver?.handle($0, $1) }
-            runtime = LoomRuntime(document: document, libraries: SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [driver] }, redraw: {}), trust: trust)
+            runtime = LoomTestPage(document: document, libraries: SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [driver] }, redraw: {}), trust: trust)
             self.driver = driver
             receiver = runtime
             sync()
@@ -329,8 +329,7 @@ final class SceneDriverGameTests: XCTestCase {
         let document = try LoomCompiler.compile(level)
         var redraws = 0
         let driver = SceneDriver3D(trust: .app, handlers: []) { _, _ in }
-        let runtime = LoomRuntime(document: document, libraries: SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [driver] }, redraw: { redraws += 1 }), trust: .app)
-        _ = runtime.flush()
+        let runtime = LoomTestPage(document: document, libraries: SceneDriver3D.installingPhysics(in: .standard, for: document, scenes: { [driver] }, redraw: { redraws += 1 }), trust: .app)
         runtime.root.forEachDescendant { if $0.kind == .scene3D { $0.frame = CGRect(x: 0, y: 0, width: 60, height: 60); driver.sync($0) } }
         _ = runtime.handle("go", [.int(9), .int(2)])
         XCTAssertEqual(redraws, 1)

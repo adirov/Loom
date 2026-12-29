@@ -44,11 +44,11 @@ enum PixelCapture {
             return screen
         }
     }
-    static func hover(_ runtime: LoomRuntime, _ x: Double, _ y: Double) {
+    static func hover(_ runtime: LoomRustSession, _ x: Double, _ y: Double) {
         guard let surface = runtime.delegate as? Screen, surface.runtime === runtime else { return }
         surface.move(CGPoint(x: x, y: y), held: false)
     }
-    static func write(_ step: Int, runtime: LoomRuntime, size: CGSize, time: Double, to output: FileHandle = .standardOutput) throws {
+    static func write(_ step: Int, runtime: LoomRustSession, size: CGSize, time: Double, to output: FileHandle = .standardOutput) throws {
         guard let surface = runtime.delegate as? Screen, surface.runtime === runtime, runtime.root != nil else { throw LoomToolError("missing desktop surface") }
         painting = surface
         defer { painting = nil }

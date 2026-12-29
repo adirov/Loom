@@ -550,6 +550,7 @@ mod tests {
     use zbus::blocking::connection::Builder;
 
     const WATCHER_BUS: &str = "LOOM_TEST_WATCHER_BUS";
+    const NO_CHANGES: &[u32] = &[];
     static ONE_TRAY: Mutex<()> = Mutex::new(());
 
     struct Watcher(Arc<AtomicBool>);
@@ -800,13 +801,13 @@ mod tests {
     fn host_signals_require_matching_watcher_owner_and_path() {
         for (member, expected) in [("StatusNotifierHostRegistered", &[APPEARED][..]), ("StatusNotifierHostUnregistered", &[LEFT][..])] {
             let mut empty = String::new();
-            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.5")), &mut empty), &[]);
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.5")), &mut empty), NO_CHANGES);
             assert_eq!(empty, "");
 
             let mut owner = ":1.5".to_owned();
-            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.9")), &mut owner), &[]);
-            assert_eq!(changes(&host_signal(member, WATCHER_PATH, None), &mut owner), &[]);
-            assert_eq!(changes(&host_signal(member, "/other", Some(":1.5")), &mut owner), &[]);
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.9")), &mut owner), NO_CHANGES);
+            assert_eq!(changes(&host_signal(member, WATCHER_PATH, None), &mut owner), NO_CHANGES);
+            assert_eq!(changes(&host_signal(member, "/other", Some(":1.5")), &mut owner), NO_CHANGES);
             assert_eq!(changes(&host_signal(member, WATCHER_PATH, Some(":1.5")), &mut owner), expected);
             assert_eq!(owner, ":1.5");
         }
@@ -815,25 +816,25 @@ mod tests {
     #[test]
     fn spoofed_and_wrong_service_owner_changes_are_ignored() {
         let mut owner = ":1.5".to_owned();
-        assert_eq!(changes(&owner_changed("/other", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ""), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some(":1.9"), WATCHER, ":1.5", ""), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", None, WATCHER, ":1.5", ""), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "org.other.Watcher", ":1.5", ""), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/other", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ""), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some(":1.9"), WATCHER, ":1.5", ""), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", None, WATCHER, ":1.5", ""), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "org.other.Watcher", ":1.5", ""), &mut owner), NO_CHANGES);
         assert_eq!(owner, ":1.5");
     }
 
     #[test]
     fn stale_and_duplicate_owner_changes_are_ignored() {
         let mut owner = ":1.5".to_owned();
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ""), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.6"), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.5"), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ":1.6"), &mut owner), &[]);
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ":1.5"), &mut owner), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ""), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.6"), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.4", ":1.5"), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ":1.6"), &mut owner), NO_CHANGES);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ":1.5"), &mut owner), NO_CHANGES);
         assert_eq!(owner, ":1.5");
 
         let mut empty = String::new();
-        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ""), &mut empty), &[]);
+        assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, "", ""), &mut empty), NO_CHANGES);
         assert_eq!(empty, "");
     }
 
@@ -846,11 +847,11 @@ mod tests {
 
         assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.5", ":1.6"), &mut owner), &[LOST, APPEARED]);
         assert_eq!(owner, ":1.6");
-        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.5")), &mut owner), &[]);
+        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.5")), &mut owner), NO_CHANGES);
         assert_eq!(changes(&host_signal("StatusNotifierHostUnregistered", WATCHER_PATH, Some(":1.6")), &mut owner), &[LEFT]);
 
         assert_eq!(changes(&owner_changed("/org/freedesktop/DBus", Some("org.freedesktop.DBus"), WATCHER, ":1.6", ""), &mut owner), &[LOST]);
         assert_eq!(owner, "");
-        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.6")), &mut owner), &[]);
+        assert_eq!(changes(&host_signal("StatusNotifierHostRegistered", WATCHER_PATH, Some(":1.6")), &mut owner), NO_CHANGES);
     }
 }

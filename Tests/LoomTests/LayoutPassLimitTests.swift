@@ -19,7 +19,7 @@ final class LayoutPassLimitTests: XCTestCase {
 
     func testDeeplyNestedViewsTakeABoundedNumberOfMeasurements() throws {
         for levels in [12, 48] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(nest(levels: levels)))
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(nest(levels: levels)))
             let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
             engine.placePage(runtime, in: screen)
             let limit = max(16_384, 64 * viewCount(runtime.root)) + 2 * viewCount(runtime.root)
@@ -34,7 +34,7 @@ final class LayoutPassLimitTests: XCTestCase {
         var beyond = 0
         for seed in 0..<UInt64(60) {
             let document = try LoomCompiler.compile(RelayoutFuzzTests.source(RelayoutFuzzTests.tree(seed: seed, wide: true)))
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
             let engine = LoomHostLayout(measurer: measurer)
             engine.leastPassLimit = 1
@@ -53,7 +53,7 @@ final class LayoutPassLimitTests: XCTestCase {
             let tree = RelayoutFuzzTests.tree(seed: seed, wide: true)
             tree.kids.append(RelayoutFuzzTests.FNode(.leaf, "Text(extra ? \"some words\" : \"\").frame(width: 40, height: 20)"))
             let document = try LoomCompiler.compile("state extra = false\n" + RelayoutFuzzTests.source(tree))
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
             let engine = LoomHostLayout(measurer: measurer)
             (engine.leastPassLimit, engine.measuresPerView) = (viewCount(runtime.root) / 2, 0)
@@ -102,11 +102,11 @@ final class LayoutPassLimitTests: XCTestCase {
 
     func testAskingForManySizesNeverUsesUpTheLimit() throws {
         let document = try LoomCompiler.compile("VStack { Text(\"one two three four five six seven eight nine ten\") }")
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         (engine.leastPassLimit, engine.measuresPerView) = (20, 0)
         for width in stride(from: CGFloat(40), through: 440, by: 1) {
-            let fresh = LoomRuntime(document: document)
+            let fresh = LoomRustSession(document: document)
             let size = CGSize(width: width, height: .infinity)
             XCTAssertEqual(engine.measurePage(runtime, size), LoomHostLayout(measurer: RelayoutFuzzTests.Measurer()).measurePage(fresh, size))
         }
@@ -125,7 +125,7 @@ final class LayoutPassLimitTests: XCTestCase {
         }
         """)
         for onlySizes in [false, true] {
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let measurer = RelayoutFuzzTests.Measurer()
             let engine = LoomHostLayout(measurer: measurer)
             (engine.leastPassLimit, engine.measuresPerView) = (30, 0)
@@ -150,7 +150,7 @@ final class LayoutPassLimitTests: XCTestCase {
             Text("and the last words")
         }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let engine = LoomHostLayout(measurer: RelayoutFuzzTests.Measurer())
         (engine.leastPassLimit, engine.measuresPerView) = (60, 0)
         for round in 0..<150 {

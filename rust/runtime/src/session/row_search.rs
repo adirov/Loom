@@ -88,7 +88,6 @@ impl Prefix {
 struct Search<'t> {
     base: u8,
     bind: bool,
-    evaluations: std::cell::Cell<u32>,
     ids: Vec<Option<ExprId>>,
     starts: HashMap<u32, Vec<Prefix>>,
     skipped: HashSet<u32>,
@@ -110,18 +109,6 @@ impl Search<'_> {
             return Ok(values.canonical(values.string(id)?)? == self.id);
         }
         Ok(values.canonical(&values.text(value)?)? == self.id)
-    }
-
-    fn resolved(&self, turn: &mut Turn<'_, '_>, prop: PropertyValue, scope: &[Value]) -> Result<Value> {
-        if matches!(prop, PropertyValue::Expression(_)) {
-            self.evaluations.set(self.evaluations.get() + 1);
-        }
-        turn.resolved(prop, scope)
-    }
-
-    fn possible(&self, turn: &mut Turn<'_, '_>, prefix: Prefix, scope: &[Value]) -> Result<bool> {
-        self.evaluations.set(self.evaluations.get() + 1);
-        prefix.possible(turn, scope, self.id)
     }
 
     fn collect(&mut self, turn: &mut Turn<'_, '_>, id: NodeId, depth: usize,
@@ -192,7 +179,7 @@ impl Search<'_> {
                         let x = origin(expr, aliases)?;
                         turn.budget.charge(kept_rows::Uses::code(doc, x)?.len())?;
                         if let Some(prefix) = Prefix::before(doc, x, self.base)
-                            && !self.possible(turn, prefix, scope)?
+                            && !prefix.possible(turn, scope, self.id)?
                         {
                             self.skipped.insert(id.0);
                             if carries { self.carriers.insert(id.0); }
@@ -262,7 +249,7 @@ impl Search<'_> {
         match node.kind {
             15 => {
                 let condition = property(doc, &node, CONDITION).ok_or(Error::InvalidReference)?;
-                let value = self.resolved(turn, condition, scope)?;
+                let value = turn.resolved(condition, scope)?;
                 let branch = usize::from(!turn.values().truth(value)?);
                 match children.get(branch) {
                     Some(&child) => self.carries(turn, child, scope),
@@ -275,12 +262,12 @@ impl Search<'_> {
                 let outer = scope.get(base..).unwrap_or_default().to_vec();
                 let length = scope.len();
                 scope.resize(base, Value::Null);
-                let items = self.resolved(turn, items, scope)?;
+                let items = turn.resolved(items, scope)?;
                 let (items, count) = turn.items(items)?;
                 if let Some(starts) = self.starts.get(&id.0).filter(|s| s.len() < count as usize) {
                     let mut possible = false;
                     for &prefix in starts {
-                        if self.possible(turn, prefix, scope)? { possible = true; break; }
+                        if prefix.possible(turn, scope, self.id)? { possible = true; break; }
                     }
                     if !possible {
                         scope.resize(base.min(length), Value::Null);
@@ -306,7 +293,7 @@ impl Search<'_> {
                 let props = node.properties.slice(&doc.tree.properties);
                 for prop in props.ok_or(Error::InvalidReference)? {
                     let value = if self.bind && self.needed.contains(&scope.len()) {
-                        self.resolved(turn, prop.value, scope)?
+                        turn.resolved(prop.value, scope)?
                     } else {
                         Value::Null
                     };
@@ -321,7 +308,7 @@ impl Search<'_> {
             }
             _ => {
                 let id = match property(doc, &node, ID) {
-                    Some(prop) if !self.skipped.contains(&id.0) => Some(self.resolved(turn, prop, scope)?),
+                    Some(prop) if !self.skipped.contains(&id.0) => Some(turn.resolved(prop, scope)?),
                     _ => None,
                 };
                 match id {
@@ -401,33 +388,14 @@ impl Session<'_> {
             .ok_or(Error::InvalidReference)?
             .to_vec();
         let mut retained = built.retained.iter().copied().peekable();
-        self.search_rows(node, id, |_| Ok((items, count, scope)), true, |i| {
-            retained.next_if_eq(&i).is_some() || built.range.contains(&i)
-        }).map(|r| r.0)
-    }
-
-    pub fn projected_row_with_id(
-        &mut self, source: u32, id: &str, displayed: Input<'_>, locals: &[Input<'_>], built: &[u32], bind: bool,
-    ) -> Result<(Option<u32>, u32)> {
-        let node = *self.document.tree.node(NodeId(source)).ok_or(Error::InvalidReference)?;
-        let built: HashSet<_> = built.iter().copied().collect();
-        self.search_rows(node, id, |turn| {
-            turn.projected_items(node, displayed, locals)
-        }, bind, |i| built.contains(&i))
-    }
-
-    fn search_rows(&mut self, node: Node, id: &str,
-        rows: impl FnOnce(&mut Turn<'_, '_>) -> Result<(Value, u32, Vec<Value>)>,
-        bind: bool, mut built: impl FnMut(u32) -> bool,
-    ) -> Result<(Option<u32>, u32)> {
+        let bind = !self.hosts.leased_lists.contains(&instance.node.0);
         let id = self.values().canonical(id)?.into_owned();
         let mark = self.frame.arena.mark();
         let result = self.with_turn(|turn| {
-            let (items, count, mut scope) = rows(turn)?;
+            let mut scope = scope;
             let children = node.children.slice(&turn.doc.tree.children).ok_or(Error::InvalidReference)?;
             let mut search = Search {
                 id: &id, base: node.locals, bind,
-                evaluations: std::cell::Cell::new(0),
                 starts: HashMap::new(), ids: Vec::new(), skipped: HashSet::new(),
                 carriers: HashSet::default(),
                 lets: HashMap::new(),
@@ -441,16 +409,16 @@ impl Session<'_> {
             if carries {
                 search.find_needed(turn)?;
                 for index in 0..count {
-                    if built(index) { continue; }
+                    if retained.next_if_eq(&index).is_some() || built.range.contains(&index) { continue; }
                     let row_mark = turn.state.arena.mark();
                     turn.place(node, items, index, &mut scope)?;
                     if search.any(turn, children, &mut scope)? {
-                        return Ok((Some(index), search.evaluations.get()));
+                        return Ok(Some(index));
                     }
                     turn.state.arena.rewind(row_mark);
                 }
             }
-            Ok((None, search.evaluations.get()))
+            Ok(None)
         });
         self.frame.arena.rewind(mark);
         result
@@ -559,12 +527,18 @@ impl Session<'_> {
         let (items, count) = (list.items, list.count);
         let source = &self.frame.instances[list.instance as usize];
         let requested = Values { constants: &self.document.constants, arena: storage };
+        let mut mounted = None;
         for item in &self.instances()[list.instance as usize + 1..] {
             if item.parent.is_none_or(|p| p < list.instance) { break; }
-            if item.parent == Some(list.instance) && item.row_key.is_some_and(|v| row_edit::same(self.values(), v, requested, key, 0) == Some(true)) {
-                return Ok(item.row_index);
+            if item.parent == Some(list.instance)
+                && (mounted.is_none() || item.row_index == hint)
+                && item.row_key.is_some_and(|v| row_edit::same(self.values(), v, requested, key, 0) == Some(true))
+            {
+                mounted = item.row_index;
+                if hint.is_none() || mounted == hint { break; }
             }
         }
+        let hint = mounted.or(hint);
         let node = *self.document.tree.node(source.node).ok_or(Error::InvalidReference)?;
         let mut scope = source.locals.slice(&self.frame.locals).ok_or(Error::InvalidReference)?.to_vec();
         let mark = self.frame.arena.mark();

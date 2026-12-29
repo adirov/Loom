@@ -93,7 +93,7 @@ public final class LoomActionDebugger {
 }
 
 #if DEBUG || LOOM_DIAGNOSTICS
-extension LoomRuntime {
+extension LoomRustSession {
     func observeState(_ slot: Int, _ value: Value, replacing old: Value) {
         guard let diagnostics, diagnostics.onEntry != nil else { return }
         let name = document.state[slot].name

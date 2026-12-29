@@ -60,33 +60,36 @@ final class RowLocalsTests: XCTestCase {
         }
     }
 
-    func testFractionalOffscreenHeightChangesRepositionRealizedRows() throws {
-        let doc = try LoomCompiler.compile("""
+    private func heightHintList() throws -> LoomRustSession {
+        try loomRuntime("""
         state items = []
         ScrollView {
             List(spacing: 3) {
                 for item in items key item.id { Rect().frame(height: item.h) }
             }
         }
-        """)
+        """, trust: .app)
+    }
+
+    func testFractionalOffscreenHeightChangesRepositionRealizedRows() throws {
+        let rt = try heightHintList()
         func item(_ id: Int, _ height: Double) -> Value {
             .record(["id": .int(id), "h": .double(height)])
         }
-        let rt = LoomRuntime(document: doc, trust: .app)
         rt.rowHeightHint = { _, value in
             guard case let .record(record) = value, let height = record["h"]?.asDouble else { return nil }
             return CGFloat(height)
         }
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         func layout() {
-            if rt.flush().needsLayout { engine.placePage(rt, in: CGSize(width: 320, height: 480)) }
+            if rt.flush().needsLayout { engine.placePage(rt, in: CGSize(width: 320, height: 480), realizedRowsOnly: true) }
         }
         rt.set("items", .list((0..<100).map { item($0, 24) }))
         layout()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         let last = try XCTUnwrap(rt.realize(list, row: 99))
         _ = rt.flush()
-        engine.placePage(rt, in: CGSize(width: 320, height: 480))
+        engine.placePage(rt, in: CGSize(width: 320, height: 480), realizedRowsOnly: true)
         func verify(_ shift: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
             layout()
             let expected = CGFloat(99 * 27) + shift
@@ -118,18 +121,10 @@ final class RowLocalsTests: XCTestCase {
     }
 
     func testSeparatedHeightHintsReflowAllChangedRowsInOneSnapshot() throws {
-        let doc = try LoomCompiler.compile("""
-        state items = []
-        ScrollView {
-            List(spacing: 3) {
-                for item in items key item.id { Rect().frame(height: item.h) }
-            }
-        }
-        """)
+        let rt = try heightHintList()
         func item(_ id: Int, _ height: Int) -> Value {
             .record(["id": .int(id), "h": .int(height)])
         }
-        let rt = LoomRuntime(document: doc, trust: .app)
         rt.rowHeightHint = { _, value in
             guard case let .record(record) = value, let height = record["h"]?.asInt else { return nil }
             return CGFloat(height)
@@ -139,7 +134,7 @@ final class RowLocalsTests: XCTestCase {
         func layout() {
             rt.set("items", .list(items))
             _ = rt.flush()
-            engine.placePage(rt, in: CGSize(width: 320, height: 480))
+            engine.placePage(rt, in: CGSize(width: 320, height: 480), realizedRowsOnly: true)
         }
         layout()
         let list = try XCTUnwrap(rt.lazyForEaches.first)
@@ -174,22 +169,33 @@ final class RowLocalsTests: XCTestCase {
         XCTAssertEqual(last.children.first?.frame.minY, expected)
     }
 
+    private func unmountedLocals(_ runtime: LoomRustSession, _ list: Element, _ rows: Range<Int>) throws -> [[Value]] {
+        try rows.clamped(to: 0..<list.rowCount).filter { !list.isLazyRowRealized($0) }.map { index in
+            let row = try XCTUnwrap(runtime.realize(list, row: index))
+            defer { runtime.unrealize(list, row: index) }
+            return Array(row.locals)
+        }
+    }
+
     func testRowTextSourcesUseDisplayPositionsAndSkipRealizedRows() throws {
         let doc = try LoomCompiler.compile("""
         state items = []
         ScrollView { List { for item, i in items key item { Text(str(item)) } } }
         """)
         for items in [Value.int(5), .list((0..<5).map(Value.int))] {
-            let rt = LoomRuntime(document: doc, initialState: ["items": items])
+            let rt = LoomRustSession(document: doc, initialState: ["items": items])
             let list = try XCTUnwrap(rt.lazyForEaches.first)
             XCTAssertTrue(rt.moveRow(list, from: 1, to: 3))
             _ = try XCTUnwrap(rt.realize(list, row: 2))
-            let source = try XCTUnwrap(rt.rowTextSources(list, range: 1..<4))
-            XCTAssertEqual(source.rows, [[.int(2), .int(1)], [.int(1), .int(3)]])
-            XCTAssertEqual(source.slots, rt.slots)
-            XCTAssertEqual(rt.rowTextSources(list, range: 4..<9)?.rows, [[.int(4), .int(4)]])
+            let slots = rt.slots
+            let source = try unmountedLocals(rt, list, 1..<4)
+            XCTAssertEqual(source, [[.int(2), .int(1)], [.int(1), .int(3)]])
+            XCTAssertEqual(slots, rt.slots)
+            XCTAssertEqual(try unmountedLocals(rt, list, 4..<9), [[.int(4), .int(4)]])
             list.displayOrder = [1, 0]
-            XCTAssertEqual(rt.rowTextSources(list, range: -2..<2)?.rows, [[.int(0), .int(0)], [.int(1), .int(1)]])
+            XCTAssertEqual(try unmountedLocals(rt, list, 1..<4), source)
+            XCTAssertTrue(rt.moveRow(list, from: 3, to: 1))
+            XCTAssertEqual(try unmountedLocals(rt, list, -2..<2), [[.int(0), .int(0)], [.int(1), .int(1)]])
             XCTAssertNil(list.displayOrder)
         }
     }
@@ -201,11 +207,11 @@ final class RowLocalsTests: XCTestCase {
         """)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         XCTAssertTrue(rt.applyListOps("items", [.insert(at: 1, record: .int(15))]))
-        XCTAssertEqual(rt.itemCount(list), 4)
+        XCTAssertEqual(rt.listCount(of: "items"), 4)
         XCTAssertEqual(list.rowCount, 3)
-        XCTAssertEqual(rt.rowTextSources(list, range: 2..<4)?.rows, [[.int(20), .int(2)]])
+        XCTAssertEqual(try unmountedLocals(rt, list, 2..<4), [[.int(20), .int(2)]])
         _ = rt.flush()
-        XCTAssertEqual(rt.rowTextSources(list, range: 2..<4)?.rows, [[.int(20), .int(2)], [.int(30), .int(3)]])
+        XCTAssertEqual(try unmountedLocals(rt, list, 2..<4), [[.int(20), .int(2)], [.int(30), .int(3)]])
     }
 
     func testLazyMoveStopsAfterTheLastReusableRowIncludingDuplicateKeys() throws {
@@ -216,17 +222,16 @@ final class RowLocalsTests: XCTestCase {
         func move(tailCount: Int) throws -> Int {
             let items = [record(7, "A"), record(5, "B"), record(5, "C"), record(9, "D")]
                 + Array(repeating: record(5, "E"), count: tailCount)
-            let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+            let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)])
             let list = try XCTUnwrap(rt.lazyForEaches.first)
             let rows = try (0..<4).map { try XCTUnwrap(rt.realize(list, row: $0)) }
             _ = rt.flush()
-            rt.endInsertions()
             rt.rowHeightHint = { _, _ in 44 }
             let before = rt.stats.evaluations
             XCTAssertTrue(rt.moveRow(list, from: 0, to: 2))
             let evaluations = rt.stats.evaluations - before
 
-            XCTAssertEqual(list.insertedSpan, 0...3)
+            XCTAssertEqual(list.children.compactMap { $0.locals.last?.asInt }, Array(0...3))
             XCTAssertEqual(list.children.count, 4)
             let updated = try XCTUnwrap(list.lazyRows)
             for (index, previous) in [1, 2, 0, 3].enumerated() {
@@ -255,7 +260,7 @@ final class RowLocalsTests: XCTestCase {
         ScrollView { List { for item in items key l10n(item) { Text(item) } } }
         """)
         let environment = Environment()
-        let rt = LoomRuntime(document: doc, environment: environment)
+        let rt = LoomRustSession(document: doc, environment: environment)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         _ = try XCTUnwrap(rt.realize(list, row: 0))
         environment.calls.removeAll()
@@ -272,7 +277,7 @@ final class RowLocalsTests: XCTestCase {
         let new = [0, 1, 2, 7, 5, 7, 5, 7, 7, 9, 10, 11]
         let expected: [Int?] = [0, 1, 2, 4, 3, 6, 5, nil, nil, 9, 10, 11]
         for laidOut in [false, true] {
-            let rt = LoomRuntime(document: doc, initialState: ["items": .list(old.map(Value.int))])
+            let rt = LoomRustSession(document: doc, initialState: ["items": .list(old.map(Value.int))])
             let list = try XCTUnwrap(rt.lazyForEaches.first)
             let rows = try old.indices.map { try XCTUnwrap(rt.realize(list, row: $0)) }
             _ = rt.flush()
@@ -341,7 +346,7 @@ final class RowLocalsTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list([record(1, "a"), record(2, "b")])])
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list([record(1, "a"), record(2, "b")])])
         let fe = try XCTUnwrap(rt.root.children.first)
         XCTAssertEqual(fe.kind, .forEach)
         let rows = fe.children
@@ -362,7 +367,7 @@ final class RowLocalsTests: XCTestCase {
                     XCTAssertEqual(d.locals[itemSlot + 1], .int(i), "step \(step): \(d.kind)")
                 }
             }
-            let fresh = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+            let fresh = LoomRustSession(document: doc, initialState: ["items": .list(items)])
             XCTAssertEqual(texts(rt.root), texts(fresh.root), "step \(step)")
             XCTAssertEqual(shape(rt.root), shape(fresh.root), "step \(step)")
         }
@@ -383,7 +388,7 @@ final class RowLocalsTests: XCTestCase {
         }
         """)
         var items = [record(1, "a", true, ["x", "y"]), record(2, "b", true, ["z"]), record(3, "c", true, [])]
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)])
         let fe = try XCTUnwrap(rt.root.children.first)
         XCTAssertEqual(fe.kind, .forEach)
         func button(_ id: Int) throws -> Element {
@@ -411,7 +416,7 @@ final class RowLocalsTests: XCTestCase {
                 guard case let .record(r)? = rec, case let .list(tags)? = r["tags"], case let .string(name)? = r["name"] else { return XCTFail() }
                 XCTAssertEqual(rt.value(of: "seen"), .string(tags.map { name + ($0.asString ?? "") }.joined(separator: ",")), "step \(step)")
             }
-            let fresh = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+            let fresh = LoomRustSession(document: doc, initialState: ["items": .list(items)])
             XCTAssertEqual(texts(rt.root), texts(fresh.root), "step \(step)")
         }
     }
@@ -431,7 +436,7 @@ final class RowLocalsTests: XCTestCase {
         func task(_ id: Int, _ title: String, done: Bool = false) -> Value {
             .record(["id": .int(id), "title": .string(title), "done": .bool(done)])
         }
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         _ = runtime.flush()
         XCTAssertEqual(texts(runtime.root), ["Milk of 2", "Bread of 2", "2 open"])
         runtime.set("tasks", .list([task(1, "Milk"), task(2, "Bread"), task(3, "Eggs")]))
@@ -469,12 +474,12 @@ final class RowLocalsTests: XCTestCase {
             ([record(2, "bb", true, ["q", "w"]), record(1, "A", true, ["y"]), record(3, "c", true, ["k"])], "!"),
             ([record(3, "c", true, [])], "!"),
         ]
-        let rt = LoomRuntime(document: doc, initialState: ["groups": .list(states[0].0), "mark": .string(states[0].1)])
+        let rt = LoomRustSession(document: doc, initialState: ["groups": .list(states[0].0), "mark": .string(states[0].1)])
         for (step, (groups, mark)) in states.enumerated() {
             rt.set("groups", .list(groups))
             rt.set("mark", .string(mark))
             _ = rt.flush()
-            let fresh = LoomRuntime(document: doc, initialState: ["groups": .list(groups), "mark": .string(mark)])
+            let fresh = LoomRustSession(document: doc, initialState: ["groups": .list(groups), "mark": .string(mark)])
             XCTAssertEqual(texts(rt.root), texts(fresh.root), "step \(step)")
             XCTAssertEqual(shape(rt.root), shape(fresh.root), "step \(step)")
             let outer = try XCTUnwrap(rt.root.children.first)
@@ -505,7 +510,7 @@ final class RowLocalsTests: XCTestCase {
         }
         """)
         var items = (0..<30).map { record($0, "n\($0)") }
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)])
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)])
         let fe = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<8 { rt.realize(fe, row: i) }
         _ = rt.flush()
@@ -574,7 +579,7 @@ final class RowLocalsTests: XCTestCase {
         }
         var groups: [Value] = (0..<4).map { randomGroup($0) }
         var mark = "*", show = true
-        let rt = LoomRuntime(document: doc, initialState: ["groups": .list(groups)])
+        let rt = LoomRustSession(document: doc, initialState: ["groups": .list(groups)])
         for step in 0..<300 {
             switch rng.next() % 7 {
             case 0: groups.shuffle(using: &rng)
@@ -599,7 +604,7 @@ final class RowLocalsTests: XCTestCase {
             rt.set("mark", .string(mark))
             rt.set("show", .bool(show))
             _ = rt.flush()
-            let fresh = LoomRuntime(document: doc, initialState: ["groups": .list(groups), "mark": .string(mark), "show": .bool(show)])
+            let fresh = LoomRustSession(document: doc, initialState: ["groups": .list(groups), "mark": .string(mark), "show": .bool(show)])
             XCTAssertEqual(shape(rt.root), shape(fresh.root), "step \(step)")
             if shape(rt.root) != shape(fresh.root) { break }
         }
@@ -612,7 +617,7 @@ final class RowLocalsTests: XCTestCase {
         return out
     }
 
-    func testRowScopeIsSharedByItsDescendants() throws {
+    func testRowLocalsReachDescendantsAndBindings() throws {
         let rt = try loomRuntime("""
         state items = [1, 2]
         VStack {
@@ -626,14 +631,16 @@ final class RowLocalsTests: XCTestCase {
         }
         """)
         let fe = try XCTUnwrap(rt.root.children.first)
-        for row in fe.children {
+        XCTAssertEqual(fe.children.count, 2)
+        for (index, row) in fe.children.enumerated() {
             let h = try XCTUnwrap(row.children.first)
-            XCTAssertTrue(h.scope === row.scope)
-            XCTAssertTrue(h.children[0].scope === row.scope)
+            XCTAssertEqual(h.locals, row.locals)
+            XCTAssertEqual(h.children[0].locals, row.locals)
             let bind = h.children[1]
             XCTAssertEqual(bind.kind, .bind)
-            XCTAssertFalse(bind.scope === row.scope)
-            XCTAssertTrue(bind.children[0].scope === bind.scope)
+            let text = try XCTUnwrap(bind.children.first)
+            XCTAssertEqual(text.locals, row.locals + [.int((index + 1) * 2)])
+            XCTAssertEqual(text.style.text, String((index + 1) * 2))
         }
         #if canImport(ObjectiveC)
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 600)

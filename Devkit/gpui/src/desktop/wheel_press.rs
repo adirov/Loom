@@ -7,7 +7,9 @@ const REST: f32 = 6.;
 const PACE: f32 = 30.;
 const FASTEST: f32 = 7200.;
 const HOLD: f64 = 0.22;
-const UP_AND_DOWN: u32 = 4;
+const UP_AND_DOWN: u32 = 19;
+const UP: u32 = 20;
+const DOWN: u32 = 21;
 
 #[derive(Clone, Copy)]
 pub(super) struct Press {
@@ -15,6 +17,7 @@ pub(super) struct Press {
     at: Point<Pixels>,
     since: f64,
     seen: f64,
+    cursor: u32,
 }
 
 thread_local! {
@@ -26,6 +29,16 @@ fn speed(way: f32) -> f32 {
     ((way.abs() - REST).max(0.) * PACE).min(FASTEST).copysign(way)
 }
 
+fn cursor(speed: f32) -> u32 {
+    if speed == 0. {
+        UP_AND_DOWN
+    } else if speed < 0. {
+        UP
+    } else {
+        DOWN
+    }
+}
+
 pub fn is_on() -> bool {
     PRESS.get().is_some()
 }
@@ -34,7 +47,7 @@ pub fn pressed(e: &MouseDownEvent, window: &mut Window) {
     let wanted = cfg!(target_os = "windows") && e.button == MouseButton::Middle;
     if wanted && SCROLLS.get().is_some_and(|scrolls| scrolls(e.position.x.into(), e.position.y.into())) {
         let time = window::now();
-        PRESS.set(Some(Press { window: window.window_handle(), at: e.position, since: time, seen: time }));
+        PRESS.set(Some(Press { window: window.window_handle(), at: e.position, since: time, seen: time, cursor: UP_AND_DOWN }));
         pointer::loom_cursor_hold(UP_AND_DOWN);
         follow(time, window);
     }
@@ -59,8 +72,13 @@ fn follow(since: f64, window: &mut Window) {
         panes::enter(window);
         let Some(press) = PRESS.get().filter(|press| press.since == since && press.window == window.window_handle()) else { return };
         let time = window::now();
-        let way = speed((window.mouse_position().y - press.at.y).into()) * (time - press.seen) as f32;
-        PRESS.set(Some(Press { seen: time, ..press }));
+        let speed = speed((window.mouse_position().y - press.at.y).into());
+        let way = speed * (time - press.seen) as f32;
+        let cursor = cursor(speed);
+        PRESS.set(Some(Press { seen: time, cursor, ..press }));
+        if cursor != press.cursor {
+            pointer::loom_cursor_hold(cursor);
+        }
         if way != 0. {
             window::turn_wheel(press.at, -way);
             window::settle(window, cx);
@@ -78,7 +96,7 @@ pub fn loom_host_on_wheel_press(scrolls: extern "C" fn(f32, f32) -> bool) {
 mod tests {
     use super::*;
     use crate::desktop::media;
-    use gpui::{AppContext, Modifiers, MouseMoveEvent, MouseUpEvent, PlatformInput, TestAppContext, point, px, size};
+    use gpui::{AppContext, CursorStyle, Modifiers, MouseMoveEvent, MouseUpEvent, PlatformInput, TestAppContext, point, px, size};
     use std::cell::RefCell;
 
     thread_local! {
@@ -105,6 +123,11 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_shows_where_the_page_goes() {
+        assert_eq!([0., 30., -300.].map(|speed| pointer::style(cursor(speed))), [CursorStyle::ScrollUpDown, CursorStyle::ScrollDown, CursorStyle::ScrollUp]);
+    }
+
+    #[test]
     fn a_pressed_wheel_scrolls_until_the_next_press_or_the_release_of_a_long_one() {
         let _guard = media::tests::exclusive();
         window::install_hooks(frame, mouse, scroll, key);
@@ -128,17 +151,22 @@ mod tests {
             TURNED.take().into_iter().map(f32::round).collect::<Vec<_>>()
         };
 
+        let shown = || PRESS.get().unwrap().cursor;
+
         send(&mut cx, 1., press(MouseButton::Middle, 20.));
         assert!(!is_on());
 
         send(&mut cx, 1., press(MouseButton::Middle, 100.));
         send(&mut cx, 1.1, release(MouseButton::Middle, 100.));
         assert!(pass(&mut cx, 1.1).is_empty());
+        assert_eq!(shown(), UP_AND_DOWN);
         MOVED.set(0);
         send(&mut cx, 1.1, to(116.));
         assert_eq!(pass(&mut cx, 1.2), [-30.]);
+        assert_eq!(shown(), DOWN);
         send(&mut cx, 1.2, to(64.));
         assert_eq!(pass(&mut cx, 1.3), [90.]);
+        assert_eq!(shown(), UP);
         assert_eq!(MOVED.get(), 0);
         send(&mut cx, 1.3, press(MouseButton::Left, 64.));
         assert!(!is_on());

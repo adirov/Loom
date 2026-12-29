@@ -185,6 +185,19 @@ fn a_width_adds_a_frame_at_that_width() {
 }
 
 #[test]
+fn a_page_that_binds_its_width_learns_the_width_of_the_recording() {
+    let source = "meta widthState = \"w\"\nstate w = 0\nstate changes = 0\nText(w).onChange(of: w) { changes += 1 }";
+    let file = page("bound-width", source, "{}");
+    for (step, width, changes) in [("0", 400, 1), ("1", 320, 2)] {
+        let frame = run(&file, &["--width", "320", "--step", step]).unwrap();
+        assert_eq!(frame.integer("frames"), Some(2));
+        assert_eq!(frame.field("state").integer("w"), Some(width));
+        assert_eq!(frame.field("state").integer("changes"), Some(changes));
+        assert_eq!(frame.field("matched"), &Value::Bool(true));
+    }
+}
+
+#[test]
 fn the_element_option_narrows_the_replayed_tree() {
     let file = page("element", PAGE, "{}");
     let all = run(&file, &[]).unwrap();

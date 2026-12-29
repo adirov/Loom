@@ -62,20 +62,21 @@ struct Revision {
     splices: Vec<Splice>,
     lists: Vec<NewList>,
     places: bool,
+    layout: bool,
     remaining: usize,
 }
 
 #[derive(Clone, Default)]
 struct Moved {
     locals: u128,
-    values: Vec<(u8, Value)>,
+    values: Vec<(u8, Value, Option<parts::LocalChange>)>,
 }
 
 impl Moved {
-    fn put(&mut self, local: usize, value: Value) -> Result<()> {
+    fn put(&mut self, local: usize, value: Value, old: Value, values: Values<'_>) -> Result<()> {
         let local = u8::try_from(local).map_err(|_| Error::Limit("locals"))?;
         self.locals |= 1 << local.min(LOCALS);
-        self.values.push((local, value));
+        self.values.push((local, value, parts::LocalChange::between(values, old, value)));
         Ok(())
     }
 }
@@ -92,6 +93,7 @@ impl Revision {
             splices: Vec::new(),
             lists: Vec::new(),
             places: false,
+            layout: false,
             remaining: crate::values::STRING_BYTES,
         }
     }
@@ -158,7 +160,7 @@ impl Turn<'_, '_> {
         let changes = parts::Changes::new(written, before, &self.state.slots);
         for &id in self.state.dependencies.affected_by(written).iter() {
             let consumer = self.state.dependencies.consumer(id);
-            if changes.as_ref().is_none_or(|changes| changes.reach(self.values(), &self.doc.program, consumer)) {
+            if changes.as_ref().is_none_or(|changes| changes.reaches_target(self.values(), &self.doc.program, self.state, consumer)) {
                 revision.due.push((consumer.instance, consumer.property, Some(id)));
             }
         }
@@ -234,7 +236,7 @@ impl Turn<'_, '_> {
 
     fn put_locals(&mut self, revision: &mut Revision, at: u32, moved: &Moved) {
         let locals = self.state.instances[at as usize].locals;
-        for &(local, value) in &moved.values {
+        for &(local, value, _) in &moved.values {
             if u32::from(local) < locals.count {
                 let place = locals.start as usize + usize::from(local);
                 let old = std::mem::replace(&mut self.state.locals[place], value);
@@ -268,7 +270,7 @@ impl Turn<'_, '_> {
                 let start = instance.properties.start as usize;
                 let mut flips = false;
                 for offset in 0..instance.properties.count as usize {
-                    if let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, &mut due)?
+                    if let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved, &mut due)?
                         && let Some((old, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, None)?
                     {
                         match self.state.properties[start + offset].key {
@@ -289,7 +291,7 @@ impl Turn<'_, '_> {
         node: NodeId,
         start: usize,
         offset: usize,
-        moved: u128,
+        moved: &Moved,
         due: &mut Range<usize>,
     ) -> Result<Option<Option<usize>>> {
         let property = start + offset;
@@ -300,7 +302,24 @@ impl Turn<'_, '_> {
             return Ok(Some(revision.due[due.start].2));
         }
         let first = revision.elements.reads(self.doc, node)?.first;
-        Ok((revision.elements.properties[first + offset].locals & moved != 0).then(|| self.state.dependencies.find(property)))
+        let affected = revision.elements.properties[first + offset].locals & moved.locals;
+        if affected == 0 { return Ok(None); }
+        if affected & (1 << LOCALS) == 0 {
+            let node = self.doc.tree.node(node).ok_or(Error::InvalidReference)?;
+            let props = node.properties.slice(&self.doc.tree.properties).ok_or(Error::InvalidReference)?;
+            if let Some(PropertyValue::Expression(expr)) = props.get(offset).map(|p| p.value) {
+                let mut required = affected;
+                for (local, _, fields) in &moved.values {
+                    let bit = 1 << (*local).min(LOCALS);
+                    if affected & bit == 0 { continue; }
+                    let Some(change) = fields else { break };
+                    if change.reaches(self.doc, self.values(), expr, *local, &mut revision.remaining) { break; }
+                    required &= !bit;
+                }
+                if required == 0 { return Ok(None); }
+            }
+        }
+        Ok(Some(self.state.dependencies.find(property)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -357,6 +376,20 @@ impl Turn<'_, '_> {
         }
         self.state.properties[property].value = value;
         revision.undo.push(Undo::Property(property, known));
+        let projected = node.kind == 16 && source.key == 39
+            && !properties.iter().any(|p| p.key == 290)
+            && self.state.lists.get(&self.state.instances[at as usize].identity).is_some_and(|list| {
+                let (Value::List(old), Value::List(new)) = (known, value) else { return false };
+                if old.count != new.count { return false; }
+                let window = &list.window;
+                if window.range.len() + window.retained.len() == list.count as usize { return true; }
+                let (Ok(before), Ok(after)) = (self.values().list(old), self.values().list(new)) else { return false };
+                before.iter().zip(after).enumerate().all(|(i, (&a, &b))| {
+                    window.range.contains(&(i as u32)) || window.retained.binary_search(&(i as u32)).is_ok()
+                        || identical(self.values(), a, b, &mut revision.remaining) == Some(true)
+                })
+            });
+        if !projected { revision.layout |= crate::layout::page::resizes(node.kind, source.key); }
         if source.key != 38 && revision.changed.last() != Some(&at) {
             revision.changed.push(at);
         }
@@ -379,10 +412,10 @@ impl Turn<'_, '_> {
         scope.resize(base, Value::Null);
         let mut inner = std::borrow::Cow::Borrowed(moved);
         for offset in 0..count {
-            if let Some(consumer) = self.is_due(revision, instance.node, start, offset, inner.locals, &mut due)?
-                && let Some((_, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, Some(&scope))?
+            if let Some(consumer) = self.is_due(revision, instance.node, start, offset, &inner, &mut due)?
+                && let Some((old, new)) = self.revalue(revision, at, start + offset, node, offset, consumer, Some(&scope))?
             {
-                inner.to_mut().put(base + offset, new)?;
+                inner.to_mut().put(base + offset, new, old, self.values())?;
             }
             scope.push(self.state.properties[start + offset].value);
         }
@@ -422,7 +455,7 @@ impl Turn<'_, '_> {
         let start = instance.properties.start as usize;
         let mut follows = false;
         for offset in 0..instance.properties.count as usize {
-            let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved.locals, &mut due)? else {
+            let Some(consumer) = self.is_due(revision, instance.node, start, offset, moved, &mut due)? else {
                 continue;
             };
             let key = self.state.properties[start + offset].key;
@@ -518,7 +551,7 @@ impl Turn<'_, '_> {
             for local in base..scope.len() {
                 let known = self.state.locals[before.locals.start as usize + local];
                 if identical(self.values(), known, scope[local], &mut revision.remaining) != Some(true) {
-                    inner.to_mut().put(local, scope[local])?;
+                    inner.to_mut().put(local, scope[local], known, self.values())?;
                 }
             }
             if !inner.values.is_empty() {
@@ -563,6 +596,7 @@ impl FrameState {
             self.dependencies.sort();
         }
         if revision.splices.is_empty() && !revision.places {
+            self.paint_only = !revision.layout;
             self.changed = Some(changed);
             self.altered = None;
         } else {
@@ -670,6 +704,12 @@ impl Session<'_> {
         match result {
             Ok(Some(next_identity)) => {
                 self.next_identity = next_identity;
+                if let Some(start) = self.projected_revision.get()
+                    && revision.splices.iter().any(|s| self.frame.instances[s.owner as usize].kind == 16)
+                    && let Ok(keys) = Identities::resume(next_identity, &self.frame.instances[..before as usize], self.values(), self.identities.take())
+                {
+                    self.projected_keys.set(Some((start, keys)));
+                }
                 self.frame.accept(&mut revision, before);
             }
             _ => {

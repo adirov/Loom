@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 public protocol LoomDocumentHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var bounds: CGRect { get }
     func updateNow()
 }

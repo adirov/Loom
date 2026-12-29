@@ -32,31 +32,33 @@ extension Element {
     }
 
     package static func hostedLeaf(kind: NodeKind, style: Style, font: FontSpec, foreground: ColorRef?, size: CGSize) -> Element {
-        let element = Element(node: 0, kind: kind, scope: LocalScope.make(capacity: 0))
+        let element = Element(node: 0, kind: kind)
         element.updateStyle { $0 = style; $0.font = font; $0.foreground = foreground }
         element.place(size)
         return element
     }
 
     package static func hostedTarget(_ previous: Element?, node: Int32, props: [Prop], locals: [Value], style: Style, font: FontSpec, foreground: ColorRef?, kind: NodeKind = .textField) -> Element {
-        let field = previous ?? Element(node: node, kind: kind, scope: LocalScope.make(locals))
+        let field = previous ?? Element(node: node, kind: kind, locals: locals)
         field.updateStyle { s in
             s = style; s.font = font; s.foreground = foreground
             for prop in props {
                 switch (prop.key, prop.value) {
                 case let (.binding, .binding(slot)): s.binding = slot
+                case let (.chartRange, .binding(slot)): s.chartRangeBinding = slot
+                case let (.chartVisible, .binding(slot)): s.chartVisibleBinding = slot
                 case let (key, .action(action)): s.action(key, action)
                 default: break
                 }
             }
         }
-        if !field.scope.elementsEqual(locals) { field.scope.assign(locals) }
+        if previous != nil { field.locals = locals }
         field.styleStamp &+= 1
         return field
     }
 
     package static func pinned(_ element: Element?, node: Int32, spec: Value, frame: CGRect) -> Element {
-        let pin = element ?? Element(node: node, kind: .zstack, scope: .empty)
+        let pin = element ?? Element(node: node, kind: .zstack)
         if pin.style.rowPin != spec { pin.updateStyle { $0.rowPin = spec } }
         pin.frame = frame
         return pin
@@ -65,7 +67,7 @@ extension Element {
     package static func detached(_ rows: [LoomElementRow], vectors: [LoomVector], contentOnly: Bool) -> (element: Element, ancestors: [Element])? {
         var chain: [Element] = []
         for (index, row) in rows.enumerated() {
-            let element = Element(node: 0, kind: row.kind, scope: LocalScope.make(capacity: 0))
+            let element = Element(node: 0, kind: row.kind)
             element.updateStyle { style in
                 for (key, value) in row.properties where !(contentOnly && index == 0 && isBoxKey(key) && !(row.kind == .radialProgress && key == .background)) {
                     switch key {
@@ -102,7 +104,7 @@ extension Element {
         (needsLayout, subtreeNeedsLayout) = (false, false)
     }
 
-    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, runtime: LoomRuntime? = nil, placed: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
+    package func adoptPageFrames(_ reader: inout LoomRustReader, ancestors: Bool = false, runtime: LoomRustSession? = nil, placed: Bool = false, pose: ((Element) -> Void)? = nil) -> Bool {
         guard reader.count() == Int(node), reader.byte() == kind.rawValue,
               let flags = reader.byte(), let choice = reader.count(), let frame = reader.rect() else { return false }
         let was = (storedDirection, self.frame)
@@ -111,7 +113,6 @@ extension Element {
         if ancestors, style.disabled != (flags & 8 != 0) { updateStyle { $0.disabled = flags & 8 != 0 } }
         if hasExtendedStyle { pose?(self) }
         if ancestors { return reader.isAtEnd || parent?.adoptPageFrames(&reader, ancestors: true, pose: pose) == true }
-        if runtime != nil { rendered = true }
         if flags & 4 != 0 {
             guard let content = reader.size(), let x = reader.double(), let y = reader.double(), let lead = reader.double() else { return false }
             if placed {
@@ -154,16 +155,20 @@ extension Element {
                 gridGeometry = GridGeometry(columns: columns, cellWidth: cell, spacing: gap, rowSpacing: rowGap, width: width, cellHeight: height)
             } else { gridGeometry = nil }
             guard let base = reader.double(), let total = reader.double(), let estimate = reader.double(), let header = reader.double(),
-                  let count = reader.count(), var positions = reader.slice(8 * count), var heights = reader.slice(8 * count) else { return false }
+                  let count = reader.count(), var positions = reader.slice(8 * count), var heights = reader.slice(8 * count),
+                  let headers: [Int] = reader.items(minimum: 4, { $0.count() }) else { return false }
             if isLazy {
                 guard count == rowCount, lazyState.adoptRows(count, positions: &positions, heights: &heights) else { return false }
                 (lazyState.listBase, totalHeight, estimatedRowHeight, estimatedHeaderHeight) = (base, total, estimate, header)
+                sectionRows = headers
                 offsetsValid = true
             }
         }
         if let runtime, flags & 8 != 0 {
             if placed {
-                guard let id = reader.integer(8), let pins = reader.byte() else { return false }
+                guard let id = reader.integer(8), let pins = reader.byte(),
+                      let sticky: [Int32] = reader.items(minimum: 4, { $0.count().flatMap(Int32.init(exactly:)) }) else { return false }
+                stickyNodes = sticky
                 lazyState.pageInstance = id
                 lazyState.pinsHeaders = pins != 0
                 if pins != 0 {
@@ -181,17 +186,10 @@ extension Element {
                 guard let index = reader.count() else { return false }
                 indices.append(index)
             }
-            if isLazy {
-                let kept = Set(indices)
-                for row in children {
-                    if let index = reorderIndex(of: row), !kept.contains(index) { runtime.unrealize(self, row: index) }
-                }
-            }
             for index in indices {
-                let row = isLazy ? runtime.realize(self, row: index) : children.indices.contains(index) ? children[index] : nil
+                let row = isLazy ? (index < rowCount ? lazyRows?[index] : nil) : children.indices.contains(index) ? children[index] : nil
                 guard row?.adoptPageFrames(&reader, runtime: runtime, placed: placed) == true else { return false }
             }
-            if isLazy { storedChildren = indices.compactMap { lazyRows?[$0] } }
             return true
         }
         return children.allSatisfy { $0.adoptPageFrames(&reader, runtime: runtime, placed: placed, pose: pose) }
@@ -214,7 +212,7 @@ extension Element {
     package func adoptSlot(_ rect: CGRect, under above: Element?) { frame = rect; rendered = true; parent = above }
 
     package static func slotAncestor(_ kind: NodeKind, _ rect: CGRect, corners: Value, path: Value = .null, radius: CGFloat, clips: Bool, opacity: CGFloat = 1, hidden: Bool = false) -> Element {
-        let element = Element(node: 0, kind: kind, scope: .empty)
+        let element = Element(node: 0, kind: kind)
         element.updateStyle { ($0.hidden, $0.clip, $0.corners, $0.cornerRadius, $0.opacity, $0.mask) = (hidden, clips, corners, radius, opacity, path == .null ? .null : .record(["path": path])) }
         element.frame = rect
         return element
@@ -280,28 +278,43 @@ extension Style {
 }
 
 extension LoomRustReader {
-    package mutating func target(_ document: Document, _ node: Int, _ previous: Element?, _ inspecting: Bool) -> Element? {
+    package mutating func target(_ document: Document, _ node: Int, _ previous: Element?, _ inspecting: Bool, locals given: [Value]? = nil, recycling: ((Int, NodeKind) -> Element?)? = nil) -> Element? {
         var style = Style()
-        guard document.nodes.indices.contains(node), let locals = values(),
+        guard document.nodes.indices.contains(node), let locals = given ?? values(),
               let leaf = readLeaf(into: &style, keepsRounding: true, inspecting: inspecting, vectors: document.vectors) else { return nil }
-        let old = previous.flatMap { $0.node == node && $0.kind == leaf.kind ? $0 : nil }
+        let old = previous.flatMap { $0.node == node && $0.kind == leaf.kind ? $0 : nil } ?? recycling?(node, leaf.kind)
         return Element.hostedTarget(old, node: Int32(node), props: document.nodes[node].props, locals: locals, style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
     }
 
-    package mutating func readTree(_ document: Document, reusing prior: [Element?] = [], visit: ((Element) -> Void)? = nil, pose: ((Element) -> Void)? = nil) -> Element? {
-        var elements: [Element] = []
+    package mutating func readTree(_ document: Document, reusing prior: [Element?] = [], keepingFrames: Bool = false, keepingChildren: Bool = false, recycling: ((Int, NodeKind) -> Element?)? = nil, visit: ((Element) -> Void)? = nil, pose: ((Element) -> Void)? = nil) -> Element? {
+        var elements: [Element] = [], lists: [Value] = []
         while !self.isAtEnd {
-            guard let parent = self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count(), let kind = self.byte(),
-                  let direction = self.byte(), let choice = self.count(), let rect = self.rect(), let size = self.count(), var target = self.slice(size),
-                  let item = target.target(document, node, prior.indices.contains(elements.count) ? prior[elements.count] : nil, true), item.kind.rawValue == kind else { return nil }
-            if !prior.isEmpty {
-                item.dropLayoutChildren()
-                item.storedChildren.removeAll(keepingCapacity: true)
+            let previous = prior.indices.contains(elements.count) ? prior[elements.count] : nil
+            guard let parent = self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count() else { return nil }
+            let item: Element
+            let hidden = previous?.storedStyle.hidden
+            if node == UInt32.max {
+                guard let previous else { return nil }
+                item = previous
+            } else {
+                guard let kind = self.byte(), let direction = self.byte(), let choice = self.count(), let rect = self.rect(),
+                      let size = self.count(), var target = self.slice(size),
+                      let locals = target.treeLocals(&lists), let fresh = target.target(document, node, previous, true, locals: locals, recycling: recycling), fresh.kind.rawValue == kind else { return nil }
+                item = fresh
+                if !keepingFrames { item.adoptRustFrame(rect, direction: direction, choice: choice, rendered: true) }
+            }
+            if keepingChildren {
+                guard item === previous else { return nil }
+                if hidden != item.storedStyle.hidden { item.forgetLayoutChildren() }
+            } else {
+                if item === previous {
+                    item.dropLayoutChildren()
+                    item.storedChildren.removeAll(keepingCapacity: true)
+                }
+                if !elements.isEmpty { item.attach(to: elements[parent]) }
             }
             visit?(item)
-            item.adoptRustFrame(rect, direction: direction, choice: choice, rendered: true)
             if item.hasExtendedStyle { pose?(item) }
-            if !elements.isEmpty { item.attach(to: elements[parent]) }
             elements.append(item)
         }
         return elements.first

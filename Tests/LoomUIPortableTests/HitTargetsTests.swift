@@ -5,7 +5,7 @@ import XCTest
 
 final class HitTargetsTests: XCTestCase {
     private final class Host: LoomTextHitHost {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         var occluder: String?
         var asked = 0
 

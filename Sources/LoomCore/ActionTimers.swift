@@ -1,10 +1,10 @@
 import Foundation
 
 public extension LoomRuntimeDelegate {
-    func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+    func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
 }
 
-public extension LoomRuntime {
+public extension LoomRustSession {
     var keepsTimers: Bool { trust == .app && document.meta["keepsTimers"]?.isTruthy == true }
 
     func endTimers() {

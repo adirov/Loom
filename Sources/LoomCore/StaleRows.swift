@@ -53,7 +53,7 @@ extension Element {
     }
 }
 
-extension LoomRuntime {
+extension LoomRustSession {
     @discardableResult
     package func realizeRevealedRows() -> Bool {
         var changed = false

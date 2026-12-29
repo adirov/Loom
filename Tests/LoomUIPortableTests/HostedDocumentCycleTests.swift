@@ -103,7 +103,7 @@ final class HostedDocumentCycleTests: XCTestCase {
     }
 
     private final class Host: LoomRuntimeDelegate, TextMeasurer {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         var cycle = Cycle()
         var queued = 0
         var layouts = 0
@@ -117,9 +117,8 @@ final class HostedDocumentCycleTests: XCTestCase {
 
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: CGFloat(element.style.text.count) * 6.5, height: 10) }
         func imageSize(_ element: Element) -> CGSize { .zero }
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {}
-        func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { if cycle.schedule() { queued += 1 } }
+        func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {}
+        func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { if cycle.schedule() { queued += 1 } }
 
         func update() {
             let force = cycle.begin(force: false)

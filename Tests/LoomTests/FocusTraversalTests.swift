@@ -12,7 +12,7 @@ final class FocusTraversalTests: XCTestCase {
         return session
     }
 
-    private func order(_ runtime: LoomRuntime, keeping element: Element? = nil) -> [Element] {
+    private func order(_ runtime: LoomRustSession, keeping element: Element? = nil) -> [Element] {
         LoomFocusTraversal.order(in: runtime, keeping: element) { $0.kind == .button || $0.style.onTap != nil }
     }
 
@@ -220,9 +220,9 @@ final class FocusTraversalTests: XCTestCase {
         let runtime = session.runtime, scroll: Element = runtime.root, rows = runtime.lazyForEaches[0]
         scroll.scrollOffset.y = 600
         _ = session.layout(in: size)
-        let (header, top) = try XCTUnwrap(rows.stickyHeader(top: 600))
+        let (header, dy) = try XCTUnwrap(rows.headerPin)
         XCTAssertEqual(header, 0)
-        rows.pinnedRow = (try XCTUnwrap(runtime.realize(rows, row: header)), top - rows.rowOffsets[header])
+        rows.pinnedRow = (try XCTUnwrap(runtime.realize(rows, row: header)), dy)
         session.engine.placePage(runtime, in: size, realizedRowsOnly: true)
         var found: Element?
         scroll.forEachDescendant { if $0.style.id == "clear-0" { found = $0 } }
@@ -247,8 +247,8 @@ final class FocusTraversalTests: XCTestCase {
         on rename(i) { rows[i].title = "Renamed" }
         ScrollView { List(spacing: 0) { for r in rows key r.id { Button(r.title) { emit("open", r.id) }.frame(height: 40).id("r\\(r.id)") } } }
         """
-        func view(_ rows: [Int]) throws -> (LoomRuntime, () -> Void) {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LoomHostLayout(measurer: FixedMeasurer())
+        func view(_ rows: [Int]) throws -> (LoomRustSession, () -> Void) {
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source, trust: .app), trust: .app), engine = LoomHostLayout(measurer: FixedMeasurer())
             let layout = { [size] in
                 _ = runtime.flush()
                 engine.placePage(runtime, in: size, realizedRowsOnly: true)
@@ -258,7 +258,7 @@ final class FocusTraversalTests: XCTestCase {
             layout()
             return (runtime, layout)
         }
-        func ids(_ runtime: LoomRuntime) -> [String] { order(runtime).map { $0.style.id } }
+        func ids(_ runtime: LoomRustSession) -> [String] { order(runtime).map { $0.style.id } }
         XCTAssertEqual(ids(try view([5, 6, 7, 4, 3, 2]).0), ["r2", "r3", "r4", "r5", "r6", "r7"])
         var (runtime, layout) = try view(Array(0...4))
         var rows = try XCTUnwrap(runtime.value(of: "rows")?.asList)

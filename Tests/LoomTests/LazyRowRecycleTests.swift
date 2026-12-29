@@ -62,21 +62,21 @@ final class LazyRowRecycleTests: XCTestCase {
         for child in e.children { paint(child) }
     }
 
-    private func runtime(_ source: String, state: [String: Value] = [:], trust: LoomTrust = .app) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: trust)
+    private func runtime(_ source: String, state: [String: Value] = [:], trust: LoomTrust = .app) throws -> LoomRustSession {
+        LoomRustSession(document: try LoomCompiler.compile(source), initialState: state, trust: trust)
     }
 
-    private func realizeWindow(_ rt: LoomRuntime, _ list: Element, _ range: Range<Int>) {
+    private func realizeWindow(_ rt: LoomRustSession, _ list: Element, _ range: Range<Int>) {
         for i in range { _ = rt.realize(list, row: i) }
         _ = rt.flush()
     }
 
-    private func layout(_ rt: LoomRuntime) {
+    private func layout(_ rt: LoomRustSession) {
         let engine = LoomHostLayout(measurer: FixedMeasurer())
-        engine.placePage(rt, in: CGSize(width: 320, height: 480))
+        engine.placePage(rt, in: CGSize(width: 320, height: 480), realizedRowsOnly: true)
     }
 
-    private func freshRow(_ source: String, state: [String: Value], row: Int) throws -> (Element, LoomRuntime) {
+    private func freshRow(_ source: String, state: [String: Value], row: Int) throws -> (Element, LoomRustSession) {
         let rt = try runtime(source, state: state)
         let list = try list(rt)
         let realized = try XCTUnwrap(rt.realize(list, row: row))
@@ -266,11 +266,11 @@ final class LazyRowRecycleTests: XCTestCase {
         """)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         let first = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
-        XCTAssertTrue(first.mayPaint)
+        let background = try XCTUnwrap(first.style.background)
         rt.unrealize(list, row: 0)
         let rebound = try XCTUnwrap(rt.realize(list, row: 1)?.children.first)
-        XCTAssertTrue(rebound === first)
-        XCTAssertTrue(rebound.mayPaint)
+        XCTAssertEqual(rebound.children.first?.style.text, "b")
+        XCTAssertEqual(rebound.style.background, background)
     }
 
     func testReboundRowReadsStateDuringFlush() throws {
@@ -687,7 +687,8 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(rt.value(of: "unrelated"), .bool(false))
         rt.finishLazyRowRemovals([])
         XCTAssertEqual(rt.value(of: "unrelated"), .bool(true))
-        XCTAssertTrue(rebound === original)
+        XCTAssertNil(original.parent)
+        XCTAssertEqual(rt.rowKey(of: rebound), .int(1))
         XCTAssertTrue(rows.lazyRows?[1] === rebound)
         XCTAssertEqual(first(.textField, rebound)?.style.text, "old")
     }
@@ -927,31 +928,6 @@ final class LazyRowRecycleTests: XCTestCase {
         XCTAssertEqual(transient(recycled), transient(fresh))
     }
 
-    func testParkedPoolFollowsTheRealizedWindow() throws {
-        let source = """
-        state items = []
-        ScrollView {
-            List {
-                for it in items key it.id { Text(it.name) }
-            }
-        }
-        """
-        let items = (0..<80).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
-        let rt = try runtime(source, state: ["items": .list(items)])
-        let rows = try list(rt)
-        realizeWindow(rt, rows, 0..<20)
-        layout(rt)
-        let created = rt.stats.elements
-        for i in 0..<20 { rt.unrealize(rows, row: i) }
-        realizeWindow(rt, rows, 20..<40)
-        layout(rt)
-        XCTAssertEqual(rt.stats.elements, created)
-        for i in 20..<40 { rt.unrealize(rows, row: i) }
-        realizeWindow(rt, rows, 40..<80)
-        layout(rt)
-        XCTAssertEqual(rt.stats.elements - created, 20 * 2)
-    }
-
     func testUnrealizingAnOuterRowAlsoRetiresItsNestedGrid() throws {
         let rt = try runtime("""
         ScrollView {
@@ -974,12 +950,16 @@ final class LazyRowRecycleTests: XCTestCase {
         rt.unrealize(grid, row: 0)
         XCTAssertEqual(rt.liveElements, remaining)
         XCTAssertNil(rt.realize(grid, row: 1))
-        rt.realize(outer, row: 1)
-        XCTAssertTrue(rt.lazyForEaches.contains { $0 === grid })
+        let next = try XCTUnwrap(rt.realize(outer, row: 1))
+        XCTAssertFalse(rt.lazyForEaches.contains { $0 === grid })
         XCTAssertEqual(grid.children.count, 1)
-        rt.unrealize(grid, row: 0)
-        XCTAssertTrue(grid.children.isEmpty)
-        XCTAssertNotNil(rt.realize(grid, row: 1))
+        let attached = try XCTUnwrap(first(.forEach, next))
+        XCTAssertTrue(rt.lazyForEaches.contains { $0 === attached })
+        XCTAssertNotNil(rt.realize(attached, row: 0))
+        XCTAssertEqual(attached.children.count, 1)
+        rt.unrealize(attached, row: 0)
+        XCTAssertTrue(attached.children.isEmpty)
+        XCTAssertNotNil(rt.realize(attached, row: 1))
     }
 
     func testSameFrameRecycleKeepsRenderObjectUntilRendererDetaches() throws {
@@ -993,19 +973,22 @@ final class LazyRowRecycleTests: XCTestCase {
         let first = try XCTUnwrap(rt.realize(rows, row: 0))
         _ = rt.flush()
         paint(first)
-        let held = first.renderObject
+        let held = try XCTUnwrap(first.renderObject)
         rt.unrealize(rows, row: 0)
         let rebound = try XCTUnwrap(rt.realize(rows, row: 4))
         _ = rt.flush()
-        XCTAssertTrue(rebound === first)
-        XCTAssertTrue(rebound.renderObject === held)
+        XCTAssertNil(first.parent)
+        XCTAssertTrue(first.renderObject === held)
+        XCTAssertEqual(rt.rowKey(of: rebound), .int(4))
+        XCTAssertNil(rebound.renderObject)
         rt.unrealize(rows, row: 4)
         _ = rt.flush()
-        rebound.renderObject = nil
-        rebound.rendered = false
+        XCTAssertTrue(first.renderObject === held)
+        first.renderObject = nil
+        first.rendered = false
         let later = try XCTUnwrap(rt.realize(rows, row: 6))
         _ = rt.flush()
-        XCTAssertTrue(later === first)
+        XCTAssertEqual(rt.rowKey(of: later), .int(6))
         XCTAssertNil(later.renderObject)
     }
 
@@ -1049,9 +1032,13 @@ final class LazyRowRecycleTests: XCTestCase {
         let badged5 = try XCTUnwrap(rt.realize(rows, row: 5))
         let plain6 = try XCTUnwrap(rt.realize(rows, row: 6))
         _ = rt.flush()
-        XCTAssertTrue(header4 === header0)
-        XCTAssertTrue(badged5 === badged1)
-        XCTAssertTrue(plain6 === plain2)
+        func structure(_ element: Element) -> [NodeKind] { [element.kind] + element.children.flatMap(structure) }
+        XCTAssertEqual(structure(header4), structure(header0))
+        XCTAssertEqual(structure(badged5), structure(badged1))
+        XCTAssertEqual(structure(plain6), structure(plain2))
+        XCTAssertEqual(texts(header4), ["row-4"])
+        XCTAssertEqual(texts(badged5), ["row-5", "!"])
+        XCTAssertEqual(texts(plain6), ["row-6"])
         XCTAssertEqual(rt.liveElements, liveBefore)
     }
 }

@@ -142,7 +142,7 @@ final class LoomDeveloperSession: LoomTestScreen {
         update()
     }
 
-    var runtime: LoomRuntime { view.runtime }
+    var runtime: LoomRustSession { view.runtime }
 
     func update() {
         view.updateNow()

@@ -18,7 +18,7 @@ final class LayerOrderTests: XCTestCase {
     private var named: [String: Element] = [:]
 
     private func make(_ kind: NodeKind, _ name: String = "", _ children: [Element] = []) -> Element {
-        let e = Element(node: 0, kind: kind, scope: .empty)
+        let e = Element(node: 0, kind: kind)
         e.children = children
         e.rendered = true
         for child in children { child.parent = e }

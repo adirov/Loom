@@ -4,10 +4,11 @@ import Foundation
 final class HostWebEngine {
     static let shared = HostWebEngine()
 
-    private let lock = NSLock()
+    private let lock = NSCondition()
     private var pages: [UInt32: HostWebPage] = [:]
     private var lastPage: UInt32 = 0
     private var running = false
+    private var starting = false
     private var generation: UInt64 = 0
     var startHelper: (String) -> Bool = { helper in
         loom_webkit_start(helper) { kind, page, text in
@@ -29,10 +30,14 @@ final class HostWebEngine {
 
     func start(_ helper: String) -> Bool {
         lock.lock()
+        while starting {
+            lock.wait()
+        }
         guard !running else {
             lock.unlock()
             return true
         }
+        starting = true
         generation &+= 1
         let started = generation
         let starter = startHelper
@@ -45,7 +50,9 @@ final class HostWebEngine {
             running = false
             generation &+= 1
         }
+        starting = false
         let active = running
+        lock.broadcast()
         lock.unlock()
         return active
     }

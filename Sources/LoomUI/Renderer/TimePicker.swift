@@ -8,9 +8,10 @@ struct TimeLayout {
     private let frames: LoomTimePickerLayout?
 
     init(_ e: Element, _ type: Typesetter) {
-        let face = Face(family: Palette.system, size: 13, weight: 400), ink = Ink(0, 0, 0)
+        let face = Face(family: Palette.system, size: LoomTimePickerLayout.fontSize, weight: LoomTimePickerLayout.weight), ink = Ink(0, 0, 0)
         let digits = LoomTimeValue(e.style.markers).digits.map { type.line($0, face, ink) }, colon = type.line(":", face, ink)
-        frames = LoomTimePickerLayout(size: e.frame.size, fields: digits.map { CGSize(width: $0.size.width + 6, height: $0.size.height + 4) }, separator: colon.size)
+        let padding = LoomTimePickerLayout.padding
+        frames = LoomTimePickerLayout(size: e.frame.size, fields: digits.map { CGSize(width: $0.size.width + padding.width, height: $0.size.height + padding.height) }, separator: colon.size)
         fields = zip(digits, frames?.fields ?? []).map { ($0, $1) }
         colons = zip(digits.dropFirst(), frames?.separators ?? []).map { (colon, $1) }
     }
@@ -27,29 +28,27 @@ final class TimeEntry {
         self.element = element
         self.session = session
         sync(element)
-        state.begin(at: index)
+        _ = state.beginFocus(at: index, enabled: enabled)
     }
 
+    private var enabled: Bool { element?.style.disabled == false && element?.style.hidden == false }
     var index: Int? { state.focusedField }
 
     func sync(_ element: Element) { _ = state.show(LoomTimeValue(element.style.markers)) }
 
-    func select(_ next: Int) { _ = state.select(next) }
+    func select(_ next: Int) { if enabled { _ = state.select(next) } }
 
     func key(_ name: String, back: Bool, busy: Bool) -> LoomTimePickerState.Key {
-        let key = LoomTimePickerState.key(name, shift: back, busy: busy, enabled: element?.style.disabled == false)
-        if case let .move(right) = key { _ = state.select(state.neighbor(right: right)) }
-        return key
+        state.press(name, shift: back, busy: busy, enabled: enabled)
     }
 
     func tabsOut(_ name: String, back: Bool) -> Bool { name == "tab" && state.tabsOut(forward: !back) }
 
     func type(_ text: String, busy: Bool) -> Value? {
-        state.typeText(text, busy: busy, enabled: element?.style.disabled == false)?.value
+        state.typeText(text, busy: busy, enabled: enabled)?.value
     }
 
     func adjust(_ part: Int, _ action: Access.Action, to value: Double, busy: Bool) -> Value? {
-        let enabled = element?.style.disabled == false
         switch action {
         case .increment: return state.step(part, up: true, busy: busy, enabled: enabled)?.value
         case .decrement: return state.step(part, up: false, busy: busy, enabled: enabled)?.value
@@ -82,7 +81,7 @@ extension Painter {
             c.text(piece.block, x: Double(piece.frame.minX), y: Double(piece.frame.midY - piece.block.size.height / 2), width: Double(piece.frame.width), align: .center, tint: ink)
         }
         for (index, field) in layout.fields.enumerated() {
-            if index == active { c.fill(field.frame, Radii(4), colors.accent) }
+            if index == active { c.fill(field.frame, Radii(LoomTimePickerLayout.radius), colors.accent) }
             draw(field, index == active ? colors.selected : colors.text)
         }
         for colon in layout.colons { draw(colon, colors.separator) }

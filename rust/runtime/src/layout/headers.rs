@@ -218,6 +218,15 @@ impl PageLayout {
         Some([origin - free, (last - free).max(0.)])
     }
 
+    pub fn row_facts(&self, id: crate::identity::InstanceId, revision: u64) -> Option<&crate::session::RowFacts> {
+        if self.learned != revision { return None; }
+        Some(&self.facts.get(&id)?.facts)
+    }
+
+    pub fn header_nodes(&self, rows: u32) -> &[u32] {
+        self.facts.get(&self.identity(rows)).map_or(&[], |learned| &learned.facts.sticky_nodes)
+    }
+
     pub fn has_headers(&self, rows: u32) -> bool {
         self.facts.get(&self.identity(rows)).is_some_and(|learned| !learned.facts.sticky.is_empty())
     }

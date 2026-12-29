@@ -46,7 +46,7 @@ final class PanelLikenessTests: XCTestCase {
     }
 
     private func portable() throws -> [UInt8] {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(Self.source), trust: .app), scene = try XCTUnwrap(runtime.root)
+        let runtime = LoomTestPage(document: try LoomCompiler.compile(Self.source), trust: .app), scene = try XCTUnwrap(runtime.root)
         XCTAssertEqual(scene.kind, .scene3D)
         scene.frame = CGRect(x: 0, y: 0, width: 240, height: 160)
         scene.forEachDescendant { if $0.style.panel3d != .null { $0.frame = CGRect(x: 0, y: 0, width: 100, height: 100) } }

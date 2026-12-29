@@ -55,7 +55,7 @@ package struct LoomNotedListMoves {
         return shown
     }
 
-    private func crossfade(_ entry: Noted, in runtime: LoomRuntime, whenSeenThroughout: Bool) -> LoomListRowCrossfade? {
+    private func crossfade(_ entry: Noted, in runtime: LoomRustSession, whenSeenThroughout: Bool) -> LoomListRowCrossfade? {
         let rows = entry.row.list
         guard let (move, old) = entry.place, let (scroll, top) = rows.verticalListPlace, scroll === old,
               let index = runtime.lazyIndex(of: move.key, in: rows, hint: move.oldRow?.locals.last?.asInt),
@@ -64,11 +64,11 @@ package struct LoomNotedListMoves {
                                     visibleOrigin: travel.startsOnScreen, scrollShift: scroll.scrollOffset.y - move.oldScrollOffset)
     }
 
-    package func crossfades(in runtime: LoomRuntime, whenSeenThroughout: Bool) -> [LoomListRowCrossfade] {
+    package func crossfades(in runtime: LoomRustSession, whenSeenThroughout: Bool) -> [LoomListRowCrossfade] {
         noted.compactMap { crossfade($0, in: runtime, whenSeenThroughout: whenSeenThroughout) }
     }
 
-    func fades(in runtime: LoomRuntime) -> [LoomListFade] {
+    func fades(in runtime: LoomRustSession) -> [LoomListFade] {
         noted.compactMap { entry in
             guard let host = entry.row.list.layoutParent, let fade = crossfade(entry, in: runtime, whenSeenThroughout: false) else { return nil }
             let leaving = fade.visibleOrigin ? entry.parts.map { (element: $0.element, frame: $0.frame.offsetBy(dx: 0, dy: fade.scrollShift)) } : []
@@ -76,7 +76,7 @@ package struct LoomNotedListMoves {
         }
     }
 
-    package func entrances(in runtime: LoomRuntime) -> [(row: Element, shift: CGFloat)] {
+    package func entrances(in runtime: LoomRustSession) -> [(row: Element, shift: CGFloat)] {
         noted.compactMap { entry in
             let rows = entry.row.list
             guard !entry.isDrawn, let move = entry.place?.move, let (scroll, top) = rows.verticalListPlace,
@@ -87,7 +87,7 @@ package struct LoomNotedListMoves {
         }
     }
 
-    package func rows(in runtime: LoomRuntime) -> [Element] {
+    package func rows(in runtime: LoomRustSession) -> [Element] {
         noted.flatMap { entry in
             let (list, key) = (entry.row.list, entry.row.key)
             let stays = entry.row.row.flatMap { $0.parent === list && runtime.rowKey(of: $0) == key ? $0 : nil }

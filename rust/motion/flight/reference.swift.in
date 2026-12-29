@@ -49,7 +49,7 @@ func geometry(_ d:[Double])->[Double] {
     return result
 }
 
-let slideOwner: Element = LoomRuntime(document: Document(nodes: [Node(kind: .vstack)])).root
+let slideOwner: Element = LoomRustSession(document: Document(nodes: [Node(kind: .vstack)])).root
 let slideNames = ["slideRight", "slideLeft", "slideTop", "slideBottom", "slideRightFade", "slideLeftFade", "slideTopFade", "slideBottomFade", "slideFade", "slideBottomFadeFade"]
 func slideCheck(_ d: [Double], _ i: Int) -> [Double] {
     let name = slideNames[i % slideNames.count]

@@ -44,7 +44,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 
 ## Runtime limits
 
-`LoomRuntimeLimits` (LoomCore) bounds what a document can make the process do. A runtime below app trust that crosses a limit records it in `LoomRuntime.exceeded`; a host should then stop showing that document (and, for an override, fall back to the bundled screen). Hosts commonly add a frame-time policy of their own, such as dropping a document after 3 frames in a row over 250 ms (`LoomRuntimeLimits.longFrameMilliseconds`, `longFramesInARow`).
+`LoomRuntimeLimits` (LoomCore) bounds what a document can make the process do. A runtime below app trust that crosses a limit records it in `LoomRustSession.exceeded`; a host should then stop showing that document (and, for an override, fall back to the bundled screen). Hosts commonly add a frame-time policy of their own, such as dropping a document after 3 frames in a row over 250 ms (`LoomRuntimeLimits.longFrameMilliseconds`, `longFramesInARow`).
 
 | What | Limit |
 |---|---|
@@ -65,7 +65,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | Compiled views | 200,000 per document at every trust, checked as each component, slot and `inline for` row expands; past it the document does not compile |
 | Compile work | 10,000,000 steps per document at every trust, counted for the items that the compiler reads, copies or searches: views and their parts, expressions, types, closures, steps and results of constant calculations, and the source, elements and points of an `Svg`; past it the document does not compile |
 
-Element, layer and time limits apply below app trust. Bundled screens are bounded by the VM, value and layout limits only. A budget error stops the current turn (`LoomRuntime.lastActionError`); changes made before it stay applied.
+Element, layer and time limits apply below app trust. Bundled screens are bounded by the VM, value and layout limits only. A budget error stops the current turn (`LoomRustSession.lastActionError`); changes made before it stay applied.
 
 Async calls and timers have their own limits per trust level ([async.md](async.md#limits)): pending calls, a rate bucket, and a maximum timeout. A group charges each branch. Timeout, cancellation and runtime retirement fire the host's cancellation hooks, and a reply after cancellation cannot resume the action.
 
@@ -103,7 +103,7 @@ The Rust fuzzer in `rust/tools/src/fuzz` supports `decoder`, `compiler`, `vm`, `
 
 - Never decode `.loomb` bytes you did not produce. Compile external `.loom` source at the trust you intend; a signature or a file name does not change that.
 - Pick trust from where the input came from, not from what it claims to be. A file named like a bundled screen is still untrusted.
-- Below app trust, limits fail closed and quietly: a string stops at 1 MiB, rows past 100,000 elements are not built, expressions become `nil` after 2 s. Check `LoomRuntime.exceeded` and `lastActionError` when a document behaves oddly.
+- Below app trust, limits fail closed and quietly: a string stops at 1 MiB, rows past 100,000 elements are not built, expressions become `nil` after 2 s. Check `LoomRustSession.exceeded` and `lastActionError` when a document behaves oddly.
 - A host library is only as safe as its implementation. Validate arguments, bound your own work and honour cancellation.
 
 Independent shader texture inputs require app trust at compilation and at rendering. Each record selects exactly one host registry image, generated noise field, element ID in the same view or glyph atlas (at most 256 distinct glyphs drawn with the theme's fonts). The renderer checks dimensions and pixel budgets before allocating. A protected ancestor or descendant suppresses capture of the source. Input names do not resolve filesystem paths. The memory and GPU limits are described in [Shaders](shaders.md#independent-samples).

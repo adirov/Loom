@@ -13,11 +13,11 @@ struct LoomDocumentTokenState {
         slot = document.meta["tokensState"]?.asString
     }
 
-    mutating func read(from runtime: LoomRuntime) {
+    mutating func read(from runtime: LoomRustSession) {
         value = slot.flatMap { runtime.value(of: $0) }
     }
 
-    func isStale(in runtime: LoomRuntime) -> Bool {
+    func isStale(in runtime: LoomRustSession) -> Bool {
         guard let slot else { return false }
         return runtime.value(of: slot) != value
     }

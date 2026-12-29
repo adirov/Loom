@@ -1,33 +1,23 @@
-use crate::bounds::{Bounds, Ext, high, low, magnitude};
+use crate::bones::{Bones, BoundPart, Reaches};
+use crate::bounds::{Bounds, Ext, high, magnitude};
 use crate::clip::Clip;
 use crate::morph::{Layout, Morph, Reach};
 use loom_model_payload::{self as payload, Error, clip_key};
 use loom_scene_3d::{ModelAsset, Trust};
 use loom_terrain_particles::rig::LocalPose;
-use loom_terrain_particles::rig_math::{
-    Mat4, Vec3, dot, length, multiply, point, sub, transform, translation,
-};
+use loom_terrain_particles::rig_math::{Mat4, Vec3, dot, sub, translation};
 use loom_terrain_particles::skeleton::Skeleton;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const FARTHEST_POSITION: f32 = 1e9;
-const BOUND_SAMPLES: usize = 8;
-
-struct BoundPart {
-    joint: u16,
-    center: Vec3,
-    extent: Vec3,
-}
 
 pub struct Model<'a> {
     asset: ModelAsset<'a>,
     morphs: Vec<Option<Morph>>,
     clips: Vec<Clip>,
     clip_names: HashMap<String, usize>,
-    bind: Vec<LocalPose>,
-    inverse_bind: Vec<Mat4>,
-    bound_parts: Vec<Vec<BoundPart>>,
+    bones: Bones,
     pub(crate) layout: Layout,
     bind_bounds: Bounds,
     bounds: Bounds,
@@ -68,46 +58,27 @@ impl<'a> Model<'a> {
                 .as_ref()
                 .map_or(Bounds { lo: p, hi: p }, |reach| reach.around(i, p))
         })?;
-        let bound_parts = asset
-            .meshes
-            .iter()
-            .map(|submesh| {
-                let mut parts = Vec::new();
-                if !submesh.joints.is_empty() {
-                    let ranks = submesh.rank_bounds();
-                    for joint in 0..joints.len() {
-                        let rank = asset.skeleton().subtree(joint).start;
-                        if let Some(Some(part)) = ranks.get(rank) {
-                            let center = [
-                                (part.lo[0] + part.hi[0]) * 0.5,
-                                (part.lo[1] + part.hi[1]) * 0.5,
-                                (part.lo[2] + part.hi[2]) * 0.5,
-                            ];
-                            let extent = [
-                                (part.hi[0] - part.lo[0]) * 0.5,
-                                (part.hi[1] - part.lo[1]) * 0.5,
-                                (part.hi[2] - part.lo[2]) * 0.5,
-                            ];
-                            parts.push(BoundPart {
-                                joint: joint as u16,
-                                center,
-                                extent,
-                            });
-                        }
-                    }
+        let mut parts = Vec::new();
+        for (i, submesh) in asset.meshes.iter().enumerate() {
+            if submesh.joints.is_empty() {
+                parts.push(BoundPart::new(i, None, submesh.bounds));
+                continue;
+            }
+            let ranks = submesh.rank_bounds();
+            for joint in 0..joints.len() {
+                let rank = asset.skeleton().subtree(joint).start;
+                if let Some(&Some(bounds)) = ranks.get(rank) {
+                    parts.push(BoundPart::new(i, Some(joint), bounds));
                 }
-                parts
-            })
-            .collect();
+            }
+        }
         let bind_bounds = asset.bounds.unwrap_or(Bounds::EMPTY);
         let mut result = Self {
             asset,
             morphs: model.meshes().iter().map(Morph::new).collect(),
             clips: Vec::with_capacity(model.clips().len()),
             clip_names: HashMap::new(),
-            bind,
-            inverse_bind,
-            bound_parts,
+            bones: Bones::new(bind, inverse_bind, parts).ok_or(Error::Malformed)?,
             layout: Layout::new(model.meshes(), joints.len()),
             bind_bounds,
             bounds: bind_bounds,
@@ -168,7 +139,7 @@ impl<'a> Model<'a> {
     }
 
     pub fn bind(&self) -> &[LocalPose] {
-        &self.bind
+        self.bones.bind()
     }
 
     pub fn skeleton(&self) -> &Skeleton {
@@ -184,7 +155,7 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn subtree(&self, joint: usize) -> Range<usize> {
-        if joint < self.bind.len() {
+        if joint < self.bind().len() {
             self.skeleton().subtree(joint)
         } else {
             0..0
@@ -196,49 +167,21 @@ impl<'a> Model<'a> {
     }
 
     pub fn compose(&self, local: &[LocalPose], global: &mut [Mat4]) {
-        self.skeleton().compose(0..self.bind.len(), local, global);
+        self.skeleton().compose(0..self.bind().len(), local, global);
     }
 
     pub fn skin(&self, global: &[Mat4], skin: &mut [Mat4]) {
-        for ((skin, global), inverse) in skin.iter_mut().zip(global).zip(&self.inverse_bind) {
-            *skin = multiply(*global, *inverse);
-        }
+        self.bones.skin(global, skin);
     }
 
     pub fn posed_bounds(&self, skin: &[Mat4], hidden: impl Fn(usize) -> bool) -> Option<Bounds> {
-        if skin.len() != self.bind.len() {
-            return None;
-        }
-        let mut lo = [f32::MAX, f32::MAX, f32::MAX];
-        let mut hi = [-f32::MAX, -f32::MAX, -f32::MAX];
-        for (i, (submesh, parts)) in self.asset.meshes.iter().zip(&self.bound_parts).enumerate() {
-            if hidden(i) {
-                continue;
-            }
-            if submesh.joints.is_empty() {
-                lo = low(lo, submesh.bounds.lo);
-                hi = high(hi, submesh.bounds.hi);
-                continue;
-            }
-            for part in parts {
-                let m = skin[usize::from(part.joint)];
-                let [x, y, z] = part.center;
-                let [cx, cy, cz, _] = transform(m, [x, y, z, 1.0]);
-                let [ex, ey, ez] = part.extent;
-                let dx = m[0][0].abs() * ex + m[1][0].abs() * ey + m[2][0].abs() * ez;
-                let dy = m[0][1].abs() * ex + m[1][1].abs() * ey + m[2][1].abs() * ez;
-                let dz = m[0][2].abs() * ex + m[1][2].abs() * ey + m[2][2].abs() * ez;
-                lo = low(lo, [cx - dx, cy - dy, cz - dz]);
-                hi = high(hi, [cx + dx, cy + dy, cz + dz]);
-            }
-        }
-        (lo[0] <= hi[0]).then_some(Bounds { lo, hi })
+        self.bones.posed_bounds(skin, hidden)
     }
 
     fn animated_bounds(&self, reaches: &[Option<Reach>]) -> Bounds {
-        let count = self.bind.len();
+        let count = self.bind().len();
         let mut global = vec![[[0.0; 4]; 4]; count];
-        self.compose(&self.bind, &mut global);
+        self.compose(self.bind(), &mut global);
         let places: Vec<Vec3> = global.iter().map(|m| translation(*m)).collect();
         let mut radii = vec![-1.0_f32; count];
         let (mut least, mut most, mut card_reach) = (1.0_f32, 1.0_f32, 0.0_f32);
@@ -276,48 +219,16 @@ impl<'a> Model<'a> {
         for radius in radii.iter_mut().filter(|radius| **radius > 0.0) {
             *radius = radius.sqrt();
         }
-        let (mut bounds, mut cards) = (self.bind_bounds, self.bind_bounds);
-        let mut local = self.bind.clone();
-        for clip in &self.clips {
-            for step in 0..=BOUND_SAMPLES {
-                local.copy_from_slice(&self.bind);
-                clip.sample(
-                    clip.duration() * step as f32 / BOUND_SAMPLES as f32,
-                    &mut local,
-                );
-                self.compose(&local, &mut global);
-                for &joint in self.skeleton().order() {
-                    let m = global[joint];
-                    let radius = radii[joint];
-                    if card_reach > 0.0 {
-                        let [x, y, z] = [m[0], m[1], m[2]].map(|[x, y, z, _]| length([x, y, z]));
-                        cards.add(Bounds::around(
-                            translation(m),
-                            [x.max(y).max(z) * radius.max(0.0); 3],
-                        ));
-                    }
-                    if radius >= 0.0 {
-                        let skin = multiply(m, self.inverse_bind[joint]);
-                        let reach = std::array::from_fn(|i| {
-                            length([skin[0][i], skin[1][i], skin[2][i]]) * radius
-                        });
-                        bounds.add(Bounds::around(point(skin, places[joint]), reach));
-                    }
-                }
-            }
-        }
-        if least != 1.0 || most != 1.0 {
-            let by = |v: Vec3, k: f32| v.map(|v| v * k);
-            bounds = Bounds {
-                lo: low(by(bounds.lo, least), by(bounds.lo, most)),
-                hi: high(by(bounds.hi, least), by(bounds.hi, most)),
-            };
-        }
-        if card_reach > 0.0 {
-            let mut wider = cards;
-            wider.add(bounds.wider(card_reach));
-            bounds = wider;
-        }
-        bounds
+        self.bones.animated_bounds(
+            self.skeleton(),
+            self.clips.iter().map(|clip| (clip, clip.duration())),
+            self.bind_bounds,
+            Reaches {
+                joints: &radii,
+                card: card_reach,
+                least_weight: least,
+                most_weight: most,
+            },
+        )
     }
 }

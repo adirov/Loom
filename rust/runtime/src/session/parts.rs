@@ -32,16 +32,53 @@ struct Formula {
 pub(crate) struct KnownParts(Vec<OnceLock<Box<[Formula; TOGETHER]>>>);
 
 impl KnownParts {
-    fn read_by(program: &Program, expression: ExprId) -> Option<&PartsRead> {
+    fn read_by(program: &Program, expression: ExprId, record: bool) -> Option<&PartsRead> {
         let known = program.parts.get_or_init(|| Self((0..program.expressions.len().div_ceil(TOGETHER)).map(|_| OnceLock::new()).collect()));
         let at = expression.0 as usize;
         let formula = &known.0.get(at / TOGETHER)?.get_or_init(Default::default)[at % TOGETHER];
-        if formula.runs.load(Ordering::Relaxed) < RUNS_BEFORE_A_LOOK {
+        if !record && formula.runs.load(Ordering::Relaxed) < RUNS_BEFORE_A_LOOK {
             formula.runs.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         formula.reads.get_or_init(|| PartsRead::of(program, expression)).as_deref()
     }
+}
+
+fn callee_of_first_argument(code: &[Instruction]) -> Option<ExprId> {
+    use Instruction::*;
+    match code {
+        [Apply(body, 1), ..]
+        | [Push(_) | Local(_) | Slot(_), Apply(body, 2), ..]
+        | [Local(_) | Slot(_), Push(_), Binary(_), Apply(body, 2), ..] => Some(*body),
+        _ => None,
+    }
+}
+
+fn local_fields(
+    program: &Program, expr: ExprId, local: u8, remaining: &mut usize,
+    depth: u8, field: &mut impl FnMut(StringId) -> bool,
+) -> Option<()> {
+    let code = program.expressions.get(expr.0 as usize)?.slice(&program.instructions)?;
+    *remaining = remaining.checked_sub(code.len())?;
+    if depth >= 8 { return None; }
+    for (at, op) in code.iter().enumerate() {
+        let call = match *op {
+            Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => return None,
+            Instruction::Local(index) if index == local => match &code[at + 1..] {
+                [Instruction::Field(name), ..] => {
+                    if !field(*name) { return None; }
+                    continue;
+                }
+                rest => (callee_of_first_argument(rest)?, 0),
+            },
+            Instruction::Each(_, body, _) => (body, local),
+            _ => continue,
+        };
+        if call != (expr, local) {
+            local_fields(program, call.0, call.1, remaining, depth + 1, field)?;
+        }
+    }
+    Some(())
 }
 
 impl PartsRead {
@@ -58,14 +95,25 @@ impl PartsRead {
             }
             for (place, op) in code.iter().enumerate() {
                 match *op {
-                    Instruction::Slot(slot) => reads.push((
-                        slot,
-                        match code[place + 1..] {
+                    Instruction::Slot(slot) => {
+                        let rest = &code[place + 1..];
+                        if let Some(body) = callee_of_first_argument(rest) {
+                            let mut left = MOST_LOOKED_AT - looked_at;
+                            let start = reads.len();
+                            let known = local_fields(program, body, 0, &mut left, 0, &mut |name| {
+                                reads.push((slot, Some(Part::Field(name))));
+                                true
+                            });
+                            looked_at = MOST_LOOKED_AT - left;
+                            if known.is_some() && start != reads.len() { continue; }
+                            reads.truncate(start);
+                        }
+                        reads.push((slot, match *rest {
                             [Instruction::Field(name), ..] => Some(Part::Field(name)),
                             [Instruction::Push(Value::Int(item)), Instruction::Index, ..] => usize::try_from(item).ok().map(Part::Item),
                             _ => None,
-                        },
-                    )),
+                        }));
+                    }
                     Instruction::Apply(next, _) | Instruction::Each(_, next, _) if !functions.contains(&next) => functions.push(next),
                     Instruction::Host(..) | Instruction::Call(IMAGE_SIZE, _) => return None,
                     _ => (),
@@ -96,7 +144,7 @@ impl<'a> Changes<'a> {
     pub(super) fn new(written: &'a [SlotId], before: Before<'a>, after: &'a [Value]) -> Option<Self> {
         let changes = Self { written, before, after, parts: OnceCell::new() };
         let has_parts = |pair| matches!(pair, Some((Value::Record(_), Value::Record(_)) | (Value::List(_), Value::List(_))));
-        written.iter().any(|&slot| has_parts(changes.values_of(slot))).then_some(changes)
+        (written.len() == 1 || written.iter().any(|&slot| has_parts(changes.values_of(slot)))).then_some(changes)
     }
 
     fn values_of(&self, slot: SlotId) -> Option<(Value, Value)> {
@@ -109,9 +157,58 @@ impl<'a> Changes<'a> {
         parts[self.written.iter().position(|&written| written == slot)?].as_deref()
     }
 
+    pub(super) fn reaches_target(&self, values: Values<'_>, program: &Program, tree: &FrameState, consumer: &Consumer) -> bool {
+        if let &[slot] = self.written && let Some((old, new)) = self.values_of(slot) {
+            if values.arena.app && let Some(changed) = self.selection(values, program, tree, consumer) {
+                return changed;
+            }
+            if !matches!((old, new), (Value::Record(_), Value::Record(_)) | (Value::List(_), Value::List(_))) { return true; }
+        }
+        self.reach(values, program, consumer)
+    }
+
+    fn selection(&self, values: Values<'_>, program: &Program, tree: &FrameState, consumer: &Consumer) -> Option<bool> {
+        use Instruction::*;
+        let PropertyValue::Expression(expr) = consumer.source else { return None };
+        let code = program.expressions.get(expr.0 as usize)?.slice(&program.instructions)?;
+        let [Slot(slot), Local(local), rest @ ..] = code else { return None };
+        if self.written != [*slot] { return None; }
+        let (before, after) = self.values_of(*slot)?;
+        let scope = tree.instances.get(consumer.instance as usize)?.locals.slice(&tree.locals)?;
+        let item = *scope.get(*local as usize)?;
+        let (key, test) = match rest {
+            [Field(id), tail @ ..] if matches!(item, Value::Record(_)) => (values.lookup(item, values.string(*id).ok()?).ok()?, tail),
+            _ => (item, rest),
+        };
+        let simple = |v| matches!(v, Value::Int(_) | Value::Double(_) | Value::Bool(_) | Value::String(_) | Value::Null);
+        if !simple(key) { return None; }
+        match test {
+            [Call(11, 2)] => {
+                let Value::List(range) = after else { return None };
+                if range.count as usize > MOST_CHANGED { return None; }
+                let Value::Bool(selected) = tree.properties.get(consumer.property)?.value else { return None };
+                let plain = crate::builtins::canonical::Forms::default();
+                let forms = values.arena.forms.as_deref().unwrap_or(&plain);
+                for &choice in values.list(range).ok()? {
+                    if !simple(choice) { return None; }
+                    if forms.equal(values, choice, key).ok()? { return Some(!selected); }
+                }
+                Some(selected)
+            }
+            [Binary(5 | 6)] | [Binary(5 | 6), JumpIfFalse(_), Push(_), Jump(_), Push(_)]
+                if simple(before) && simple(after) => {
+                Some(values.equivalent(before, key).ok()? != values.equivalent(after, key).ok()?)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn reach(&self, values: Values<'_>, program: &Program, consumer: &Consumer) -> bool {
         let PropertyValue::Expression(expression) = consumer.source else { return true };
-        let Some(reads) = KnownParts::read_by(program, expression) else { return true };
+        let record = matches!(self.written, &[slot] if matches!(
+            self.values_of(slot), Some((Value::Record(old), Value::Record(new))) if old != new
+        ));
+        let Some(reads) = KnownParts::read_by(program, expression, record) else { return true };
         let mut slots = consumer.slots().iter().filter(|slot| self.written.contains(slot));
         if slots.clone().any(|&slot| reads.of_slot(slot).iter().any(|&(_, part)| part.is_none())) {
             return true;
@@ -140,13 +237,31 @@ fn is_worth(changed: &[Part], parts: usize) -> bool {
 }
 
 fn changed_parts(values: Values<'_>, before: Value, after: Value) -> Option<Vec<Part>> {
-    let mut left = MOST_COMPARED;
-    let mut is_changed = |(before, after): (&Value, &Value)| identical(values, *before, *after, &mut left) != Some(true);
+    let mut left = MOST_LOOKED_AT;
+    let mut is_changed = |(before, after): (&Value, &Value)| {
+        let mut available = left.max(MOST_COMPARED);
+        let same = identical(values, *before, *after, &mut available);
+        left = left.min(available);
+        same != Some(true)
+    };
     match (before, after) {
         (Value::Record(before), Value::Record(after)) => {
             let ((names, before), (names_after, after)) = (values.record(before).ok()?, values.record(after).ok()?);
-            if names.len() != names_after.len() || names.len() > MOST_COMPARED {
-                return None;
+            let size = names.len().max(names_after.len());
+            if size > MOST_COMPARED { return None; }
+            if names.len() != names_after.len() {
+                let mut old = HashMap::with_capacity(names.len());
+                for (&name, value) in names.iter().zip(before) {
+                    if old.insert(values.key(name).ok()?, (name, value)).is_some() { return None; }
+                }
+                let mut changed = Vec::new();
+                for (&name, value) in names_after.iter().zip(after) {
+                    if old.remove(&values.key(name).ok()?).is_none_or(|(_, prior)| is_changed((prior, value))) {
+                        changed.push(Part::Field(name));
+                    }
+                }
+                changed.extend(old.into_values().map(|(name, _)| Part::Field(name)));
+                return is_worth(&changed, size).then_some(changed);
             }
             let changed = names.iter().zip(before.iter().zip(after)).filter(|(_, pair)| is_changed(*pair));
             let changed: Vec<_> = changed.map(|(&name, _)| Part::Field(name)).take(MOST_CHANGED + 1).collect();
@@ -162,6 +277,24 @@ fn changed_parts(values: Values<'_>, before: Value, after: Value) -> Option<Vec<
             is_worth(&changed, before.len()).then_some(changed)
         }
         _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct LocalChange(Vec<Part>);
+
+impl LocalChange {
+    pub(super) fn between(values: Values<'_>, old: Value, new: Value) -> Option<Self> {
+        if !matches!((old, new), (Value::Record(_), Value::Record(_))) { return None; }
+        changed_parts(values, old, new).map(Self)
+    }
+
+    pub(super) fn reaches(
+        &self, doc: &Document<'_>, values: Values<'_>, expr: ExprId, local: u8, remaining: &mut usize,
+    ) -> bool {
+        local_fields(&doc.program, expr, local, remaining, 0, &mut |name| {
+            !touches(values, &self.0, Part::Field(name))
+        }).is_none()
     }
 }
 
@@ -329,6 +462,26 @@ mod tests {
                 assert_eq!(shown(&narrow), shown(&whole), "seed {seed}");
             }
         }
+    }
+
+    #[test]
+    fn field_reads_follow_arguments_and_captures_but_stop_at_whole_uses() {
+        let slot = SlotId(0);
+        let field = StringId(1);
+        let mut program = Program::default();
+        let mut add = |code: Vec<Instruction>| {
+            let id = ExprId(program.expressions.len() as u32);
+            program.expressions.push(TableRange { start: program.instructions.len() as u32, count: code.len() as u32 });
+            program.instructions.extend(code);
+            id
+        };
+        let read = add(vec![Local(0), Field(field)]);
+        let capture = add(vec![Push(Value::Null), Each(0, read, 1)]);
+        let call = add(vec![Slot(slot), Push(Value::Int(2)), Apply(capture, 2)]);
+        let whole = add(vec![Local(0), Field(field), Local(0), Binary(5)]);
+        let either = add(vec![Slot(slot), Apply(whole, 1)]);
+        assert_eq!(PartsRead::of(&program, call).unwrap().of_slot(slot), &[(slot, Some(Part::Field(field)))]);
+        assert!(PartsRead::of(&program, either).is_none());
     }
 
     #[test]

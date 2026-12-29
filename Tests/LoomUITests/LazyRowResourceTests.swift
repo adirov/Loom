@@ -165,12 +165,12 @@ final class LazyRowResourceTests: XCTestCase {
         let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 80),
                             trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: probe.registry)
         view.renderMargins = (create: 0, keep: 0)
-        installHeightHint(view.runtime)
+        installHeightHint(view)
         return view
     }
 
-    private func installHeightHint(_ runtime: LoomRuntime) {
-        runtime.rowHeightHint = { _, item in
+    private func installHeightHint(_ view: LoomView) {
+        view.rowHeightHint = { _, item in
             guard case let .record(raw) = item, let height = raw["h"]?.asInt else { return nil }
             return CGFloat(height)
         }
@@ -818,10 +818,10 @@ final class LazyRowResourceTests: XCTestCase {
             XCTAssertEqual(replacementList.rowCount, 600)
             replacementView.replaceTheme(replacementView.theme)
             XCTAssertTrue(replacementList.children.isEmpty)
-            XCTAssertEqual(replacementList.rowHeights[541], 0)
-            self.installHeightHint(replacementView.runtime)
+            XCTAssertEqual(replacementList.rowHeights.dropFirst(541).first, 0)
+            self.installHeightHint(replacementView)
             XCTAssertTrue(probe.bind(replacementView, list: replacementList))
-            XCTAssertEqual(replacementList.rowHeights[541], 86)
+            XCTAssertEqual(replacementList.rowHeights.dropFirst(541).first, 86)
             XCTAssertTrue(replacementList.children.isEmpty)
             rebound = true
         })
@@ -833,9 +833,10 @@ final class LazyRowResourceTests: XCTestCase {
         XCTAssertNotEqual(oldLifetime, newLifetime)
         assertDrawn(view, payload: try XCTUnwrap(probe.current[newLifetime]))
         let replacementList = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertNil(replacementList.lazyRows?[541])
-        XCTAssertEqual(replacementList.rowOffsets[541], 34_060)
-        XCTAssertEqual(replacementList.rowHeights[541], 86)
+        let slots = replacementList.lazyRows ?? []
+        XCTAssertTrue(slots.indices.contains(541) && slots[541] == nil, "Expected an unrealized slot at row 541")
+        XCTAssertEqual(replacementList.rowOffsets.dropFirst(541).first, 34_060)
+        XCTAssertEqual(replacementList.rowHeights.dropFirst(541).first, 86)
         XCTAssertTrue(view.textSystem.requiresMainThreadHostText)
 
         let admissions = probe.realized
@@ -884,7 +885,7 @@ final class LazyRowResourceTests: XCTestCase {
     func testViewTeardownDetachesPendingAndLiveRowsWithoutKeepingTheOwner() throws {
         let probe = Probe()
         weak var weakView: LoomView?
-        weak var weakRuntime: LoomRuntime?
+        weak var weakRuntime: LoomListPublisher?
         try autoreleasepool {
             let (_, view, list) = try boundView(probe)
             weakView = view

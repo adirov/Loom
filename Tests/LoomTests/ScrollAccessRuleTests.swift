@@ -4,7 +4,7 @@ import XCTest
 
 final class ScrollAccessRuleTests: XCTestCase {
     private func area(_ kind: NodeKind, frame: CGSize = CGSize(width: 300, height: 200), content: CGSize, offset: CGPoint = .zero) -> Element {
-        let e = Element(node: 0, kind: kind, scope: .empty)
+        let e = Element(node: 0, kind: kind)
         e.frame = CGRect(origin: .zero, size: frame)
         e.contentSize = content
         e.scrollOffset = offset

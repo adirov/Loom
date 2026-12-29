@@ -15,7 +15,7 @@ impl TimeValue {
         }
     }
 
-    fn set(mut self, index: usize, value: i64) -> Self {
+    pub fn set(mut self, index: usize, value: i64) -> Self {
         match index {
             0 => self.hours = value,
             1 => self.minutes = value,
@@ -452,6 +452,14 @@ impl TimePicker {
         }
         enabled
     }
+    pub fn press(&mut self, key: TimeKey) -> TimeKey {
+        match key {
+            TimeKey::Digit(digit) if self.type_digit(digit, false, true).is_none() => TimeKey::Ignore,
+            TimeKey::Move(right) if !self.select(self.neighbor(right)) => TimeKey::Ignore,
+            _ => key,
+        }
+    }
+
     pub fn type_text(
         &mut self,
         text: &str,
@@ -498,12 +506,14 @@ pub struct TimeLayout {
 impl TimeLayout {
     pub const FONT_SIZE: f32 = 13.;
     pub const FONT_WEIGHT: f32 = 400.;
+    pub const FIELD_PADDING: Point = Point { x: 6., y: 4. };
+    pub const FOCUS_RADIUS: f64 = 4.;
 
     pub fn measured<E>(time: TimeValue, size: Point, mut line: impl FnMut(&str) -> Result<Size, E>) -> Result<Self, E> {
         let mut fields = Vec::with_capacity(3);
         for digits in time.digits() {
             let text = line(&digits)?;
-            fields.push(Point { x: text.width.ceil() + 6., y: text.height + 4. });
+            fields.push(Point { x: text.width.ceil() + Self::FIELD_PADDING.x, y: text.height + Self::FIELD_PADDING.y });
         }
         let colon = line(":")?;
         let mut layout = Self::default();
@@ -511,41 +521,52 @@ impl TimeLayout {
         Ok(layout)
     }
 
-    pub fn update(&mut self, size: Point, fields: &[Point], separator: Point) -> bool {
-        self.fields.clear();
-        let [hours, minutes, seconds @ ..] = fields else {
-            self.separators = [Frame::default(); 2];
-            return false;
-        };
-        let frame = |s: Point, x: f64| Frame {
+    pub fn arrange(
+        size: Point,
+        minutes: f64,
+        seconds: bool,
+        separator: Point,
+    ) -> (impl Fn(usize, Point) -> Frame, [Frame; 2]) {
+        let frame = move |s: Point, x: f64| Frame {
             x,
             y: ((size.y - s.y) / 2.).round(),
             width: s.x,
             height: s.y,
         };
-        let x = if seconds.is_empty() {
-            size.x - minutes.x - 30.
+        let x = if seconds {
+            ((size.x - minutes) / 2.).round()
         } else {
-            ((size.x - minutes.x) / 2.).round()
+            size.x - minutes - 30.
         };
-        self.fields
-            .push(frame(*hours, x - hours.x - separator.x - 5.));
-        self.fields.push(frame(*minutes, x));
-        self.fields.extend(
-            seconds
-                .iter()
-                .map(|&s| frame(s, x + minutes.x + separator.x + 5.)),
-        );
-        self.separators = [
-            frame(separator, x - separator.x - 2.),
-            frame(separator, x + minutes.x + 3.),
-        ];
+        let field = move |index, s: Point| {
+            let left = match index {
+                0 => x - s.x - separator.x - 5.,
+                1 => x,
+                _ => x + minutes + separator.x + 5.,
+            };
+            frame(s, left)
+        };
+        (field, [frame(separator, x - separator.x - 2.), frame(separator, x + minutes + 3.)])
+    }
+
+    pub fn update(&mut self, size: Point, fields: &[Point], separator: Point) -> bool {
+        self.fields.clear();
+        let [_, minutes, seconds @ ..] = fields else {
+            self.separators = [Frame::default(); 2];
+            return false;
+        };
+        let (place, separators) = Self::arrange(size, minutes.x, !seconds.is_empty(), separator);
+        self.fields.extend(fields.iter().enumerate().map(|(i, &s)| place(i, s)));
+        self.separators = separators;
         true
     }
+
+    pub fn contains(f: Frame, p: Point) -> bool {
+        p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height
+    }
+
     pub fn field(&self, p: Point) -> Option<usize> {
-        self.fields
-            .iter()
-            .position(|f| p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height)
+        self.fields.iter().position(|&f| Self::contains(f, p))
     }
 }
 impl ColorGeometry {

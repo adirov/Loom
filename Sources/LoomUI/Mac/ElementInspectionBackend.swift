@@ -14,7 +14,7 @@ final class LoomViewInspection: ElementInspectionHost {
 
     init(_ view: LoomView) { self.view = view }
 
-    var runtime: LoomRuntime { view.runtime }
+    var runtime: LoomRustSession { view.runtime }
     var bounds: CGRect { view.bounds }
     var activeElement: Element? { view.activeElement }
     var pressed: Element? { view.pressed }

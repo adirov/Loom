@@ -59,7 +59,7 @@ pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
 
-fn is_inherited(key: u16) -> bool {
+pub(super) fn is_inherited(key: u16) -> bool {
     matches!(key, 18 | 24 | 25 | 26 | 53 | 107 | 108 | 172 | 256)
 }
 

@@ -3999,10 +3999,12 @@ extern "C" fn loom_particle_fade(
 }
 
 use crate::pose::{
-    self, LoomJointKey, LoomJointTrack, LoomPoseJoint, LoomPoseSample,
+    self, LoomJointKey, LoomJointTrack, LoomPoseBounds, LoomPoseBox, LoomPoseJoint, LoomPoseReach,
+    LoomPoseSample,
 };
+use loom_terrain_particles::rig_math::Mat4;
 
-numbers!(LoomJointTrack LoomJointKey LoomPoseJoint LoomPoseSample [u8; 4]);
+numbers!(LoomJointTrack LoomJointKey LoomPoseBounds LoomPoseBox LoomPoseJoint LoomPoseSample Mat4 [u8; 4]);
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_pose_clip(
@@ -4041,12 +4043,16 @@ extern "C" fn loom_pose_set(
     count: usize,
     clips: *const u64,
     length: usize,
+    boxes: *const LoomPoseBox,
+    box_count: usize,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(joints, count, |joints| {
-            lend(clips, length, |clips| match (joints, clips) {
-                (Some(joints), Some(clips)) => pose::set(joints, clips),
-                _ => REFUSED_ANSWER,
+            lend(clips, length, |clips| {
+                lend(boxes, box_count, |boxes| match (joints, clips, boxes) {
+                    (Some(joints), Some(clips), Some(boxes)) => pose::set(joints, clips, boxes),
+                    _ => REFUSED_ANSWER,
+                })
             })
         })
     })
@@ -4067,7 +4073,120 @@ extern "C" fn loom_pose_evaluate(
         (snapshot, saved),
         (no_input(), 0),
         (output, length),
-        |samples, snapshot, _, out| pose::evaluate(id, samples, snapshot, out),
+        |samples, snapshot, _, out| pose::evaluate(id, samples, snapshot, out, None),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_frame(
+    id: u64,
+    samples: *const LoomPoseSample,
+    count: usize,
+    snapshot: *const LoomRigPose,
+    saved: usize,
+    output: *mut LoomRigPose,
+    globals: *mut Mat4,
+    skins: *mut Mat4,
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        if [globals, skins].iter().any(|&matrices| {
+            overlaps(samples, count, matrices, length)
+                || overlaps(snapshot, saved, matrices, length)
+                || overlaps(output, length, matrices, length)
+        }) || overlaps(globals, length, skins, length)
+        {
+            return REFUSED;
+        }
+        change(
+            (samples, count),
+            (snapshot, saved),
+            (no_input(), 0),
+            (output, length),
+            |samples, snapshot, _, out| {
+                lend_written(globals, length, |globals| {
+                    lend_written(skins, length, |skins| {
+                        let matrices = globals.zip(skins);
+                        matrices.is_some() && pose::evaluate(id, samples, snapshot, out, matrices)
+                    })
+                })
+            },
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_compose(
+    id: u64,
+    local: *const LoomRigPose,
+    globals: *mut Mat4,
+    length: usize,
+) -> u32 {
+    change(
+        (local, length),
+        (no_input(), 0),
+        (no_input(), 0),
+        (globals, length),
+        |local, _, _, globals| pose::compose(id, local, globals),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_skin(
+    id: u64,
+    globals: *const Mat4,
+    skins: *mut Mat4,
+    length: usize,
+) -> u32 {
+    change(
+        (globals, length),
+        (no_input(), 0),
+        (no_input(), 0),
+        (skins, length),
+        |globals, _, _, skins| pose::skin(id, globals, skins),
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_bounds(
+    id: u64,
+    skins: *const Mat4,
+    count: usize,
+    hidden: *const u8,
+    submeshes: usize,
+    output: *mut LoomPoseBounds,
+) -> u32 {
+    fill_from_two(
+        (skins, count),
+        (hidden, submeshes),
+        (output, 1),
+        |skins, hidden, out| {
+            pose::bounds(id, skins, hidden)
+                .map(|bounds| out[0] = bounds)
+                .is_some()
+        },
+    )
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_pose_animated_bounds(
+    id: u64,
+    durations: *const f32,
+    clips: usize,
+    radii: *const f32,
+    joints: usize,
+    reach: LoomPoseReach,
+    output: *mut LoomPoseBounds,
+) -> u32 {
+    fill_from_two(
+        (durations, clips),
+        (radii, joints),
+        (output, 1),
+        |durations, radii, out| {
+            pose::animated_bounds(id, durations, radii, reach)
+                .map(|bounds| out[0] = bounds)
+                .is_some()
+        },
     )
 }
 
@@ -4283,6 +4402,11 @@ extern "C" fn loom_shader_metal(id: u64, name: *const u8, count: usize) -> LoomB
 #[unsafe(no_mangle)]
 extern "C" fn loom_shader_wgsl(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || shader::source(id, None))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_words(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::words(id))
 }
 
 #[unsafe(no_mangle)]
@@ -9643,10 +9767,19 @@ use crate::time_picker::{self, ClockFields, PickerEdit};
 use loom_runtime::controls::pickers;
 
 control_calls! {
+    fn loom_time_metrics() -> time_picker::Metrics = Default::default(), time_picker::metrics();
+    fn loom_time_frames(size:LoomVectorPoint,colon:LoomVectorPoint,hours:LoomVectorPoint,minutes:LoomVectorPoint,seconds:LoomVectorPoint,has_seconds:bool) -> time_picker::Frames = Default::default(),
+        time_picker::frames(size,colon,[hours,minutes,seconds],has_seconds);
+    fn loom_time_contains(field:ControlRect,x:f64,y:f64) -> bool = false, time_picker::contains(field,x,y);
+    fn loom_time_setting(time:ClockFields,field:isize,value:i64) -> ClockFields = time, pickers::TimeValue::from(time).set(field as usize,value).into();
     fn loom_time_limit(field:isize) -> isize = 0, pickers::TimeValue::limit(field as usize) as isize;
     fn loom_time_key(code:u16,shift:bool,busy:bool,enabled:bool) -> i8 = -4, time_picker::key(pickers::time_key(code,shift,busy,enabled));
     fn loom_time_key_name(name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> i8 = -4,
         shown_string(name,count,|s| Some(time_picker::key(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or(-4);
+    fn loom_time_press(state:PickerEdit,code:u16,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
+        state.press(pickers::time_key(code,shift,busy,enabled));
+    fn loom_time_press_name(state:PickerEdit,name:*const u8,count:usize,shift:bool,busy:bool,enabled:bool) -> time_picker::Press = state.ignored(),
+        shown_string(name,count,|s| Some(state.press(pickers::time_key_name(s,shift,busy,enabled)))).unwrap_or_else(|| state.ignored());
     fn loom_time_begin(state:PickerEdit,field:isize,enabled:bool) -> PickerEdit = state.rejected(),
         state.begin(field, enabled);
     fn loom_time_end(state:PickerEdit) -> PickerEdit = state.rejected(), state.update(|p| { p.end(); true });
@@ -9719,4 +9852,29 @@ extern "C" fn loom_editor_selection(initial_start: usize, initial_length: usize,
             EditorSelection { start: chosen.range.start, end: chosen.range.end, update_typing: chosen.update_typing }
         })
     })
+}
+
+use crate::counter_roll as roll;
+
+numbers!(roll::Part roll::Glyph roll::Action);
+
+control_calls! {
+    fn loom_counter_slide(old:f64, next:f64, widest:f64) -> f64 = 0.,
+        loom_motion::counter_roll::slide(old, next, widest).unwrap_or_default();
+    fn loom_counter_change(id:u64, parts:*const roll::Part, count:usize, text:*const u8, length:usize, split:usize, old:roll::Line, next:roll::Line, reversed:bool, time:f64) -> roll::State = roll::State::EMPTY,
+        lend(parts, count, |parts| lend(text, length, |bytes| {
+            roll::change(id, parts?, bytes?, split, old, next, reversed, time)
+        })).unwrap_or(roll::State::EMPTY);
+    fn loom_counter_glyphs(id:u64, time:f64, glyphs:*mut roll::Glyph, count:usize, text:*mut u8, length:usize) -> usize = 0, {
+        if overlaps(glyphs, count, text, length) { return 0; }
+        lend_written(glyphs, count, |output| lend_written(text, length, |bytes| {
+            Some(roll::glyphs(id, time, output?, bytes?))
+        })).unwrap_or_default()
+    };
+    fn loom_counter_plan(parts:*const roll::Part, count:usize, text:*const u8, length:usize, old:usize, leaving:usize, animated:bool, reversed:bool, steps:*mut roll::Action, capacity:usize) -> roll::Summary = roll::Summary::default(), {
+        if overlaps(parts, count, steps, capacity) || overlaps(text, length, steps, capacity) { return roll::Summary::default(); }
+        lend(parts, count, |parts| lend(text, length, |bytes| lend_mut(steps, capacity, |output| {
+            roll::plan(parts?, bytes?, old, leaving, animated, reversed, output?)
+        }))).unwrap_or_default()
+    };
 }

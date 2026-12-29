@@ -43,17 +43,6 @@ extension Element {
 
     public var pinnedViews: [Element] { pinnedRow.map { stickyViews(in: $0.row) } ?? [] }
 
-    func headerSpan(at index: Int) -> (lead: CGFloat, end: CGFloat) {
-        let whole: (lead: CGFloat, end: CGFloat) = (0, headerHeight(at: index))
-        guard LoomRowGeometry.measured(rowHeights[index]), let rows = lazyRows, index < rows.count, let row = rows[index] else { return whole }
-        let views = stickyViews(in: row)
-        guard let header = views.first, header !== row, let first = row.layoutChildren.first else { return whole }
-        let top = first.frame.minY - (first.style.margin?.top ?? 0)
-        let end = views.reduce(top) { max($0, $1.frame.maxY + ($1.style.margin?.bottom ?? 0)) } - top
-        guard end > 0, end <= whole.end else { return whole }
-        return (max(0, header.frame.minY - (header.style.margin?.top ?? 0) - top), end)
-    }
-
     func shift(of child: Element, by pin: (Element) -> (row: Element, dy: CGFloat)?) -> CGFloat? {
         var loop = self, row = child
         while loop.kind != .forEach {

@@ -4,7 +4,7 @@ import LoomCompiler
 
 @_spi(LoomDesktop) public protocol LoomTestScreen: AnyObject {
     var test: LoomTestState { get }
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     func update()
     func settle()
     func element(_ id: String) -> Element?
@@ -55,7 +55,7 @@ import LoomCompiler
         return CGSize(width: dimension("width", scenario.width, fallback: 400), height: dimension("height", scenario.height, fallback: 700))
     }
 
-    public func installClocks(on runtime: LoomRuntime) {
+    public func installClocks(on runtime: LoomRustSession) {
         runtime.developerTimerClock = { [weak self] kind, seconds, fire in
             self?.mocks.scheduleTimer(kind, seconds: seconds, fire: fire)
         }
@@ -68,12 +68,12 @@ import LoomCompiler
     public static let inspectTokens = 8000
     public static let queryTokens = 2000
 
-    public static func disableTimers(on runtime: LoomRuntime) {
+    public static func disableTimers(on runtime: LoomRustSession) {
         runtime.developerTimerClock = { _, _, _ in nil }
         runtime.developerAwaitClock = { _, _ in nil }
     }
 
-    public func disableTimers(on runtime: LoomRuntime) {
+    public func disableTimers(on runtime: LoomRustSession) {
         Self.disableTimers(on: runtime)
     }
 

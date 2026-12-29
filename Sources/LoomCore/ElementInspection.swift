@@ -2,7 +2,7 @@ import Foundation
 import LoomGeometry
 
 public struct LoomElementInspector {
-    public let runtime: LoomRuntime
+    public let runtime: LoomRustSession
     public let bounds: CGRect
     public let activeElement: Element?
     public let pressed: Element?
@@ -13,7 +13,7 @@ public struct LoomElementInspector {
     public let inspectionText: (Style, CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
 
     public init(
-        runtime: LoomRuntime,
+        runtime: LoomRustSession,
         bounds: CGRect,
         activeElement: Element? = nil,
         pressed: Element? = nil,
@@ -165,7 +165,7 @@ public struct LoomElementInspector {
 
 @MainActor
 public protocol ElementInspectionHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var bounds: CGRect { get }
     var activeElement: Element? { get }
     var pressed: Element? { get }

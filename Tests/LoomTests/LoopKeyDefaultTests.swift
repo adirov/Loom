@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCore
 
 final class LoopKeyDefaultTests: XCTestCase {
-    private func loop(_ runtime: LoomRuntime) -> Element? {
+    private func loop(_ runtime: LoomRustSession) -> Element? {
         var found: Element?
         runtime.root.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
         return found

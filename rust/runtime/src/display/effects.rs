@@ -277,7 +277,7 @@ impl ExtraEffects {
             || self.shader.is_some()
             || self.emitter.is_some()
             || self.dust.is_some()
-            || self.glass.is_some()
+            || self.glass.as_deref().is_some_and(|glass| !glass.baked || glass.lens || glass.force_blur)
             || self.glass_group.is_some()
             || self.physics.is_some()
             || self.camera.is_some()

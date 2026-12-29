@@ -3,13 +3,13 @@ import Foundation
 package final class LoomLazyAppearanceCoordinator {
     package static let maximumFlushPasses = 4
 
-    package weak var runtime: LoomRuntime?
+    package weak var runtime: LoomRustSession?
     package let enabled: Bool
     package lazy var appearances = LoomAppearanceTracker()
     package var flushing = false
     package var scheduled = false
 
-    package init(runtime: LoomRuntime) {
+    package init(runtime: LoomRustSession) {
         self.runtime = runtime
         enabled = runtime.document.hasAppearanceHandlers
     }

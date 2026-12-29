@@ -6,11 +6,13 @@ final class RelayoutFuzzTests: XCTestCase {
     final class Measurer: TextMeasurer {
         var calls = 0
         var lineBreakQueries = 0
+        var measuredText: ((String) -> Void)?
         /// The width each text was last laid out at, like the text box LoomUI keeps on the element.
         var laidOut: [ObjectIdentifier: CGFloat] = [:]
 
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
             calls += 1
+            measuredText?(element.style.text)
             laidOut[ObjectIdentifier(element)] = maxWidth
             return Measurer.measure(element, maxWidth)
         }
@@ -320,7 +322,7 @@ final class RelayoutFuzzTests: XCTestCase {
     }
 
     static func fresh(_ document: Document, _ state: [String: Value], _ size: CGSize) -> Shot {
-        let runtime = LoomRuntime(document: document, initialState: state)
+        let runtime = LoomRustSession(document: document, initialState: state)
         LoomHostLayout(measurer: Measurer()).placePage(runtime, in: size)
         var out = Shot()
         shot(runtime.root, &out)
@@ -340,7 +342,7 @@ final class RelayoutFuzzTests: XCTestCase {
         guard let document = try? LoomCompiler.compile(text) else { return Outcome(compiled: false) }
         let names = names()
         var state: [String: Value] = [:]
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         for name in names { state[name] = runtime.value(of: name) }
         let measurer = Measurer()
         let engine = LoomHostLayout(measurer: measurer)
@@ -399,7 +401,7 @@ final class RelayoutFuzzTests: XCTestCase {
             var gen = Generator(state: 0xe8a3_3ad1_024c_137b &+ UInt64(seed) &* 0x9e37_79b9_7f4a_7c15)
             let source = Self.source(Self.tree(seed: UInt64(seed)))
             let document = try LoomCompiler.compile(source)
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let measurer = Measurer()
             let engine = LoomHostLayout(measurer: measurer)
             for step in 0..<32 {
@@ -425,7 +427,7 @@ final class RelayoutFuzzTests: XCTestCase {
             "HStack { Text(\"one two\"); Text(\"three\") }.padding(4)",
             "VStack { HStack { Text(\"one\"); Text(\"two\") }; Text(\"three\") }"
         ] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source))
             let engine = LoomHostLayout(measurer: Measurer())
             func measure(_ width: CGFloat) -> CGSize {
                 engine.measurePage(runtime, CGSize(width: width, height: 800))
@@ -447,7 +449,7 @@ final class RelayoutFuzzTests: XCTestCase {
         for modifier in ["", ".frame(width: 200)", ".frame(maxWidth: 200)", ".frame(maxWidth: .infinity)",
                          ".frame(width: \"50%\")", ".margin(4)"] {
             let document = try LoomCompiler.compile("Text(\"short\")" + modifier)
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let measurer = Measurer()
             let engine = LoomHostLayout(measurer: measurer)
             let proposal = CGSize(width: 400, height: 500)
@@ -486,7 +488,7 @@ final class RelayoutFuzzTests: XCTestCase {
     func testWrappedAndTruncatedTextsDoNotCertifyTheirParents() throws {
         for limit in [1, 2, 0] {
             let source = "VStack { Text(\"one two three four five six\").lineLimit(\(limit)) }"
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source))
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source))
             let engine = LoomHostLayout(measurer: Measurer())
             let size = engine.measurePage(runtime, CGSize(width: 88, height: 800))
             XCTAssertLessThan(size.width, 88)
@@ -543,7 +545,7 @@ final class RelayoutFuzzTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc)
+        let runtime = LoomRustSession(document: doc)
         let engine = LoomHostLayout(measurer: Measurer())
         let size = CGSize(width: 320, height: 800)
         for width in [size.width, 150, size.width] {

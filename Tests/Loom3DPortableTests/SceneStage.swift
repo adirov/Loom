@@ -169,21 +169,8 @@ extension LoomTestPage {
     }
 
     func scene3D(_ width: CGFloat, _ height: CGFloat? = nil) throws -> Element {
-        try sceneRoot.scene3D(width, height)
-    }
-}
-
-extension LoomRuntime {
-    func scene3D(_ width: CGFloat) throws -> Element {
-        _ = flush()
-        return try root.scene3D(width, nil)
-    }
-}
-
-private extension Element {
-    func scene3D(_ width: CGFloat, _ height: CGFloat?) throws -> Element {
         var found: Element?
-        forEachInSubtree { if $0.kind == .scene3D { found = $0 } }
+        sceneRoot.forEachInSubtree { if $0.kind == .scene3D { found = $0 } }
         let scene = try XCTUnwrap(found)
         scene.frame = CGRect(x: 0, y: 0, width: width, height: height ?? width)
         return scene

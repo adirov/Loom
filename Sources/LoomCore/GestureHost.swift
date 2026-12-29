@@ -4,18 +4,18 @@ public struct LoomGestureTarget {
     public weak var element: Element?
     private let anchor: LoomLazyAnchor?
 
-    public init(_ element: Element, in runtime: LoomRuntime) {
+    public init(_ element: Element, in runtime: LoomRustSession) {
         self.element = element
         anchor = LoomLazyAnchor.capture(for: element, in: runtime)
     }
 
-    public mutating func current(in runtime: LoomRuntime) -> Element? {
+    public mutating func current(in runtime: LoomRustSession) -> Element? {
         if let anchor { element = anchor.resolve(current: element, in: runtime) }
         return element
     }
 
     @discardableResult
-    public mutating func follow(in runtime: LoomRuntime) -> Element? {
+    public mutating func follow(in runtime: LoomRustSession) -> Element? {
         if anchor != nil { return current(in: runtime) }
         return element.flatMap { LoomLazyAnchor.isAttached($0, in: runtime) ? $0 : nil }
     }
@@ -61,7 +61,7 @@ package protocol LoomInputPage: AnyObject {
 
 package protocol LoomGestureHost: AnyObject {
     var inputPage: LoomInputPage? { get }
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var gestures: LoomGestureState { get set }
     var dragThreshold: CGFloat { get }
     var heldModifiers: LoomModifierFlags { get }

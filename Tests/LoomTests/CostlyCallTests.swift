@@ -31,7 +31,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
         try LoomCompiler.compile(source, libraries: libraries)
     }
 
-    private func text(_ runtime: LoomRuntime, _ handler: String, _ arguments: [Value] = []) throws -> String {
+    private func text(_ runtime: LoomRustSession, _ handler: String, _ arguments: [Value] = []) throws -> String {
         runtime.set("out", .null)
         XCTAssertTrue(runtime.handle(handler, arguments))
         return try XCTUnwrap(runtime.value(of: "out")?.asString)
@@ -45,10 +45,10 @@ final class CostlyCallTests: DocumentCacheTestCase {
         let document = try document()
         let values: [Value] = [.int(1), .double(1), .bool(true), .int(0), .double(0), .double(-0.0), .bool(false), .null, .double(.nan), .double(.infinity), .int(.max), .double(0.1), .string("1"), .string("é"), .string("e\u{301}"), .list([.int(1)])]
         LoomDocumentCache.isEnabled = false
-        let plain = LoomRuntime(document: document, trust: .app)
+        let plain = LoomRustSession(document: document, trust: .app)
         let expected = try values.map { try text(plain, "show", [$0]) }
         LoomDocumentCache.isEnabled = true
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         for _ in 0..<3 {
             for (value, expected) in zip(values, expected) {
                 XCTAssertEqual(Array(try text(runtime, "show", [value]).utf8), Array(expected.utf8), "\(value)")
@@ -57,7 +57,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
     }
 
     func testAnotherBranchIsNotTakenForTheCall() throws {
-        let runtime = LoomRuntime(document: try document(), trust: .app)
+        let runtime = LoomRustSession(document: try document(), trust: .app)
         let shown = try text(runtime, "choose", [.int(2)])
         for _ in 0..<3 {
             _ = runtime.handle("toggle")
@@ -69,7 +69,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
 
     func testAChangedLanguageLocaleAndStateReachTheText() throws {
         let words = Words()
-        let runtime = LoomRuntime(document: try document("""
+        let runtime = LoomRustSession(document: try document("""
         state out = ""
         state n = 1
         func named(i) = join(map(range(1500), k => l10n("Word") + str(k * i)), " ")
@@ -106,7 +106,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
             return .string(answer)
         }
         let words = Words()
-        let runtime = LoomRuntime(document: try document("""
+        let runtime = LoomRustSession(document: try document("""
         import names
         state out = ""
         func inside(i) = join(map(range(1500), k => names.of(k) + str(k * i)), " ")
@@ -167,8 +167,8 @@ final class CostlyCallTests: DocumentCacheTestCase {
         VStack { Text("views") }
         """, libraries: known[0])
         let views = [
-            LoomRuntime(document: document, environment: here, initialState: ["scale": .int(2)], libraries: known[0], trust: .app),
-            LoomRuntime(document: document, environment: there, initialState: ["scale": .int(6)], libraries: known[1], trust: .app),
+            LoomRustSession(document: document, environment: here, initialState: ["scale": .int(2)], libraries: known[0], trust: .app),
+            LoomRustSession(document: document, environment: there, initialState: ["scale": .int(6)], libraries: known[1], trust: .app),
         ]
         let expected: [[(handler: String, arguments: [Value], start: String)]] = [
             [("name", [.int(2)], "one0 one2 "), ("number", [.int(2)], "1,000 1,002 "), ("host", [.int(2)], "a0 a2 "), ("argument", [.int(2)], "0 3 6 "), ("word", [], "0 3 6 "), ("slot", [], "0 2 4 ")],
@@ -199,7 +199,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
         func run(_ enabled: Bool) throws -> [String] {
             LoomDocumentCache.purge()
             LoomDocumentCache.isEnabled = enabled
-            let runtime = LoomRuntime(document: document, trust: .app)
+            let runtime = LoomRustSession(document: document, trust: .app)
             var seen: [String] = []
             for round in 0..<60 {
                 XCTAssertTrue(runtime.handle("draw", [.int(round % 3 + 1)]))
@@ -230,7 +230,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
     }
 
     func testAFailedCallIsNotKept() throws {
-        let runtime = LoomRuntime(document: try document("""
+        let runtime = LoomRustSession(document: try document("""
         state out = ""
         func deep(n) = n <= 0 ? "" : deep(n - 1) + "x"
         func endless(i) = join(map(range(3000), k => join(map(range(3000), j => str(j * k * i)), "")), "")
@@ -258,7 +258,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
         func shown(_ enabled: Bool) -> [String] {
             LoomDocumentCache.purge()
             LoomDocumentCache.isEnabled = enabled
-            let runtime = LoomRuntime(document: document, trust: .app)
+            let runtime = LoomRustSession(document: document, trust: .app)
             return (0..<40).flatMap { step -> [String] in
                 XCTAssertTrue(runtime.handle("draw", [.int(step % 4)]))
                 _ = runtime.flush()
@@ -272,7 +272,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
 
     func testTheMemoryIsLimited() throws {
         let document = try document()
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = LoomRustSession(document: document, trust: .app)
         _ = try text(runtime, "draw", [.int(1), .int(1500)])
         let before = LoomDocumentCache.statistics.bytes
         for i in 2...200 {
@@ -291,7 +291,7 @@ final class CostlyCallTests: DocumentCacheTestCase {
         let lock = NSLock()
         var wrong: [String] = []
         DispatchQueue.concurrentPerform(iterations: 8) { thread in
-            let runtime = LoomRuntime(document: document, trust: .app)
+            let runtime = LoomRustSession(document: document, trust: .app)
             for step in 0..<96 {
                 let i = (step * 5 + thread) % 24
                 let done = runtime.handle(step % 2 == 0 ? "draw" : "again", [.int(i), .int(1500)])

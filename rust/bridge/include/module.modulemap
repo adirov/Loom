@@ -5,6 +5,7 @@ module CLoomBridge {
     header "loom_charts.h"
     header "loom_color_picker.h"
     header "loom_compiler.h"
+    header "loom_counter_roll.h"
     header "loom_grid_path.h"
     header "loom_nav_grid.h"
     header "loom_language_server.h"

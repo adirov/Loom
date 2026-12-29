@@ -16,6 +16,7 @@ mod calls;
 pub(crate) use calls::Calls;
 #[cfg(test)]
 mod calls_tests;
+mod concat;
 mod fast;
 pub(crate) use fast::{ExprPlan, try_eval};
 #[cfg(test)]
@@ -689,17 +690,8 @@ impl Machine<'_, '_> {
                         } else {
                             list
                         }
-                    } else if let Some(text) = builtins::join(self.values(), args, "")? {
-                        let extra = text.len() >> 5;
-                        if extra <= left {
-                            left -= extra;
-                        } else {
-                            slice = self.budget.step_slow(slice - left, extra)?;
-                            left = slice;
-                        }
-                        self.arena.string(text)?
                     } else {
-                        Value::Null
+                        self.concat(start, &mut slice, &mut left)?
                     };
                     self.stack.truncate(start);
                     value

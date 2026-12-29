@@ -9,6 +9,7 @@ mod time_picker;
 mod charts;
 mod color_picker;
 mod compiler;
+mod counter_roll;
 mod editor_history;
 mod grid_path;
 mod language_server;

@@ -82,7 +82,7 @@ struct Entry {
 }
 
 struct State {
-    manager: Option<ZxdgOutputManagerV1>,
+    manager: Option<(u32, ZxdgOutputManagerV1)>,
     entries: Vec<Entry>,
     published: Arc<Mutex<Vec<Named>>>,
     changes: Changes,
@@ -105,7 +105,7 @@ impl State {
     }
 
     fn describe(&mut self, queue: &QueueHandle<Self>) {
-        let Some(manager) = &self.manager else { return };
+        let Some((_, manager)) = &self.manager else { return };
         for entry in self.entries.iter_mut().filter(|e| e.extra.is_none()) {
             entry.extra = Some(manager.get_xdg_output(&entry.output, queue, entry.global));
         }
@@ -126,11 +126,18 @@ impl Dispatch<WlRegistry, ()> for State {
                     let output = registry.bind(name, version.min(4), queue, name);
                     state.entries.push(Entry { global: name, output, extra: None, description: Description::default(), committed: None });
                 } else if interface == ZxdgOutputManagerV1::interface().name {
-                    state.manager = Some(registry.bind(name, version.min(3), queue, ()));
+                    if let Some((_, old)) = state.manager.take() {
+                        old.destroy();
+                    }
+                    state.manager = Some((name, registry.bind(name, version.min(3), queue, ())));
                 }
                 state.describe(queue);
             }
             wl_registry::Event::GlobalRemove { name } => {
+                if let Some((_, manager)) = state.manager.take_if(|(id, _)| *id == name) {
+                    manager.destroy();
+                    return;
+                }
                 let Some(index) = state.entries.iter().position(|e| e.global == name) else { return };
                 let entry = state.entries.remove(index);
                 if let Some(extra) = entry.extra {
@@ -210,7 +217,7 @@ pub fn connect(changes: Changes) -> Option<Outputs> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Connection, Description, Dispatch, State, WEnum, WlOutput, WlRegistry,
+        Connection, Description, Dispatch, Proxy, State, WEnum, WlOutput, WlRegistry,
         ZxdgOutputV1, wl_output, wl_registry, zxdg_output_v1,
     };
     use std::{os::unix::net::UnixStream, sync::Arc};
@@ -280,6 +287,48 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         assert_eq!(snapshot[0].1.bounds.width, 2048.);
         assert!(updates.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_removed_or_replaced_output_manager_is_dropped() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue();
+        let handle = queue.handle();
+        let registry = connection.display().get_registry(&handle, ());
+        let (changes, _updates) = futures::channel::mpsc::unbounded();
+        let mut state = State { manager: None, entries: Vec::new(), published: Arc::default(), changes };
+        let registry_event = |state: &mut State, event| {
+            <State as Dispatch<WlRegistry, ()>>::event(state, &registry, event, &(), &connection, &handle);
+        };
+
+        registry_event(&mut state, wl_registry::Event::Global { name: 1, interface: "zxdg_output_manager_v1".into(), version: 3 });
+        let (first_id, first_manager) = state.manager.as_ref().cloned().unwrap();
+        assert_eq!(first_id, 1);
+        assert!(first_manager.is_alive());
+        registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 1 });
+        assert!(state.manager.is_none());
+        assert!(!first_manager.is_alive());
+
+        registry_event(&mut state, wl_registry::Event::Global { name: 4, interface: "wl_output".into(), version: 4 });
+        assert!(state.entries.iter().find(|entry| entry.global == 4).unwrap().extra.is_none());
+
+        registry_event(&mut state, wl_registry::Event::Global { name: 5, interface: "zxdg_output_manager_v1".into(), version: 3 });
+        let (second_id, second_manager) = state.manager.as_ref().cloned().unwrap();
+        assert_eq!(second_id, 5);
+        assert!(second_manager.is_alive());
+        registry_event(&mut state, wl_registry::Event::Global { name: 6, interface: "zxdg_output_manager_v1".into(), version: 3 });
+        let (third_id, third_manager) = state.manager.as_ref().cloned().unwrap();
+        assert_eq!(third_id, 6);
+        assert!(!second_manager.is_alive());
+        assert!(third_manager.is_alive());
+        registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 1 });
+        assert_eq!(state.manager.as_ref().map(|(id, _)| *id), Some(6));
+        registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 5 });
+        assert_eq!(state.manager.as_ref().map(|(id, _)| *id), Some(6));
+        registry_event(&mut state, wl_registry::Event::GlobalRemove { name: 6 });
+        assert!(state.manager.is_none());
+        assert!(!third_manager.is_alive());
     }
 
     fn described(mode: (i32, i32), logical: Option<(i32, i32)>, scale: i32, sideways: bool) -> (f64, f64, f64) {

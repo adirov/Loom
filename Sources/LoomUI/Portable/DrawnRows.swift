@@ -62,7 +62,7 @@ struct LoomDrawnRows {
         guard let slots = rows.lazyRows else { return false }
         if let pinned = rows.pinnedRow?.row, !isDrawn(pinned) { return false }
         let pad = rows.layoutParent?.style.padding.top ?? 0
-        guard let (i, _) = rows.stickyHeader(top: visible.minY - pad + rows.stickyTopInset) else { return true }
+        guard let (i, _) = rows.headerPin else { return true }
         guard i >= 0, i < slots.count, let row = slots[i], isDrawn(row) else { return false }
         return true
     }
@@ -83,7 +83,7 @@ struct LoomDrawnRows {
         let inner = visible.offsetBy(dx: -list.frame.minX, dy: -list.frame.minY)
         for rows in list.children where rows.isLazy {
             guard rows.rowOffsets.count == rows.rowCount else { return true }
-            if rows.stickyRows != nil || rows.pinnedRow != nil || rows.touched { return true }
+            if rows.hasPinnedHeaders || rows.pinnedRow != nil || rows.touched { return true }
             let keep = Self.range(of: rows, in: inner, margin: keepMargin)
             let create = Self.range(of: rows, in: inner, margin: createMargin)
             let sure = rows.createdRange
@@ -164,7 +164,7 @@ struct LoomDrawnRows {
     }
 
     static func canMove(_ rows: Element, in viewport: CGRect, skipsGrids: Bool) -> Bool {
-        let sticks = rows.stickyRows != nil || rows.pinnedRow != nil
+        let sticks = rows.hasPinnedHeaders || rows.pinnedRow != nil
         if !skipsGrids, rows.isLazyGrid || sticks { return false }
         return !sticks || stickyHeaderIsDrawn(rows, in: viewport)
     }

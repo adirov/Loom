@@ -4,13 +4,13 @@ import XCTest
 
 final class TextActionAndQuoteRulesTests: XCTestCase {
     func testTextActionHandlerAndIdentity() throws {
-        let root = Element(node: 0, kind: .vstack, scope: .empty)
+        let root = Element(node: 0, kind: .vstack)
         root.updateStyle { $0.onTextAction = 9 }
-        let mid = Element(node: 1, kind: .vstack, scope: .empty)
+        let mid = Element(node: 1, kind: .vstack)
         mid.parent = root
-        let leaf = Element(node: 2, kind: .text, scope: .empty)
+        let leaf = Element(node: 2, kind: .text)
         leaf.parent = mid
-        let other = Element(node: 3, kind: .text, scope: .empty)
+        let other = Element(node: 3, kind: .text)
 
         let found = try XCTUnwrap(LoomTextActionRules.handler(of: leaf))
         XCTAssertTrue(found.owner === root)

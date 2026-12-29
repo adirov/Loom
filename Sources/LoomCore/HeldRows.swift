@@ -7,7 +7,7 @@ package struct LoomHeldRow: Equatable {
 
     package init(key: Value, offset: CGFloat) { (self.key, self.offset) = (key, offset) }
 
-    package func place(in scroll: Element, of runtime: LoomRuntime) -> (index: Int, target: CGFloat?)? {
+    package func place(in scroll: Element, of runtime: LoomRustSession) -> (index: Int, target: CGFloat?)? {
         for rows in runtime.lazyForEaches {
             guard let (owner, top) = rows.verticalListPlace, owner === scroll, let found = runtime.lazyIndex(of: key, in: rows, hint: index), rows.rowOffsets.indices.contains(found), found < rows.rowCount else { continue }
             let target = min(max(0, top + rows.rowOffsets[found] - offset), scroll.maxScrollOffset)
@@ -16,10 +16,10 @@ package struct LoomHeldRow: Equatable {
         return nil
     }
 
-    package func settledOffset(in scroll: Element, of runtime: LoomRuntime) -> CGFloat? {
+    package func settledOffset(in scroll: Element, of runtime: LoomRustSession) -> CGFloat? {
         for rows in runtime.lazyForEaches {
             guard let (owner, top) = rows.verticalListPlace, owner === scroll, let index, index >= 0, index < rows.rowCount,
-                  let row = rows.lazyRows?[index], runtime.rowKey(of: row) == key, index < rows.rowOffsets.count else { continue }
+                  rows.lazyRows?[index] != nil, runtime.lazyIndex(of: key, in: rows, hint: index) == index, index < rows.rowOffsets.count else { continue }
             let settled = top + rows.rowOffsets[index] - scroll.scrollOffset.y
             return abs(settled - offset) > 0.01 ? settled : nil
         }

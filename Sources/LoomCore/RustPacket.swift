@@ -298,6 +298,21 @@ package struct LoomRustReader {
         return String(bytes: bytes[at ..< at + count], encoding: .utf8)
     }
 
+    mutating func treeLocals(_ lists: inout [Value]) -> [Value]? {
+        items { reader in
+            guard reader.at < reader.end else { return nil }
+            let tag = reader.bytes[reader.at]
+            if tag == 255 {
+                reader.at += 1
+                guard let index = reader.count(), lists.indices.contains(index) else { return nil }
+                return lists[index]
+            }
+            guard let value = reader.value() else { return nil }
+            if tag == 6 { lists.append(value) }
+            return value
+        }
+    }
+
     package mutating func values(depth: Int = 0) -> [Value]? { items { $0.value(depth: depth) } }
     package mutating func value(depth: Int = 0) -> Value? {
         guard depth <= 64, let tag = byte() else { return nil }

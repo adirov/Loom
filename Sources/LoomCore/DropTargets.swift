@@ -80,7 +80,7 @@ public final class LoomDropSession {
     }
 
     @discardableResult
-    public func move(over element: Element?, in runtime: LoomRuntime) -> Bool {
+    public func move(over element: Element?, in runtime: LoomRustSession) -> Bool {
         let (left, entered) = targets.move(to: LoomDropTargets.chain(from: element, kinds: contents.kinds))
         guard !left.isEmpty || !entered.isEmpty else { return false }
         let content = contents.hoverArguments(revealed: runtime.trust >= .app)
@@ -93,7 +93,7 @@ public final class LoomDropSession {
         return true
     }
 
-    public func hover(in runtime: @autoclosure () -> LoomRuntime, over element: () -> Element?, relayout: () -> Void) -> Bool {
+    public func hover(in runtime: @autoclosure () -> LoomRustSession, over element: () -> Element?, relayout: () -> Void) -> Bool {
         guard contents.kinds != 0 else { return false }
         if move(over: element(), in: runtime()) {
             relayout()
@@ -102,7 +102,7 @@ public final class LoomDropSession {
         return isTaken
     }
 
-    public func drop(on element: Element?, in runtime: LoomRuntime) -> Bool {
+    public func drop(on element: Element?, in runtime: LoomRustSession) -> Bool {
         guard let element, lands(on: element), let action = element.style.onDrop else { return false }
         runtime.perform(action: action, on: element, arguments: contents.dropArguments)
         return true

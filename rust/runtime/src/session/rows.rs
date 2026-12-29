@@ -116,8 +116,9 @@ pub(super) struct List {
     pub(super) is_edited_in_place: bool,
 }
 
-impl Turn<'_, '_> {
+impl<'a> Turn<'a, '_> {
     fn in_list(&self, id: u32) -> bool {
+        if self.hosts.environment.as_ref().is_some_and(|env| env.eager_rows) { return false; }
         let mut parent = self.state.instances[id as usize].parent;
         while let Some(p) = parent {
             let ancestor = &self.state.instances[p as usize];
@@ -169,8 +170,7 @@ impl Turn<'_, '_> {
             .slice(&self.doc.tree.properties)
             .ok_or(Error::InvalidReference)?;
         match props.iter().find(|p| p.key == 40).map(|p| p.value) {
-            Some(PropertyValue::Expression(expr)) => self.eval(expr, scope),
-            Some(PropertyValue::Constant(value)) => Ok(value),
+            Some(key @ (PropertyValue::Expression(_) | PropertyValue::Constant(_))) => self.item_key(node.locals, key, item, scope),
             _ => Ok(item),
         }
     }
@@ -203,7 +203,7 @@ impl Turn<'_, '_> {
         let mut waiting = self.ids.waiting(parent, id);
         let mut waits = |turn: &mut Self, waiting: &mut Waiting, row: u32| -> Result<bool> {
             turn.state.reads.clear();
-            let key = turn.row(node, items, row, &mut scope)?;
+            let key = turn.displayed_row(parent, node, items, row, &mut scope)?;
             turn.state.dependencies.require_rebuild(&turn.state.reads);
             Ok(waiting.claims(&turn.ids, key, turn.values()))
         };
@@ -364,6 +364,25 @@ impl Turn<'_, '_> {
         built
     }
 
+    fn refresh_keys(&self, node: Node) -> Option<&'a FrameState> {
+        use crate::document::Instruction;
+        let old = self.before.filter(|old| old.refreshing)?;
+        let props = node.properties.slice(&self.doc.tree.properties)?;
+        let property = |key| props.iter().find(|p| p.key == key).map(|p| p.value);
+        match property(39)? {
+            PropertyValue::Binding(_) => (),
+            PropertyValue::Expression(id) if matches!(kept_rows::Uses::code(self.doc, id).ok()?, [Instruction::Slot(_)]) => (),
+            _ => return None,
+        }
+        let PropertyValue::Expression(id) = property(40)? else { return None };
+        let code = kept_rows::Uses::code(self.doc, id).ok()?;
+        code.iter().all(|op| match op {
+            Instruction::Local(at) => *at == node.locals,
+            Instruction::Push(_) | Instruction::Field(_) | Instruction::Concat(_) => true,
+            _ => false,
+        }).then_some(old.frame)
+    }
+
     pub(super) fn add_rows(
         &mut self,
         list: u32,
@@ -378,9 +397,21 @@ impl Turn<'_, '_> {
             .children
             .slice(&self.doc.tree.children)
             .ok_or(Error::InvalidReference)?;
+        let parent = self.state.instances[list as usize].identity;
+        let old = self.refresh_keys(node);
         for i in rows {
             self.state.reads.clear();
-            let key = self.row(node, items, i, scope)?;
+            let key = if let Some(frame) = old
+                && let Some(row) = self.ids.upcoming().and_then(|at| frame.instances.get(at))
+                && row.node == index && row.row_index == Some(i)
+                && row.parent.is_some_and(|at| frame.instances[at as usize].identity == parent)
+                && let Some(key) = row.row_key
+            {
+                self.place(node, items, i, scope)?;
+                self.import_old(key)?
+            } else {
+                self.displayed_row(parent, node, items, i, scope)?
+            };
             self.state.dependencies.require_rebuild(&self.state.reads);
             let row = self.add(index, 19, Some(list), scope, Some((i, key)))?;
             if self.hosts.leased_lists.contains(&index.0) {
@@ -391,14 +422,18 @@ impl Turn<'_, '_> {
             if self.keep_row(row, scope)? {
                 continue;
             }
+            let before = self.state.evaluations;
             if let Some((_, patched)) = self.patched.as_ref()
                 && self.ids.found_origin() != Some(patched.old_start as usize)
             {
                 self.build_patched_row_children(index, node, row, i, children, scope, depth)?;
-                continue;
+            } else {
+                for &child in children {
+                    self.build(child, Some(row), scope, depth + 1)?;
+                }
             }
-            for &child in children {
-                self.build(child, Some(row), scope, depth + 1)?;
+            if before != self.state.evaluations {
+                self.state.row_updates = self.state.row_updates.wrapping_add(1);
             }
         }
         Ok(())

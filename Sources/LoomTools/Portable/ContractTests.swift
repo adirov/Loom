@@ -4,13 +4,13 @@ import LoomCompiler
 @_spi(LoomTools) import LoomUI
 
 public struct LoomContractHost {
-    public let runtime: LoomRuntime
+    public let runtime: LoomRustSession
     public let update: () -> Void
     let elements: () -> [Element]
     public let setOnEmit: (((String, [Value]) -> Void)?) -> Void
 
     public init(
-        runtime: LoomRuntime,
+        runtime: LoomRustSession,
         update: @escaping () -> Void,
         elements: (() -> [Element])? = nil,
         setOnEmit: @escaping (((String, [Value]) -> Void)?) -> Void

@@ -1,7 +1,7 @@
 import LoomCore
 
 enum LoomLazyAppearanceScheduling {
-    static func activeCoordinator(for runtime: LoomRuntime, cached: inout LoomLazyAppearanceCoordinator?) -> LoomLazyAppearanceCoordinator? {
+    static func activeCoordinator(for runtime: LoomRustSession, cached: inout LoomLazyAppearanceCoordinator?) -> LoomLazyAppearanceCoordinator? {
         if cached?.runtime !== runtime {
             cached = LoomLazyAppearanceCoordinator(runtime: runtime)
         }

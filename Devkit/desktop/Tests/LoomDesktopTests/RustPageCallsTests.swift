@@ -6,11 +6,10 @@ import XCTest
 
 class RustPageTestCase: DesktopTextTestCase {
     let window = TestRenderWindow()
-    private var reference = 0
+    private var reference = HostedFrames()
     func recorded<T: Decodable>(_ file: String) throws -> T {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("CheckScreens/\(file).json")
-        defer { reference += 1 }
-        return try XCTUnwrap(JSONDecoder().decode([String: [T]].self, from: Data(contentsOf: url))[name]?.dropFirst(reference).first)
+        return try reference.next(name, in: JSONDecoder().decode([String: [T]].self, from: Data(contentsOf: url)))
     }
     func play(_ source: String, inRust: Bool, _ steps: [(Screen) -> Void], step: Double = 1.0 / 60, prepare: (Screen) -> Void = { _ in }, inside: (Screen) throws -> Screen = { $0 }, staysInRust: Bool = true, look: @escaping (Screen) -> Void) throws -> Data {
         let previous = (RustHostedPage.isOn, GlassHost.capturing)

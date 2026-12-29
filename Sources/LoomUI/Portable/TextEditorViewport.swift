@@ -33,7 +33,10 @@ extension LoomTextEditor {
 
     func clampScrollOffset() {
         guard bounceTimer == nil else { return }
-        setScrollOffset(min(max(0, scrollOffset), maximumScrollOffset))
+        let target = loomRustControls
+            ? CGFloat(loom_scroll_clamped(scrollOffset, maximumScrollOffset))
+            : min(max(0, scrollOffset), maximumScrollOffset)
+        setScrollOffset(target)
     }
 
     public func revealCaret() {
@@ -92,7 +95,14 @@ extension LoomTextEditor {
     }
 
     func bounceBack() {
-        let target = min(max(0, scrollOffset), maximumScrollOffset)
+        let target: CGFloat
+        if loomRustControls {
+            let recovered = loom_wheel_release(scrollOffset, maximumScrollOffset, 0)
+            guard recovered.isFinite else { return }
+            target = CGFloat(recovered)
+        } else {
+            target = min(max(0, scrollOffset), maximumScrollOffset)
+        }
         guard target != scrollOffset else { return }
         stopBounce()
         let from = scrollOffset

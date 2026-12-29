@@ -22,7 +22,7 @@ public final class LoomRecordingTrace<Scroll> {
     public let seconds: Int
     public let live: Bool
     private let clock: () -> Double
-    private weak var runtime: LoomRuntime?
+    private weak var runtime: LoomRustSession?
     private var pending = [Value]()
     private var pendingBytes = 0
     private var storage = 0
@@ -45,7 +45,7 @@ public final class LoomRecordingTrace<Scroll> {
         self.clock = clock
     }
 
-    public func attach(to runtime: LoomRuntime) throws {
+    public func attach(to runtime: LoomRustSession) throws {
         guard runtime.traceInput == nil, runtime.secretSlots.isEmpty else {
             throw LoomToolError("Cannot record a secure or already recorded view")
         }
@@ -63,7 +63,7 @@ public final class LoomRecordingTrace<Scroll> {
         }
     }
 
-    public func isAttached(to candidate: LoomRuntime) -> Bool {
+    public func isAttached(to candidate: LoomRustSession) -> Bool {
         runtime === candidate
     }
 

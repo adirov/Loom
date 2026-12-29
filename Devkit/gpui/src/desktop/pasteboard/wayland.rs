@@ -169,7 +169,7 @@ macro_rules! data_control {
                     selection.own = (!contents.is_empty()).then(|| {
                         let formats: Vec<_> = contents.iter().map(|(format, _)| format.clone()).collect();
                         let source = self.manager.create_data_source(&self.queue, contents);
-                        formats.into_iter().chain([OWN.clone()]).for_each(|format| source.offer(format));
+                        [OWN.clone()].into_iter().chain(formats).for_each(|format| source.offer(format));
                         source
                     });
                     self.device.set_selection(selection.own.as_ref());
@@ -282,11 +282,95 @@ mod tests {
         ext::connect(&connection, Changes(changed)).unwrap().formats()
     }
 
+    fn read_text(bytes: &[u8]) -> String {
+        let len = u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as usize;
+        String::from_utf8(bytes[4..4 + len - 1].to_vec()).unwrap()
+    }
+
+    fn echo_compositor(mut client: UnixStream, done: std::sync::mpsc::Sender<Vec<String>>) {
+        let (mut registry, mut binds, mut manager, mut device, mut source) = (0, 0, 0, 0, 0);
+        let mut offered = Vec::new();
+        let mut header = [0; 8];
+        while client.read_exact(&mut header).is_ok() {
+            let [object, code] = [0, 4].map(|at| u32::from_ne_bytes(header[at..at + 4].try_into().unwrap()));
+            let mut body = vec![0; (code >> 16) as usize - 8];
+            client.read_exact(&mut body).unwrap();
+            let created = || u32::from_ne_bytes(body[..4].try_into().unwrap());
+            let answer = match (object, code & 0xffff) {
+                (1, 0) => event(created(), 0, &0u32.to_ne_bytes()),
+                (1, 1) => {
+                    registry = created();
+                    let global = |name: u32, interface| event(registry, 0, &[&name.to_ne_bytes()[..], &text(interface), &1u32.to_ne_bytes()].concat());
+                    [global(1, "wl_seat"), global(2, "ext_data_control_manager_v1")].concat()
+                }
+                (object, 0) if object == registry => {
+                    binds += 1;
+                    Vec::new()
+                }
+                (object, 1) if binds == 2 && device == 0 => {
+                    manager = object;
+                    device = created();
+                    Vec::new()
+                }
+                (object, 0) if object == manager && manager != 0 => {
+                    source = created();
+                    offered.clear();
+                    Vec::new()
+                }
+                (object, 0) if object == source && source != 0 => {
+                    offered.push(read_text(&body));
+                    Vec::new()
+                }
+                (object, 0) if object == device && device != 0 => {
+                    let offer = DEVICE_OFFER.to_ne_bytes();
+                    let formats = offered.iter().flat_map(|format| event(DEVICE_OFFER, 0, &text(format)));
+                    [event(device, 0, &offer), formats.collect(), event(device, 1, &offer), event(source, 1, &[])].concat()
+                }
+                (object, 1) if object == source && source != 0 => {
+                    let _ = done.send(offered);
+                    return;
+                }
+                _ => Vec::new(),
+            };
+            if client.write_all(&answer).is_err() {
+                return;
+            }
+        }
+    }
+
     #[test]
     fn a_copy_from_another_loom_program_is_seen() {
         assert_eq!(found(["text/plain"]), ["text/plain"]);
         assert!(found(["text/plain", OWN.as_str()]).is_empty());
         let other = ["text/plain", "application/x-loom-pasteboard"];
         assert_eq!(found(other), other);
+    }
+
+    #[test]
+    fn own_marker_survives_more_than_format_limit_offers() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+            mpsc,
+        };
+        use std::time::Duration;
+        static PUBLISHED: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn changed(_: char_p::Raw) {
+            PUBLISHED.fetch_add(1, Ordering::SeqCst);
+        }
+        PUBLISHED.store(0, Ordering::SeqCst);
+        let (client, server) = UnixStream::pair().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || echo_compositor(server, done_tx));
+        let connection = wayland_client::Connection::from_socket(client).unwrap();
+        let clipboard = ext::connect(&connection, Changes(changed)).unwrap();
+        let payload: Arc<[u8]> = Arc::from(&b"x"[..]);
+        let contents: Vec<_> = (0..260).map(|i| (format!("application/x-loom-test-{i}"), Arc::clone(&payload))).collect();
+        assert!(clipboard.offer(contents));
+        let offered = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(offered.len(), 261);
+        assert!(clipboard.formats().is_empty());
+        assert_eq!(PUBLISHED.load(Ordering::SeqCst), 0);
+        assert_eq!(offered.first().map(String::as_str), Some(OWN.as_str()));
     }
 }

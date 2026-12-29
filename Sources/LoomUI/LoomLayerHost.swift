@@ -9,7 +9,7 @@ extension LoomLayerHost: LoomHitWalkHost {
 
 public final class LoomLayerHost: LoomRuntimeDelegate {
     public let layer: LoomLayerHostRootLayer
-    public let runtime: LoomRuntime
+    public let runtime: LoomRustSession
     public var textSystem: TextSystem { pipeline.textSystem }
     public var layoutEngine: LoomHostLayout { pipeline.layoutEngine }
     public var onEmit: ((String, [Value]) -> Void)?
@@ -43,9 +43,9 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
                                     hostTextRegistry: hostTextRegistry, fractionalFrames: false, scale: scale ?? LoomMainScreen.scale ?? 2,
                                     pagers: false)
         self.pipeline = pipeline
-        runtime = LoomRuntime(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
+        runtime = LoomRustSession(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
                               imageSizes: { [weak textSystem = pipeline.textSystem] name in textSystem?.naturalImageSize(name) },
-                              openSession: { LoomRustSession($0, text: pipeline.textSystem) })
+                              text: pipeline.textSystem)
         let renderer = pipeline.renderer
         renderer.pagers = runtime.hasPagers
         LoomAccessibilityDisplay.adopt(runtime)
@@ -144,10 +144,10 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     @discardableResult
     public func click(at point: CGPoint) -> Bool { hosted.click(at: point) }
-    public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }
-    public func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+    public func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) { onEmit?(name, args) }
+    public func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
 
-    public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { if cycle.schedule() { updateLater() } }
+    public func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { if cycle.schedule() { updateLater() } }
     private func updateLater(force: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.cycle.isScheduled else { return }
@@ -203,7 +203,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: size, contentFrame: content.frame,
                               animation: result.animation, structuralAnimation: structuralAnimation)
         guard page.present(size, layout: pass.laysOut) else { return }
-        if pass.laysOut { runtime.endInsertions() }
         if pass.renders || !result.changed.isEmpty { renderPasses += 1 }
         foregroundSlot?.align()
         if pipeline.renderer.hasPlayableMedia { syncPlayback() }

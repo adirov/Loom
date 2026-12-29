@@ -157,8 +157,17 @@ impl Entrances {
         }
     }
 
+    pub(crate) fn clear_edits(&mut self) {
+        self.edits.clear();
+        self.moved.clear();
+    }
+
+    fn gained_row(&self, list: InstanceId, index: usize) -> bool {
+        self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) && !self.moved.contains(&(list, index as u32))
+    }
+
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
-        if self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) && !self.moved.contains(&(list, index as u32)) {
+        if self.gained_row(list, index) {
             self.gained.insert(element);
         } else {
             self.realized.insert(element);
@@ -296,6 +305,10 @@ impl Entrances {
 }
 
 impl PageLayout {
+    pub fn gained_row(&self, list: InstanceId, index: u32) -> bool {
+        self.entrances.gained_row(list, index as usize)
+    }
+
     fn replaces_row_content(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
         let mut row = e;
@@ -382,8 +395,7 @@ impl PageLayout {
             duration = 0.;
         }
         self.entrances.running = duration;
-        self.entrances.edits.clear();
-        self.entrances.moved.clear();
+        self.entrances.clear_edits();
         self.entrances.paths.clear();
         if let Some(stage) = stage
             && self.begin_slides(stage.time)

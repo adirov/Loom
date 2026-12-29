@@ -73,7 +73,7 @@ final class ListDiffFuzzTests: XCTestCase {
 
     func run(key: String, lazy: Bool, trust: LoomTrust, seed: UInt64) throws -> String? {
         let document = try LoomCompiler.compile("state items = []\n" + ListDiffFuzzTests.source(key: key, lazy: lazy))
-        let runtime = LoomRuntime(document: document, lazy: lazy, trust: trust)
+        let runtime = LoomRustSession(document: document, lazy: lazy, trust: trust)
         let engine = LoomHostLayout(measurer: Measurer())
         let size = CGSize(width: 300, height: 400)
         engine.placePage(runtime, in: size)
@@ -115,7 +115,11 @@ final class ListDiffFuzzTests: XCTestCase {
                     guard r.key == keys[j] else { return "step \(step): row \(j) has key \(r.key), item \(keys[j])" }
                     guard let (old, i) = expected(keys[j]), old === r else { return "step \(step): row \(j) \(keys[j]) is not the first reusable row" }
                     if r.locals.last?.asInt != j { return "step \(step): row \(j) has index \(String(describing: r.locals.last))" }
-                    if fe.rowHeights[j] != heights[i], fe.rowHeights[j] != 0 { return "step \(step): row \(j) height \(fe.rowHeights[j]) was \(heights[i])" }
+                    let updated = fe.rowHeights
+                    guard heights.indices.contains(i), updated.indices.contains(j) else {
+                        return "step \(step): row \(i) to \(j) requires heights in arrays of size \(heights.count) and \(updated.count)"
+                    }
+                    if updated[j] != heights[i], updated[j] != 0 { return "step \(step): row \(j) height \(updated[j]) was \(heights[i])" }
                 }
             } else {
                 guard fe.children.count == items.count else { return "step \(step): \(fe.children.count) rows for \(items.count) items" }
@@ -133,7 +137,7 @@ final class ListDiffFuzzTests: XCTestCase {
             }
             engine.placePage(runtime, in: size)
             if !lazy {
-                let fresh = LoomRuntime(document: document, initialState: ["items": .list(items)], lazy: lazy, trust: trust)
+                let fresh = LoomRustSession(document: document, initialState: ["items": .list(items)], lazy: lazy, trust: trust)
                 LoomHostLayout(measurer: Measurer()).placePage(fresh, in: size)
                 var a: [CGRect] = [], b: [CGRect] = []
                 ListDiffFuzzTests.frames(runtime.root, &a)

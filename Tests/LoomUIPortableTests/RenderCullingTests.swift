@@ -21,7 +21,7 @@ final class RenderCullingTests: XCTestCase {
     }
 
     private func bare(_ kind: NodeKind, _ children: [Element] = []) -> Element {
-        let e = Element(node: 0, kind: kind, scope: .empty)
+        let e = Element(node: 0, kind: kind)
         e.children = children
         for child in children { child.parent = e }
         return e

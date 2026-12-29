@@ -172,7 +172,7 @@ impl Elements {
 
 impl<'a> Turn<'a, '_> {
     pub(super) fn former(&self, node: &Node, scope: &[Value]) -> Option<Former<'a>> {
-        let (before, element) = (self.before?, self.ids.found()?);
+        let (before, element) = (self.before.filter(|old| !old.refreshing)?, self.ids.found()?);
         let old = before.frame;
         before.plans.elements.borrow().needs.get(element)?;
         let lets = if node.kind == 28 { node.locals.into() } else { usize::MAX };

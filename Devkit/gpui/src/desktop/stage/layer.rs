@@ -56,7 +56,7 @@ fn is_bordered(shape: &Shape) -> bool {
     matches!(shape, Shape::Quad(_, _, fill, border, color) if *border != Edges::default() && color.a > 0. && !matches!(fill, Fill::Solid(fill) if fill.a == 0.))
 }
 
-fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
+pub(super) fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
     let (mut overlaps, mut whole, mut inks) = (false, None::<Bounds<Pixels>>, Vec::new());
     let mut meets = |ink: Bounds<Pixels>| {
         let met = inks.len() == MAX_COMPARED || inks.iter().any(|other: &Bounds<Pixels>| other.intersects(&ink));
@@ -453,6 +453,14 @@ pub(super) fn finish_round(clip: Bounds<Pixels>, radii: Corners<Pixels>, smooth:
 }
 
 impl Round {
+    pub(super) fn bake(self, s: &mut Stage, start: usize) {
+        if self.cuts_any(&s.frame.items[start..], s.scale) {
+            s.clips.push(soft::boundless());
+            soft::cut_corners(s, start, self.clip, soft::sides(&self.radii));
+            s.clips.pop();
+        }
+    }
+
     pub(super) fn apply(self, s: &mut Stage, start: usize) -> Option<Self> {
         s.round_arcs(start, &self);
         if s.depth() >= MAX_DEPTH || !self.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {

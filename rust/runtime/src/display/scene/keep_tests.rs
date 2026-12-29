@@ -360,6 +360,33 @@ fn replay_of_a_complete_scene_reuses_each_retained_row_once() {
 }
 
 #[test]
+fn retained_mask_clips_follow_both_edges_and_expire_when_rows_move() {
+    let bytes = hex_bytes(include_str!("../../../tests/fixtures/kept-walk.txt"));
+    let mut shown = Shown::open(&bytes, false);
+    shown.draw(0.);
+    let page = &mut shown.page;
+    let list = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::ForEach && n.kids.len() >= 4).unwrap() as u32;
+    let children = page.layout.tree.children(list);
+    for (index, &child) in children.iter().enumerate() {
+        let y = index as f32 * 20.;
+        page.reaches[child as usize].sides = [0., y, 60., y + 16.];
+    }
+    let mut scene = Scene::default();
+    scene.keeps = true;
+    for top in [17., 18., 36., 37., 16., 17., -64., -62., 17.] {
+        scene.turn_over(true);
+        let range = scene.masked_window(page, list, top, top + 23.);
+        assert_eq!(range, page.in_view(list, [0., top, 0., top + 23.]));
+    }
+    assert!(scene.replayed_rows > 0);
+    let before = scene.replayed_rows;
+    scene.turn_over(true);
+    page.reaches[children[0] as usize].sides[3] = 18.;
+    assert_eq!(scene.masked_window(page, list, 17., 40.), 0..3);
+    assert_eq!(scene.replayed_rows, before);
+}
+
+#[test]
 fn rows_that_only_move_in_their_list_are_kept() {
     let bytes = hex_bytes(MOVES_PAGE);
     let (mut kept, mut fresh) = (Shown::open(&bytes, false), Shown::open(&bytes, true));

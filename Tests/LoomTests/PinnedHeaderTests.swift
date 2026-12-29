@@ -110,7 +110,7 @@ final class PinnedHeaderTests: XCTestCase {
             scroll(session, to: CGFloat(offset))
             let header = try XCTUnwrap(loop.pinnedHeader, "\(offset)").row
             XCTAssertEqual(loop.rowOffsets[try XCTUnwrap(header.locals.last?.asInt)] + (loop.pinnedHeader?.dy ?? 0), session.runtime.root.scrollOffset.y, accuracy: 0.01)
-            XCTAssertEqual(header.locals.last?.asInt, loop.stickyRows?.last { loop.rowOffsets[$0] <= session.runtime.root.scrollOffset.y }, "\(offset)")
+            XCTAssertEqual(header.locals.last?.asInt, try session.runtime.headers(loop).sticky?.last { loop.rowOffsets[$0] <= session.runtime.root.scrollOffset.y }, "\(offset)")
             XCTAssertLessThan(loop.children.count, 60)
             _ = session.layout(in: size)
             XCTAssertTrue(loop.pinnedHeader?.row === header)

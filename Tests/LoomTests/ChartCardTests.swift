@@ -20,18 +20,18 @@ final class ChartCardTests: XCTestCase {
 
         init(log: @escaping (String) -> Void) { self.log = log }
 
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { log(([name] + args.map(\.text)).joined(separator: " ")) }
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-        func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+        func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) { log(([name] + args.map(\.text)).joined(separator: " ")) }
+        func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {}
+        func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
     }
 
-    private var runtime: LoomRuntime!
+    private var runtime: LoomRustSession!
     private var sink: Sink!
     private var log: [String] = []
     private var shown: [ObjectIdentifier: Shown] = [:]
 
     private func open(_ body: String) throws {
-        runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        runtime = LoomRustSession(document: try LoomCompiler.compile("""
         state days = [1, 2, 3]
         state lines = [["id": "a", "name": "Joined", "values": [1, 2, 3]], ["id": "b", "name": "Left", "values": [3, 2, 1]]]
         state range = [0, 1]
@@ -70,7 +70,7 @@ final class ChartCardTests: XCTestCase {
     """
 
     func testPartsAreFoundThroughGroupsAndTheFirstOfAKindCounts() {
-        func node(_ kind: NodeKind) -> Element { Element(node: 0, kind: kind, scope: .empty) }
+        func node(_ kind: NodeKind) -> Element { Element(node: 0, kind: kind) }
         let parent = node(.vstack), group = node(.group), chart = node(.chart), preview = node(.chartPreview), legend = node(.chartLegend)
         let boxed = node(.vstack), hidden = node(.chart)
         boxed.children = [hidden]

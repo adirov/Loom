@@ -45,6 +45,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
         return view.screenFrame(element, clipped: false, includesOffscreen: true, relativeRect: layer.slotFrames[index])
     }
     override func accessibilityPerformPress() -> Bool {
+        if rust != nil { view?.refreshAccessibilityGroupsIfNeeded() }
         guard let view, let element, let index else { return false }
         if let rust { return tab?.press == true && rust.item.perform(in: view, 0, part: UInt32(index)) }
         guard isAccessibilityEnabled(), !view.isBusy(element), let layer = element.renderObject as? SegmentsLayer else { return false }

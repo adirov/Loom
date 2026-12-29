@@ -19,7 +19,10 @@ final class DocumentSearchField: LoomSearchField {
     override var state: State { search?.isOpen == true ? .focus : .none }
     override var isResponder: Bool { search?.isResponder == true }
     override var query: String { LoomSearchFieldText.query(search?.text ?? "") }
-    override var snapshot: Snapshot { Snapshot.reported(state: state, text: query, responder: isResponder) }
+    override var snapshot: Snapshot {
+        guard let search else { return Snapshot(state: .none, query: "", responder: false) }
+        return Snapshot.reported(state: search.isOpen ? .focus : .none, text: search.text, responder: search.isResponder)
+    }
     override var window: LoomViewWindow? { owner?.window }
     override var textInput: LoomFocusTarget? { element.flatMap { owner?.focusTarget(of: $0) } }
 

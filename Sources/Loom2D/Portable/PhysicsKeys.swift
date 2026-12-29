@@ -13,6 +13,7 @@ extension LoomPhysicsSimulation {
         guard !shown.isEmpty else { return false }
         let drivers = name == "escape" ? [] : shown.filter { $0.drivesKeys }
         if !isRepeat {
+            if let code = UInt16(key) { _ = host?.runtime.handle?.observe([.string("p2d.keys"), .int(Int(code)), .string(name), .bool(false), .bool(true)]) }
             for w in drivers {
                 w.game.heldKeys.insert(name)
                 w.startIfNeeded()
@@ -27,6 +28,7 @@ extension LoomPhysicsSimulation {
 
     @discardableResult
     public func releaseKey(_ key: String) -> Bool {
+        if let code = UInt16(key) { _ = host?.runtime.handle?.observe([.string("p2d.keys"), .int(Int(code))]) }
         guard let host, let released = gameKeys.release(key) else { return false }
         for w in worlds { w.game.heldKeys.remove(released.name) }
         for event in released.events { host.handlePhysics(event.name, event.arguments) }

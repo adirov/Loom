@@ -344,7 +344,7 @@ private final class DesktopTestScreen: LoomTestScreen {
     let prepareMs: Double
     private var currentSize: CGSize
     private let onUpdate: ((DesktopTestScreen) -> Void)?
-    var runtime: LoomRuntime { screen.runtime }
+    var runtime: LoomRustSession { screen.runtime }
 
     init(
         _ document: Document,
@@ -358,7 +358,7 @@ private final class DesktopTestScreen: LoomTestScreen {
         initialState: [String: Value] = [:],
         stubActions: Bool = false,
         disableTimers: Bool = false,
-        onPrepare: ((LoomRuntime) throws -> Void)? = nil,
+        onPrepare: ((LoomRustSession) throws -> Void)? = nil,
         onUpdate: ((DesktopTestScreen) -> Void)? = nil
     ) throws {
         let start = ContinuousClock.now

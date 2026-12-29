@@ -11,8 +11,8 @@ final class LanguageFeaturesTests: XCTestCase {
         return decoded
     }
 
-    private func launch(_ source: String) throws -> LoomRuntime { LoomRuntime(document: try compile(source)) }
-    private func text(_ runtime: LoomRuntime) -> [String] { texts(runtime.root) }
+    private func launch(_ source: String) throws -> LoomRustSession { LoomRustSession(document: try compile(source)) }
+    private func text(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
 
     func testSubstringUsesGraphemeOffsetsAndClampsBounds() throws {
         let runtime = try launch("""
@@ -52,7 +52,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(str(ready(retries, user)))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Ada", "Hi, Ada", "3", "true"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["Ada", "Hi, Ada", "3", "true"])
         for source in [
             "func size(a: string, b: string) -> int = a || b\nText(str(size(\"a\", \"b\")))",
             "func size(a: bool, b: bool) -> int = a && b\nText(str(size(true, false)))",
@@ -74,7 +74,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(join(names(["a": 1, "b": "two"]), " "))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["1 to 2.5", "none to 3", "3", "a b"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["1 to 2.5", "none to 3", "3", "a b"])
         XCTAssertThrowsError(try LoomCompiler.compile("""
         func add<T>(items: [T], item: T) -> [T] = items + [item]
         Text(join(add([1, "two"], 3), " "))
@@ -95,7 +95,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(str(size(["a", "a"])))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["4", "hey!", "2"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["4", "hey!", "2"])
         XCTAssertThrowsError(try LoomCompiler.compile("func twice(n: string) -> int = format(n)\nText(str(twice(\"a\")))"))
     }
 
@@ -133,7 +133,7 @@ final class LanguageFeaturesTests: XCTestCase {
             }
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Default!", "Caller5", "Caller", "Caller", "5"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["Default!", "Caller5", "Caller", "Caller", "5"])
     }
 
     func testSortKeepsStringOrderAndMixedNumberCoercion() throws {
@@ -168,7 +168,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(str(rows.count("done")))
         }
         """#)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["1", "Bo", "1"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["1", "Bo", "1"])
     }
 
     func testSortByFieldKeepsTiesStableAndUsesTheRequestedField() throws {
@@ -335,7 +335,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Tag(value: total, caption: label)
         }
         """#)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["#2"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["#2"])
     }
 
     func testTypedRecordsAndEnumCases() throws {
@@ -347,7 +347,7 @@ final class LanguageFeaturesTests: XCTestCase {
         func title(message: Message) -> string = message.text
         VStack { for message in messages key message.id { Text(title(message)) }; Text(Tab.unread == tab ? "Unread" : "Other") }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Hello", "Unread"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["Hello", "Unread"])
         XCTAssertThrowsError(try compile("""
         type Message { text: string }
         state message: Message = ["text": "Hello"]
@@ -382,7 +382,7 @@ final class LanguageFeaturesTests: XCTestCase {
             declaration + "\n" + body,
             body + "\n" + declaration,
         ] {
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source, modules: resolver))
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source, modules: resolver))
             XCTAssertTrue(runtime.handle("pick"))
             runtime.flush()
             XCTAssertEqual(text(runtime), ["first hi", "replace a", "open b", "filter 7", "x"], source)
@@ -396,7 +396,7 @@ final class LanguageFeaturesTests: XCTestCase {
         func wrap(value) = Act.replace(value)
         VStack { Text(open("a", "b")); Text(match(wrap("c"), Act.replace, text => text, "none")) }
         """, modules: resolver)
-        XCTAssertEqual(text(LoomRuntime(document: wrapper)), ["mine b", "c"])
+        XCTAssertEqual(text(LoomRustSession(document: wrapper)), ["mine b", "c"])
         XCTAssertThrowsError(try LoomCompiler.compile("import \"./acts.loom\"\nfunc open(kind, value) = str(kind) + value\nText(str(open(Act, \"b\")))", modules: resolver)) { error in
             XCTAssertEqual((error as? CompileError)?.message, "unknown name Act")
         }
@@ -412,7 +412,7 @@ final class LanguageFeaturesTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(try LoomRuntime(document: LoomCompiler.compile("import \"./acts.loom\"\nText(Act.first)", modules: resolver)).root.style.text, "first")
+        XCTAssertEqual(try LoomRustSession(document: LoomCompiler.compile("import \"./acts.loom\"\nText(Act.first)", modules: resolver)).root.style.text, "first")
     }
 
     func testEnumComparisonsCheckShorthandOnEitherSide() throws {
@@ -424,7 +424,7 @@ final class LanguageFeaturesTests: XCTestCase {
         \(declarations)
         VStack { Text(tab == .unread ? "yes" : "no"); Text(.all != tab ? "yes" : "no") }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["yes", "yes"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["yes", "yes"])
         for (comparison, line, column) in [
             ("tab == .missing", 3, 13),
             (".missing != tab", 3, 6),
@@ -456,7 +456,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(apply(owner, u => title(u)))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["[Ann: Unread]", "a All", "Bo"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["[Ann: Unread]", "a All", "Bo"])
         XCTAssertThrowsError(try compile("""
         enum Tab { all, unread }
         func badge(tab: Tab, format: fn) = format(tab == .missing)
@@ -653,7 +653,7 @@ final class LanguageFeaturesTests: XCTestCase {
         })
         XCTAssertEqual(document.state.map(\.name), ["prefix"])
         XCTAssertTrue(document.functions.isEmpty)
-        XCTAssertEqual(text(LoomRuntime(document: try Document(data: document.encoded()))), ["Module: Shared", "Shared", "Module: Screen"])
+        XCTAssertEqual(text(LoomRustSession(document: try Document(data: document.encoded()))), ["Module: Shared", "Shared", "Module: Screen"])
     }
 
     func testModuleFuncsMadeOfOnePureCallAreLinked() throws {
@@ -677,7 +677,7 @@ final class LanguageFeaturesTests: XCTestCase {
         """, modules: { path, _ in
             LoomModuleSource(id: path, text: try XCTUnwrap(modules[path]))
         })
-        XCTAssertEqual(text(LoomRuntime(document: document, libraries: .standard)), ["COMPONENT", "DIRECT", "1.5 KB"])
+        XCTAssertEqual(text(LoomRustSession(document: document, libraries: .standard)), ["COMPONENT", "DIRECT", "1.5 KB"])
         XCTAssertThrowsError(try LoomCompiler.compile("""
         import actions from "./actions.loom"
         Text(actions.save("entry"))
@@ -743,7 +743,7 @@ final class LanguageFeaturesTests: XCTestCase {
         on go() { add(" c "); addOnce("d"); drop("a"); flip(1); stop(1); jump(1); report(2) }
         VStack { Text(caption(1536)); Text(match(edit(" x "), Edit.append, title => title, "none")) }
         """#)
-        let runtime = LoomRuntime(document: document, libraries: .standard)
+        let runtime = LoomRustSession(document: document, libraries: .standard)
         XCTAssertEqual(text(runtime), ["[1.5 KB]", "x"])
         XCTAssertTrue(runtime.handle("go"))
         XCTAssertEqual(runtime.value(of: "items"), .list(["b", "c", "dd"]))
@@ -762,7 +762,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(title)
             """
         }
-        let runtime = LoomRuntime(document: try compile(source()))
+        let runtime = LoomRustSession(document: try compile(source()))
         XCTAssertTrue(runtime.handle("go"))
         XCTAssertEqual(runtime.value(of: "title"), .string("Two"))
         for (invalid, message) in [
@@ -892,7 +892,7 @@ final class LanguageFeaturesTests: XCTestCase {
     func testRecordSpreadsKeepFieldOrderAndDiagnostics() throws {
         let base = "state base = [\"title\": \"Old\", \"note\": \"kept\"]\n"
         for value in ["{...base, title: \"New\",}", "[...base, title: \"New\",]", "[title: \"A\", ...base, title: \"New\"]"] {
-            let runtime = LoomRuntime(document: try compile(base + "Text(\(value).title)"))
+            let runtime = LoomRustSession(document: try compile(base + "Text(\(value).title)"))
             XCTAssertEqual(runtime.root.style.text, "New", value)
         }
         let segments = Array(repeating: "...base", count: 16).joined(separator: ", ")
@@ -916,7 +916,7 @@ final class LanguageFeaturesTests: XCTestCase {
 
         """
         for call in ["Row(item: { ...base, title: \"New\" })", "Row({ ...base, title: \"New\" })", "Row(item: [...base, \"title\": \"New\"])"] {
-            let runtime = LoomRuntime(document: try compile(declarations + call))
+            let runtime = LoomRustSession(document: try compile(declarations + call))
             XCTAssertEqual(runtime.root.style.text, "New kept", call)
         }
     }
@@ -963,7 +963,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(str(total(sizes)))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["a,b", "c,d", "-,-", "Ann", "1"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["a,b", "c,d", "-,-", "Ann", "1"])
         XCTAssertThrowsError(try compile("""
         state notes: [string?] = ["a", nil]
         func shown(notes: [string]) = join(notes, ",")
@@ -1068,7 +1068,7 @@ final class LanguageFeaturesTests: XCTestCase {
         func framed(message: Message, format: fn) = format(message.typo)
 
         """
-        let runtime = LoomRuntime(document: try compile(header + """
+        let runtime = LoomRustSession(document: try compile(header + """
         on inspect() { details = message }
         VStack {
             let day: Day? = dateParts(0, "UTC")
@@ -1111,7 +1111,7 @@ final class LanguageFeaturesTests: XCTestCase {
                 \(row)(note: draft)
             }
             """, modules: { path, _ in LoomModuleSource(id: path, text: module) })
-            XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft"], declaration)
+            XCTAssertEqual(text(LoomRustSession(document: document)), ["Draft"], declaration)
         }
     }
 
@@ -1133,7 +1133,7 @@ final class LanguageFeaturesTests: XCTestCase {
         state Tab = ["all": "From state"]
         Text(Tab.all)
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["From state"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["From state"])
     }
 
     func testTypeAndModuleCompletion() {
@@ -1280,7 +1280,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(l10nPlural("Inbox.Messages", 4, "inbox"))
         }
         """)
-        XCTAssertEqual(text(LoomRuntime(document: document, environment: environment)), ["1.234,5", "1. Januar 1970", "Nachrichten"])
+        XCTAssertEqual(text(LoomRustSession(document: document, environment: environment)), ["1.234,5", "1. Januar 1970", "Nachrichten"])
         XCTAssertEqual(environment.calls, [[4, "inbox"]])
     }
 
@@ -1313,13 +1313,13 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         Text(count)
         """)
-        let runtime = LoomRuntime(document: document, trust: .user)
+        let runtime = LoomRustSession(document: document, trust: .user)
         XCTAssertTrue(runtime.handle("schedule", [4]))
         XCTAssertTrue(runtime.handle("schedule", [5]))
         timers.fireAll(maxDelay: 0.5)
         XCTAssertEqual(runtime.value(of: "count"), 109)
         XCTAssertTrue(runtime.handle("schedule", [6]))
-        let replacement = LoomRuntime(document: document)
+        let replacement = LoomRustSession(document: document)
         runtime.replacement = replacement
         timers.fireAll()
         XCTAssertEqual(runtime.value(of: "count"), 109)
@@ -1332,7 +1332,7 @@ final class LanguageFeaturesTests: XCTestCase {
         defer { LoomActionTimers.scheduleFactory = nil }
         let schedules = Array(repeating: "after(0.03) { count += 1 }", count: 33).joined(separator: "\n")
         let document = try compile("state count = 0\non start { \(schedules) }\nText(count)")
-        var runtime: LoomRuntime? = LoomRuntime(document: document, trust: .user)
+        var runtime: LoomRustSession? = LoomRustSession(document: document, trust: .user)
         XCTAssertTrue(runtime?.handle("start") == true)
         timers.fireAll()
         XCTAssertEqual(runtime?.value(of: "count"), 32)
@@ -1355,7 +1355,7 @@ final class LanguageFeaturesTests: XCTestCase {
         }
         Text(result)
         """)
-        let runtime = LoomRuntime(document: document, trust: .user)
+        let runtime = LoomRustSession(document: document, trust: .user)
         runtime.handle("schedule")
         XCTAssertEqual(runtime.lastActionError, "timer limit")
         XCTAssertEqual(runtime.value(of: "rejected"), "previous handle")
@@ -1408,13 +1408,13 @@ final class LanguageFeaturesTests: XCTestCase {
         """
         let resolver: LoomModuleResolver = { path, _ in LoomModuleSource(id: path, text: module) }
         let control = try LoomCompiler.compile(#"import tools from "./tools.loom"; Text(tools.label(["label": "Record"]))"#, modules: resolver)
-        XCTAssertEqual(LoomRuntime(document: control).root.style.text, "Record")
+        XCTAssertEqual(LoomRustSession(document: control).root.style.text, "Record")
         let source = #"""
         import tools from "./tools.loom"
         VStack { Text(tools.identity("Generic")); Text(tools.first(["List"])); Text(tools.label(["label": "Record"])) }
         """#
         let document = try LoomCompiler.compile(source, modules: resolver)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Generic", "List", "Record"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["Generic", "List", "Record"])
     }
 
     func testAGenericParameterAcceptsAnImportedTypeUnderBothOfItsNames() throws {
@@ -1432,7 +1432,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(pick(draft(), saved).text)
         }
         """, modules: resolver)
-        XCTAssertEqual(text(LoomRuntime(document: document)), ["Draft", "Saved"])
+        XCTAssertEqual(text(LoomRustSession(document: document)), ["Draft", "Saved"])
     }
 
     func testImportedFunctionKeepsGenericKeysAndValuesDistinctFromQualifiedTypes() throws {
@@ -1452,7 +1452,7 @@ final class LanguageFeaturesTests: XCTestCase {
         import helpers from "./helpers.loom"
         Text(helpers.pick("active", "Empty", ["active": ["Shown"]], ["active": true]))
         """#
-        XCTAssertEqual(LoomRuntime(document: try LoomCompiler.compile(source, modules: resolver)).root.style.text, "Shown")
+        XCTAssertEqual(LoomRustSession(document: try LoomCompiler.compile(source, modules: resolver)).root.style.text, "Shown")
         let invalid = source.replacingOccurrences(of: #"["active": true]"#, with: #"["label": "Wrong"]"#)
         XCTAssertThrowsError(try LoomCompiler.compile(invalid, modules: resolver)) { error in
             XCTAssertTrue(String(describing: error).contains("unknown field label"))
@@ -1515,7 +1515,7 @@ final class LanguageFeaturesTests: XCTestCase {
             Text(second([], notes)[0].text)
         }
         """#
-        XCTAssertEqual(text(LoomRuntime(document: try compile(source))), ["[]", "[]", "[1]", "One"])
+        XCTAssertEqual(text(LoomRustSession(document: try compile(source))), ["[]", "[]", "[1]", "One"])
         for (view, message) in [
             ("Text(str(second([1], [\"b\"])))", "type parameter T is both [int] and [string]"),
             ("Text(str(second([1], [1, \"b\"])))", "expected int, got string"),

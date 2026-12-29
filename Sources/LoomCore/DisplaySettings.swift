@@ -4,7 +4,7 @@ public final class LoomDisplaySettings {
 
     public var reduceMotion: () -> Bool
     public var reduceTransparency: () -> Bool
-    private var runtimes = LoomWeakSet<LoomRuntime>()
+    private var runtimes = LoomWeakSet<LoomRustSession>()
 
     public init(reduceMotion: @escaping () -> Bool, reduceTransparency: @escaping () -> Bool) {
         self.reduceMotion = reduceMotion
@@ -23,7 +23,7 @@ public final class LoomDisplaySettings {
         return state
     }
 
-    public func adopt(_ runtime: LoomRuntime) -> Bool {
+    public func adopt(_ runtime: LoomRustSession) -> Bool {
         guard slots.contains(where: { runtime.value(of: $0.name) != nil }) else { return false }
         runtimes.insert(runtime)
         sync(runtime)
@@ -34,7 +34,7 @@ public final class LoomDisplaySettings {
         for runtime in runtimes.live { sync(runtime) }
     }
 
-    private func sync(_ runtime: LoomRuntime) {
+    private func sync(_ runtime: LoomRustSession) {
         for slot in slots {
             guard let current = runtime.value(of: slot.name) else { continue }
             let value = Value.bool(slot.read())

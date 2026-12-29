@@ -76,7 +76,6 @@ private final class PaintedText {
 
 extension LoomRustSession {
     static var pages: [LoomRustPage] { owners.compactMap { $0 as? LoomRustPage } }
-    static func start(_ runtime: LoomRuntime) -> LoomRustSession? { LoomRustPage.isOn && Thread.isMainThread ? LoomRustSession(runtime) : nil }
 
     private static let nativeRGB = LoomColor(red: 0, green: 0, blue: 0, alpha: 1).colorSpace
     static func colors(_ theme: LoomTheme, layer: Bool = false) -> Value {
@@ -817,7 +816,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         return .list(runtime.lazyForEaches.compactMap { list in
             guard runtime.hasLazyRowResources(for: list) else { return nil }
             let node = Value.int(Int(list.node))
-            if list.stickyRows == nil, !list.isLazyGrid, let (scroll, top) = list.verticalListPlace,
+            if !list.hasPinnedHeaders, !list.isLazyGrid, let (scroll, top) = list.verticalListPlace,
                let rows = list.lazyRows, !rows.isEmpty, list.rowOffsets.count == rows.count {
                 let visible = LoomRowWindow(top: scroll.scrollOffset.y - top, viewport: scroll.frame.height, padding: view.lazyViewportPadding)
                 let start = list.row(before: visible.lower), end = max(start, list.rowOffsets.prefixEnd { $0 <= visible.upper })
@@ -852,7 +851,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         spokenItems.removeAll(); spokenScroll = nil; spokenRowName = ""
         let colors = LoomRustSession.colors(theme)
         let current = currentSurface(); surface = current
-        runtime.startPageSession(LoomRustSession.start)
         guard let session = runtime.pageSession else { return false }
         session.owner = self
         page = session.handle

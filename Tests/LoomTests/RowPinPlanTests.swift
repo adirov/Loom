@@ -82,7 +82,7 @@ final class RowPinPlanTests: XCTestCase {
     }
 
     func testScrollStateCountsOnlyReaderMovementAndRestsOnce() throws {
-        let scroll = Element(node: 0, kind: .scroll, scope: .empty)
+        let scroll = Element(node: 0, kind: .scroll)
         scroll.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
         let base = rows([CGFloat](repeating: 50, count: 40))
         let prepended = rows([CGFloat](repeating: 50, count: 41), keys: [-1] + Array(0 ..< 40))
@@ -117,20 +117,20 @@ final class RowPinPlanTests: XCTestCase {
     }
 
     func testCollectFindsTheRootAndPinsBelowTransparentParents() throws {
-        let root = Element(node: 0, kind: .zstack, scope: .empty)
+        let root = Element(node: 0, kind: .zstack)
         root.frame = CGRect(x: 0, y: 10, width: 200, height: 300)
         root.updateStyle { $0.rowPin = .record(LoomRecord(["from": .int(0), "id": .string("root")])) }
-        let group = Element(node: 1, kind: .group, scope: .empty)
+        let group = Element(node: 1, kind: .group)
         group.frame = CGRect(x: 0, y: 40, width: 200, height: 300)
         group.parent = root
-        let stack = Element(node: 2, kind: .vstack, scope: .empty)
+        let stack = Element(node: 2, kind: .vstack)
         stack.frame = CGRect(x: 0, y: 20, width: 200, height: 300)
         stack.parent = group
-        let pin = Element(node: 3, kind: .rect, scope: .empty)
+        let pin = Element(node: 3, kind: .rect)
         pin.frame = CGRect(x: 0, y: 5, width: 30, height: 20)
         pin.parent = stack
         pin.updateStyle { $0.rowPin = .record(LoomRecord(["from": .int(1), "to": .int(2), "id": .string("pin")])) }
-        let plain = Element(node: 4, kind: .rect, scope: .empty)
+        let plain = Element(node: 4, kind: .rect)
         plain.parent = stack
         stack.children = [pin, plain]
         group.children = [stack]
@@ -154,7 +154,7 @@ final class RowPinPlanTests: XCTestCase {
         let root = session.layout(in: size)
         let scroll = try XCTUnwrap(root.firstScrollDescendant)
         var cache = LoomRowPinRowCache()
-        XCTAssertNil(cache.rows(of: Element(node: 0, kind: .scroll, scope: .empty), in: session.runtime))
+        XCTAssertNil(cache.rows(of: Element(node: 0, kind: .scroll), in: session.runtime))
         let first = try XCTUnwrap(cache.rows(of: scroll, in: session.runtime))
         XCTAssertEqual(first.offsets.count, 20)
         XCTAssertEqual(first.heights, Array(repeating: CGFloat(50), count: 20))
@@ -182,24 +182,24 @@ final class RowPinPlanTests: XCTestCase {
     }
 
     func testRowPinTopSkipsTransparentParentsAndFirstScrollHonoursFits() throws {
-        let root = Element(node: 0, kind: .zstack, scope: .empty)
+        let root = Element(node: 0, kind: .zstack)
         root.frame = CGRect(x: 0, y: 10, width: 100, height: 100)
-        let stack = Element(node: 1, kind: .vstack, scope: .empty)
+        let stack = Element(node: 1, kind: .vstack)
         stack.frame = CGRect(x: 0, y: 20, width: 100, height: 80)
         stack.parent = root
-        let group = Element(node: 2, kind: .group, scope: .empty)
+        let group = Element(node: 2, kind: .group)
         group.frame = CGRect(x: 0, y: 33, width: 100, height: 80)
         group.parent = stack
-        let conditional = Element(node: 3, kind: .conditional, scope: .empty)
+        let conditional = Element(node: 3, kind: .conditional)
         conditional.frame = CGRect(x: 0, y: 44, width: 100, height: 80)
         conditional.parent = group
-        let leaf = Element(node: 4, kind: .rect, scope: .empty)
+        let leaf = Element(node: 4, kind: .rect)
         leaf.frame = CGRect(x: 0, y: 7, width: 100, height: 10)
         leaf.parent = conditional
         XCTAssertEqual(leaf.rowPinTop, 30)
-        let fits = Element(node: 5, kind: .fits, scope: .empty)
-        let rect = Element(node: 6, kind: .rect, scope: .empty)
-        let scroll = Element(node: 7, kind: .scroll, scope: .empty)
+        let fits = Element(node: 5, kind: .fits)
+        let rect = Element(node: 6, kind: .rect)
+        let scroll = Element(node: 7, kind: .scroll)
         rect.parent = fits
         scroll.parent = fits
         fits.children = [rect, scroll]
@@ -230,19 +230,19 @@ final class RowPinPlanTests: XCTestCase {
 
     func testRowPinStatePrunesRemovedPinsResetsScrollAndControlsHopsAndRelease() throws {
         let state = LoomRowPinState()
-        let scroll = Element(node: 0, kind: .scroll, scope: .empty)
+        let scroll = Element(node: 0, kind: .scroll)
         scroll.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
         scroll.contentSize = CGSize(width: 200, height: 2000)
         let list = rows([CGFloat](repeating: 50, count: 40))
 
-        let root = Element(node: 1, kind: .zstack, scope: .empty)
-        let leader0 = Element(node: 2, kind: .rect, scope: .empty)
+        let root = Element(node: 1, kind: .zstack)
+        let leader0 = Element(node: 2, kind: .rect)
         leader0.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
         leader0.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("d0"), "from": .int(0), "to": .int(9), "line": .int(8)])) }
-        let leader1 = Element(node: 3, kind: .rect, scope: .empty)
+        let leader1 = Element(node: 3, kind: .rect)
         leader1.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
         leader1.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("d1"), "from": .int(10), "to": .int(19), "line": .int(8)])) }
-        let topic = Element(node: 4, kind: .rect, scope: .empty)
+        let topic = Element(node: 4, kind: .rect)
         topic.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
         topic.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("topic"), "from": .int(2), "until": .null, "line": .int(8), "level": .int(1)])) }
         for child in [leader0, leader1, topic] {

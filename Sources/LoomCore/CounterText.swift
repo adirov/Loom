@@ -4,7 +4,7 @@ public enum LoomCounterText {
     public struct Segment: Equatable {
         public let text: String
         public let numeric: Bool
-        fileprivate var decimalSeparator: Bool
+        fileprivate(set) var decimalSeparator: Bool
 
         public init(text: String, numeric: Bool) {
             self.text = text

@@ -31,9 +31,9 @@ final class SearchTypingTests: XCTestCase {
     Text("x")
     """
 
-    func runtime(_ chats: [Value], _ messages: [Value], query: String = "") throws -> LoomRuntime {
+    func runtime(_ chats: [Value], _ messages: [Value], query: String = "") throws -> LoomRustSession {
         let doc = try LoomCompiler.compile(Self.source)
-        let runtime = LoomRuntime(document: doc, initialState: [
+        let runtime = LoomRustSession(document: doc, initialState: [
             "chats": .list(chats),
             "messages": .list(messages),
             "query": .string(query),
@@ -50,14 +50,14 @@ final class SearchTypingTests: XCTestCase {
         .record(["id": .int(id), "text": .string(text)])
     }
 
-    func ids(_ runtime: LoomRuntime, _ name: String) -> [Int] {
+    func ids(_ runtime: LoomRustSession, _ name: String) -> [Int] {
         (runtime.value(of: name)?.asList ?? []).compactMap { item in
             guard case let .record(record) = item else { return nil }
             return record["id"]?.asInt
         }
     }
 
-    func apply(_ runtime: LoomRuntime, _ query: String) {
+    func apply(_ runtime: LoomRustSession, _ query: String) {
         runtime.set("query", .string(query))
         XCTAssertTrue(runtime.handle("run"))
     }
@@ -236,7 +236,7 @@ final class SearchTypingTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc, initialState: [
+        let runtime = LoomRustSession(document: doc, initialState: [
             "chats": .list([chat(1, "Station Hall", "near the bridge"), chat(2, "Cafe", "weekly sync")]),
             "messages": .list([message(1, "the meeting moved"), message(2, "ПРИВЕТ station"), message(3, "عندما نلتقي")]),
             "query": .string(""),
@@ -409,7 +409,7 @@ final class SearchTypingTests: XCTestCase {
         }
         Text("x")
         """)
-        let inlineRT = LoomRuntime(document: inlineDoc, initialState: [
+        let inlineRT = LoomRustSession(document: inlineDoc, initialState: [
             "rows": .list([message(1, "Station Hall"), message(2, "station hall"), message(3, "Привет")]),
             "q": .string(""),
         ], trust: .app)
@@ -479,7 +479,7 @@ final class SearchTypingTests: XCTestCase {
             }
         }
         """)
-        let lazyRT = LoomRuntime(document: lazyDoc, initialState: [
+        let lazyRT = LoomRustSession(document: lazyDoc, initialState: [
             "items": .list([
                 .record(["id": .int(1), "title": .string("One")]),
                 .record(["id": .string("042"), "title": .string("LeadingZero")]),

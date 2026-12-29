@@ -6,7 +6,7 @@ protocol LoomDropReceiver: AnyObject {
     associatedtype Operation: OptionSet
 
     static var dropCopy: Operation { get }
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var dropSession: LoomDropSession? { get set }
     var hasDropInput: Bool { get }
 

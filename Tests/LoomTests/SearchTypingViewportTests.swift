@@ -125,12 +125,13 @@ final class SearchTypingViewportTests: XCTestCase {
     func testKeystrokeRealizesOnlyTheVisibleWindow() throws {
         let session = try make()
         _ = session.layout(in: Self.size)
-        XCTAssertEqual(session.runtime.lazyForEaches.count, 2)
-        XCTAssertEqual(session.runtime.lazyForEaches[0].rowCount, 600)
-        XCTAssertEqual(session.runtime.lazyForEaches[1].rowCount, 1600)
+        let lists = session.runtime.lazyForEaches
+        XCTAssertEqual(lists.map(\.rowCount), [600, 1600])
         XCTAssertLessThan(realized(session), 90)
-        XCTAssertNil(session.runtime.lazyForEaches[0].lazyRows?[400])
-        XCTAssertNil(session.runtime.lazyForEaches[1].lazyRows?.last ?? nil)
+        let chats = try XCTUnwrap(lists.first?.lazyRows)
+        if chats.indices.contains(400) { XCTAssertNil(chats[400]) }
+        else { XCTFail("Missing chat row 400") }
+        XCTAssertNil(lists.last?.lazyRows?.last ?? nil)
 
         session.runtime.set("query", .string("s"))
         _ = session.layout(in: Self.size)
@@ -254,7 +255,8 @@ final class SearchTypingViewportTests: XCTestCase {
         session.runtime.set("query", .string("plaza"))
         _ = session.layout(in: Self.size)
         XCTAssertLessThan(realized(session), 90)
-        XCTAssertNil(rows.lazyRows?[rows.rowCount - 1])
+        let last = try XCTUnwrap(rows.lazyRows?.indices.last)
+        XCTAssertNil(rows.lazyRows?[last])
     }
 
     func testVisibleRowsMatchAFullLayoutAfterFiltering() throws {

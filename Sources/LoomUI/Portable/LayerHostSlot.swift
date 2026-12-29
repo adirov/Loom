@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-extension LoomRuntime {
+extension LoomRustSession {
     func scrollPathElements() -> [(element: Element, path: LoomScrollPath)] {
         guard document.hasScrollPaths else { return [] }
         var found: [(element: Element, path: LoomScrollPath)] = []

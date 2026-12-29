@@ -2,6 +2,8 @@ import Foundation
 
 struct LoomDocumentScan {
     private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasValueChanges = false
+    private(set) var hover = false, scrub = false, press = false, drops = false
+    private(set) var pinch = false, scroll = false, look = false
     private(set) var hasGeometryBindings = false, hasBlocksPaging = false, hasSwallowsScroll = false
     private(set) var hasDragThresholds = false, hasBusy = false, hasConstantBusy = false
     private(set) var hasTransitions = false, hasOpacity = false, hasAdjustables = false
@@ -15,6 +17,13 @@ struct LoomDocumentScan {
                 case .takesFocus: declinesFocus = true
                 case .loadMore: hasLoadMore = true
                 case .changeOf: hasValueChanges = true
+                case .onHover: hover = true
+                case .onScrub: scrub = true
+                case .onPress: press = true
+                case .onDrop, .onDropHover: drops = true
+                case .onMagnify, .onRotate: pinch = true
+                case .onScroll: scroll = true
+                case .onLook: look = true
                 case .scrollBinding, .geometryBinding: hasGeometryBindings = true
                 case .blocksPaging: hasBlocksPaging = true
                 case .swallowsScroll: hasSwallowsScroll = true

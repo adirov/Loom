@@ -4,7 +4,7 @@ import LoomGeometry
 public enum LoomFocusTraversal {
     public static let revealMargin: CGFloat = 8
 
-    public static func order(in runtime: LoomRuntime, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
+    public static func order(in runtime: LoomRustSession, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
         var out: [Element] = []
         func visit(_ e: Element, silent: Bool) {
             if e.style.hidden || e.style.skipsTab { return }
@@ -43,7 +43,7 @@ public enum LoomFocusTraversal {
         }
     }
 
-    public static func isVisible(_ element: Element, in runtime: LoomRuntime, forTab: Bool) -> Bool {
+    public static func isVisible(_ element: Element, in runtime: LoomRustSession, forTab: Bool) -> Bool {
         for child in sequence(first: element, next: \.parent) {
             if child.style.hidden || forTab && child.style.skipsTab { return false }
             if child === runtime.root { return true }
@@ -106,7 +106,7 @@ public enum LoomFocusTraversal {
         }
     }
 
-    public static func ring(around e: Element, in runtime: LoomRuntime, drawn: ((Element) -> CGRect)? = nil) -> (frame: CGRect, radius: CGFloat)? {
+    public static func ring(around e: Element, in runtime: LoomRustSession, drawn: ((Element) -> CGRect)? = nil) -> (frame: CGRect, radius: CGFloat)? {
         let place = drawn ?? focusFrame
         let frame = place(e)
         var ring = frame.insetBy(dx: -3, dy: -3)

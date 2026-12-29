@@ -260,10 +260,27 @@ impl Page<'_> {
     pub fn write_host_field(&mut self, identity: crate::identity::InstanceId, text: &str, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         let Some(at) = self.layout.mounted_instance(identity) else { return Ok(false) };
         let item = self.session.instances().get(at as usize).ok_or(Error::InvalidReference)?;
-        if !matches!(Kind::from_code(item.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField)) || !self.tab_visible(at) {
+        let kind = Kind::from_code(item.kind);
+        if !matches!(kind, Some(Kind::TextField | Kind::SearchField | Kind::TokenField)) || !self.tab_visible(at) {
             return Ok(false);
         }
         self.session.step(&[])?;
+        let draft;
+        let text = if kind == Some(Kind::SearchField) && !crate::access::is_secret(&self.session, at)? {
+            use crate::controls::{field::clean, search::query};
+            draft = clean(text, false);
+            let next = query(&draft);
+            let changed = query(&self.layout.content(&self.session, at)?.0) != next;
+            self.layout.keep_draft(&self.session, at, &draft)?;
+            if let Some(e) = self.layout.element(at as usize) {
+                self.layout.layout.tree.invalidate_from(e);
+            }
+            if !changed {
+                self.run_field(at, &[], None, surface, host)?;
+                return Ok(true);
+            }
+            next
+        } else { text };
         self.run_field(at, &[(ON_CHANGE, Input::Text(text))], Some(text), surface, host)?;
         Ok(true)
     }

@@ -63,6 +63,10 @@ impl Marks {
         self.lifted.truncate(lifted);
     }
 
+    fn follows(&self, from: [usize; 5]) -> bool {
+        self.follows_layers || self.ghosts.len() > from[3] || self.lifted.len() > from[4]
+    }
+
     pub(super) fn drop_layer(&mut self, from: [usize; 5]) {
         if self.follows_layers {
             self.truncate(from);
@@ -71,8 +75,7 @@ impl Marks {
     }
 
     pub(super) fn close_layer<T>(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
-        let hosts = batch.marks.ghosts.len() > from[3] || batch.marks.lifted.len() > from[4];
-        let is_marked = (batch.marks.follows_layers || hosts) && batch.marks.count() != from;
+        let is_marked = batch.marks.follows(from) && batch.marks.count() != from;
         if !is_marked && batch.wholes.last().is_none_or(|whole| whole.items.start < start) {
             return close(batch);
         }
@@ -95,6 +98,19 @@ impl Marks {
         closed
     }
 
+    pub(super) fn close_picture<T>(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce(&mut Batch<'_>) -> T) -> T {
+        let picture = || stage(|s| match s.frame.items.get(start..) {
+            Some([Item { shape: Shape::Image(draw), .. }]) => Some(draw.data.id),
+            _ => None,
+        });
+        let before = picture();
+        let closed = Self::close_layer(batch, (from, start), close);
+        if picture().is_some_and(|drawn| before != Some(drawn)) && batch.marks.follows(from) {
+            batch.marks.cuts.truncate(from[1]);
+        }
+        closed
+    }
+
     pub(super) fn close_group(batch: &mut Batch<'_>, (from, start): ([usize; 5], usize), close: impl FnOnce() -> bool) -> bool {
         let inside = count();
         let closed = close();
@@ -110,7 +126,7 @@ impl Marks {
         close();
         let added = count().checked_sub(inside);
         shift_wholes(batch, start, added);
-        if batch.marks.follows_layers || batch.marks.ghosts.len() > from[3] || batch.marks.lifted.len() > from[4] {
+        if batch.marks.follows(from) {
             batch.marks.shift(from, count() - inside);
         }
     }

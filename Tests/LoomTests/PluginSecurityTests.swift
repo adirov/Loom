@@ -3,8 +3,8 @@ import XCTest
 @testable import LoomCore
 
 final class PluginSecurityTests: XCTestCase {
-    private func runtime(_ source: String, trust: LoomTrust = .user) throws -> LoomRuntime {
-        LoomRuntime(document: try Document(data: LoomCompiler.compile(source, trust: trust).encoded()), trust: trust)
+    private func runtime(_ source: String, trust: LoomTrust = .user) throws -> LoomRustSession {
+        LoomRustSession(document: try Document(data: LoomCompiler.compile(source, trust: trust).encoded()), trust: trust)
     }
 
     func testStateMemoryLimitStopsTheActionWithoutCrashing() throws {
@@ -42,7 +42,7 @@ final class PluginSecurityTests: XCTestCase {
         on log(value) { journal.print(value) }
         Text("")
         """, libraries: libraries, trust: .user)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .user)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: .user)
         runtime.handle("log", [.string(String(repeating: "\u{20AC}", count: 700))])
         XCTAssertEqual(scope.journalEntries, [String(repeating: "\u{20AC}", count: 682)])
     }

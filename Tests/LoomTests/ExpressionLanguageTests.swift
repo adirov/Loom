@@ -369,7 +369,7 @@ final class ExpressionLanguageTests: XCTestCase {
         }
         """)
         let start = Date()
-        let rt = LoomRuntime(document: doc)
+        let rt = LoomRustSession(document: doc)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
         XCTAssertEqual(texts(rt.root), ["[]", "[0]", "", "[64]"])
     }
@@ -377,7 +377,7 @@ final class ExpressionLanguageTests: XCTestCase {
     func testMalformedCallsInBinariesAreRejectedOrHarmless() throws {
         var doc = Document(state: [StateSlot(name: "x", initial: 1)], exprs: [Expr(code: [.slot(0), .apply(0, 1)])], nodes: [Node(kind: .text, props: [Prop(.text, .expr(0))])])
         XCTAssertTrue(doc.exprs[0].deps.contains(0))
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        let rt = LoomRustSession(document: try Document(data: doc.encoded()))
         XCTAssertEqual(rt.root.style.text, "")
         doc.exprs = [Expr(code: [.apply(7, 0)])]
         var bytes = [UInt8](doc.encoded())
@@ -404,7 +404,7 @@ final class ExpressionLanguageTests: XCTestCase {
             Text(join(map(["x": 1, "y": 2], e => "\\(e.key)=\\(e.value)"), ","))
         }
         """)
-        let rt = LoomRuntime(document: try roundTrip(doc))
+        let rt = LoomRustSession(document: try roundTrip(doc))
         XCTAssertEqual(texts(rt.root), ["9", "b,c", "cba", "true true 2", "b 2 -1", "c a", "95", "0b 1a 2c", "6+0+4", "[10, 20, 30]", "XY", "x=1,y=2"])
         rt.set("limit", .int(2))
         _ = rt.flush()
@@ -421,12 +421,12 @@ final class ExpressionLanguageTests: XCTestCase {
             Text(str(9_000_000_000_000_001))
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["5368324170671202286", "different", "9000000000000001", "9000000000000001"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["5368324170671202286", "different", "9000000000000001", "9000000000000001"])
     }
 
     func testMinimumIntegerLiteralFormatsExactly() throws {
         let doc = try LoomCompiler.compile(#"Text(formatUnits(-9223372036854775808, 0, 0, 0, ".", ",") ?? "nil")"#)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["-9,223,372,036,854,775,808"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["-9,223,372,036,854,775,808"])
     }
 
     func testMinimumIntegerLiteralPreservesNumericBoundariesAndOperators() throws {
@@ -449,7 +449,7 @@ final class ExpressionLanguageTests: XCTestCase {
         ]
         for (expression, expected) in cases {
             let doc = try LoomCompiler.compile("state value = \(expression)\nText(\"\")")
-            XCTAssertEqual(LoomRuntime(document: doc).value(of: "value"), expected, expression)
+            XCTAssertEqual(LoomRustSession(document: doc).value(of: "value"), expected, expression)
         }
         XCTAssertThrowsError(try LoomCompiler.compile(#"Text(str(-9223372036854775808e0))"#))
 
@@ -464,7 +464,7 @@ final class ExpressionLanguageTests: XCTestCase {
             Text("\\(maxBy(mixed, m => m.readAt)?.id ?? "none") \\(minBy(mixed, m => m.readAt)?.id ?? "none")")
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["none none", "2 3"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["none none", "2 3"])
     }
 
     func testLambdasOverTypedDictionariesReceiveEntries() throws {
@@ -479,7 +479,7 @@ final class ExpressionLanguageTests: XCTestCase {
             Text(tickets["a"].label)
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["a=Review,b=Ship", "Ship", "b", "Ship", "Review"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["a=Review,b=Ship", "Ship", "b", "Ship", "Review"])
         XCTAssertThrowsError(try LoomCompiler.compile("""
         type Ticket { label: string }
         state tickets: [string: Ticket] = [:]
@@ -505,7 +505,7 @@ final class ExpressionLanguageTests: XCTestCase {
             Text(join(map(chosen(votes), e => e.key), ","))
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["2 no 5", "no,yes", "no"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["2 no 5", "no,yes", "no"])
         XCTAssertThrowsError(try LoomCompiler.compile("""
         type Votes { yes: int }
         state polls: [Votes] = [["yes": 1]]
@@ -526,7 +526,7 @@ final class ExpressionLanguageTests: XCTestCase {
             Text(mergeRecord(messages[0], ["draft": "later"]).draft)
         }
         """)
-        XCTAssertEqual(texts(LoomRuntime(document: try roundTrip(doc)).root), ["Hi off", "Yo on", "later"])
+        XCTAssertEqual(texts(LoomRustSession(document: try roundTrip(doc)).root), ["Hi off", "Yo on", "later"])
         XCTAssertThrowsError(try LoomCompiler.compile("""
         type Message { id: int, text: string }
         state message: Message = ["id": 1, "text": "Hi"]
@@ -598,7 +598,7 @@ final class ExpressionLanguageTests: XCTestCase {
         }
         """)
         let start = Date()
-        let rt = LoomRuntime(document: doc)
+        let rt = LoomRustSession(document: doc)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
         XCTAssertEqual(texts(rt.root), ["", "[]", "", "[4950]"])
     }

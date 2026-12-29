@@ -83,7 +83,7 @@ final class OuterValueRowTests: XCTestCase {
         (pick(e) ? [e] : []) + children(e).flatMap { elements($0, where: pick) }
     }
 
-    private func realizeAll(_ runtime: LoomRuntime) {
+    private func realizeAll(_ runtime: LoomRustSession) {
         var done = 0
         while done < runtime.lazyForEaches.count {
             let list = runtime.lazyForEaches[done]
@@ -94,13 +94,13 @@ final class OuterValueRowTests: XCTestCase {
         LoomHostLayout(measurer: ListDiffFuzzTests.Measurer()).placePage(runtime, in: CGSize(width: 400, height: 400))
     }
 
-    private func state(_ runtime: LoomRuntime) throws -> [String: Value] {
+    private func state(_ runtime: LoomRustSession) throws -> [String: Value] {
         var state: [String: Value] = [:]
         for name in ["y", "items", "subs", "picked", "draft"] { state[name] = try XCTUnwrap(runtime.value(of: name)) }
         return state
     }
 
-    private func picks(_ runtime: LoomRuntime) -> [Value?] {
+    private func picks(_ runtime: LoomRustSession) -> [Value?] {
         let before = runtime.value(of: "picked") ?? .null
         defer {
             runtime.set("picked", before)
@@ -114,9 +114,9 @@ final class OuterValueRowTests: XCTestCase {
     }
 
     @discardableResult
-    private func check(_ runtime: LoomRuntime, _ document: Document, _ message: String, line: UInt = #line) throws -> Bool {
+    private func check(_ runtime: LoomRustSession, _ document: Document, _ message: String, line: UInt = #line) throws -> Bool {
         realizeAll(runtime)
-        let fresh = LoomRuntime(document: document, initialState: try state(runtime), trust: .app)
+        let fresh = LoomRustSession(document: document, initialState: try state(runtime), trust: .app)
         realizeAll(fresh)
         let same = describe(runtime.root) == describe(fresh.root)
         XCTAssertEqual(describe(runtime.root), describe(fresh.root), message, line: line)
@@ -128,7 +128,7 @@ final class OuterValueRowTests: XCTestCase {
         for lazy in [false, true] {
             for (name, body) in Self.rows {
                 let document = try LoomCompiler.compile(source(body, lazy: lazy))
-                let runtime = LoomRuntime(document: document, initialState: ["items": .list([item(1, "a"), item(2, "b", on: true), item(3, "c")])], trust: .app)
+                let runtime = LoomRustSession(document: document, initialState: ["items": .list([item(1, "a"), item(2, "b", on: true), item(3, "c")])], trust: .app)
                 realizeAll(runtime)
                 for y in [2, 3, 4, 9, 0, 6] {
                     runtime.set("y", .int(y))
@@ -155,7 +155,7 @@ final class OuterValueRowTests: XCTestCase {
         for (name, body) in Self.rows {
             let document = try LoomCompiler.compile(source(body, lazy: true))
             let items = (0..<12).map { item($0, ["a", "b", "c"][$0 % 3], on: $0 % 2 == 0) }
-            let runtime = LoomRuntime(document: document, initialState: ["items": .list(items)], trust: .app)
+            let runtime = LoomRustSession(document: document, initialState: ["items": .list(items)], trust: .app)
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             for row in 0..<6 { runtime.realize(list, row: row) }
             _ = runtime.flush()
@@ -181,7 +181,7 @@ final class OuterValueRowTests: XCTestCase {
                     item(id, ["a", "b", "c"][below(3)], on: below(2) == 0, tags: Array(["x", "y", "z"].shuffled(using: &random).prefix(below(4))))
                 }
                 var nextId = 4
-                let runtime = LoomRuntime(document: document, initialState: ["items": .list((0..<4).map(anyItem))], trust: .app)
+                let runtime = LoomRustSession(document: document, initialState: ["items": .list((0..<4).map(anyItem))], trust: .app)
                 realizeAll(runtime)
                 for step in 0..<40 {
                     guard case let .list(items)? = runtime.value(of: "items") else { return XCTFail() }
@@ -218,7 +218,7 @@ final class OuterValueRowTests: XCTestCase {
         return record["id"] ?? .null
     }
 
-    func testBranchesThatDoNotReadTheOuterValueAreNotWalked() throws {
+    func testOnlyBindingsReadingTheOuterValueChange() throws {
         let body = """
         VStack {
             Text(str(t))
@@ -229,18 +229,17 @@ final class OuterValueRowTests: XCTestCase {
         """
         for lazy in [false, true] {
             let document = try LoomCompiler.compile(source(body, lazy: lazy))
-            let runtime = LoomRuntime(document: document, initialState: ["items": .list([item(1, "a"), item(2, "b")])], trust: .app)
+            let runtime = LoomRustSession(document: document, initialState: ["items": .list([item(1, "a"), item(2, "b")])], trust: .app)
             realizeAll(runtime)
             let list = try XCTUnwrap(elements(runtime.root) { $0.kind == .forEach }.first)
             let binds = children(list).flatMap { row in elements(row) { $0.kind == .bind } }
-            let marker = Value.string("replaced when the branch is walked")
-            for bind in binds { bind.scope.set(bind.locals.count - 1, marker) }
+            let before = try binds.map { try XCTUnwrap($0.children.first?.locals.last) }
             runtime.set("y", .int(6))
             _ = runtime.flush()
-            for bind in binds {
+            for (bind, previous) in zip(binds, before) {
                 let reads = !elements(bind) { $0.style.text.hasPrefix("read:") }.isEmpty
                 XCTAssertEqual(bind.locals.first, .int(3))
-                XCTAssertEqual(bind.locals.last == marker, !reads, "\(describe(bind)), lazy \(lazy)")
+                XCTAssertEqual(try XCTUnwrap(bind.children.first?.locals.last) == previous, !reads, "\(describe(bind)), lazy \(lazy)")
             }
             XCTAssertEqual(binds.count, 8)
         }
@@ -273,7 +272,7 @@ final class OuterValueRowTests: XCTestCase {
                     let document = try LoomCompiler.compile(source(row.body.replacingOccurrences(of: "LIST", with: "subs"), lazy: lazy))
                     for turn in turns {
                         for outer in [false, true] {
-                            let runtime = LoomRuntime(document: document, initialState: ["items": .list(start), "subs": .list(start)], trust: .app)
+                            let runtime = LoomRustSession(document: document, initialState: ["items": .list(start), "subs": .list(start)], trust: .app)
                             realizeAll(runtime)
                             if outer { runtime.set("y", .int(4)) }
                             XCTAssertTrue(runtime.applyListOps(target, turn.ops))
@@ -290,7 +289,7 @@ final class OuterValueRowTests: XCTestCase {
         let body = "VStack { for tag in item.tags key tag { Text(tag + item.name).onTap { picked = item.name + str(i) } } }"
         for lazy in [false, true] {
             let document = try LoomCompiler.compile(source(body, lazy: lazy))
-            let runtime = LoomRuntime(document: document, initialState: ["items": .list((0..<8).map { item($0, "a") })], trust: .app)
+            let runtime = LoomRustSession(document: document, initialState: ["items": .list((0..<8).map { item($0, "a") })], trust: .app)
             realizeAll(runtime)
             XCTAssertTrue(runtime.applyListOps("items", [.remove(key: .int(0)), .insert(at: 7, record: item(0, "b"))]))
             _ = runtime.flush()
@@ -341,7 +340,7 @@ final class OuterValueRowTests: XCTestCase {
                         return ops
                     }
                     var nextId = 4
-                    let runtime = LoomRuntime(document: document, initialState: ["items": .list((0..<3).map(anyItem)), "subs": .list((0..<4).map(anyItem))], trust: .app)
+                    let runtime = LoomRustSession(document: document, initialState: ["items": .list((0..<3).map(anyItem)), "subs": .list((0..<4).map(anyItem))], trust: .app)
                     realizeAll(runtime)
                     for step in 0..<steps {
                         if below(3) > 0 { runtime.set("y", .int(below(14))) }
@@ -371,7 +370,7 @@ final class OuterValueRowTests: XCTestCase {
         }
         """)
         let strings = DefaultEnvironment(strings: ["Word": "word", "Other": "other"])
-        let runtime = LoomRuntime(document: document, environment: strings, trust: .app)
+        let runtime = LoomRustSession(document: document, environment: strings, trust: .app)
         _ = runtime.flush()
         strings.strings = ["Word": "wort", "Other": "andere"]
         runtime.refreshEnvironment()
@@ -384,7 +383,7 @@ final class OuterValueRowTests: XCTestCase {
             let texts = (0..<count).map { "Text(item.name + \"\($0)\")" }.joined(separator: "\n")
             let document = try LoomCompiler.compile(source("VStack { Text(str(t)); if item.on { \(texts) } }", lazy: false))
             return (0..<5).map { _ in
-                let runtime = LoomRuntime(document: document, initialState: ["items": .list([item(1, "a")])], trust: .app)
+                let runtime = LoomRustSession(document: document, initialState: ["items": .list([item(1, "a")])], trust: .app)
                 runtime.set("y", .int(2))
                 let start = DispatchTime.now().uptimeNanoseconds
                 _ = runtime.flush()

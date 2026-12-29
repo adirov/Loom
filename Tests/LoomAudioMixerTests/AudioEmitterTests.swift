@@ -7,7 +7,7 @@ import LoomUI
 import XCTest
 
 private final class Host: LoomAudioHost {
-    let runtime: LoomRuntime
+    let runtime: LoomRustSession
     let trust = LoomTrust.app
     let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
     var sounds: LoomAudioAssetSource?
@@ -16,7 +16,7 @@ private final class Host: LoomAudioHost {
     var audioPlugin: LoomAudioPlugin?
 
     init(_ source: String) throws {
-        runtime = try LoomRuntime(document: Document(data: LoomCompiler.compile(source).encoded()), trust: .app)
+        runtime = try LoomRustSession(document: Document(data: LoomCompiler.compile(source).encoded()), trust: .app)
         audioPlugin = LoomAudioPlugin(view: self, engine: LoomAudioEngine(offline: true, driver: LoomAudioMixer(offline: true)))
     }
 

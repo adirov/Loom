@@ -337,6 +337,7 @@ pub(crate) struct PendingAnimation {
 #[derive(Default)]
 struct FrameState {
     evaluations: u64,
+    row_updates: u64,
     search_row: bool,
     search_state: Option<u64>,
     hovered: appearance::Hovered,
@@ -351,6 +352,8 @@ struct FrameState {
     watches: Vec<changes::Watch>,
     deferred_changes: Option<Box<changes::Prior>>,
     changed: Option<Vec<u32>>,
+    paint_only: bool,
+    compact_changes: Option<(u64, Vec<u32>)>,
     altered: Option<Vec<u32>>,
     rearranged: Option<Rearranged>,
     leaving: usize,
@@ -538,6 +541,10 @@ pub struct Session<'a> {
     identities: std::cell::Cell<Option<Identities>>,
     places: HashMap<InstanceId, usize>,
     revision: u64,
+    projected_revision: std::cell::Cell<Option<u64>>,
+    projected_dirty: Vec<u32>,
+    projected_keys: std::cell::Cell<Option<(u64, Identities)>>,
+    projected_paint: bool,
     list_patch_base: u64,
     next_identity: u64,
     plans: kept_rows::Plans,
@@ -749,6 +756,7 @@ impl<'a> Turn<'a, '_> {
             if let Some(first) = locals.first_mut() {
                 *first = Value::String(name);
             }
+            self.state.edit_positions = None;
             self.action(handler.action, &mut locals, 0)?;
         }
         Ok(())
@@ -1730,6 +1738,10 @@ impl<'a> Session<'a> {
             identities: Default::default(),
             places: HashMap::new(),
             revision: 1,
+            projected_revision: Default::default(),
+            projected_dirty: Vec::new(),
+            projected_keys: Default::default(),
+            projected_paint: true,
             list_patch_base: 1,
             plans: Default::default(),
             calls,
@@ -1971,6 +1983,48 @@ impl<'a> Session<'a> {
         self.frame.evaluations
     }
 
+    pub fn row_updates(&self) -> u64 {
+        self.frame.row_updates
+    }
+
+    fn accept_revision(&mut self, revision: u64) {
+        let previous = std::mem::replace(&mut self.revision, revision);
+        let Some(start) = self.projected_revision.get() else { return };
+        if previous == start {
+            self.projected_dirty.clear();
+            self.projected_paint = true;
+        }
+        let changed = self.frame.changed.as_ref().or_else(|| {
+            let (at, changed) = self.frame.compact_changes.as_ref()?;
+            (*at == revision).then_some(changed)
+        });
+        let Some(changed) = changed else {
+            self.projected_revision.set(None);
+            return;
+        };
+        if changed.is_empty() { return; }
+        self.projected_paint &= self.frame.paint_only;
+        self.projected_dirty.extend_from_slice(changed);
+        if self.projected_dirty.len() > self.frame.instances.len() {
+            self.projected_dirty.sort_unstable();
+            self.projected_dirty.dedup();
+        }
+    }
+
+    pub fn previous_elements(&self, since: Option<u64>) -> Option<Vec<InstanceId>> {
+        let (start, keys) = self.projected_keys.take()?;
+        if since != Some(start) || self.revision <= start.saturating_add(1) {
+            self.identities.set(keys.recycle());
+            return None;
+        }
+        keys.previous(self.instances(), self.values()).ok()
+    }
+
+    pub fn host_changes(&self, since: Option<u64>) -> Option<(&[u32], bool)> {
+        let start = self.projected_revision.replace(Some(self.revision))?;
+        (since == Some(start)).then_some((&self.projected_dirty, self.projected_paint))
+    }
+
     pub fn changed(&self) -> Option<&[u32]> {
         self.frame.changed.as_deref()
     }
@@ -2040,10 +2094,11 @@ impl<'a> Session<'a> {
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
         let mark = self.frame.arena.mark();
-        let mut next = FrameState::default();
+        let mut next = FrameState { usage: self.frame.usage.clone(), ..FrameState::default() };
         self.frame.trade_values(&mut next);
         let mut unchanged = false;
         let mut calls = std::mem::take(&mut self.calls);
+        if self.trust != Trust::App { calls.clear(); }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut budget = Budget::for_trust(self.trust);
             budget.swap_calls_with(&mut calls);
@@ -2066,17 +2121,14 @@ impl<'a> Session<'a> {
             };
             let outcome = (|| {
                 let value = input.value(&mut turn)?;
-                if std::mem::discriminant(&old) == std::mem::discriminant(&value)
-                    && turn.values().equivalent(old, value)?
-                {
+                turn.assign(slot, value)?;
+                if turn.state.written.is_empty() {
                     unchanged = !matches!(input, Write::Handler { .. });
                     return Ok(None);
                 }
                 if self.frame.edit_positions.is_some() {
                     self.frame.edit_positions = Some(Self::record_positions(turn.values(), old, value));
                 }
-                turn.state.list_nodes.remove(&slot);
-                turn.state.slots[index] = value;
                 let update = turn.update(&self.frame, &[slot], &|_| Some(old))?;
                 turn.budget.check_time()?;
                 Ok(update)
@@ -2089,9 +2141,11 @@ impl<'a> Session<'a> {
         self.frame.trade_values(&mut next);
         match result {
             Ok(Some(update)) => {
+                self.frame.usage = next.usage;
+                self.frame.evaluations = self.frame.evaluations.wrapping_add(next.evaluations);
                 self.frame.apply(update, &self.document.constants);
                 self.slot_revisions[index] = revision;
-                self.revision = revision;
+                self.accept_revision(revision);
                 Ok(true)
             }
             other => {
@@ -2301,7 +2355,7 @@ impl<'a> Session<'a> {
             _ => None,
         };
         if let Some((slot, input)) = write
-            && self.trust == Trust::App
+            && (self.trust == Trust::App || matches!(events, [Event::Set(..)]) && self.frame.watches.is_empty() && leaving.is_empty())
             && !self
                 .frame
                 .subscriptions
@@ -2345,7 +2399,9 @@ impl<'a> Session<'a> {
             .revision
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
-        let mut reuse = self.trust == Trust::App
+        let direct = matches!(events, [Event::Set(..) | Event::ListOps { generation: None, .. }]) && self.frame.watches.is_empty()
+            && self.frame.subscriptions.is_empty() && leaving.is_empty();
+        let mut reuse = (self.trust == Trust::App || direct)
             && self.frame.arena.used_bytes() < self.compact_at
             && (keep_rows || !events.iter().any(|event| matches!(event, Event::Refresh)));
         let recorded = crate::journal::count();
@@ -2365,7 +2421,8 @@ impl<'a> Session<'a> {
             }
             let mark = next.arena.mark();
             let imported = next.arena.used_bytes();
-            if !reuse {
+            let (evaluations, row_updates) = (next.evaluations, next.row_updates);
+            if !reuse || self.trust != Trust::App {
                 self.calls.clear();
             }
             let mut calls = std::mem::take(&mut self.calls);
@@ -2424,8 +2481,8 @@ impl<'a> Session<'a> {
                 self.spare = Tables::of(next);
                 return Ok(());
             }
-            if reuse && update.is_none() {
-                next.compare_tree(&mut self.frame, &self.document.constants, known, &mut self.places);
+            if update.is_none() {
+                next.compare_tree(&mut self.frame, &self.document.constants, known, &mut self.places, (!reuse).then_some(revision));
                 if self.places.capacity() > 2048 {
                     self.places = HashMap::new();
                 } else {
@@ -2448,6 +2505,9 @@ impl<'a> Session<'a> {
                 if update.is_some() {
                     self.frame.trade_values(&mut next);
                 }
+                self.frame.evaluations = self.frame.evaluations.wrapping_add(next.evaluations.wrapping_sub(evaluations));
+                self.frame.row_updates = self.frame.row_updates.wrapping_add(next.row_updates.wrapping_sub(row_updates));
+                self.frame.usage = std::mem::take(&mut next.usage);
                 self.frame.trade_outcome(&mut next);
                 match update {
                     Some(update) => self.frame.apply(update, &self.document.constants),
@@ -2457,7 +2517,7 @@ impl<'a> Session<'a> {
                 std::mem::swap(&mut *self.frame, &mut next);
             }
             self.spare = Tables::of(next);
-            self.revision = revision;
+            self.accept_revision(revision);
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args, .. } = effect
                     && let Some(id) = self.document.functions.get(*function as usize)
@@ -2481,6 +2541,8 @@ impl<'a> Session<'a> {
     fn reused_frame(&mut self) -> FrameState {
         let mut next = FrameState {
             evaluations: self.frame.evaluations,
+            row_updates: self.frame.row_updates,
+            usage: self.frame.usage.clone(),
             list_nodes: self.frame.list_nodes.clone(),
             moved: self.frame.moved.clone(),
             hovered: self.frame.hovered.clone(),
@@ -2502,7 +2564,11 @@ impl<'a> Session<'a> {
 
     #[inline(never)]
     fn compact_frame(&self) -> Result<FrameState> {
-        let mut next = FrameState::default();
+        let mut next = FrameState {
+            evaluations: self.frame.evaluations,
+            row_updates: self.frame.row_updates,
+            ..FrameState::default()
+        };
         next.arena.app = self.trust == Trust::App;
         next.arena.forms = self
             .hosts
@@ -2725,12 +2791,15 @@ impl<'a> Session<'a> {
                     turn.assign(slot, value)?;
                 }
                 Event::Set(slot, input) => {
+                    let mark = turn.state.arena.mark();
+                    let written = turn.state.written.len();
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
                     if turn.state.edit_positions.is_some() {
                         let old = *turn.state.slots.get(slot.0 as usize).ok_or(Error::InvalidReference)?;
                         turn.state.edit_positions = Some(Self::record_positions(turn.values(), old, value));
                     }
                     turn.assign(slot, value)?;
+                    if turn.state.written.len() == written { turn.state.arena.rewind(mark); }
                 }
                 Event::Action(action, arguments) | Event::ActionFor(action, arguments, _) | Event::UserAction(action, arguments, _) => {
                     if arguments.len() > 255 {
@@ -2877,16 +2946,26 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values, self.identities.take())?;
         turn.state.reads.clear();
-        turn.before = (keep_elements && prior.is_none() && turn.state.orders.is_empty()).then(|| {
-            let written = &turn.state.written;
-            self.plans.before(&self.document, &self.frame, written)
-        });
+        if turn.state.orders.is_empty() {
+            if keep_elements && prior.is_none() {
+                turn.before = Some(self.plans.before(&self.document, &self.frame, &turn.state.written));
+            } else if !keep_elements && self.frame.orders.is_empty() && turn.state.written.is_empty() && !crate::probe::active() {
+                turn.before = Some(kept_rows::Before { frame: &self.frame, plans: &self.plans, refreshing: true });
+            }
+        }
         turn.build_page()?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         let identity = turn.ids.next();
-        self.identities
-            .set(std::mem::replace(&mut turn.ids, Identities::new(identity)).recycle());
+        let previous = std::mem::replace(&mut turn.ids, Identities::new(identity));
+        if let Some(start) = self.projected_revision.get()
+            && turn.state.changed.is_none()
+            && self.instances().iter().any(|item| item.row_key.is_some())
+        {
+            self.projected_keys.set(Some((start, previous)));
+        } else {
+            self.identities.set(previous.recycle());
+        }
         turn.state.orders.retain(|_, order| order.seen);
         turn.state.find_moved_rows(&self.document.constants)?;
         turn.state.keep_seen(&self.frame.lists, prior, &self.document.constants)?;

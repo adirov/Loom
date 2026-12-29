@@ -23,7 +23,7 @@ final class RowMotionRuntimePlanTests: XCTestCase {
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: true, hasFading: true, rescaling: true))
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: false, hasFading: false, rescaling: false))
         XCTAssertEqual(LoomRowMotionRuntimePlan.liftedAncestorLimit, 6)
-        let chain = (0..<8).map { Element(node: Int32($0), kind: .vstack, scope: .empty) }
+        let chain = (0..<8).map { Element(node: Int32($0), kind: .vstack) }
         for index in 1..<chain.count { chain[index].parent = chain[index - 1] }
         let leaf = chain[7]
         XCTAssertTrue(LoomRowMotionRuntimePlan.isRowLifted(leaf) { $0 === chain[7] })

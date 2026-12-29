@@ -131,7 +131,7 @@ extension AssistantContextPolicy {
         return result
     }
 
-    static func sharedText(of runtime: LoomRuntime, trust: LoomTrust) -> String? {
+    static func sharedText(of runtime: LoomRustSession, trust: LoomTrust) -> String? {
         guard trust == .app, let state = runtime.document.meta["agentVisibleTextState"]?.asString else { return nil }
         return runtime.value(of: state)?.asString
     }

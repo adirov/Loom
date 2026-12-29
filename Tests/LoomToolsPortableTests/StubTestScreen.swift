@@ -5,7 +5,7 @@ import Foundation
 class StubTestScreen: LoomTestScreen {
     private let session: LoomDeveloperSession
     var test: LoomTestState { session.test }
-    var runtime: LoomRuntime { session.runtime }
+    var runtime: LoomRustSession { session.runtime }
     var updates = 1
 
     init(_ document: Document, scenario: LoomScenario, size: CGSize = CGSize(width: 240, height: 120), diagnostics: LoomDiagnostics? = nil, profiler: LoomProfiler? = nil) throws {

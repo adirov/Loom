@@ -85,7 +85,7 @@ private struct ElementInspectionWalk {
         var item: [String: Any] = ["kind": "\(e.kind)", "depth": depth, "frame": place]
         if ElementInspectionLimits.isSecure(e) {
             item["secure"] = true
-            if !e.style.text.isEmpty { item["text"] = LoomRuntime.redacted }
+            if !e.style.text.isEmpty { item["text"] = LoomRustSession.redacted }
         } else {
             if !e.style.text.isEmpty { item["text"] = redactor.text(e.style.text) }
             if e.style.binding != nil || e.kind == .toggle { item["value"] = e.style.value }

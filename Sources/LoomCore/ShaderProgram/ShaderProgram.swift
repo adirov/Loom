@@ -323,6 +323,17 @@ public struct LoomShaderProgram: Hashable, Sendable {
 }
 
 extension LoomShaderProgram {
+    public func hostWords() throws -> [UInt32] {
+        let info = try compiled()
+        let words = try withExtendedLifetime(info) { try loom_shader_words(info.id).numbers() }
+        guard words.first != 0 else {
+            throw LoomShaderProgramError(String(decoding: words.dropFirst().map { UInt8(truncatingIfNeeded: $0) }, as: UTF8.self))
+        }
+        return words
+    }
+}
+
+extension LoomShaderProgram {
     private enum Mode: UInt8 { case document, typed, emission }
 
     private static func read(_ value: Value, mode: Mode) throws -> (LoomShaderKind, LoomBridgeObject) {

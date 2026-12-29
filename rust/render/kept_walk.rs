@@ -9,7 +9,7 @@ use crate::desktop::{
 };
 use gpui::{Bounds, Pixels};
 use loom_render::{
-    drawing::{Command, Effect, Scene, Step},
+    drawing::{Command, Effect, MaskKind, Scene, Step},
     planes::Part,
     runtime::{Bindings, KeptRange, Op},
 };
@@ -54,6 +54,11 @@ impl Rows {
         self.pictures.clear();
     }
 
+    pub(in super::super) fn kept(&self, index: usize) -> (usize, usize, [u32; 3]) {
+        let rows = self.rows.iter().filter(|row| !row.is_refused && row.stretch.end > row.stretch.start).count();
+        (rows, self.pictures.len(), self.pictures.get(index).copied().unwrap_or_default())
+    }
+
     #[cfg(test)]
     pub(in super::super) fn replayed(&self) -> usize {
         self.rows.iter().filter(|row| row.age > 0 && !row.is_refused).count()
@@ -83,6 +88,18 @@ impl<'a> KeptWalk<'a> {
             && !scene.exits.sources.iter().any(|source| source.is_unseen);
         if is_plain && last.drawn == now.drawn {
             now.kept.extend(scene.kept_since(last.turn).iter().filter(|kept| resources.keeps(kept.first..kept.first + kept.count) && !part.is_some_and(|part| part.cuts(kept.first as usize..(kept.first + kept.count) as usize))));
+        }
+        if is_plain && !scene.masks.is_empty() {
+            let prior = now.kept.len();
+            let mut end = 0;
+            for row in scene.masked_rows() {
+                if row.start < end || part.is_some_and(|part| part.cuts(row.start as usize..row.end as usize)) { continue; }
+                let at = now.kept[..prior].partition_point(|k| k.first + k.count <= row.start);
+                if at < prior && now.kept[at].first < row.end { continue; }
+                now.kept.push(KeptRange { first: row.start, before: u32::MAX, count: row.end - row.start });
+                end = row.end;
+            }
+            if prior > 0 && now.kept.len() > prior { now.kept.sort_unstable_by_key(|k| k.first); }
         }
         Self { last, now }
     }
@@ -117,7 +134,8 @@ fn repeats(command: &Command) -> bool {
     match command.step {
         Step::Fill { .. } | Step::Shadow { .. } | Step::Border { .. } | Step::Shade { .. } => true,
         Step::Content(op) => !matches!(op, Op::Vector { .. }),
-        Step::Group { effect, .. } => matches!(effect, Effect::Clip(_) | Effect::Opacity(_)),
+        Step::Group { effect, .. } => matches!(effect, Effect::Clip(_) | Effect::Opacity(_)
+            | Effect::Mask { kind: MaskKind::Circle | MaskKind::Capsule | MaskKind::Image, .. }),
         _ => false,
     }
 }
@@ -194,6 +212,20 @@ impl Painter<'_> {
         }
         let walk = batch.kept.as_mut().unwrap();
         let first = walk.now.pictures.len();
+        let mut old = old;
+        if !self.scene.masks.is_empty() {
+            for command in commands {
+                let Step::Group { effect: Effect::Mask { kind: MaskKind::Image, operand, .. }, .. } = command.step else { continue };
+                let Some(asset) = resources.mask_image(operand) else { return Ok(None) };
+                if asset.time != 0. || media::loom_image_frame_count(asset.handle) != 1 || media::loom_image_duration(asset.handle) > 0. {
+                    return Ok(None);
+                }
+                old = old.filter(|row| {
+                    let held = &last.pictures[row.pictures.clone()];
+                    !held.is_empty() && held.iter().all(|p| p[0] == asset.handle)
+                });
+            }
+        }
         if let Some(old) = old {
             let pictures = &last.pictures[old.pictures.clone()];
             let [dx, dy] = [0, 1].map(|axis| (origin[axis] - old.origin[axis]) * scale);
@@ -224,7 +256,7 @@ impl Painter<'_> {
             }
         }
         let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, age: 0, is_still: false, has_path: false, is_refused: true };
-        if !commands.iter().all(repeats) {
+        if !commands.iter().all(repeats) || commands.iter().any(|c| matches!(c.step, Step::Group { end: until, .. } if until as usize > end)) {
             walk.now.rows.push(row);
             return Ok(None);
         }

@@ -64,7 +64,7 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
 
     var selectionFrame: CGRect { lens?.currentFrame ?? pill.frame }
 
-    override var runtime: LoomRuntime? { view?.runtime }
+    override var runtime: LoomRustSession? { view?.runtime }
     override var pixelScale: CGFloat { view?.window?.loomRasterScale ?? 2 }
     override var rightToLeft: Bool { view?.pageRightToLeft == true }
     override var reducesMotion: Bool { LoomTabGroup.reduceMotion() }

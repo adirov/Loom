@@ -4,12 +4,12 @@ import XCTest
 
 final class MatchedViewsTests: XCTestCase {
     private func element(_ id: String) -> Element {
-        let e = Element(node: 0, kind: .rect, scope: .empty)
+        let e = Element(node: 0, kind: .rect)
         e.storedStyle.matchedGeometry = id
         return e
     }
 
-    private let root = Element(node: 0, kind: .zstack, scope: .empty)
+    private let root = Element(node: 0, kind: .zstack)
 
     func testALeftViewPairsOnceWithItsID() {
         let old = element("m")

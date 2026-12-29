@@ -168,3 +168,75 @@ fn equivalent_slot_names_apply_at_open_and_update() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_right_to_left_scenario_turns_the_page_before_its_sources_start() {
+    use loom_tools::{check::Environment, json, runner};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("loom-scenario-turn-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("page.loom");
+    fs::write(
+        &file,
+        r#"import shop
+state stock = 0 from shop.stock()
+state shelf = "" from shop.shelf(env.rtl)
+state turns = 0
+state early = nil
+Text(env.rtl ? "right" : "left").id("side").onChange(of: env.rtl) {
+    turns += 1
+    early = stock
+    emit("turned")
+    shop.buy()
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("libraries.json"),
+        r#"{"name":"shop","summary":"Shop","functions":[
+{"name":"shop.stock","parameters":[],"optional":0,"kind":"source","access":"app","summary":"Stock"},
+{"name":"shop.shelf","parameters":["rtl"],"optional":0,"kind":"source","access":"app","summary":"Shelf"},
+{"name":"shop.buy","parameters":[],"optional":0,"kind":"action","access":"app","summary":"Buy"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        file.with_extension("mock.json"),
+        r#"{"libraries":{"shop.stock":5,"shop.shelf":{"sequence":["first"]},"shop.buy":null},"scenarios":{
+"plain":{},"ltr":{"direction":"ltr"},"given":{"state":{"env.rtl":true}},
+"rtl":{"direction":"rtl"},"against":{"direction":"rtl","state":{"env.rtl":false}}}}"#,
+    )
+    .unwrap();
+    let cases = [
+        ("plain", false, 0),
+        ("ltr", false, 0),
+        ("given", true, 0),
+        ("rtl", true, 1),
+        ("against", true, 1),
+    ];
+    let tests = cases.map(|(name, rtl, turns)| {
+        let side = if rtl { "right" } else { "left" };
+        let early = if turns == 0 { "nil" } else { "0" };
+        format!(
+            r#"test "{name}" {{
+    scenario("{name}")
+    expect(element("side").text == "{side}")
+    expect(turns == {turns} && early == {early})
+    expect(stock == 5 && shelf == "first")
+    expectCall("shop.shelf", args: [{rtl}])
+    expectCall("shop.buy", count: {turns})
+    expectEvent("turned", count: 0)
+}}
+"#
+        )
+    });
+    fs::write(file.with_extension("test.loom"), tests.concat()).unwrap();
+    let report = runner::run(&file, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "5 passed, 0 failed", "{}", report.json());
+    let args = [file.to_str().unwrap(), "--rtl", "--json"].map(str::to_owned);
+    let report = json::parse(&runner::drive::command(&args).unwrap()).unwrap();
+    let rows = report.field("elements").as_list().unwrap();
+    assert_eq!(rows[0].string("text"), Some("right"));
+    fs::remove_dir_all(root).unwrap();
+}

@@ -1,36 +1,4 @@
-extension Operand {
-    @inline(__always)
-    func value(_ scope: LocalScope) -> Value {
-        scope.withValues { locals in
-            switch self {
-            case let .local(l): return locals.at(l) ?? .null
-            case let .localField(l, f): return locals.at(l).map { f.read(value: $0) ?? VM.field($0, f.name) } ?? .null
-            case .constant, .slot, .slotField: return .null
-            }
-        }
-    }
-}
-
 extension VM {
-    @inline(never)
-    static func chargedField(_ base: Value, _ site: LoomFieldSite, _ steps: inout Int) -> Value {
-        if case let .string(s) = base { steps += s.utf8.count >> 5 }
-        return field(base, site.name)
-    }
-
-    static let entryShape = LoomShape.builder(["key", "value"])
-
-    static func entries(_ value: Value) -> Value {
-        guard case let .record(record) = value else { return value }
-        return .list(record.map { entryShape.make(.string($0.key), $0.value) })
-    }
-
-    @inline(__always)
-    static func field(_ base: Value, _ site: LoomFieldSite) -> Value {
-        if case let .record(r) = base { return site.read(r) }
-        return field(base, site.name)
-    }
-
     static func field(_ base: Value, _ name: String) -> Value {
         switch base {
         case let .record(r): return r[name] ?? .null
@@ -80,9 +48,5 @@ extension VM {
             return integer < exact ? -1 : (integer > exact ? 1 : 0)
         }
         return 0
-    }
-
-    static func joined(_ a: String, _ b: String) -> Value {
-        a.utf8.count + b.utf8.count > stringLimit ? .null : .string(a + b)
     }
 }

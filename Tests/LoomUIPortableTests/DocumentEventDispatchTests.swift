@@ -5,7 +5,7 @@ import XCTest
 
 final class DocumentEventDispatchTests: XCTestCase {
     private final class Host: DocumentEventHost {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         weak var documentLiveScroll: Element?
         var documentLiveScrollOffset: CGFloat = 0
         var documentEventTime = 10.0

@@ -74,62 +74,6 @@ public struct Expr: Hashable {
         fieldInfo = whole == depSet && fields.isEmpty ? nil : ExprFieldDeps(whole: whole, fields: fields)
     }
 
-    struct Selector: Hashable {
-        let slot: Int
-        let key: Operand
-        let membership: Bool
-    }
-
-    private static func selectorFromPrefix(_ code: [Instr], end: Int) -> Selector? {
-        guard end == 3 || end == 4 else { return nil }
-        let membership = code[end - 1] == .call(.contains, 2)
-        if !membership {
-            guard case let .binary(op) = code[end - 1], op == .eq || op == .ne else { return nil }
-        }
-        let slot: Int32, start: Int
-        if case let .slot(s) = code[0] { slot = s; start = 1 }
-        else if !membership, case let .slot(s) = code[end - 2] { slot = s; start = 0 }
-        else { return nil }
-        let key: Operand
-        switch code[start] {
-        case let .local(l) where end == 3: key = .local(Int(l))
-        case let .local(l):
-            guard case let .field(site) = code[start + 1] else { return nil }
-            key = .localField(Int(l), site)
-        default: return nil
-        }
-        return Selector(slot: Int(slot), key: key, membership: membership)
-    }
-
-    var selector: Selector? {
-        if case let .binary(a, b, op) = fast, op == .eq || op == .ne {
-            switch (a, b) {
-            case let (.slot(s), k), let (k, .slot(s)):
-                switch k {
-                case .local, .localField: return Selector(slot: s, key: k, membership: false)
-                default: return nil
-                }
-            default: return nil
-            }
-        }
-        let end = code.last == .unary(.not) ? code.count - 1 : code.count
-        if let direct = Self.selectorFromPrefix(code, end: end) { return direct }
-        guard !calls, code.count >= 6 else { return nil }
-        let condEnd: Int
-        if case .jumpIfFalse = code[3] {
-            condEnd = 3
-        } else if code.count >= 7, case .jumpIfFalse = code[4] {
-            condEnd = 4
-        } else {
-            return nil
-        }
-        guard let sel = Self.selectorFromPrefix(code, end: condEnd), depSet.isOnly(sel.slot) else { return nil }
-        for i in (condEnd + 1)..<code.count {
-            if case let .slot(other) = code[i], Int(other) == sel.slot { return nil }
-        }
-        return sel
-    }
-
     struct Facts {
         fileprivate private(set) var usesLocals = false, iterates = false, applies = false
         fileprivate private(set) var deps = SlotSet(), whole = SlotSet()

@@ -14,7 +14,7 @@ impl Session<'_> {
         self.published_size.get_or_insert(size);
     }
 
-    pub(super) fn publish_view_size(&mut self, size: Size) -> Result<()> {
+    pub fn publish_view_size(&mut self, size: Size) -> Result<()> {
         if self.published_size == Some(size) {
             return Ok(());
         }

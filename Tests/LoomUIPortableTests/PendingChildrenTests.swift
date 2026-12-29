@@ -5,7 +5,7 @@ import XCTest
 final class PendingChildrenTests: XCTestCase {
     private final class Control {}
 
-    private func element() -> Element { Element(node: 0, kind: .media, scope: .empty) }
+    private func element() -> Element { Element(node: 0, kind: .media) }
 
     func testAHeldControlIsTakenOnce() {
         var children = LoomPendingChildren<Control>()

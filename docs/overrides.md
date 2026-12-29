@@ -9,7 +9,7 @@ A host compiles its screens from `.loom` source when it builds and ships the res
 ## The contract
 
 The `state` slots a screen declares are its contract with the host:
-- the host writes them (`LoomRuntime.set(_:_:)`, or its screen controller's setter);
+- the host writes them (`LoomRustSession.set(_:_:)`, or its screen controller's setter);
 - the screen's `emit(...)` events come back to the host (`LoomView.onEmit`, or `LoomRuntimeDelegate.loomRuntime(_:emitted:args:)`).
 
 An override must declare every state slot of the bundled screen (`LoomScreenResolver.contractViolation(_:against:)`); otherwise it is rejected with `missing state: …` and the bundled screen is shown. It may add slots of its own.
@@ -85,4 +85,4 @@ Every override id, and `components`, keeps its versions in `<overrides>/<id>.loo
 - Keep every state slot of the bundled screen when you edit an override, or it will not load. Renaming a slot is removing one.
 - Overrides run at `overrideTrust` (`.user` by default), not at the bundled screen's app trust: app-only library calls and custom `shader` blocks are rejected unless the host raises the trust for its own developer folder ([security.md](security.md)).
 - Only `.loom` source is accepted from the override folder; compiled `.loomb` files are never read from there.
-- Below app trust a runtime that exceeds a limit sets `LoomRuntime.exceeded`. A host should then drop the override and show the bundled screen until the file changes ([security.md](security.md#runtime-limits)).
+- Below app trust a runtime that exceeds a limit sets `LoomRustSession.exceeded`. A host should then drop the override and show the bundled screen until the file changes ([security.md](security.md#runtime-limits)).

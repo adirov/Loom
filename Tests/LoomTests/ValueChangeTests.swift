@@ -3,13 +3,13 @@ import XCTest
 @testable import LoomCore
 
 final class ValueChangeTests: XCTestCase {
-    private func runtime(_ source: String) throws -> LoomRuntime {
+    private func runtime(_ source: String) throws -> LoomRustSession {
         let rt = try loomRuntime(source, trust: .app, encoded: true)
         _ = rt.flush()
         return rt
     }
 
-    private func set(_ rt: LoomRuntime, _ name: String, _ value: Value) {
+    private func set(_ rt: LoomRustSession, _ name: String, _ value: Value) {
         rt.set(name, value)
         _ = rt.flush()
     }
@@ -200,13 +200,13 @@ final class ValueChangeTests: XCTestCase {
     func testAValueThatChangesWithTheEnvironmentAsksForAnUpdate() throws {
         final class Delegate: LoomRuntimeDelegate {
             var flushes = 0
-            func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { flushes += 1 }
-            func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {}
-            func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+            func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { flushes += 1 }
+            func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {}
+            func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
         }
         let doc = try LoomCompiler.compile("state runs = 0\nText(\"x\").onChange(of: l10n(\"Key\")) { runs += 1 }")
         let strings = DefaultEnvironment(strings: ["Key": "one"])
-        let rt = LoomRuntime(document: doc, environment: strings, trust: .app)
+        let rt = LoomRustSession(document: doc, environment: strings, trust: .app)
         _ = rt.flush()
         let delegate = Delegate()
         rt.delegate = delegate

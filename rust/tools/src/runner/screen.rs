@@ -459,8 +459,22 @@ impl Screen<'_> {
             if let Some(journal) = &screen.journal {
                 journal.start();
             }
+            let turned = slot(doc, "env.rtl")
+                .ok()
+                .filter(|_| screen.viewport.page.layout.right_to_left);
+            if let Some(slot) = turned {
+                screen.runtime.suspend_sources();
+                screen
+                    .runtime
+                    .step(&[Event::Set(slot, Input::Bool(true))])
+                    .map_err(|e| error(doc, e))?;
+                screen.collect()?;
+                screen.events.clear()
+            }
             if simulate_mocks {
-                mocks.start();
+                mocks.start()
+            }
+            if simulate_mocks || turned.is_some() {
                 screen.runtime.start_sources().map_err(|e| error(doc, e))?
             }
             screen.collect()?;
@@ -516,6 +530,12 @@ impl Screen<'_> {
     }
 
     pub(super) fn layout(&mut self) -> Result<(), String> {
+        let known = self.runtime.effects().len();
+        let size = self.viewport.size;
+        self.runtime
+            .project(|session| session.publish_view_size(size))
+            .map_err(|e| error(self.doc, e))?;
+        self.collect_from(known)?;
         for _ in 0..32 {
             let revision = self.runtime.revision();
             let known = self.runtime.effects().len();
@@ -1522,12 +1542,15 @@ impl Screen<'_> {
             .find(|p| p.key == key as u16)
     }
     pub fn fonts(&self, index: usize) -> impl Iterator<Item = (PropKey, Value)> + '_ {
-        const KEYS: [PropKey; 5] = [
+        const KEYS: [PropKey; 8] = [
             PropKey::Font,
             PropKey::FontSize,
             PropKey::FontWeight,
             PropKey::FontDesign,
             PropKey::Monospaced,
+            PropKey::FontFeatures,
+            PropKey::LineHeight,
+            PropKey::LineHeightPoints,
         ];
         self.runtime.instances()[index]
             .properties

@@ -6,12 +6,12 @@ final class LayoutWorkFuzzTests: XCTestCase {
     typealias Fuzz = RelayoutFuzzTests
 
     struct Side {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         let measurer = Fuzz.Measurer()
         let engine: LoomHostLayout
 
         init(_ document: Document) {
-            runtime = LoomRuntime(document: document)
+            runtime = LoomRustSession(document: document)
             engine = LoomHostLayout(measurer: measurer)
         }
 

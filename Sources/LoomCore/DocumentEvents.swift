@@ -12,7 +12,7 @@ public enum DocumentWindowInput {
 }
 
 public protocol DocumentEventHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var documentLiveScroll: Element? { get set }
     var documentLiveScrollOffset: CGFloat { get set }
     var documentEventTime: Double { get }

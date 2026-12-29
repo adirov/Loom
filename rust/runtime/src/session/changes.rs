@@ -15,6 +15,10 @@ impl Session<'_> {
     }
 
     pub fn project_changes(&mut self, rows: &[HostRows]) -> Result<()> {
+        self.project_list_changes(rows, None)
+    }
+
+    pub(crate) fn project_list_changes(&mut self, rows: &[HostRows], only: Option<InstanceId>) -> Result<()> {
         self.projects_changes = true;
         let mut events = Vec::new();
         if self.has_pending_changes() {
@@ -23,6 +27,7 @@ impl Session<'_> {
         if !rows.is_empty() {
             let mut lists = HashMap::with_capacity(self.frame.lists.len());
             for (&id, list) in &self.frame.lists {
+                if only.is_some_and(|wanted| wanted != id) { continue; }
                 let node = self.frame.instances[list.instance as usize].node.0;
                 lists.entry(node).and_modify(|entry| *entry = None).or_insert(Some((id, &list.window)));
             }
@@ -57,25 +62,31 @@ impl Session<'_> {
 }
 
 pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
+    compare(values, a, values, b, remaining)
+}
+
+fn compare(values: Values<'_>, a: Value, prior: Values<'_>, b: Value, remaining: &mut usize) -> Option<bool> {
     *remaining = remaining.checked_sub(1)?;
+    let shared = std::ptr::eq(values.arena, prior.arena);
     Some(match (a, b) {
         (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
-        (Value::String(x), Value::String(y)) if x != y => {
-            let (x, y) = (values.string(x).ok()?, values.string(y).ok()?);
+        (Value::String(x), Value::String(y)) if !shared || x != y => {
+            let (x, y) = (values.string(x).ok()?, prior.string(y).ok()?);
             if x.len() != y.len() {
                 return Some(false);
             }
             *remaining = remaining.checked_sub(x.len())?;
             x == y
         }
-        (Value::List(x), Value::List(y)) if x != y => {
-            let (x, y) = (values.list(x).ok()?, values.list(y).ok()?);
-            x.len() == y.len() && all_identical(values, x, y, remaining)?
+        (Value::List(x), Value::List(y)) if !shared || x != y => {
+            let (x, y) = (values.list(x).ok()?, prior.list(y).ok()?);
+            x.len() == y.len() && all_identical(values, x, prior, y, remaining)?
         }
-        (Value::Record(x), Value::Record(y)) if x != y => {
-            let (x, y) = (values.record(x).ok()?, values.record(y).ok()?);
-            same_keys(values, x.0, y.0, remaining)? && all_identical(values, x.1, y.1, remaining)?
+        (Value::Record(x), Value::Record(y)) if !shared || x != y => {
+            let (x, y) = (values.record(x).ok()?, prior.record(y).ok()?);
+            same_keys(values, x.0, prior, y.0, remaining)? && all_identical(values, x.1, prior, y.1, remaining)?
         }
+        (Value::Spans(_), Value::Spans(_)) if !shared => false,
         _ => a == b,
     })
 }
@@ -83,22 +94,24 @@ pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut 
 fn same_keys(
     values: Values<'_>,
     a: &[StringId],
+    prior: Values<'_>,
     b: &[StringId],
     remaining: &mut usize,
 ) -> Option<bool> {
-    if std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len() || a == b {
+    let shared = std::ptr::eq(values.arena, prior.arena);
+    if shared && (std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len() || a == b) {
         return Some(true);
     }
     if a.len() != b.len() {
         return Some(false);
     }
     for (&ka, &kb) in a.iter().zip(b) {
-        if ka != kb {
-            let (sa, sb) = (values.key(ka).ok()?, values.key(kb).ok()?);
+        if !shared || ka != kb {
+            let (sa, sb) = (values.key(ka).ok()?, prior.key(kb).ok()?);
+            *remaining = remaining.checked_sub(sa.len() + 1)?;
             if sa != sb {
                 return Some(false);
             }
-            *remaining = remaining.checked_sub(sa.len())?;
         }
     }
     Some(true)
@@ -107,11 +120,12 @@ fn same_keys(
 fn all_identical(
     values: Values<'_>,
     a: &[Value],
+    prior: Values<'_>,
     b: &[Value],
     remaining: &mut usize,
 ) -> Option<bool> {
     for (&a, &b) in a.iter().zip(b) {
-        if !identical(values, a, b, remaining)? {
+        if !compare(values, a, prior, b, remaining)? {
             return Some(false);
         }
     }
@@ -124,10 +138,20 @@ pub(super) fn same_property(
     b: &EvaluatedProperty,
     remaining: &mut usize,
 ) -> bool {
+    property_matches(values, a, values, b, remaining)
+}
+
+fn property_matches(
+    values: Values<'_>,
+    a: &EvaluatedProperty,
+    prior: Values<'_>,
+    b: &EvaluatedProperty,
+    remaining: &mut usize,
+) -> bool {
     a.key == b.key
         && a.binding == b.binding
         && a.action == b.action
-        && identical(values, a.value, b.value, remaining).unwrap_or(false)
+        && compare(values, a.value, prior, b.value, remaining).unwrap_or(false)
 }
 
 impl FrameState {
@@ -137,12 +161,15 @@ impl FrameState {
         constants: &crate::binary::Constants<'_>,
         fresh: u64,
         places: &mut HashMap<InstanceId, usize>,
+        compact: Option<u64>,
     ) {
         let values = Values {
             constants,
             arena: &self.arena,
         };
         let mut remaining = crate::values::STRING_BYTES;
+        let before = if compact.is_some() { Values { constants, arena: &prior.arena } } else { values };
+        let mut paint_only = true;
         let mut changed = prior.changed.take().unwrap_or_default();
         changed.clear();
         let mut same_shape = self.instances.len() == prior.instances.len()
@@ -168,6 +195,7 @@ impl FrameState {
             let mut old = prior.instances.get(next);
             if old.is_none_or(|old| old.identity != current.identity) {
                 same_shape = false;
+                if compact.is_some() { return; }
                 if current.identity.0 >= fresh {
                     continue;
                 }
@@ -199,17 +227,24 @@ impl FrameState {
             ) else {
                 return;
             };
-            if !a
-                .iter()
-                .zip(b)
-                .all(|(x, y)| same_property(values, x, y, &mut remaining))
-            {
-                changed.push(index as u32 - 1);
+            for (x, y) in a.iter().zip(b) {
+                if !property_matches(values, x, before, y, &mut remaining) {
+                    if changed.last() != Some(&(index as u32 - 1)) {
+                        changed.push(index as u32 - 1);
+                    }
+                    paint_only &= !crate::layout::page::resizes(current.kind, x.key);
+                    if !paint_only { break; }
+                }
             }
         }
         if same_shape {
-            self.changed = Some(changed);
-        } else {
+            self.paint_only = paint_only;
+            if let Some(revision) = compact {
+                self.compact_changes = Some((revision, changed));
+            } else {
+                self.changed = Some(changed);
+            }
+        } else if compact.is_none() {
             self.altered = Some(changed);
         }
     }

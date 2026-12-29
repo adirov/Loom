@@ -36,7 +36,7 @@ extension LoomView {
     public func removeScrollObserver(_ id: Int) { scrollObservers.remove(id) }
     public func removeLiveScrollObserver(_ id: Int) { scrollObservers.removeLive(id) }
 
-    func notifyScrollObservers(_ element: Element, runtime: LoomRuntime? = nil) {
+    func notifyScrollObservers(_ element: Element, runtime: LoomRustSession? = nil) {
         guard element.kind == .scroll || element.kind == .hscroll && !element.style.pager else { return }
         for (_, strips, observer) in scrollObservers.entries {
             if let runtime, self.runtime !== runtime { break }

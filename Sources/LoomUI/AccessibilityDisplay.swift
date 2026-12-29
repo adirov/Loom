@@ -23,7 +23,7 @@ public enum LoomAccessibilityDisplay {
         return settings.seeded(state, for: document)
     }
 
-    static func adopt(_ runtime: LoomRuntime) {
+    static func adopt(_ runtime: LoomRustSession) {
         if settings.adopt(runtime) || LoomRustPage.isOn { _ = observer }
     }
 

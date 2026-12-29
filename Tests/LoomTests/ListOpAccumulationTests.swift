@@ -10,7 +10,7 @@ final class ListOpAccumulationTests: XCTestCase {
                 \(container) { for row in rows key row.id { Text(row.a) Text(row.b) } }
                 """)
             for move in [false, true] {
-                let runtime = LoomRuntime(document: document, trust: .app)
+                let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: document, trust: .app))
                 _ = runtime.flush()
                 if let list = runtime.lazyForEaches.first {
                     for i in 0..<2 { runtime.realize(list, row: i) }
@@ -20,9 +20,7 @@ final class ListOpAccumulationTests: XCTestCase {
                 ops.append(.patch(key: .int(1), fields: ["b": "second"]))
                 XCTAssertTrue(runtime.applyListOps("rows", ops))
                 _ = runtime.flush()
-                var texts: [String] = []
-                runtime.root.forEachDescendant { if $0.kind == .text { texts.append($0.style.text) } }
-                XCTAssertEqual(texts, move ? ["c", "d", "first", "second"] : ["first", "second", "c", "d"], container)
+                XCTAssertEqual(texts(runtime), move ? ["c", "d", "first", "second"] : ["first", "second", "c", "d"], container)
             }
         }
     }
@@ -41,8 +39,6 @@ final class ListOpAccumulationTests: XCTestCase {
         XCTAssertTrue(runtime.applyListOps("rows", [.insert(at: 0, record: .record(["id": .int(4), "title": .string("four")]))]))
         XCTAssertTrue(runtime.applyListOps("rows", [.patch(key: .int(1), fields: ["title": .string("finished")], at: 2)]))
         _ = runtime.flush()
-        var displayed: [String] = []
-        runtime.root.forEachDescendant { if $0.kind == .text { displayed.append($0.style.text) } }
-        XCTAssertEqual(displayed, ["four", "three", "finished"])
+        XCTAssertEqual(texts(runtime), ["four", "three", "finished"])
     }
 }

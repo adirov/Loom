@@ -237,7 +237,7 @@ final class PostponedImagesTests: XCTestCase {
 
     func testAPictureIsVisibleWhereTheScrollViewsAroundItMeet() {
         let kinds: [NodeKind] = [.vstack, .scroll, .forEach, .vstack, .hscroll, .image]
-        let chain = kinds.enumerated().map { Element(node: Int32($0.offset), kind: $0.element, scope: .empty) }
+        let chain = kinds.enumerated().map { Element(node: Int32($0.offset), kind: $0.element) }
         for (parent, child) in zip(chain, chain.dropFirst()) { child.parent = parent }
         let outer = CGRect(x: 0, y: 100, width: 400, height: 200)
         var clips = [1: outer, 4: CGRect(x: 0, y: 250, width: 200, height: 100)], asked: [Int] = []

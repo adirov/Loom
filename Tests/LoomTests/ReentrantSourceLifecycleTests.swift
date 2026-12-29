@@ -3,7 +3,7 @@ import XCTest
 @_spi(LoomTools) @testable import LoomCore
 
 final class ReentrantSourceLifecycleTests: XCTestCase {
-    private func makeRuntime(_ subscribe: @escaping ([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void) throws -> LoomRuntime {
+    private func makeRuntime(_ subscribe: @escaping ([Value], LoomCall, @escaping (Value) -> Void) -> () -> Void) throws -> LoomRustSession {
         let libraries = feedLibrary("watch", "query")
         libraries.implementSource("feed.watch", subscribe)
         return try loomRuntime("""
@@ -20,8 +20,8 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
         state status = "old"
         Text(status)
         """)
-        let retired = LoomRuntime(document: document)
-        let current = LoomRuntime(document: document)
+        let retired = LoomRustSession(document: document)
+        let current = LoomRustSession(document: document)
         retired.replacement = current
         retired.publish("status", .string("new"))
         XCTAssertEqual(current.value(of: "status"), .string("new"))
@@ -42,7 +42,7 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
         var starts: [Value] = []
         var cancels: [Value] = []
         var suspendOnStart = true
-        weak var runtime: LoomRuntime?
+        weak var runtime: LoomRustSession?
         let instance = try makeRuntime { args, _, emit in
             let query = args[0]
             starts.append(query)
@@ -66,7 +66,7 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
     func testSuspendingDuringCancellationSkipsTheReplacementSource() throws {
         var starts: [Value] = []
         var cancels: [Value] = []
-        weak var runtime: LoomRuntime?
+        weak var runtime: LoomRustSession?
         let instance = try makeRuntime { args, _, emit in
             let query = args[0]
             starts.append(query)
@@ -92,7 +92,7 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
     func testReactivatingInsideAnOlderSubscriptionKeepsOnlyTheNewCallbacks() throws {
         var starts: [Value] = []
         var cancels: [Int] = []
-        weak var runtime: LoomRuntime?
+        weak var runtime: LoomRustSession?
         let instance = try makeRuntime { args, _, emit in
             let query = args[0]
             let id = starts.count

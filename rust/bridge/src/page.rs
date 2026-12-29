@@ -56,6 +56,7 @@ struct ScrollPlaces {
 struct LivePage {
     art: queries::Art,
     presented: Option<u64>,
+    shown_rects: Vec<queries::ShownRect>,
     audio: audio::Audio,
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
@@ -133,6 +134,8 @@ impl LivePage {
         if success {
             if self.presented == Some(revision) { self.page.repeat_rows(); }
             self.presented = Some(revision);
+            let page = &mut self.page;
+            self.shown_rects.retain_mut(|shown| shown.follow(page).is_some());
         }
         Some(())
     }
@@ -452,6 +455,8 @@ fn bytes_hash(line_limit: i64, bytes: &[u8]) -> u64 {
 }
 
 struct Hosted {
+    #[cfg(feature = "language-server")]
+    opening_profile: Vec<u8>,
     asker: host::Asker,
     raw_inputs: bool,
     resources: u64,
@@ -473,6 +478,8 @@ struct Hosted {
 impl Hosted {
     fn new(asker: host::Asker, raw_inputs: bool, resources: u64) -> Self {
         Self {
+            #[cfg(feature = "language-server")]
+            opening_profile: Vec::new(),
             asker,
             raw_inputs,
             resources,
@@ -1369,6 +1376,7 @@ fn configured(
                     Box::new(LivePage {
                         art: queries::Art::default(),
                         presented: None,
+                        shown_rects: Vec::new(),
                         audio: audio::Audio::default(),
                         selection: None,
                         drag_revision: None, editing: (None, 0), pressed_search: None,
@@ -1452,6 +1460,16 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop, ref mode @ ..] = list(root)? else {
                     return None;
                 };
+                let (mode, _profile) = match mode {
+                    [mode @ .., Input::Text("profile")] => (mode, true),
+                    _ => (mode, false),
+                };
+                #[cfg(feature = "language-server")]
+                let probe = _profile.then(loom_runtime::probe::Probe::start);
+                let (mode, eager) = match mode {
+                    [mode @ .., Input::Text("eagerRows")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, limit) = match mode {
                     [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
                     _ => (mode, None),
@@ -1520,6 +1538,7 @@ pub(crate) fn open_hosted(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = library.environment().with_palette(colors).ok()?;
+                env.eager_rows = eager;
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if !snapshots.is_empty() {
                     env = env.with_snapshot(std::sync::Arc::new(move |slot, start, count| {
@@ -1559,9 +1578,16 @@ pub(crate) fn open_hosted(
                     &mut metrics,
                 );
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
+                #[cfg(feature = "language-server")]
+                if let Some(probe) = probe {
+                    let mut out = frame::Writer(Vec::new());
+                    out.profile(probe)?;
+                    metrics.hosted.as_mut()?.opening_profile = out.0;
+                }
                 Some(page.map(|page| Box::new(LivePage {
                     art: queries::Art::default(),
                     presented: None,
+                    shown_rects: Vec::new(),
                     audio: audio::Audio::default(),
                     selection: None,
                     drag_revision: None, editing: (None, 0), pressed_search: None,
@@ -2348,13 +2374,7 @@ pub fn with_painted_page<T>(
     let mut guard = handle.try_lock().ok()?;
     let page = &mut guard.as_mut()?.page;
     page.ensure_drawn().ok()?;
-    let timed = loom_runtime::why::timed();
-    let snapshot = page.snapshot().ok()?;
-    let (revision, rows, id) = (snapshot.revision, snapshot.session.instances().len(), snapshot.session_id);
-    let answer = work(snapshot);
-    thread_local! { static PAINTED: std::cell::RefCell<std::collections::HashMap<u64, u64>> = std::cell::RefCell::default(); }
-    timed.note("paint", id, || format!("{} | {rows} instances", if PAINTED.with_borrow_mut(|all| all.insert(id, revision)) == Some(revision) { "unchanged" } else { "new" }));
-    Some(answer)
+    Some(work(page.snapshot().ok()?))
 }
 
 fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields: [f64; 4]) -> Option<()> {

@@ -828,7 +828,7 @@ impl Session<'_> {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;
         }
-        self.revision = revision;
+        self.accept_revision(revision);
         Ok(())
     }
 }

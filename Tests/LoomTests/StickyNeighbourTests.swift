@@ -21,26 +21,22 @@ final class StickyNeighbourTests: XCTestCase {
         items.firstIndex { self.id(of: $0) == id } ?? -1
     }
 
-    private func runtime(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> (LoomRuntime, LoomHostLayout) {
+    private func runtime(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> (LoomRustSession, LoomHostLayout) {
         var state = extra
         state["items"] = .list(items)
-        let rt = LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
+        let rt = LoomRustSession(document: try LoomCompiler.compile(source), initialState: state, trust: .app)
         _ = rt.flush()
         let engine = LoomHostLayout(measurer: FixedMeasurer())
         engine.placePage(rt, in: CGSize(width: 320, height: 480))
         return (rt, engine)
     }
 
-    private func layout(_ rt: LoomRuntime, _ engine: LoomHostLayout) {
+    private func layout(_ rt: LoomRustSession, _ engine: LoomHostLayout) {
         _ = rt.flush()
         engine.placePage(rt, in: CGSize(width: 320, height: 480))
     }
 
-    private func forEach(_ rt: LoomRuntime) throws -> Element { try XCTUnwrap(rt.lazyForEaches.first) }
-
-    private func rebuild(_ source: String, items: [Value], extra: [String: Value] = [:]) throws -> Element {
-        try forEach(runtime(source, items: items, extra: extra).0)
-    }
+    private func forEach(_ rt: LoomRustSession) throws -> Element { try XCTUnwrap(rt.lazyForEaches.first) }
 
     private func source(_ condition: String, sticky: String = "true") -> String {
         """
@@ -60,20 +56,22 @@ final class StickyNeighbourTests: XCTestCase {
 
     private var comparison = 0
 
-    private func assertMatchesRebuild(_ rt: LoomRuntime, source: String, items: [Value], extra: [String: Value] = [:], file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertMatchesRebuild(_ rt: LoomRustSession, source: String, items: [Value], extra: [String: Value] = [:], file: StaticString = #filePath, line: UInt = #line) throws {
         let live = try forEach(rt)
-        let fresh = try rebuild(source, items: items, extra: extra)
+        let other = try runtime(source, items: items, extra: extra).0
+        let fresh = try forEach(other)
+        let current = try rt.headers(live), expected = try other.headers(fresh)
         let label = try XCTUnwrap(name.components(separatedBy: CharacterSet.alphanumerics.inverted).first { $0.hasPrefix("test") })
         let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/headers/" + label + ".txt")
         let answers = try String(contentsOf: path, encoding: .utf8).split(whereSeparator: { $0.isNewline })
         func indices(_ rows: [Int]?) -> String { rows?.map(String.init).joined(separator: ",") ?? "-" }
-        let reply = indices(live.sectionRows) + "|" + (live.sectionRows == live.stickyRows ? "=" : indices(live.stickyRows)) + "|" + String(live.stickyFixed)
+        let reply = indices(live.sectionRows) + "|" + (live.sectionRows == current.sticky ? "=" : indices(current.sticky)) + "|" + String(current.fixed)
         XCTAssertEqual(answers.dropFirst(comparison).first.map(String.init), reply, file: file, line: line)
         comparison += 1
-        XCTAssertEqual(live.stickyRows, fresh.stickyRows, file: file, line: line)
+        XCTAssertEqual(current.sticky, expected.sticky, file: file, line: line)
         XCTAssertEqual(live.sectionRows, fresh.sectionRows, file: file, line: line)
-        XCTAssertEqual(live.stickyFixed, fresh.stickyFixed, file: file, line: line)
+        XCTAssertEqual(current.fixed, expected.fixed, file: file, line: line)
     }
 
     func testMixedOperationsKeepHeaderWorkLocalAfterLongMoves() throws {
@@ -89,9 +87,9 @@ final class StickyNeighbourTests: XCTestCase {
             .patch(key: .int(4000), fields: ["head": .bool(false)], at: 4)
         ]))
         layout(rt, engine)
-        XCTAssertEqual(list.stickyRows, [2999])
+        XCTAssertEqual(try rt.headers(list).sticky, [2999])
         XCTAssertEqual(list.sectionRows, [2999])
-        XCTAssertTrue(list.stickyFixed)
+        XCTAssertTrue(try rt.headers(list).fixed)
         XCTAssertLessThan(rt.stats.evaluations - before, 1000)
     }
 
@@ -111,7 +109,7 @@ final class StickyNeighbourTests: XCTestCase {
             _ = rt.flush()
             engine.placePage(rt, in: CGSize(width: 320, height: 480))
             let work = rt.stats.evaluations - before
-            XCTAssertEqual(try forEach(rt).stickyRows, Array(stride(from: 0, through: 1_000, by: 40)))
+            XCTAssertEqual(try rt.headers(forEach(rt)).sticky, Array(stride(from: 0, through: 1_000, by: 40)))
             return work
         }
         let simple = try append("Text(item.day)")
@@ -129,11 +127,11 @@ final class StickyNeighbourTests: XCTestCase {
         """
         let (rt, _) = try runtime(source, items: [cell(0, head: true), cell(1)])
         let rows = try forEach(rt)
-        XCTAssertEqual(rows.stickyRows ?? [], [0])
+        XCTAssertEqual(try rt.headers(rows).sticky ?? [], [0])
         XCTAssertEqual(rows.sectionRows ?? [], [0])
         rt.set("show", .bool(false))
         _ = rt.flush()
-        XCTAssertEqual(rows.stickyRows ?? [], [])
+        XCTAssertEqual(try rt.headers(rows).sticky ?? [], [])
         XCTAssertEqual(rows.sectionRows ?? [], [1])
     }
 
@@ -221,7 +219,7 @@ final class StickyNeighbourTests: XCTestCase {
     func testEmptyAndSingleRowListsKeepHeaders() throws {
         let document = source("i == 0 || item.day != items[i - 1].day")
         let (empty, engine) = try runtime(document, items: [])
-        XCTAssertEqual(try forEach(empty).stickyRows, [])
+        XCTAssertEqual(try empty.headers(forEach(empty)).sticky, [])
         var items = [cell(0, day: "only")]
         empty.set("items", .list(items))
         _ = empty.flush()
@@ -241,7 +239,7 @@ final class StickyNeighbourTests: XCTestCase {
         items.removeFirst()
         _ = empty.flush()
         engine.placePage(empty, in: CGSize(width: 320, height: 480))
-        XCTAssertEqual(try forEach(empty).stickyRows, [])
+        XCTAssertEqual(try empty.headers(forEach(empty)).sticky, [])
     }
 
     func testLargeNeighbourListEvaluatesOnlyEditedRows() throws {

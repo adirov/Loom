@@ -3423,14 +3423,14 @@ final class RustPageChangeTests: XCTestCase {
         let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "day": .string("Day \($0 / 10)"), "body": .string("msg \($0)")]) })
         let (view, _) = try makeHostedView(src, state: ["rows": items], size: CGSize(width: 300, height: 240))
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+        XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(try view.runtime.headers(list).sticky)
         _ = view.runtime.applyListOps("rows", [.patch(key: .int(110), fields: ["body": .string("edited 110")], at: 110)])
         view.updateNow(); flush(view)
-        XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+        XCTAssertEqual(list.rowCount, 0); XCTAssertNil(try view.runtime.headers(list).sticky)
         XCTAssertTrue(view.reveal(id: "s45", animated: false, flash: false)); flush(view)
         XCTAssertEqual(list.rowCount, 0); XCTAssertGreaterThan(try XCTUnwrap(view.rustPage?.frame(of: "s45")).height, 0)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "s45")).frame.height > 0, true)
-        XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(list.stickyRows?.count, 12)
+        XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(try view.runtime.headers(list).sticky?.count, 12)
     }
 
     func testAFieldInAScrollAreaThatIsOpenFromTheStartTakesTheClick() throws {

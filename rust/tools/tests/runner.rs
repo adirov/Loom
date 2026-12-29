@@ -2417,3 +2417,78 @@ fn document_menus_ignore_busy_but_not_disabled() {
         }
     }
 }
+
+#[test]
+fn a_page_learns_its_size_before_its_first_layout() {
+    let dir = support::Folder::new();
+    let page = dir.join("page.loom");
+    fs::write(
+        &page,
+        r#"import shop
+meta widthState = "w"
+meta heightState = "h"
+state w = 0
+state h = 0
+state stock = 0 from shop.stock()
+state rows = [] from shop.rows(w)
+state widths = 0
+state heights = 0
+state found = nil
+VStack {
+    Text("\(w)x\(h)").id("size")
+    for row in rows key row { Text(row).id(row) }
+    if w > 500 { Text("wide").id("wide") }
+    Text("end").id("end")
+}
+.onAppear { emit("shown", w, h) }
+.onChange(of: w) { widths += 1 found = stock }
+.onChange(of: h) { heights += 1 }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("libraries.json"),
+        r#"{"name":"shop","summary":"Shop","functions":[
+{"name":"shop.stock","parameters":[],"optional":0,"kind":"source","access":"app","summary":"Stock"},
+{"name":"shop.rows","parameters":["width"],"optional":0,"kind":"source","access":"app","summary":"Rows"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("mock.json"),
+        r#"{"libraries":{"shop.stock":5,"shop.rows":{"byArgument":{"0":["zero"],"400":["a","b"],"800":["a","b","c"]}}},"scenarios":{
+"wide":{"width":800,"height":500},"given":{"width":800,"height":500,"state":{"w":300,"h":200}},
+"same":{"width":800,"height":500,"state":{"w":800,"h":500}},"part":{"width":400.6,"height":300.4}}}"#,
+    )
+    .unwrap();
+    let cases = [
+        ("default", 400, 700, 1),
+        ("wide", 800, 500, 1),
+        ("given", 800, 500, 1),
+        ("same", 800, 500, 0),
+        ("part", 400, 300, 1),
+    ];
+    let tests = cases.map(|(name, w, h, changes)| {
+        let last = if w == 800 { "wide" } else { "b" };
+        let found = if changes == 0 { "nil" } else { "5" };
+        format!(
+            r#"test "{name}" {{
+    scenario("{name}")
+    expect(element("size").text == "{w}x{h}")
+    expect(widths == {changes} && heights == {changes} && found == {found})
+    expectEvent("shown", args: [{w}, {h}])
+    expect(element("wide").exists == ({w} > 500))
+    expect(element("b").frame.y > element("a").frame.y)
+    expect(element("end").frame.y > element("{last}").frame.y)
+    expectCall("shop.rows", args: [{w}])
+}}
+"#
+        )
+    });
+    fs::write(page.with_extension("test.loom"), tests.concat()).unwrap();
+    let report = runner::run(&page, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "5 passed, 0 failed", "{}", report.json());
+    let args = [page.to_str().unwrap(), "--size", "800x300", "--json"].map(str::to_owned);
+    let report = json::parse(&runner::drive::command(&args).unwrap()).unwrap();
+    let rows = report.field("elements").as_list().unwrap();
+    assert_eq!(rows[0].string("text"), Some("800x300"));
+}

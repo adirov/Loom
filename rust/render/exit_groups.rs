@@ -287,12 +287,14 @@ fn gradient_start(held: usize, extra: usize) -> Result<u32, Error> {
 }
 
 fn recut(batch: &mut Batch<'_>, s: &mut super::Stage, item: &Item, around: &[super::layer::Round], is_apart: bool) -> Result<bool, Error> {
+    let is_reached = matches!(&item.shape, Shape::Quad(bounds, ..) if around.iter().any(|round| round.reaches(&bounds.intersect(&item.clip))));
+    if is_reached { cut_anew(batch, s, item, around, is_apart) } else { Ok(false) }
+}
+
+fn cut_anew(batch: &mut Batch<'_>, s: &mut super::Stage, item: &Item, around: &[super::layer::Round], is_apart: bool) -> Result<bool, Error> {
     use super::super::Fill;
     let Shape::Quad(bounds, radii, fill, edges, border) = &item.shape else { return Ok(false) };
     if matches!(fill, Fill::FadeSheet { .. }) {
-        return Ok(false);
-    }
-    if !around.iter().any(|round| round.reaches(&bounds.intersect(&item.clip))) {
         return Ok(false);
     }
     let scale = f64::from(s.scale);
@@ -347,6 +349,11 @@ fn recut(batch: &mut Batch<'_>, s: &mut super::Stage, item: &Item, around: &[sup
 }
 
 impl Whole {
+    fn is_drawn(&self, s: &super::Stage) -> bool {
+        let items = s.frame.items.get(self.items.clone());
+        items.and_then(if self.ramp.is_some() { places } else { look }) == Some(self.look)
+    }
+
     fn shape(&self, batch: &mut Batch<'_>, s: &mut super::Stage) -> Result<(Shape, gpui::CornerCurve), Error> {
         let depth = std::mem::replace(&mut batch.depth, 0);
         let start = s.frame.items.len();
@@ -421,6 +428,42 @@ pub(super) struct HeldBlur {
     sigma: f32,
     clip: gpui::Bounds<gpui::Pixels>,
     picture: Option<(gpui::ImageId, Recorded)>,
+    parts: Vec<(Range<usize>, usize)>,
+    wholes: Vec<Whole>,
+    cuts: Vec<Cut>,
+}
+
+struct Softened {
+    at: usize,
+    blur: Rc<HeldBlur>,
+    slide: Option<Slide>,
+    parts: Vec<(Range<usize>, Slide)>,
+    cuts: Vec<Option<Slide>>,
+}
+
+struct Moved {
+    slid: drawing::Slid,
+    parts: Vec<(Range<usize>, drawing::Slid)>,
+    cuts: Vec<Option<drawing::Slid>>,
+}
+
+impl Softened {
+    fn change(&self, time: f64, space: Affine) -> f32 {
+        self.slide.as_ref().map_or(0., |slide| slide.at(time, space).blur as f32)
+    }
+
+    fn moved(&self, time: f64, space: Affine) -> Option<Moved> {
+        self.blur.picture.as_ref().filter(|_| !self.parts.is_empty())?;
+        let even = |slide: &Slide| {
+            let slid = slide.at(time, space);
+            (slid.turn.is_none() || zoomed(slid).is_some()).then_some(slid)
+        };
+        Some(Moved {
+            slid: self.slide.as_ref().map_or(Some(Default::default()), even)?,
+            parts: self.parts.iter().map(|(items, slide)| Some((items.clone(), even(slide)?))).collect::<Option<_>>()?,
+            cuts: self.cuts.iter().map(|slide| slide.as_ref().map_or(Some(None), |slide| even(slide).map(Some))).collect::<Option<_>>()?,
+        })
+    }
 }
 
 impl HeldBlur {
@@ -449,18 +492,122 @@ impl HeldBlur {
         reblur(s, start, image, self.sigma, change);
         s.frame.stops.truncate(stops);
     }
+
+    fn redraw_moved(&self, batch: &mut Batch<'_>, s: &mut super::Stage, image: &mut super::media::Draw, change: f32, moved: &Moved, clip: gpui::Bounds<gpui::Pixels>, around: &[super::layer::Round]) -> Result<bool, Error> {
+        let Some((_, content)) = &self.picture else { return Ok(false) };
+        let (start, stops, held) = (s.frame.items.len(), s.frame.stops.len(), batch.wholes.len());
+        let [was, now] = [sides(&self.clip), sides(&clip)];
+        let scale = f64::from(s.scale);
+        let corners = self.cuts.iter().zip(&moved.cuts).filter_map(|(cut, slid)| cut.corners(&cut.items, *slid, scale, HERE));
+        let mut inner: Vec<_> = corners.map(|corners| (corners.round(None, 1., [0.; 2]), corners, None)).collect();
+        for (at, item) in content.items.iter().enumerate() {
+            for (round, corners, begun) in inner.iter_mut().rev().filter(|(_, corners, _)| corners.is_open) {
+                if corners.items.end <= at && let Some(begun) = begun.take() {
+                    round.bake(s, begun);
+                }
+            }
+            for (_, corners, begun) in &mut inner {
+                if corners.items.start == at {
+                    *begun = Some(s.frame.items.len());
+                }
+            }
+            if inner.iter().any(|(_, corners, _)| corners.closes_with(at)) {
+                continue;
+            }
+            let held_by = inner.iter().rev().find_map(|(_, corners, _)| corners.clip(at)).unwrap_or(item.clip);
+            let inner = inner.iter().filter(|(_, corners, _)| corners.items.contains(&at)).map(|(round, ..)| *round);
+            let rounds: Vec<_> = around.iter().copied().chain(inner).collect();
+            let whole = self.wholes.get(self.wholes.partition_point(|whole| whole.items.end <= at))
+                .filter(|whole| whole.items.contains(&at) && (whole.depth..=batch.clips.len()).contains(&rounds.len()));
+            if whole.is_some_and(|whole| whole.items.start != at) {
+                continue;
+            }
+            let copied = match whole {
+                Some(whole) => whole.shape(batch, s),
+                None => copy_shape(&item.shape, content, &mut s.frame, 0, Default::default(), 1.).map(|shape| (shape, item.curve)),
+            };
+            let Ok((mut shape, curve)) = copied else {
+                super::swap_groups::cut(s, start);
+                s.frame.stops.truncate(stops);
+                batch.wholes.truncate(held);
+                return Ok(false);
+            };
+            let own = moved.parts.iter().find(|(items, _)| items.contains(&at)).map(|(_, slid)| *slid);
+            let kept = sides(&whole.and_then(|whole| whole.clips.1).unwrap_or(held_by));
+            let clip = self.moved_clip(at, kept, (was, now), own.unwrap_or_default(), &moved.cuts, scale);
+            if let Some(own) = own {
+                slide(&mut shape, own, clip);
+                if own.turn.is_some() && let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
+                    *zooms = s.zooms(*scale);
+                }
+            }
+            if let Shape::Path(outline, _) = &shape {
+                s.layers.record(true, s.frame.items.len(), &outline.contours);
+            }
+            let item = Item { clip, shape, curve };
+            if whole.is_none() || !cut_anew(batch, s, &item, &rounds, true)? {
+                s.frame.items.push(item);
+            }
+        }
+        batch.wholes.truncate(held);
+        for (round, corners, begun) in inner.into_iter().rev() {
+            if corners.is_open && let Some(begun) = begun {
+                round.bake(s, begun);
+            }
+        }
+        let is_blank = s.frame.items[start..].iter().all(|item| super::layer::drawn(item).is_some_and(|drawn| drawn.is_empty()));
+        let sigma = (self.sigma + change) * zoomed(moved.slid).map_or(1., |(factor, _)| factor as f32);
+        let drawn = soft::blur_items(s, start, sigma, &mut image.data);
+        s.frame.stops.truncate(stops);
+        if drawn.is_none() && !is_blank {
+            return Ok(false);
+        }
+        image.image = drawn.map_or_else(Default::default, |(sigma, bounds)| bounds.dilate(gpui::px(crate::desktop::blur::REACH * sigma)));
+        image.bounds = image.image;
+        Ok(true)
+    }
+
+    fn moved_clip(&self, index: usize, kept: [f32; 4], (was, now): ([f32; 4], [f32; 4]), own: drawing::Slid, cuts: &[Option<drawing::Slid>], scale: f64) -> gpui::Bounds<gpui::Pixels> {
+        let is_near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let held: Vec<_> = self.cuts.iter().zip(cuts).filter(|(cut, _)| cut.items.contains(&index) && cut.holds(kept, scale)).collect();
+        let stood: Vec<_> = held.iter().map(|(cut, _)| cut.sides(Default::default(), scale)).collect();
+        let stands: Vec<_> = held.iter().map(|(cut, slid)| cut.sides(slid.unwrap_or_default(), scale)).collect();
+        let [left, top, right, bottom] = std::array::from_fn(|at| {
+            let side = if is_near(kept[at], was[at]) || stood.iter().any(|sides| is_near(kept[at], sides[at])) {
+                now[at]
+            } else {
+                let side = f64::from(kept[at]) + own.by[at % 2];
+                zoomed(own).map_or(side, |(factor, by)| side * factor + by[at % 2]) as f32
+            };
+            let sides = stands.iter().map(|sides| sides[at]).chain([now[at]]);
+            gpui::px(if at < 2 { sides.fold(side, f32::max) } else { sides.fold(side, f32::min) })
+        });
+        gpui::Bounds::from_corners(gpui::point(left, top), gpui::point(right.max(left), bottom.max(top)))
+    }
 }
 
 fn reblur(s: &mut super::Stage, start: usize, image: &mut super::media::Draw, sigma: f32, change: f32) -> bool {
-    let Some(drawn) = soft::blur_items(s, start, sigma + change, &mut image.data) else { return false };
+    let Some((drawn, _)) = soft::blur_items(s, start, sigma + change, &mut image.data) else { return false };
     let reach = gpui::px(crate::desktop::blur::REACH * (drawn - sigma));
     (image.image, image.bounds) = (image.image.dilate(reach), image.bounds.dilate(reach));
     true
 }
 
-pub(super) fn end_held_blur(batch: &mut Batch<'_>, sigma: f32, command: usize, moves: bool) {
+pub(super) fn end_held_blur(batch: &mut Batch<'_>, sigma: f32, (command, from): (usize, [usize; 5]), moves: bool, scene: &drawing::Scene) {
     let opened = stage(|s| Some((s.layers.start()?, s.visible_clip(None)?)));
-    let content = opened.filter(|_| moves).and_then(|(at, _)| stage(|s| {
+    let motion = &scene.exits.slides;
+    let parts: Vec<_> = opened.filter(|_| !motion.is_empty()).map_or_else(Vec::new, |(start, _)| {
+        let is_moving = |at: usize| scene.exits.sources.iter().any(|source| motion.find(source.slides.clone(), at).is_some());
+        if batch.marks.found.len() == from[0] {
+            let items = stage(|s| s.frame.items.len()) - start;
+            return if items > 0 && is_moving(command) { vec![(0..items, command)] } else { Vec::new() };
+        }
+        batch.marks.spans(from[0].saturating_sub(1), &(command..usize::MAX)).into_iter()
+            .filter(|(at, span, _)| span.start >= start && is_moving(*at))
+            .map(|(at, span, _)| (span.start - start..span.end - start, at))
+            .collect()
+    });
+    let content = opened.filter(|_| moves || !parts.is_empty()).and_then(|(at, _)| stage(|s| {
         let mut content = Recorded::default();
         for item in s.frame.items.get(at..)? {
             let shape = copy_shape(&item.shape, &s.frame, &mut content, 0, Default::default(), 1.).ok()?;
@@ -468,6 +615,17 @@ pub(super) fn end_held_blur(batch: &mut Batch<'_>, sigma: f32, command: usize, m
         }
         Some(content)
     }));
+    let start = opened.filter(|_| !parts.is_empty()).map(|(start, _)| start);
+    let mut wholes: Vec<_> = start.map_or_else(Vec::new, |start| {
+        let inside = batch.wholes.iter().filter(|whole| whole.items.start >= start);
+        stage(|s| inside.filter(|whole| whole.is_drawn(s)).map(|whole| Whole { items: whole.items.start - start..whole.items.end - start, ..whole.clone() }).collect())
+    });
+    let cuts = start.map_or_else(Vec::new, |start| {
+        let inside = batch.marks.cuts.get(from[1]..).unwrap_or_default().iter().filter(|cut| cut.items.start >= start && !cut.items.is_empty());
+        inside.map(|cut| Cut { opens: matches!(cut.round, Some((_, Closing::Drawn(_)))), items: cut.items.start - start..cut.items.end - start, ..cut.clone() }).collect()
+    });
+    wholes.sort_by_key(|whole| whole.items.start);
+    wholes.dedup_by_key(|whole| whole.items.start);
     end_blur(batch, sigma);
     let Some((at, clip)) = opened else { return };
     let drawn = stage(|s| match s.frame.items.get(at..)? {
@@ -481,7 +639,7 @@ pub(super) fn end_held_blur(batch: &mut Batch<'_>, sigma: f32, command: usize, m
         None => None,
     };
     if let Some(picture) = picture {
-        batch.exit_blurs.push(Rc::new(HeldBlur { at, command, sigma, clip, picture }));
+        batch.exit_blurs.push(Rc::new(HeldBlur { at, command, sigma, clip, picture, parts, wholes, cuts }));
     }
 }
 
@@ -489,12 +647,18 @@ pub(super) fn forget_blurs(batch: &mut Batch<'_>, start: usize) {
     batch.exit_blurs.retain(|blur| blur.at < start);
 }
 
-fn blurs(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSource, items: Range<usize>) -> Vec<(usize, Rc<HeldBlur>, Slide)> {
+fn blurs(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSource, items: Range<usize>) -> Vec<Softened> {
     let motion = &scene.exits.slides;
     batch.exit_blurs.iter().filter(|blur| items.contains(&blur.at)).filter_map(|blur| {
-        let part = motion.find(source.slides.clone(), blur.command)?;
-        let slide = Slide { motion: motion.clone(), part, since: scene.exits.time, grows: true, stays: false };
-        Some((blur.at - items.start, blur.clone(), slide))
+        let slide = |at: usize| {
+            let part = motion.find(source.slides.clone(), at)?;
+            let grows = !matches!(scene.commands[at].step, drawing::Step::Control { .. } | drawing::Step::Content(drawing::Op::Text { .. }));
+            Some(Slide { motion: motion.clone(), part, since: scene.exits.time, grows, stays: false })
+        };
+        let parts: Vec<_> = blur.parts.iter().filter_map(|(items, at)| Some((items.clone(), slide(*at)?))).collect();
+        let own = slide(blur.command);
+        let cuts = blur.cuts.iter().map(|cut| slide(cut.at)).collect();
+        (own.is_some() || !parts.is_empty()).then(|| Softened { at: blur.at - items.start, blur: blur.clone(), slide: own, parts, cuts })
     }).collect()
 }
 
@@ -704,7 +868,7 @@ pub(super) struct Source {
     stops: Vec<(Frame, f64)>,
     items: Range<usize>,
     media: std::collections::BTreeMap<usize, Hosted>,
-    blurs: Vec<(usize, Rc<HeldBlur>, Slide)>,
+    blurs: Vec<Softened>,
     paths: std::collections::BTreeMap<*const Contours, Rc<VectorFill>>,
     drops: std::collections::BTreeMap<usize, super::scene_batch::Frost>,
     alphas: Alphas,
@@ -1425,11 +1589,7 @@ fn uncut(batch: &Batch<'_>, held: Range<usize>, cuts: &[(Range<usize>, Cut, Opti
             && cuts.iter().any(|(span, cut, _)| cut.round.is_some() && span.start <= whole.items.start && whole.items.end <= span.end)
     };
     let mut found: Vec<Whole> = stage(|s| {
-        let is_drawn = |whole: &&Whole| {
-            let items = s.frame.items.get(whole.items.clone());
-            items.and_then(if whole.ramp.is_some() { places } else { look }) == Some(whole.look)
-        };
-        batch.wholes.get(held).unwrap_or_default().iter().filter(is_cut).filter(is_drawn).cloned().collect()
+        batch.wholes.get(held).unwrap_or_default().iter().filter(is_cut).filter(|whole| whole.is_drawn(s)).cloned().collect()
     });
     found.sort_by_key(|whole| whole.items.start);
     found.dedup_by_key(|whole| whole.items.start);
@@ -1691,7 +1851,7 @@ impl Groups {
         self.previous
             .iter()
             .filter_map(|(source, record)| Some((record.items.get(source.items.clone())?, &source.blurs)))
-            .flat_map(|(items, blurs)| items.iter().chain(blurs.iter().filter_map(|(_, blur, _)| blur.picture.as_ref()).flat_map(|(_, content)| &content.items)))
+            .flat_map(|(items, blurs)| items.iter().chain(blurs.iter().filter_map(|soft| soft.blur.picture.as_ref()).flat_map(|(_, content)| &content.items)))
             .filter_map(|item| super::text_handle(&item.shape))
     }
 
@@ -1968,10 +2128,9 @@ impl Groups {
                     };
                     let blur_at = |shape: &Shape, local: usize| {
                         let left = source.blurs.get(next_blur.get()..)?;
-                        let found = left.iter().position(|(at, blur, _)| *at <= local && blur.shows(shape))?;
+                        let found = left.iter().position(|soft| soft.at <= local && soft.blur.shows(shape))?;
                         next_blur.set(next_blur.get() + found + 1);
-                        let (_, blur, slide) = &left[found];
-                        Some((blur, slide.at(sample.time, from).blur as f32))
+                        Some((&left[found], left[found].change(sample.time, from)))
                     };
                     let inner = swept.map(|_| sheets(items));
                     let sheets = inner.as_ref().unwrap_or(&sheets_here);
@@ -2058,10 +2217,12 @@ impl Groups {
                             }
                             let blurred = if geometry.is_none() { blur_at(&item.shape, local) } else { None };
                             let held = match (blurred, uncut.and_then(|whole| whole.clips.1)) {
-                                (Some((blur, _)), _) => blur.clip,
+                                (Some((soft, _)), _) => soft.blur.clip,
                                 (None, clip) => clip.unwrap_or(held_by),
                             };
-                            let own = source.clip(index, &held, slid.unwrap_or_default(), sample.time, f64::from(s.scale), (scale, by))
+                            let moved_blur = blurred.and_then(|(soft, _)| soft.moved(sample.time, from));
+                            let carried = moved_blur.as_ref().map_or(slid.unwrap_or_default(), |moved| moved.slid);
+                            let own = source.clip(index, &held, carried, sample.time, f64::from(s.scale), (scale, by))
                                 .filter(|_| geometry.is_none());
                             let within = own.unwrap_or_else(|| if repositions || transformed || source.lifts { source.freed(&held) } else { held });
                             if cuts_anew && !masks_only && let Some(whole) = whole(index) {
@@ -2131,7 +2292,16 @@ impl Groups {
                                     image.data = data;
                                 }
                             }
-                            if let Some((blur, change)) = blurred && change != 0. && blur.shows(&shape) {
+                            let mut is_placed = false;
+                            if let Some((soft, change)) = blurred && soft.blur.shows(&shape) && let Some(moved) = moved_blur && let Shape::Image(image) = &mut shape {
+                                let around: Vec<_> = source.cuts.iter().filter(|(items, ..)| items.contains(&index)).filter_map(|(items, cut, slide)| {
+                                    Some(cut.corners(items, slide.as_ref().map(|slide| slide.at(sample.time, from)), device, HERE)?.round(None, 1., [0.; 2]))
+                                }).collect();
+                                is_placed = soft.blur.redraw_moved(batch, s, image, change, &moved, within, &around)?;
+                                if is_placed && image.bounds.is_empty() {
+                                    continue;
+                                }
+                            } else if let Some((Softened { blur, .. }, change)) = blurred && change != 0. && blur.shows(&shape) {
                                 match &mut shape {
                                     Shape::Image(image) => blur.redraw(s, image, change),
                                     Shape::Group(crate::desktop::group::Group::Blur(radius), bounds) => {
@@ -2160,7 +2330,7 @@ impl Groups {
                             {
                                 rescale(&mut shape, factor, from.apply(x, y).into());
                             }
-                            if let Some(slid) = slid {
+                            if let Some(slid) = slid.filter(|_| !is_placed) {
                                 if let Shape::Path(path, _) = &mut shape
                                     && let Some(drawing::Affine { a, b, c, d, tx, ty }) = slid.turn
                                     && swept.is_none() && slid.growth == [0.; 2] && slid.sides.is_none()
@@ -2266,10 +2436,10 @@ impl Groups {
                                 *bounds = super::layer::whole_pixels(*bounds, s.scale).intersect(seen.as_ref().unwrap_or(bounds));
                                 clip = *bounds;
                             }
-                            if let Some((_, change)) = blurred && (change != 0. || slid.is_some())
-                                && let Shape::Group(crate::desktop::group::Group::Blur(_), bounds) = &mut shape
-                            {
-                                let mut region = super::layer::whole_pixels(*bounds, s.scale).intersect(&within);
+                            if blurred.is_some() && let Shape::Group(crate::desktop::group::Group::Blur(radius), bounds) = &mut shape {
+                                let content = opener(&s.frame.items).and_then(|at| super::layer::covered(&s.frame.items[at + 1..]));
+                                let area = content.map_or(within, |(content, _)| content.dilate(gpui::px(crate::desktop::blur::REACH * *radius)));
+                                let mut region = super::layer::whole_pixels(area, s.scale).intersect(&within);
                                 if !transformed && let Some(visible) = s.visible_clip(None) {
                                     region = region.intersect(&visible);
                                 }
@@ -2817,19 +2987,23 @@ fn slide(shape: &mut Shape, slid: drawing::Slid, clip: gpui::Bounds<gpui::Pixels
     }
 }
 
-fn keep_region(items: &mut [Item], region: gpui::Bounds<gpui::Pixels>) {
+fn opener(items: &[Item]) -> Option<usize> {
     use crate::desktop::group::Group;
     let mut inner = 0;
-    for item in items.iter_mut().rev() {
-        match &mut item.shape {
-            Shape::Group(Group::Keep { .. }, bounds) if inner == 0 => {
-                (*bounds, item.clip) = (region, region);
-                return;
-            }
+    for (at, item) in items.iter().enumerate().rev() {
+        match &item.shape {
+            Shape::Group(Group::Keep { .. }, _) if inner == 0 => return Some(at),
             Shape::Group(Group::Keep { .. }, _) => inner -= 1,
             Shape::Group(group, _) => inner += group.reads(),
             _ => {}
         }
+    }
+    None
+}
+
+fn keep_region(items: &mut [Item], region: gpui::Bounds<gpui::Pixels>) {
+    if let Some(at) = opener(items) && let Item { shape: Shape::Group(_, bounds), clip, .. } = &mut items[at] {
+        (*bounds, *clip) = (region, region);
     }
 }
 

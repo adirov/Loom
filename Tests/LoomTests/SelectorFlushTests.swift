@@ -74,9 +74,9 @@ final class SelectorFlushTests: XCTestCase {
         }
     }
 
-    private func rows(_ runtime: LoomRuntime) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.first { $0.parent?.kind == .list }) }
+    private func rows(_ runtime: LoomRustSession) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.first { $0.parent?.kind == .list }) }
 
-    private func buildCells(_ runtime: LoomRuntime) {
+    private func buildCells(_ runtime: LoomRustSession) {
         for list in runtime.lazyForEaches where list.parent?.kind == .hlist {
             for index in 0..<list.rowCount { runtime.realize(list, row: index) }
         }
@@ -87,12 +87,12 @@ final class SelectorFlushTests: XCTestCase {
         return "\(e.kind) \(e.style.text) \(e.style.hidden) \(e.style.opacity) \(e.style.zIndex) (\(children.map(shape).joined(separator: ", ")))"
     }
 
-    private func hidden(_ runtime: LoomRuntime, row: Int) throws -> Bool {
+    private func hidden(_ runtime: LoomRustSession, row: Int) throws -> Bool {
         try XCTUnwrap(runtime.realize(rows(runtime), row: row)?.children.first).style.hidden
     }
 
-    private func open(_ row: String) throws -> LoomRuntime {
-        LoomRuntime(document: try document(row), initialState: ["items": numbered(0..<14), "cells": numbered(0..<4)], trust: .app)
+    private func open(_ row: String) throws -> LoomRustSession {
+        LoomRustSession(document: try document(row), initialState: ["items": numbered(0..<14), "cells": numbered(0..<4)], trust: .app)
     }
 
     func testRowBuiltBetweenTwoValuesFollowsTheLastOne() throws {
@@ -136,7 +136,7 @@ final class SelectorFlushTests: XCTestCase {
             for seed in 0..<60 {
                 var dice = Dice(state: UInt64(number * 1_000_003 + seed))
                 let flushesAlways = seed % 3 == 1, changesList = seed % 2 == 0
-                let live = LoomRuntime(document: document, initialState: ["items": numbered(0..<14), "cells": numbered(0..<4)], trust: .app)
+                let live = LoomRustSession(document: document, initialState: ["items": numbered(0..<14), "cells": numbered(0..<4)], trust: .app)
                 var nextID = 14
                 func currentItems() -> [Value] { live.value(of: "items")?.asList ?? [] }
                 func key(_ index: Int) -> Value? {
@@ -174,7 +174,7 @@ final class SelectorFlushTests: XCTestCase {
                 _ = live.flush()
                 var state: [String: Value] = [:]
                 for name in Self.states + ["items", "cells"] { state[name] = live.value(of: name) }
-                let fresh = LoomRuntime(document: document, initialState: state, trust: .app)
+                let fresh = LoomRustSession(document: document, initialState: state, trust: .app)
                 let built = try rows(live), wanted = try rows(fresh)
                 XCTAssertEqual(built.rowCount, wanted.rowCount)
                 for index in 0..<built.rowCount where built.isLazyRowRealized(index) {

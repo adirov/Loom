@@ -109,4 +109,146 @@ final class HostStatusBusTests: XCTestCase {
         XCTAssertTrue(lock.withLock { firstCalls.isEmpty })
         XCTAssertEqual(lock.withLock { secondCalls }, ["command", "separator", "publish:second"])
     }
+
+    private func drainMainQueue() {
+        let drained = expectation(description: "drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+    }
+
+    private func descriptor(_ menu: [PlatformStatusMenuItem]) -> StatusNotifierItemDescriptor {
+        StatusNotifierItemDescriptor(id: "tray", title: "Tray", iconName: nil, tooltip: "", menu: menu)
+    }
+
+    func testMenuUpdatePrunesRemovedItemsAndDoesNotReuseIDs() throws {
+        let lock = NSLock()
+        var commands: [(Int32, String)] = []
+        var separators: [Int32] = []
+        var events: [StatusNotifierEvent] = []
+
+        let bus = try XCTUnwrap(HostStatusBus.connect(using: { true }) {
+            HostStatusBus(
+                addSeparator: { id, _ in lock.withLock { separators.append(id) } },
+                addCommand: { id, _, title, _, _ in lock.withLock { commands.append((id, title)) } },
+                publishItem: { _, _, _, _ in },
+                registerItem: { true },
+                withdrawItem: {}
+            )
+        })
+        let token = bus.observe { event in lock.withLock { events.append(event) } }
+        defer { token.cancel() }
+
+        let oldChild = PlatformStatusMenuItem(id: "old-child", title: "Old Child")
+        let oldMenu = [
+            PlatformStatusMenuItem(id: "old", title: "Old", children: [oldChild]),
+            PlatformStatusMenuItem.separator(id: "sep"),
+        ]
+        bus.update(descriptor(oldMenu))
+        HostStatusBus.calls.sync {}
+
+        let oldCommands = lock.withLock {
+            let snapshot = commands
+            commands.removeAll()
+            return snapshot
+        }
+        let oldSeparators = lock.withLock {
+            let snapshot = separators
+            separators.removeAll()
+            return snapshot
+        }
+        let oldID = try XCTUnwrap(oldCommands.first { $0.1 == "Old" }?.0)
+        let oldChildID = try XCTUnwrap(oldCommands.first { $0.1 == "Old Child" }?.0)
+        let oldSeparatorID = try XCTUnwrap(oldSeparators.first)
+
+        bus.update(descriptor([PlatformStatusMenuItem(id: "new", title: "New")]))
+        HostStatusBus.calls.sync {}
+
+        let newID = try XCTUnwrap(lock.withLock {
+            let id = commands.first { $0.1 == "New" }?.0
+            commands.removeAll()
+            return id
+        })
+
+        bus.receive(4, id: oldID)
+        bus.receive(4, id: oldChildID)
+        bus.receive(4, id: oldSeparatorID)
+        bus.receive(4, id: newID)
+        drainMainQueue()
+
+        XCTAssertEqual(lock.withLock { events }, [.menuItem("new")])
+        lock.withLock { events.removeAll() }
+
+        bus.update(descriptor([
+            PlatformStatusMenuItem(id: "new", title: "New"),
+            PlatformStatusMenuItem(id: "old", title: "Old"),
+            PlatformStatusMenuItem.separator(id: "sep"),
+        ]))
+        HostStatusBus.calls.sync {}
+
+        let readdedCommands = lock.withLock {
+            let snapshot = commands
+            commands.removeAll()
+            return snapshot
+        }
+        let readdedSeparators = lock.withLock {
+            let snapshot = separators
+            separators.removeAll()
+            return snapshot
+        }
+        let keptNewID = try XCTUnwrap(readdedCommands.first { $0.1 == "New" }?.0)
+        let readdedOldID = try XCTUnwrap(readdedCommands.first { $0.1 == "Old" }?.0)
+        let readdedSeparatorID = try XCTUnwrap(readdedSeparators.first)
+
+        XCTAssertEqual(keptNewID, newID)
+        XCTAssertNotEqual(readdedOldID, oldID)
+        XCTAssertNotEqual(readdedOldID, newID)
+        XCTAssertNotEqual(readdedSeparatorID, oldSeparatorID)
+
+        bus.receive(4, id: oldID)
+        bus.receive(4, id: readdedOldID)
+        drainMainQueue()
+
+        XCTAssertEqual(lock.withLock { events }, [.menuItem("old")])
+    }
+
+    func testEmptyMenuPrunesAllPreviousItems() throws {
+        let lock = NSLock()
+        var commands: [(Int32, String)] = []
+        var events: [StatusNotifierEvent] = []
+
+        let bus = try XCTUnwrap(HostStatusBus.connect(using: { true }) {
+            HostStatusBus(
+                addSeparator: { _, _ in },
+                addCommand: { id, _, title, _, _ in lock.withLock { commands.append((id, title)) } },
+                publishItem: { _, _, _, _ in },
+                registerItem: { true },
+                withdrawItem: {}
+            )
+        })
+        let token = bus.observe { event in lock.withLock { events.append(event) } }
+        defer { token.cancel() }
+
+        bus.update(descriptor([
+            PlatformStatusMenuItem(id: "first", title: "First"),
+            PlatformStatusMenuItem(id: "second", title: "Second"),
+        ]))
+        HostStatusBus.calls.sync {}
+
+        let previousIDs = lock.withLock {
+            let ids = commands.map { $0.0 }
+            commands.removeAll()
+            return ids
+        }
+        XCTAssertEqual(previousIDs.count, 2)
+
+        bus.update(descriptor([]))
+        HostStatusBus.calls.sync {}
+
+        for id in previousIDs {
+            bus.receive(4, id: id)
+        }
+        drainMainQueue()
+
+        XCTAssertTrue(lock.withLock { events.isEmpty })
+    }
 }

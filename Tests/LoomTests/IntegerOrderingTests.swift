@@ -115,14 +115,14 @@ final class IntegerOrderingTests: XCTestCase {
                 .record(["id": .int(i), "rank": ranks[i]])
             }
             var indices = Array(ranks.indices.dropLast())
-            let runtime = LoomRuntime(document: doc, initialState: ["rows": .list(indices.map(row))], trust: .app)
+            let runtime = LoomRustSession(document: doc, initialState: ["rows": .list(indices.map(row))], trust: .app)
             _ = runtime.flush()
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             func verify() {
                 let expected = indices.sorted { VM.sortOrder(ranks[$0], ranks[$1]) < 0 }.map(row)
                 let result = VM.eval(sort, slots: [.list(indices.map(row))], locals: [], env: nil, program: [key])
                 XCTAssertEqual(result, .list(expected))
-                let projected = runtime.rowTextSources(list, range: 0..<list.rowCount)?.rows.map { $0[$0.count - 2] }
+                let projected = runtime.projectedLocals(list)?.compactMap { $0.dropLast().last }
                 XCTAssertEqual(projected, expected)
             }
             let last = indices.count
@@ -166,7 +166,7 @@ final class IntegerOrderingTests: XCTestCase {
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = LoomRustSession(document: doc, trust: .app)
         let large = 9_007_199_254_740_992
         let pairs: [(Value, Value)] = [
             (.int(large), .int(large + 1)),

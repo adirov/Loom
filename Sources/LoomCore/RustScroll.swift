@@ -47,7 +47,7 @@ package struct LoomRustPlace {
 
     private static let scrollStyle: Set<PropKey> = [.scrollIndicators, .contentInsets, .scrollerInsets]
 
-    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRuntime, deferred: Bool = false) {
+    package init(_ element: Element, _ scroll: LoomRustScroll, in runtime: LoomRustSession, deferred: Bool = false) {
         let lists = deferred ? [] : scroll.row.map { row in runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? []
         (self.element, rows, count) = (element, lists.count == 1 ? lists[0] : nil, lists.first?.rowCount ?? 0)
         (instance, offset, row, content, size) = (scroll.instance, scroll.offset, scroll.row, scroll.content, scroll.size)
@@ -94,7 +94,7 @@ package struct LoomRustPlace {
     }
 }
 
-extension LoomRuntime {
+extension LoomRustSession {
     package static func branches(_ nodes: [Node], holding isWanted: (NodeKind) -> Bool) -> [Bool] {
         var known = [Bool?](repeating: nil, count: nodes.count)
         func holds(_ index: Int32) -> Bool {

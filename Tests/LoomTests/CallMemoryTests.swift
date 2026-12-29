@@ -9,7 +9,7 @@ final class CallMemoryTests: XCTestCase {
     }
 
     private struct Screen {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         let counter: Counter
 
         var texts: [String] {
@@ -48,7 +48,7 @@ final class CallMemoryTests: XCTestCase {
             return {}
         }
         let document = try LoomCompiler.compile("import probe\n" + work + "\n" + source, libraries: libraries)
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: trust, profiler: profiler)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: trust, profiler: profiler)
         runtime.activateSources()
         _ = runtime.flush()
         return Screen(runtime: runtime, counter: counter)
@@ -145,7 +145,7 @@ final class CallMemoryTests: XCTestCase {
             let plain = try screen(source, trust: trust, profiler: LoomProfiler())
             let screens = [try screen(source, trust: trust)]
             for _ in 0..<150 {
-                let change: (LoomRuntime) -> Void
+                let change: (LoomRustSession) -> Void
                 switch random(3) {
                 case 0:
                     let n = random(40)

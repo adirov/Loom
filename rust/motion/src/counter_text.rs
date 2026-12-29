@@ -75,11 +75,11 @@ fn decimal(text: &str) -> Option<u32> {
     only(text).and_then(digit)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CounterSegment {
     pub text: String,
     pub numeric: bool,
-    separator: bool,
+    pub separator: bool,
 }
 
 impl CounterSegment {

@@ -17,7 +17,7 @@ final class DropReceiverTests: XCTestCase {
 
     private final class Receiver: LoomDropReceiver {
         static var dropCopy: Operation { .copy }
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         var dropSession: LoomDropSession?
         var hasDropInput = false
         var host: Operation?

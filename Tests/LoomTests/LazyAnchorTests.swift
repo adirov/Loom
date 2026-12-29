@@ -4,7 +4,7 @@ import LoomCompiler
 import XCTest
 
 final class LazyAnchorTests: XCTestCase {
-    private func makeLazyRuntime(items: [Value]) throws -> (LoomRuntime, Element) {
+    private func makeLazyRuntime(items: [Value]) throws -> (LoomRustSession, Element) {
         let source = """
         state items = []
         ScrollView {

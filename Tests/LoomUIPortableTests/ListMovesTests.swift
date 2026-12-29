@@ -105,10 +105,10 @@ final class ListMovesTests: XCTestCase {
         final class Layer {
             var attached = true
         }
-        let row = Element(node: 0, kind: .vstack, scope: .empty)
-        let group = Element(node: 1, kind: .group, scope: .empty)
-        let child = Element(node: 2, kind: .rect, scope: .empty)
-        let sibling = Element(node: 3, kind: .rect, scope: .empty)
+        let row = Element(node: 0, kind: .vstack)
+        let group = Element(node: 1, kind: .group)
+        let child = Element(node: 2, kind: .rect)
+        let sibling = Element(node: 3, kind: .rect)
         row.children = [group, sibling]
         group.children = [child]
         let top = Layer(), nested = Layer(), last = Layer()

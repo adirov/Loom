@@ -17,7 +17,7 @@ final class ProfilerTests: XCTestCase {
     func testCountsCallsAndTimesPerFunction() throws {
         let doc = try LoomCompiler.compile(factorial, sourceID: "farm.loom")
         let profiler = LoomProfiler()
-        let runtime = LoomRuntime(document: doc, profiler: profiler)
+        let runtime = LoomRustSession(document: doc, profiler: profiler)
         XCTAssertEqual(texts(runtime.root), ["v 720", "[2, 4, 12]"])
         let report = profiler.report(doc, label: "open")
         let fact = try XCTUnwrap(report.rows.first { $0.name == "fact" })
@@ -46,9 +46,9 @@ final class ProfilerTests: XCTestCase {
 
     func testDetachedProfilerRecordsNothingAndResultsMatch() throws {
         let doc = try LoomCompiler.compile(factorial)
-        let plain = LoomRuntime(document: doc)
+        let plain = LoomRustSession(document: doc)
         let profiler = LoomProfiler()
-        let profiled = LoomRuntime(document: doc, profiler: profiler)
+        let profiled = LoomRustSession(document: doc, profiler: profiler)
         XCTAssertEqual(texts(plain.root), texts(profiled.root))
         let recorded = profiler.evaluations
         XCTAssertGreaterThan(recorded, 0)
@@ -78,7 +78,7 @@ final class ProfilerTests: XCTestCase {
         let profiler = LoomProfiler()
         var reported: [LoomRuntimeFault] = []
         profiler.onFault = { reported.append($0) }
-        let runtime = LoomRuntime(document: doc, profiler: profiler)
+        let runtime = LoomRustSession(document: doc, profiler: profiler)
         _ = runtime.root
         let fault = try XCTUnwrap(profiler.faults.first)
         XCTAssertEqual(reported, profiler.faults)
@@ -104,7 +104,7 @@ final class ProfilerTests: XCTestCase {
         Text("\\(spin(n))")
         """, trust: .user, sourceID: "spin.loom")
         let profiler = LoomProfiler()
-        let runtime = LoomRuntime(document: doc, trust: .user, profiler: profiler)
+        let runtime = LoomRustSession(document: doc, trust: .user, profiler: profiler)
         _ = runtime.root
         let fault = try XCTUnwrap(profiler.faults.first)
         XCTAssertEqual(fault.message, "expression instruction limit")
@@ -128,7 +128,7 @@ final class ProfilerTests: XCTestCase {
         VStack { for i in range(150) { Text("\\(probe.slow(i)) \\(count(filter(steps, x => x > i)))") } }
         """, libraries: libraries, trust: .user)
         let profiler = LoomProfiler()
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .user, profiler: profiler)
+        let runtime = LoomRustSession(document: document, libraries: libraries, trust: .user, profiler: profiler)
         let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
         XCTAssertEqual(runtime.exceeded, message)
         XCTAssertEqual(profiler.faults.last?.message, message)
@@ -145,7 +145,7 @@ final class ProfilerTests: XCTestCase {
         }
         """)
         let profiler = LoomProfiler()
-        let runtime = LoomRuntime(document: doc, profiler: profiler)
+        let runtime = LoomRustSession(document: doc, profiler: profiler)
         _ = runtime.root
         let fault = try XCTUnwrap(profiler.faults.first)
         XCTAssertFalse(fault.description.contains("hunter22"))

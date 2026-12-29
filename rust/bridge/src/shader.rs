@@ -243,6 +243,14 @@ pub(crate) fn work(id: u64) -> Option<f64> {
     *shader.work.get_or_init(|| shader.program.work().ok())
 }
 
+pub(crate) fn words(id: u64) -> LoomBridgeAnswer {
+    bytes(|| {
+        let words = find::<Shader>(id)?.program.words();
+        let words = words.unwrap_or_else(|reason| std::iter::once(0).chain(reason.bytes().map(u32::from)).collect());
+        Some(words.into_iter().flat_map(u32::to_le_bytes).collect())
+    })
+}
+
 pub(crate) fn source(id: u64, name: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| {
         let shader = find::<Shader>(id)?;

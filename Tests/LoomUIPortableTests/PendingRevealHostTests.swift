@@ -5,7 +5,7 @@ import XCTest
 
 final class PendingRevealHostTests: XCTestCase {
     private final class Screen: LoomPendingRevealHost {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
         var pendingReveal: LoomPendingReveal? { didSet { oldValue?.leave(for: pendingReveal) } }
         var pendingRevealScheduled = false

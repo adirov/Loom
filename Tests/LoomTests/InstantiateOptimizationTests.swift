@@ -23,7 +23,7 @@ final class InstantiateOptimizationTests: XCTestCase {
             calls.append($0)
             return "Hello"
         }
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()), environment: environment)
+        let runtime = LoomRustSession(document: try Document(data: document.encoded()), environment: environment)
 
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["Hello", "world"])
         XCTAssertEqual(runtime.stats.elements, 3)
@@ -62,7 +62,7 @@ final class InstantiateOptimizationTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()))
+        let runtime = LoomRustSession(document: try Document(data: document.encoded()))
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         XCTAssertTrue(runtime.flush().changed.isEmpty)
         XCTAssertTrue(list.children.isEmpty)
@@ -92,23 +92,21 @@ final class InstantiateOptimizationTests: XCTestCase {
         }
         """)
         let environment = Environment()
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()), environment: environment)
+        let runtime = LoomRustSession(document: try Document(data: document.encoded()), environment: environment)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
         _ = runtime.flush()
         XCTAssertNil(runtime.realize(list, row: -1))
         XCTAssertNil(runtime.realize(list, row: 1))
         XCTAssertFalse(runtime.hasPendingChanges)
         XCTAssertEqual(list.rowCount, 1)
-        runtime.clearDirty(list)
+        list.dirty = []
 
-        var observed: [Element] = []
         var calls: [String] = []
         environment.localize = { [weak runtime] key in
             calls.append(key)
             if let runtime {
                 let partial = runtime.flush()
-                observed = partial.changed
-                XCTAssertEqual(observed.map(\.style.text), ["first", ""])
+                XCTAssertTrue(partial.changed.isEmpty)
                 XCTAssertFalse(partial.needsLayout)
                 XCTAssertTrue(partial.removed.isEmpty)
             }
@@ -118,14 +116,15 @@ final class InstantiateOptimizationTests: XCTestCase {
         let row = try XCTUnwrap(runtime.realize(list, row: 0))
         XCTAssertEqual(calls, ["second"])
         XCTAssertEqual(row.children.map(\.style.text), ["first", "Second"])
-        XCTAssertEqual(observed.map(ObjectIdentifier.init), row.children.map(ObjectIdentifier.init))
+        let children = row.children
         let created: Dirty = [.created, .paint, .layout]
         XCTAssertEqual(row.children.map(\.dirty), [created, created])
         XCTAssertTrue(row.children.allSatisfy { $0.parent === row })
         XCTAssertTrue(runtime.realize(list, row: 0) === row)
         let update = runtime.flush()
         XCTAssertTrue(update.needsLayout)
-        XCTAssertEqual(update.changed.map(ObjectIdentifier.init), [ObjectIdentifier(list)])
+        XCTAssertEqual(update.changed.map(ObjectIdentifier.init), ([list] + children).map(ObjectIdentifier.init))
+        XCTAssertEqual(row.children.map(ObjectIdentifier.init), children.map(ObjectIdentifier.init))
         XCTAssertTrue(update.removed.isEmpty)
     }
 
@@ -149,23 +148,20 @@ final class InstantiateOptimizationTests: XCTestCase {
         }
         """)
         let environment = Environment()
-        let runtime = LoomRuntime(document: try Document(data: document.encoded()), environment: environment, trust: .app)
+        let runtime = LoomRustSession(document: try Document(data: document.encoded()), environment: environment, trust: .app)
         let conditional = try XCTUnwrap(runtime.root.children.first)
         let previous = try XCTUnwrap(conditional.children.first)
         XCTAssertEqual(previous.style.text, "Before")
         XCTAssertTrue(runtime.flush().changed.isEmpty)
-        runtime.clearDirty(conditional)
+        conditional.dirty = []
 
-        var observed: [Element] = []
         var calls: [String] = []
         environment.localize = { [weak runtime] key in
             calls.append(key)
             if let runtime {
                 let partial = runtime.flush()
-                observed = partial.changed
-                XCTAssertEqual(observed.map(\.kind), [.vstack, .hstack, .text, .bind, .text, .text])
-                XCTAssertEqual(observed.filter { $0.kind == .text }.map(\.style.text), ["First", "First!", ""])
-                XCTAssertEqual(partial.removed.map(ObjectIdentifier.init), [ObjectIdentifier(previous)])
+                XCTAssertTrue(partial.changed.isEmpty)
+                XCTAssertTrue(partial.removed.isEmpty)
                 XCTAssertFalse(partial.needsLayout)
             }
             return "Second"
@@ -177,11 +173,11 @@ final class InstantiateOptimizationTests: XCTestCase {
         var descendants: [Element] = []
         conditional.forEachDescendant { descendants.append($0) }
         XCTAssertEqual(descendants.filter { $0.kind == .text }.map(\.style.text), ["First", "First!", "Second"])
-        XCTAssertEqual(observed.map(ObjectIdentifier.init), descendants.map(ObjectIdentifier.init))
+        XCTAssertEqual(descendants.map(\.kind), [.vstack, .hstack, .text, .bind, .text, .text])
         XCTAssertTrue(conditional.children.allSatisfy { $0.parent === conditional })
         XCTAssertNil(previous.parent)
         XCTAssertTrue(update.needsLayout)
-        XCTAssertEqual(update.changed.map(ObjectIdentifier.init), [ObjectIdentifier(conditional)])
-        XCTAssertTrue(update.removed.isEmpty)
+        XCTAssertEqual(update.changed.map(ObjectIdentifier.init), ([conditional] + descendants).map(ObjectIdentifier.init), "\(update.changed.map(\.kind))")
+        XCTAssertEqual(update.removed.map(ObjectIdentifier.init), [ObjectIdentifier(previous)])
     }
 }

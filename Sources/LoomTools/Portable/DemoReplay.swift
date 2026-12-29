@@ -68,7 +68,7 @@ struct DemoReplayLog {
         return "test \"Recorded Demo interactions\" {\n" + (setup + initialScroll + steps.map(\.code) + checks).map { "    " + $0 }.joined(separator: "\n") + "\n}\n"
     }
 
-    static func state(_ runtime: LoomRuntime) -> [String: Value] {
+    static func state(_ runtime: LoomRustSession) -> [String: Value] {
         let sourceSlots = Set(runtime.document.sources.map { Int($0.slot) })
         let redactor = runtime.redactor()
         return Dictionary(uniqueKeysWithValues: runtime.document.state.enumerated().compactMap { index, slot in

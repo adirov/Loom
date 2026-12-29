@@ -5,6 +5,7 @@ pub(super) struct Order {
     indices: Vec<u32>,
     raw: Value,
     keys: Value,
+    by_item: bool,
     pub seen: bool,
     is_held: bool,
 }
@@ -21,13 +22,8 @@ impl Session<'_> {
         self.frame.orders.get(&list).map(|order| order.indices.as_slice())
     }
 
-    pub fn move_display_row(&mut self, instance: u32, from: u32, to: u32) -> Result<()> {
-        let id = self.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
-        self.step(&[Event::Reorder { instance, from, to }])?;
-        if let Some(order) = self.frame.orders.get_mut(&id) {
-            order.is_held = false;
-        }
-        Ok(())
+    pub fn release_display_order(&mut self, id: InstanceId) {
+        if let Some(order) = self.frame.orders.get_mut(&id) { order.is_held = false; }
     }
 
     pub(crate) fn release_order(&mut self) {
@@ -36,7 +32,7 @@ impl Session<'_> {
 }
 
 impl Turn<'_, '_> {
-    fn import_old(&mut self, value: Value) -> Result<Value> {
+    pub(super) fn import_old(&mut self, value: Value) -> Result<Value> {
         match self.prior {
             Some(prior) => prior.transfer(value, &mut self.state.arena, 0),
             None => Ok(value),
@@ -47,13 +43,13 @@ impl Turn<'_, '_> {
         &mut self,
         node: Node,
         items: Value,
-        count: u32,
+        order: &[u32],
         mut scope: Vec<Value>,
     ) -> Result<Value> {
-        let mut keys = Vec::with_capacity(count as usize);
+        let mut keys = vec![Value::Null; order.len()];
         self.state.reads.clear();
-        for i in 0..count {
-            keys.push(self.row(node, items, i, &mut scope)?);
+        for &i in order {
+            keys[i as usize] = self.row(node, items, i, &mut scope)?;
         }
         self.state.dependencies.require_rebuild(&self.state.reads);
         self.state.arena.list(&keys)
@@ -107,21 +103,26 @@ impl Turn<'_, '_> {
                     .tree
                     .node(list.node)
                     .ok_or(Error::InvalidReference)?;
-                let locals = list
-                    .locals
-                    .slice(&old.locals)
-                    .ok_or(Error::InvalidReference)?;
-                let scope = locals
-                    .iter()
-                    .map(|&v| self.import_old(v))
-                    .collect::<Result<Vec<_>>>()?;
-                let keys = self.order_keys(node, items, count, scope)?;
+                let props = node.properties.slice(&self.doc.tree.properties).ok_or(Error::InvalidReference)?;
+                let by_item = match props.iter().find(|p| p.key == 40) {
+                    Some(p) => !patch_rows::reads_local(self.doc, p.value, node.locals as usize + 1)?,
+                    None => true,
+                };
+                let indices: Vec<_> = (0..count).collect();
+                let keys = if matches!(events, [Event::Reorder { .. }]) {
+                    Value::Null
+                } else {
+                    let locals = list.locals.slice(&old.locals).ok_or(Error::InvalidReference)?;
+                    let scope = locals.iter().map(|&v| self.import_old(v)).collect::<Result<_>>()?;
+                    self.order_keys(node, items, &indices, scope)?
+                };
                 self.state.orders.insert(
                     id,
                     Order {
                         raw,
                         keys,
-                        indices: (0..count).collect(),
+                        indices,
+                        by_item,
                         seen: false,
                         is_held,
                     },
@@ -152,6 +153,20 @@ impl Turn<'_, '_> {
         Ok(())
     }
 
+    pub(super) fn displayed_row(
+        &mut self, parent: InstanceId, node: Node, items: Value, row: u32, scope: &mut Vec<Value>,
+    ) -> Result<Value> {
+        if let Some(order) = self.state.orders.get(&parent)
+            && order.by_item
+            && let Value::List(keys) = order.keys
+        {
+            let at = *order.indices.get(row as usize).ok_or(Error::InvalidReference)?;
+            self.place(node, items, row, scope)?;
+            return self.values().list(keys)?.get(at as usize).copied().ok_or(Error::InvalidReference);
+        }
+        self.row(node, items, row, scope)
+    }
+
     pub(super) fn ordered_items(
         &mut self,
         id: u32,
@@ -172,8 +187,8 @@ impl Turn<'_, '_> {
         {
             return Ok((items, count));
         }
-        let keys = self.order_keys(node, items, count, scope.to_vec())?;
-        if !self.values().equivalent(keys, order.keys)? {
+        let keys = self.order_keys(node, items, &order.indices, scope.to_vec())?;
+        if order.keys != Value::Null && !self.values().equivalent(keys, order.keys)? {
             return Ok((items, count));
         }
         order.raw = raw;

@@ -1,9 +1,7 @@
 import LoomGeometry
 
 public final class LoomHostLayout {
-    #if LOOM_PORTABLE
     public private(set) var moveCount = 0, placeCount = 0, arrangeCount = 0, listWalks = 0
-    #endif
     package var presentsPlacement = false
     var leftPlaces: [(element: Element, frame: CGRect)]?
     var leftOffsets: [(element: Element, offset: CGPoint)]?
@@ -33,11 +31,10 @@ public final class LoomHostLayout {
     public init(measurer: TextMeasurer) { self.measurer = measurer }
 }
 
-#if LOOM_PORTABLE
 extension LoomHostLayout {
-    func page(_ runtime: LoomRuntime) -> LoomRustSession? {
+    func page(_ runtime: LoomRustSession) -> LoomRustSession? {
         guard runtime.permitsPageSession else { return nil }
-        runtime.startPageSession { LoomRustSession($0, text: self.measurer) }
+        runtime.text = measurer
         if runtime.pageSession?.measuringLeaf == true { return LoomRustSession(runtime, text: measurer) }
         if let page = runtime.pageSession {
             if page.owner == nil { page.text = measurer }
@@ -49,7 +46,8 @@ extension LoomHostLayout {
         return runtime.pageSession
     }
 
-    public func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize {
+    #if LOOM_PORTABLE
+    public func measurePage(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize {
         guard let page = page(runtime) else { return .zero }
         defer { page.measuring = nil }
         var reader = page.handle?.observe([.string("measureHost"), .double(limit.width.isFinite ? Double(limit.width) : -1), .double(limit.height.isFinite ? Double(limit.height) : -1), .int(runtime.layoutRevision), .double(Double(scale))])
@@ -59,9 +57,10 @@ extension LoomHostLayout {
         measureCount &+= n
         return size
     }
+    #endif
 
     @discardableResult
-    public func placePage(_ runtime: LoomRuntime, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
+    public func placePage(_ runtime: LoomRustSession, in size: CGSize, realizedRowsOnly: Bool = false, keeping: [Element] = [], later: Bool = false, step: Int = 0, margin: CGFloat? = nil, rowKeep: CGFloat? = nil, curve: LoomCurve? = nil) -> Bool {
         guard let page = page(runtime) else { return false }
         defer { page.measuring = nil }
         var surface: [Value] = [.double(size.width), .double(size.height), .double(page.windowClock?.now() ?? LoomHostClock.now), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), rowKeep.map { .double(Double($0)) } ?? .null, .int(mediaGeneration)]
@@ -104,8 +103,9 @@ extension LoomHostLayout {
             if surface.count == 8 { surface += [.null, .null] }
             surface.append(.list(rows))
         }
-        let hints: [Value] = runtime.rowHeightHint == nil ? [] : runtime.lazyForEaches.map {
-            .list([.int(Int($0.node)), .list($0.rowHeightList.map { .double(Double($0)) })])
+        let hints: [Value] = runtime.rowHeightHint == nil ? [] : runtime.lazyForEaches.compactMap { list in
+            guard runtime.document.nodes[Int(list.node)].prop(.rowHeight) == nil else { return nil }
+            return .list([.int(Int(list.node)), .list(list.lazyState.rowHeights.map { .double(Double($0)) })])
         }
         let options: Value = .list([.bool(holdsHiddenPages), .bool(visibleResizeOnly), .bool(visibleReflowOnly), .double(resizeMargin), .int(leastPassLimit), .int(measuresPerView), .bool(fractionalFrames), .list(hints), curve.map { .list($0.event) } ?? .null])
         lastPage = page
@@ -126,9 +126,8 @@ extension LoomHostLayout {
         return !presentsPlacement || scope.flatMap { try? page.handle?.present($0, success: true) } != nil
     }
 }
-#endif
 
-extension LoomRuntime {
+extension LoomRustSession {
     package func pagePath(to item: Element, _ paths: inout [ObjectIdentifier: [Value]]) -> [Value]? {
         let key = ObjectIdentifier(item)
         if let path = paths[key] { return path }
@@ -143,26 +142,25 @@ extension LoomRuntime {
 }
 
 extension LoomRustSession {
-    package func adoptFrames(_ runtime: LoomRuntime, placed: Bool = false) -> Bool {
+    package func adoptFrames(_ runtime: LoomRustSession, placed: Bool = false) -> Bool {
         guard var frames = handle?.observe([.string(placed ? "placedFrames" : "hostFrames")]) else { return false }
-        runtime.restoreDeferredFlush()
-        _ = runtime.flush()
+        guard runtime.readElements(projectingRows: true) else { return false }
+        if !placed { _ = runtime.flush() }
         guard runtime.root.adoptPageFrames(&frames, runtime: runtime, placed: placed), frames.isAtEnd else { return false }
-        runtime.root.clearBoundaries()
         return true
     }
 }
 
 extension LoomHostLayout {
-    package func detachedPage(_ runtime: LoomRuntime, size: CGSize? = nil) -> LoomRustSession? {
+    package func detachedPage(_ runtime: LoomRustSession, size: CGSize? = nil) -> LoomRustSession? {
         guard runtime.pageSession == nil, runtime.permitsPageSession else { return nil }
         let surface: Value = .list([.double(Double(size?.width ?? 0)), .double(Double(size?.height ?? 0)), .int(0), .double(interfaceScale), .double(scale), .int(rightToLeft ? 2 : 0), .null, .int(0)])
         return LoomRustSession(runtime.document, runtime.trust, runtime.libraries, measurementEnvironment: size == nil ? runtime.environment ?? DefaultEnvironment() : nil, runtime: runtime, text: measurer, settings: surface)
     }
-    package func proposedSize(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize {
+    package func proposedSize(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize {
         (runtime.pageSession ?? hostedSession ?? detachedPage(runtime))?.measure(limit, text: measurer, resources: runtime.layoutRevision, scale: Double(scale)) ?? .zero
     }
     #if !LOOM_PORTABLE
-    public func measurePage(_ runtime: LoomRuntime, _ limit: CGSize) -> CGSize { proposedSize(runtime, limit) }
+    public func measurePage(_ runtime: LoomRustSession, _ limit: CGSize) -> CGSize { proposedSize(runtime, limit) }
     #endif
 }

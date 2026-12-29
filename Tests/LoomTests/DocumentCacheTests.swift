@@ -34,20 +34,20 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         var frames: [CGRect] = []
     }
 
-    private func snapshot(_ runtime: LoomRuntime) -> Snapshot {
+    private func snapshot(_ runtime: LoomRustSession) -> Snapshot {
         LoomHostLayout(measurer: FixedMeasurer()).placePage(runtime, in: CGSize(width: 320, height: 4000))
         var result = Snapshot()
         runtime.root.forEachDescendant {
             _ = $0.alignCode
             result.nodes.append($0.node)
-            result.values.append("\($0.values)")
+            result.values.append("\($0.locals)")
             result.styles.append($0.storedStyle)
             result.frames.append($0.frame)
         }
         return result
     }
 
-    private func run(_ runtime: LoomRuntime, _ steps: [(String, [Value])]) -> [Snapshot] {
+    private func run(_ runtime: LoomRustSession, _ steps: [(String, [Value])]) -> [Snapshot] {
         _ = runtime.flush()
         var out = [snapshot(runtime)]
         for (event, args) in steps {
@@ -76,21 +76,21 @@ final class DocumentCacheTests: DocumentCacheTestCase {
     func testCachedDocumentsGiveTheSameStatesAndOutputAsAnUnsharedRuntime() throws {
         let doc = try document()
         LoomDocumentCache.isEnabled = false
-        let reference = run(LoomRuntime(document: doc, trust: .app), steps)
+        let reference = run(LoomRustSession(document: doc, trust: .app), steps)
         LoomDocumentCache.isEnabled = true
-        let warm = LoomRuntime(document: doc, trust: .app)
+        let warm = LoomRustSession(document: doc, trust: .app)
         let first = run(warm, steps)
-        let adopting = LoomRuntime(document: doc, trust: .app)
+        let adopting = LoomRustSession(document: doc, trust: .app)
         let second = run(adopting, steps)
         XCTAssertEqual(first, reference)
         XCTAssertEqual(second, reference)
         XCTAssertEqual(adopting.slots, warm.slots)
         for trust in [LoomTrust.untrusted, .user] {
             LoomDocumentCache.isEnabled = false
-            let plainRuntime = LoomRuntime(document: doc, trust: trust)
+            let plainRuntime = LoomRustSession(document: doc, trust: trust)
             let plain = run(plainRuntime, steps)
             LoomDocumentCache.isEnabled = true
-            let sharedRuntime = LoomRuntime(document: doc, trust: trust)
+            let sharedRuntime = LoomRustSession(document: doc, trust: trust)
             XCTAssertEqual(run(sharedRuntime, steps), plain, "\(trust)")
             XCTAssertEqual(sharedRuntime.stats.evaluations, plainRuntime.stats.evaluations, "\(trust)")
         }
@@ -99,32 +99,32 @@ final class DocumentCacheTests: DocumentCacheTestCase {
     func testDocumentsCompiledSeparatelyDoNotShare() throws {
         let a = try document()
         let b = try document()
-        _ = LoomRuntime(document: a, trust: .app).flush()
-        let other = LoomRuntime(document: b, trust: .app)
+        _ = LoomRustSession(document: a, trust: .app).flush()
+        let other = LoomRustSession(document: b, trust: .app)
         _ = other.flush()
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 2)
     }
 
     func testAChangedDocumentIsANewEntry() throws {
         let doc = try document()
-        _ = LoomRuntime(document: doc, trust: .app).flush()
+        _ = LoomRustSession(document: doc, trust: .app).flush()
         var edited = doc
         edited.exprs = try document(DocumentCacheTests.source.replacingOccurrences(of: "item.v * k + 1", with: "item.v * k + 2")).exprs
-        let reloaded = LoomRuntime(document: edited, trust: .app)
+        let reloaded = LoomRustSession(document: edited, trust: .app)
         _ = reloaded.flush()
         var texts: [String] = []
-        reloaded.root.forEachDescendant { texts.append("\($0.values)") }
+        reloaded.root.forEachDescendant { texts.append($0.style.text) }
         XCTAssertTrue(texts.contains { $0.contains("row 2 on 8") })
     }
 
     func testReleasedDocumentsLeaveTheCache() throws {
         do {
             let doc = try document()
-            _ = LoomRuntime(document: doc, trust: .app).flush()
+            _ = LoomRustSession(document: doc, trust: .app).flush()
         }
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 1)
         let kept = try document()
-        _ = LoomRuntime(document: kept, trust: .app).flush()
+        _ = LoomRustSession(document: kept, trust: .app).flush()
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 1)
     }
 
@@ -132,9 +132,9 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         LoomDocumentCache.documentLimit = 2
         let evictions = LoomDocumentCache.statistics.evictions
         let docs = try (0..<3).map { _ in try document() }
-        for doc in docs.prefix(2) { _ = LoomRuntime(document: doc, trust: .app).flush() }
-        _ = LoomRuntime(document: docs[0], trust: .app).flush()
-        _ = LoomRuntime(document: docs[2], trust: .app).flush()
+        for doc in docs.prefix(2) { _ = LoomRustSession(document: doc, trust: .app).flush() }
+        _ = LoomRustSession(document: docs[0], trust: .app).flush()
+        _ = LoomRustSession(document: docs[2], trust: .app).flush()
         let stats = LoomDocumentCache.statistics
         XCTAssertEqual(stats.documents, 2)
         XCTAssertEqual(stats.evictions - evictions, 1)
@@ -145,7 +145,7 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         for limit in [0, 256] {
             LoomDocumentCache.purge()
             LoomDocumentCache.byteLimit = limit
-            let runtime = LoomRuntime(document: doc, trust: .app)
+            let runtime = LoomRustSession(document: doc, trust: .app)
             _ = runtime.flush()
             XCTAssertLessThanOrEqual(LoomDocumentCache.statistics.bytes, limit)
         }
@@ -155,14 +155,14 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         LoomDocumentCache.byteLimit = 512
         let small = try document("Rect()")
         let cached = try XCTUnwrap(LoomDocumentCache.prepared(small))
-        let runtime = LoomRuntime(document: try document(), trust: .app)
+        let runtime = LoomRustSession(document: try document(), trust: .app)
         _ = runtime.flush()
         XCTAssertTrue(LoomDocumentCache.prepared(small) === cached)
     }
 
     func testTheByteLimitBoundsTheCache() throws {
         let docs = try (0..<3).map { _ in try document() }
-        _ = LoomRuntime(document: docs[0], trust: .app).flush()
+        _ = LoomRustSession(document: docs[0], trust: .app).flush()
         let one = LoomDocumentCache.statistics.bytes
         XCTAssertGreaterThan(one, 0)
         LoomDocumentCache.byteLimit = one
@@ -173,7 +173,7 @@ final class DocumentCacheTests: DocumentCacheTestCase {
 
         let limit = one + one / 2
         LoomDocumentCache.byteLimit = limit
-        for doc in docs { _ = LoomRuntime(document: doc, trust: .app).flush() }
+        for doc in docs { _ = LoomRustSession(document: doc, trust: .app).flush() }
         let stats = LoomDocumentCache.statistics
         XCTAssertLessThanOrEqual(stats.bytes, limit)
         XCTAssertEqual(stats.documents, 1)
@@ -185,7 +185,7 @@ final class DocumentCacheTests: DocumentCacheTestCase {
     func testUntrustedViewsLeaveTheCacheSizeUnchanged() throws {
         let doc = try document()
         for trust in [LoomTrust.untrusted, .user] {
-            var open: LoomRuntime? = LoomRuntime(document: doc, trust: trust)
+            var open: LoomRustSession? = LoomRustSession(document: doc, trust: trust)
             _ = run(open!, steps)
             let bytes = LoomDocumentCache.statistics.bytes
             open = nil
@@ -195,12 +195,12 @@ final class DocumentCacheTests: DocumentCacheTestCase {
 
     func testDisabledCacheSharesNothing() throws {
         let doc = try document()
-        _ = LoomRuntime(document: doc, trust: .app).flush()
+        _ = LoomRustSession(document: doc, trust: .app).flush()
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 1)
         LoomDocumentCache.isEnabled = false
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 0)
         XCTAssertEqual(LoomDocumentCache.statistics.bytes, 0)
-        _ = LoomRuntime(document: doc, trust: .app).flush()
+        _ = LoomRustSession(document: doc, trust: .app).flush()
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 0)
     }
 }

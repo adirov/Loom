@@ -1,6 +1,6 @@
 import Foundation
 
-extension LoomRuntime {
+extension LoomRustSession {
     public static let redacted = "<redacted>"
 
     public var secretSlots: Set<Int> {
@@ -38,13 +38,13 @@ public struct LoomRedactor {
     public func slot(_ name: String, _ value: Value) -> Value {
         guard slots.contains(name) else { return self.value(value) }
         if case let .string(s) = value, s.isEmpty { return value }
-        return value == .null ? value : .string(LoomRuntime.redacted)
+        return value == .null ? value : .string(LoomRustSession.redacted)
     }
 
     public func text(_ s: String) -> String {
         guard !s.isEmpty, !secrets.isEmpty else { return s }
         for secret in secrets where s == secret || (secret.count >= 3 && s.contains(secret)) {
-            return LoomRuntime.redacted
+            return LoomRustSession.redacted
         }
         return s
     }
@@ -55,7 +55,7 @@ public struct LoomRedactor {
         case let .string(s): return .string(text(s))
         case let .list(l): return .list(l.map { value($0) })
         case let .record(r): return .record(LoomRecord(r.dictionary.mapValues { value($0) }))
-        case let .spans(s): return text(s.string) == s.string ? v : .string(LoomRuntime.redacted)
+        case let .spans(s): return text(s.string) == s.string ? v : .string(LoomRustSession.redacted)
         default: return v
         }
     }

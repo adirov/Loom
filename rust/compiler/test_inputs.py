@@ -14,7 +14,7 @@ DOCUMENT = re.compile(
     re.MULTILINE,
 )
 ESCAPES = {'\\': '\\', '"': '"', "'": "'", 'n': '\n', 'r': '\r', 't': '\t', '0': '\0'}
-COMPILER_USES = ('LoomCompiler', 'compile(', 'compileWith', 'LoomRuntime', 'page.test', 'LoomParser', 'Document(')
+COMPILER_USES = ('LoomCompiler', 'compile(', 'compileWith', 'LoomRustSession', 'LoomTestPage', 'page.test', 'LoomParser', 'Document(')
 
 
 def literal_value(match):

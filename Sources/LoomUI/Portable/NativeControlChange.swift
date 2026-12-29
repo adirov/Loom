@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 enum LoomNativeControlChange {
-    static func apply(_ value: Value, to e: Element, in runtime: LoomRuntime, tapPoint: (Element) -> [Value]) {
+    static func apply(_ value: Value, to e: Element, in runtime: LoomRustSession, tapPoint: (Element) -> [Value]) {
         guard e.style.secretField.isEmpty else { return editSecret(value, of: e, in: runtime) }
         if e.kind == .tokenField, case let .record(fields) = value, let removed = fields["removed"] {
             if let action = e.style.onRemove { runtime.perform(action: action, on: e, arguments: [removed]) }
@@ -17,18 +17,18 @@ enum LoomNativeControlChange {
         }
     }
 
-    static func editSecret(_ value: Value, of e: Element, in runtime: LoomRuntime) {
+    static func editSecret(_ value: Value, of e: Element, in runtime: LoomRustSession) {
         if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [LoomSecretEdit.report(value)]) }
     }
 
-    static func submit(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRuntime, field: LoomSecretField?, willPerform: () -> Void = {}) {
+    static func submit(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRustSession, field: LoomSecretField?, willPerform: () -> Void = {}) {
         guard e.style.secretField.isEmpty else { return submitSecret(text, of: e, in: runtime(), field: field) }
         guard let action = e.style.onTap else { return }
         willPerform()
         runtime().perform(action: action, on: e, arguments: [.string(text)])
     }
 
-    static func submitSecret(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRuntime, field: LoomSecretField?) {
+    static func submitSecret(_ text: String, of e: Element, in runtime: @autoclosure () -> LoomRustSession, field: LoomSecretField?) {
         field?.onSubmit?(text)
         if let action = e.style.onTap { runtime().perform(action: action, on: e) }
     }

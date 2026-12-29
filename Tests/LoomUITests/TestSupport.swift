@@ -143,6 +143,17 @@ class PagerSwipeTestCase: VisibleWindowTestCase {
     }
 }
 
+extension LoomRustSession {
+    func headers(_ list: Element) throws -> (sticky: [Int]?, fixed: Bool) {
+        guard list.rowCount > 0 else { return (nil, false) }
+        let id = try XCTUnwrap(list.scrollInstance)
+        var reply = try XCTUnwrap(handle?.observe([.string("stickyRows"), .int(Int(truncatingIfNeeded: id))]))
+        let fixed = try XCTUnwrap(reply.byte()), sticky = try XCTUnwrap(reply.counts())
+        XCTAssertTrue(reply.isAtEnd)
+        return (sticky.isEmpty ? nil : sticky, fixed == 1)
+    }
+}
+
 func paintRows(_ view: LoomView, _ list: Element) throws -> Range<Int> {
     view.rustPage?.flushPendingSync()
     var r = try XCTUnwrap(view.runtime.pageSession?.handle?.observe([.string("paintRows"), .int(Int(list.node))]))
@@ -396,6 +407,7 @@ func text(_ view: LoomView) -> Element? {
 }
 
 func texts(_ view: LoomView) -> [String] {
+    view.runtime.restoreDeferredFlush()
     var out: [String] = []
     view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
     return out

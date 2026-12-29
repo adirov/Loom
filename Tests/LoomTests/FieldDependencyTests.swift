@@ -28,13 +28,13 @@ final class FieldDependencyTests: XCTestCase {
         return .record(["rows": .list(rows), "separator": .string(separator), "width": .double(width)])
     }
 
-    private func runtime(_ count: Int) throws -> LoomRuntime {
+    private func runtime(_ count: Int) throws -> LoomRustSession {
         let rt = try loomRuntime(source, state: ["data": record(count)], encoded: true)
         _ = rt.flush()
         return rt
     }
 
-    private func element(_ rt: LoomRuntime, _ id: String) -> Element? { rt.root.descendant(id: id) }
+    private func element(_ rt: LoomRustSession, _ id: String) -> Element? { rt.root.descendant(id: id) }
 
     func testLinkLeavesIndependentExpressionsAloneAndFindsALastCaller() {
         let leaves = (0..<96).map { Expr(code: [.slot(Int32($0)), .field("value")]) }
@@ -195,7 +195,7 @@ final class FieldDependencyTests: XCTestCase {
         let b = try XCTUnwrap(rt.realize(list, row: 1)?.children.first)
         XCTAssertTrue(a.style.hidden)
         XCTAssertFalse(b.style.hidden)
-        XCTAssertTrue(a.mayPaint && b.mayPaint)
+        XCTAssertTrue(a.style.background != nil && b.style.background != nil)
         rt.set("selected", .string("b"))
         _ = rt.flush()
         XCTAssertFalse(a.style.hidden)
@@ -208,7 +208,7 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertTrue(c.style.hidden)
     }
 
-    private func selectorRuntime() throws -> LoomRuntime {
+    private func selectorRuntime() throws -> LoomRustSession {
         return try loomRuntime("""
         state selected = ""
         state rows = []
@@ -233,8 +233,7 @@ final class FieldDependencyTests: XCTestCase {
             released = group
             rt.set("rows", .list([selectorRow(1, group: .spans(group))]))
             _ = rt.flush()
-            let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
-            XCTAssertEqual(rect.selectorKeys.count, 1)
+            _ = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
         }
         rt.unrealize(list, row: 0)
         rt.set("rows", .list([]))
@@ -253,7 +252,6 @@ final class FieldDependencyTests: XCTestCase {
             _ = rt.flush()
         }
         let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
-        XCTAssertEqual(rect.selectorKeys.count, 1)
         rt.set("rows", .list([selectorRow(1, group: .string("current"))]))
         _ = rt.flush()
         XCTAssertTrue(rt.realize(list, row: 0)?.children.first === rect)
@@ -273,7 +271,6 @@ final class FieldDependencyTests: XCTestCase {
         rt.unrealize(list, row: 0)
         _ = rt.flush()
         XCTAssertNil(retired?.parent?.parent)
-        XCTAssertTrue(retired?.selectorKeys.isEmpty ?? true)
         let rect = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
         XCTAssertFalse(rect.style.hidden)
         rt.set("rows", .list([selectorRow(1, group: .double(7))]))
@@ -350,11 +347,6 @@ final class FieldDependencyTests: XCTestCase {
                     elements = found
                 }
                 XCTAssertEqual(elements.count, corpus.count, "\(spec.expr) lazy=\(lazy)")
-                for (index, value) in corpus.enumerated() {
-                    let isNaN: Bool
-                    if case let .double(d) = value, d.isNaN { isNaN = true } else { isNaN = false }
-                    XCTAssertEqual(elements[index].selectorKeys.count, isNaN ? 0 : 1, "\(spec.expr) lazy=\(lazy) row=\(index)")
-                }
                 for next in corpus {
                     rt.set("selected", next)
                     _ = rt.flush()
@@ -408,7 +400,6 @@ final class FieldDependencyTests: XCTestCase {
             XCTAssertEqual(rect.style.hidden, hidden, "selected=\(selected)")
             XCTAssertEqual(rect.style.disabled, disabled, "selected=\(selected)")
         }
-        XCTAssertEqual(rect.selectorKeys.count, 2)
     }
 
     func testUnchangedFieldsSkipTheirReaders() throws {
@@ -476,7 +467,7 @@ final class FieldDependencyTests: XCTestCase {
     }
     """
 
-    private func letRuntime() throws -> LoomRuntime {
+    private func letRuntime() throws -> LoomRustSession {
         let rt = try loomRuntime(letSource, encoded: true)
         _ = rt.flush()
         return rt
@@ -528,20 +519,16 @@ final class FieldDependencyTests: XCTestCase {
         _ = rt.flush()
         let list = try XCTUnwrap(rt.root.children.first)
         XCTAssertEqual(list.children.count, 80)
-        let collapsed = list.subtreeDeps
-        XCTAssertEqual(list.subtreeUsesLocals, list.usesLocals)
+        XCTAssertTrue(texts(list).isEmpty)
         rt.set("expanded", .bool(true))
         _ = rt.flush()
-        XCTAssertNotEqual(list.subtreeDeps, collapsed)
-        XCTAssertTrue(list.subtreeUsesLocals)
         rt.set("unit", .string("g"))
         _ = rt.flush()
         let labels = list.children.compactMap { $0.children.first?.children.first?.style.text }
         XCTAssertEqual(labels, (0..<80).map { "\($0)g" })
         rt.set("expanded", .bool(false))
         _ = rt.flush()
-        XCTAssertEqual(list.subtreeDeps, collapsed)
-        XCTAssertEqual(list.subtreeUsesLocals, list.usesLocals)
+        XCTAssertTrue(texts(list).isEmpty)
     }
 
     func testSwitchingRowTemplatesKeepsAStateReadUniqueToOneRow() throws {
@@ -588,7 +575,7 @@ final class FieldDependencyTests: XCTestCase {
         }
         """)
         let items = (0..<60).map { Value.record(["id": .int($0), "name": .string("n\($0)")]) }
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)], trust: .app)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<40 { _ = rt.realize(list, row: i) }
         _ = rt.flush()
@@ -602,8 +589,6 @@ final class FieldDependencyTests: XCTestCase {
         let reused = try XCTUnwrap(rt.realize(list, row: 45))
         _ = rt.flush()
         XCTAssertEqual(reused.key, .int(45))
-        func keys(_ e: Element) -> Int { e.selectorKeys.count + e.children.map(keys).reduce(0, +) }
-        XCTAssertEqual(keys(reused), 1)
         rt.set("picked", .list([.int(15), .int(45)]))
         _ = rt.flush()
         XCTAssertEqual(list.children.filter { row in
@@ -637,7 +622,7 @@ final class FieldDependencyTests: XCTestCase {
         """)
         let tags = Value.list([.string("a"), .string("b")])
         let items = (0..<4).map { Value.record(["id": .int($0), "tags": tags]) }
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)], trust: .app)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         func texts(_ e: Element) -> [String] { (e.kind == .text ? ["\(e.style.text) \(e.style.opacity)"] : []) + e.children.flatMap(texts) }
         XCTAssertEqual(texts(try XCTUnwrap(rt.realize(list, row: 0))), ["off 1.0", "off 1.0"])
@@ -668,7 +653,7 @@ final class FieldDependencyTests: XCTestCase {
         }
         """)
         let items = (0..<50).map { Value.record(["id": .int($0)]) }
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let rt = LoomRustSession(document: doc, initialState: ["items": .list(items)], trust: .app)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<40 { _ = rt.realize(list, row: i) }
         _ = rt.flush()

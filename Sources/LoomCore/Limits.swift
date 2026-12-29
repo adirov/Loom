@@ -162,38 +162,6 @@ extension Value {
     }
 }
 
-struct LoomMeter {
-    private var depth = 0
-    private var started: UInt64 = 0
-    private var busy: UInt64 = 0
-    private var left: UInt64 = 0
-
-    var idle: Bool { depth == 0 }
-    var closing: Bool { depth == 1 }
-    var running: Bool { depth > 0 }
-
-    mutating func enter(at now: UInt64) {
-        if depth == 0 {
-            if now &- left > 2_000_000 { busy = 0 }
-            started = now
-        }
-        depth += 1
-    }
-
-    mutating func leave(at now: UInt64) {
-        guard depth > 0 else { return }
-        depth -= 1
-        if depth == 0 {
-            busy &+= now &- started
-            left = now
-        }
-    }
-
-    func expired(at now: UInt64) -> Bool {
-        depth > 0 && busy &+ (now &- started) > UInt64(LoomRuntimeLimits.evaluationSeconds * 1e9)
-    }
-}
-
 extension Value {
     @_spi(LoomTools) public func traceSize(limit: Int) -> Int? {
         LoomRuntimeLimits.externalSize(self, byteLimit: limit)

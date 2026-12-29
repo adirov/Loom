@@ -43,7 +43,7 @@ final class ContextInkPlanTests: XCTestCase {
     }
 
     private func style(_ edit: (inout Style) -> Void) -> ElementStyle {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         element.updateStyle(edit)
         return ElementStyle(element)
     }
@@ -120,7 +120,7 @@ final class ContextInkPlanTests: XCTestCase {
     }
 
     func testAMirroredElementIsNotTurned() {
-        let element = Element(node: 0, kind: .image, scope: .empty)
+        let element = Element(node: 0, kind: .image)
         element.updateStyle { $0.flipsForRightToLeft = true }
         element.storedDirection = Element.directionRTL
         XCTAssertEqual(LoomInkTurn(ElementStyle(element), frame: page), LoomInkTurn.none)

@@ -93,7 +93,7 @@ final class SwipeWheelTests: XCTestCase {
     }
 
     private func row(rightToLeft: Bool = false) -> Element {
-        let row = Element(node: 0, kind: .hstack, scope: .empty)
+        let row = Element(node: 0, kind: .hstack)
         if rightToLeft { row.storedDirection = Element.directionRTL }
         return row
     }

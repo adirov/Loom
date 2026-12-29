@@ -24,7 +24,7 @@ class PhysicsHost: LoomRuntimeDelegate, LoomPhysicsHost {
     var now = 0.0
     let frames = LoomFrameClockRegistry()
     private(set) lazy var physicsSimulation: LoomPhysicsSimulation? = LoomPhysicsSimulation(host: self, document: runtime.document, pointerTime: { [unowned self] in now })
-    var runtime: LoomRuntime { session.runtime }
+    var runtime: LoomRustSession { session.runtime }
     var physics: LoomPhysicsSimulation { physicsSimulation! }
 
     init(_ source: String, trust: LoomTrust = .app, budget: LoomEffectBudget? = nil) throws {
@@ -79,9 +79,8 @@ class PhysicsHost: LoomRuntimeDelegate, LoomPhysicsHost {
         let id = frames.add(maxFps: maxFps, fast: false, initialTimestamp: now, tick: tick)
         return { [frames] in frames.remove(id) }
     }
-    func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {}
-    func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {}
-    func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+    func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {}
+    func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) {}
 }
 
 func sequence(_ values: [Float]) -> () -> Float {

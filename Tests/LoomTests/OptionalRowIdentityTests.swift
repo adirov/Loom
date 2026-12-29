@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCore
 
 final class OptionalRowIdentityTests: XCTestCase {
-    private func rows(_ runtime: LoomRuntime, _ items: [[String: Value]]) -> [Element] {
+    private func rows(_ runtime: LoomRustSession, _ items: [[String: Value]]) -> [Element] {
         runtime.set("items", .list(items.map { .record(LoomRecord($0)) }))
         _ = runtime.flush()
         var found: Element?

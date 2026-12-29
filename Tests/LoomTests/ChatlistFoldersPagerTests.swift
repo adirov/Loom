@@ -119,11 +119,16 @@ final class ChatlistFoldersPagerTests: XCTestCase {
         live.layout()
         let measures = live.engine.measureCount
         let texts = live.measurer.calls
-        for step in 0..<8 {
+        let unread = [1229, 1392, 1553, 1708, 1880, 1940, 1961, 1982]
+        var measured: [String] = []
+        live.measurer.measuredText = { measured.append($0) }
+        for (step, count) in unread.enumerated() {
             live.patchHiddenFolders(step)
             live.layout()
+            XCTAssertEqual(measured, ["All \(count)"])
+            measured.removeAll(keepingCapacity: true)
         }
-        XCTAssertEqual(live.measurer.calls, texts)
+        XCTAssertEqual(live.measurer.calls - unread.count, texts)
         XCTAssertLessThan(live.engine.measureCount - measures, 40)
         XCTAssertEqual(live.engine.pagesToShape(in: live.pager()).count, 1)
     }

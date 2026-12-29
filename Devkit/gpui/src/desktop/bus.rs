@@ -35,7 +35,7 @@ pub(super) enum Next<T> {
 }
 
 pub(super) struct Calls<T> {
-    pending: HashMap<NonZeroU32, T>,
+    pending: HashMap<NonZeroU32, (Instant, T)>,
     deadlines: BTreeSet<(Instant, NonZeroU32)>,
     expired: VecDeque<(NonZeroU32, T)>,
     wake: Waker,
@@ -59,18 +59,25 @@ impl<T: Clone> Calls<T> {
         if connection.send(message).is_err() {
             return Err(call);
         }
-        let serial = message.primary_header().serial_num();
-        let key = (Instant::now() + timeout, serial);
-        self.deadlines.insert(key);
-        self.pending.insert(serial, call);
-        if self.deadlines.first() == Some(&key) {
-            self.wake.wake_by_ref();
-        }
+        self.record(message.primary_header().serial_num(), call, timeout);
         Ok(())
     }
 
+    fn record(&mut self, serial: NonZeroU32, call: T, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let key = (deadline, serial);
+        if let Some((old_deadline, _)) = self.pending.insert(serial, (deadline, call)) {
+            self.deadlines.remove(&(old_deadline, serial));
+        }
+        self.deadlines.insert(key);
+        if self.deadlines.first() == Some(&key) {
+            self.wake.wake_by_ref();
+        }
+    }
+
     pub fn take(&mut self, serial: NonZeroU32) -> Option<Answer<T>> {
-        if let Some(call) = self.pending.remove(&serial) {
+        if let Some((deadline, call)) = self.pending.remove(&serial) {
+            self.deadlines.remove(&(deadline, serial));
             return Some(Answer::OnTime(call));
         }
         let index = self.expired.iter().position(|&(id, _)| id == serial)?;
@@ -80,7 +87,7 @@ impl<T: Clone> Calls<T> {
     pub fn reset(&mut self) -> Vec<T> {
         self.deadlines.clear();
         self.expired.clear();
-        self.pending.drain().map(|(_, call)| call).collect()
+        self.pending.drain().map(|(_, (_, call))| call).collect()
     }
 
     pub fn next(&mut self) -> Next<T> {
@@ -91,7 +98,7 @@ impl<T: Clone> Calls<T> {
                 return Next::Wait(left);
             }
             self.deadlines.pop_first();
-            if let Some(call) = self.pending.remove(&serial) {
+            if let Some((_, call)) = self.pending.remove(&serial) {
                 if self.expired.len() == LATE_REPLIES {
                     self.expired.pop_front();
                 }
@@ -202,6 +209,66 @@ mod tests {
         async fn wait(&self) {
             std::future::pending::<()>().await
         }
+    }
+
+    fn calls() -> Calls<u32> {
+        Calls {
+            pending: HashMap::new(),
+            deadlines: BTreeSet::new(),
+            expired: VecDeque::new(),
+            wake: Waker::noop().clone(),
+        }
+    }
+
+    #[test]
+    fn take_removes_deadline_for_reused_serial() {
+        let mut calls = calls();
+        let serial = NonZeroU32::new(7).unwrap();
+        calls.record(serial, 1, Duration::from_millis(50));
+        assert!(matches!(calls.take(serial), Some(Answer::OnTime(1))));
+        assert!(calls.deadlines.is_empty());
+
+        calls.record(serial, 2, Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(80));
+        assert!(matches!(calls.next(), Next::Wait(_)));
+        assert!(calls.pending.contains_key(&serial));
+    }
+
+    #[test]
+    fn duplicate_send_replaces_stale_deadline() {
+        let mut calls = calls();
+        let serial = NonZeroU32::new(9).unwrap();
+        calls.record(serial, 1, Duration::from_millis(50));
+        calls.record(serial, 2, Duration::from_secs(5));
+        assert_eq!(calls.deadlines.len(), 1);
+
+        thread::sleep(Duration::from_millis(80));
+        assert!(matches!(calls.next(), Next::Wait(_)));
+        assert!(matches!(calls.take(serial), Some(Answer::OnTime(2))));
+    }
+
+    #[test]
+    fn take_returns_late_for_expired_call() {
+        let mut calls = calls();
+        let serial = NonZeroU32::new(11).unwrap();
+        calls.record(serial, 3, Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(25));
+        assert!(matches!(calls.next(), Next::Expired(3)));
+        assert!(calls.deadlines.is_empty());
+        assert!(matches!(calls.take(serial), Some(Answer::Late(3))));
+    }
+
+    #[test]
+    fn reset_clears_pending_and_deadlines_and_returns_calls() {
+        let mut calls = calls();
+        calls.record(NonZeroU32::new(1).unwrap(), 10, Duration::from_secs(5));
+        calls.record(NonZeroU32::new(2).unwrap(), 20, Duration::from_secs(5));
+        let mut lost = calls.reset();
+        lost.sort_unstable();
+        assert_eq!(lost, vec![10, 20]);
+        assert!(calls.pending.is_empty());
+        assert!(calls.deadlines.is_empty());
+        assert!(calls.expired.is_empty());
     }
 
     #[test]

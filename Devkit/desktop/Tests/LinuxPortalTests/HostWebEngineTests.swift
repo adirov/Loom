@@ -217,4 +217,211 @@ final class HostWebEngineTests: XCTestCase {
         XCTAssertEqual(secondClient.crashCount, 0)
         _ = (firstPage, secondPage)
     }
+
+    func testOverlappingStartCallsHelperOnceAndBothReturnTrue() {
+        let engine = HostWebEngine.shared
+        let stateLock = NSLock()
+        var startCount = 0
+        var inFlight = 0
+        var maxInFlight = 0
+        let firstEntered = DispatchSemaphore(value: 0)
+        let secondAboutToStart = DispatchSemaphore(value: 0)
+        let secondEntered = DispatchSemaphore(value: 0)
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let firstDone = DispatchSemaphore(value: 0)
+        let secondDone = DispatchSemaphore(value: 0)
+        var firstResult: Bool?
+        var secondResult: Bool?
+
+        engine.startHelper = { _ in
+            stateLock.lock()
+            startCount += 1
+            let attempt = startCount
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+            stateLock.unlock()
+
+            if attempt == 1 {
+                firstEntered.signal()
+                releaseFirst.wait()
+            } else {
+                secondEntered.signal()
+            }
+
+            stateLock.lock()
+            inFlight -= 1
+            stateLock.unlock()
+            return true
+        }
+
+        DispatchQueue.global().async {
+            firstResult = engine.start("helper")
+            firstDone.signal()
+        }
+
+        XCTAssertEqual(firstEntered.wait(timeout: .now() + 5), .success)
+
+        DispatchQueue.global().async {
+            secondAboutToStart.signal()
+            secondResult = engine.start("helper")
+            secondDone.signal()
+        }
+
+        XCTAssertEqual(secondAboutToStart.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondEntered.wait(timeout: .now() + 0.1), .timedOut)
+
+        releaseFirst.signal()
+
+        XCTAssertEqual(firstDone.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondDone.wait(timeout: .now() + 5), .success)
+        stateLock.lock()
+        let finalCount = startCount
+        let finalMaxInFlight = maxInFlight
+        stateLock.unlock()
+        XCTAssertEqual(finalCount, 1)
+        XCTAssertEqual(finalMaxInFlight, 1)
+        XCTAssertEqual(firstResult, true)
+        XCTAssertEqual(secondResult, true)
+        XCTAssertTrue(engine.isRunning)
+    }
+
+    func testOverlappingStartRetriesAfterFirstFailure() {
+        let engine = HostWebEngine.shared
+        let stateLock = NSLock()
+        var startCount = 0
+        var inFlight = 0
+        var maxInFlight = 0
+        let firstEntered = DispatchSemaphore(value: 0)
+        let secondAboutToStart = DispatchSemaphore(value: 0)
+        let secondEntered = DispatchSemaphore(value: 0)
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let firstDone = DispatchSemaphore(value: 0)
+        let secondDone = DispatchSemaphore(value: 0)
+        var firstResult: Bool?
+        var secondResult: Bool?
+
+        engine.startHelper = { _ in
+            stateLock.lock()
+            startCount += 1
+            let attempt = startCount
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+            stateLock.unlock()
+
+            let ok: Bool
+            if attempt == 1 {
+                firstEntered.signal()
+                releaseFirst.wait()
+                ok = false
+            } else {
+                secondEntered.signal()
+                ok = true
+            }
+
+            stateLock.lock()
+            inFlight -= 1
+            stateLock.unlock()
+            return ok
+        }
+
+        DispatchQueue.global().async {
+            firstResult = engine.start("helper")
+            firstDone.signal()
+        }
+
+        XCTAssertEqual(firstEntered.wait(timeout: .now() + 5), .success)
+
+        DispatchQueue.global().async {
+            secondAboutToStart.signal()
+            secondResult = engine.start("helper")
+            secondDone.signal()
+        }
+
+        XCTAssertEqual(secondAboutToStart.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondEntered.wait(timeout: .now() + 0.1), .timedOut)
+
+        releaseFirst.signal()
+
+        XCTAssertEqual(secondEntered.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(firstDone.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondDone.wait(timeout: .now() + 5), .success)
+        stateLock.lock()
+        let finalCount = startCount
+        let finalMaxInFlight = maxInFlight
+        stateLock.unlock()
+        XCTAssertEqual(finalCount, 2)
+        XCTAssertEqual(finalMaxInFlight, 1)
+        XCTAssertEqual(firstResult, false)
+        XCTAssertEqual(secondResult, true)
+        XCTAssertTrue(engine.isRunning)
+    }
+
+    func testOverlappingStartWithEndedDuringFirstStartDoesNotDeadlockAndRetries() {
+        let engine = HostWebEngine.shared
+        let stateLock = NSLock()
+        var startCount = 0
+        var inFlight = 0
+        var maxInFlight = 0
+        let firstEntered = DispatchSemaphore(value: 0)
+        let secondAboutToStart = DispatchSemaphore(value: 0)
+        let secondEntered = DispatchSemaphore(value: 0)
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let firstDone = DispatchSemaphore(value: 0)
+        let secondDone = DispatchSemaphore(value: 0)
+        var firstResult: Bool?
+        var secondResult: Bool?
+
+        engine.startHelper = { _ in
+            stateLock.lock()
+            startCount += 1
+            let attempt = startCount
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+            stateLock.unlock()
+
+            if attempt == 1 {
+                firstEntered.signal()
+                releaseFirst.wait()
+                engine.handleEvent(2, 0, "")
+            } else {
+                secondEntered.signal()
+            }
+
+            stateLock.lock()
+            inFlight -= 1
+            stateLock.unlock()
+            return true
+        }
+
+        DispatchQueue.global().async {
+            firstResult = engine.start("helper")
+            firstDone.signal()
+        }
+
+        XCTAssertEqual(firstEntered.wait(timeout: .now() + 5), .success)
+
+        DispatchQueue.global().async {
+            secondAboutToStart.signal()
+            secondResult = engine.start("helper")
+            secondDone.signal()
+        }
+
+        XCTAssertEqual(secondAboutToStart.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondEntered.wait(timeout: .now() + 0.1), .timedOut)
+
+        releaseFirst.signal()
+
+        XCTAssertEqual(secondEntered.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(firstDone.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(secondDone.wait(timeout: .now() + 5), .success)
+        stateLock.lock()
+        let finalCount = startCount
+        let finalMaxInFlight = maxInFlight
+        stateLock.unlock()
+        XCTAssertEqual(finalCount, 2)
+        XCTAssertEqual(finalMaxInFlight, 1)
+        XCTAssertEqual(firstResult, false)
+        XCTAssertEqual(secondResult, true)
+        XCTAssertTrue(engine.isRunning)
+    }
 }

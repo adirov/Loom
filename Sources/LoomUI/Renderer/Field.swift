@@ -43,7 +43,7 @@ final class FieldTexts {
         return searches.first { $0.element === e }
     }
 
-    func keepSearch(_ field: Field, in runtime: LoomRuntime) {
+    func keepSearch(_ field: Field, in runtime: LoomRustSession) {
         guard let e = field.element, e.kind == .searchField, field.ownsInput, !Field.secret(e),
               !field.edit.text.isEmpty || search(e) != nil, LoomFocusTraversal.isVisible(e, in: runtime, forTab: false) else { return }
         var draft = SearchDraft(element: e, row: LoomLazyAnchor.rowKey(above: e, in: runtime), text: field.edit.text)
@@ -69,7 +69,7 @@ final class FieldTexts {
 
     func forgetSearch(_ e: Element) { searches.removeAll { $0.element === e } }
 
-    func syncSearches(in runtime: LoomRuntime) -> [Element] {
+    func syncSearches(in runtime: LoomRustSession) -> [Element] {
         var closed: [Element] = []
         searches = searches.compactMap { held in
             guard let e = held.element, !Field.secret(e), LoomFocusTraversal.isVisible(e, in: runtime, forTab: false),

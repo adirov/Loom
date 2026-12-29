@@ -193,6 +193,18 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(state.time.hours, 12)
     }
 
+    func testNativeAndNamedPressesShareFocusAndPendingDigits() {
+        var state = LoomTimePickerState()
+        XCTAssertFalse(state.beginFocus(at: 1, enabled: false))
+        XCTAssertNil(state.focusedField)
+        XCTAssertTrue(state.beginFocus(at: 1, enabled: true))
+        XCTAssertEqual(state.press(29, shift: false, busy: false, enabled: true), .digit(0))
+        XCTAssertEqual(state.press("left", shift: false, busy: true, enabled: true), .ignored)
+        XCTAssertEqual(state.press(87, shift: false, busy: false, enabled: true), .digit(5))
+        XCTAssertEqual(state.time.minutes, 5)
+        XCTAssertEqual(state.focusedField, 0)
+    }
+
     func testMinutesSitInTheMiddleOnlyWithSeconds() throws {
         let field = CGSize(width: 22, height: 21), colon = CGSize(width: 4, height: 17), size = CGSize(width: 120, height: 30)
         let short = try XCTUnwrap(LoomTimePickerLayout(size: size, fields: [field, field], separator: colon))

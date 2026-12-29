@@ -1556,6 +1556,20 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(page.document.runtime.value(of: "keys"), .list([]))
     }
 
+    func testTheBarShowsWhatAClickInTheListCounted() throws {
+        for inRust in [false, true] {
+            hold(RustHostedPage.isOn, inRust) { RustHostedPage.isOn = $0 }
+            let page = Page("0", try LoomCompiler.compile("state count = \"0\"\nstate box = nil\nScrollView { Rect().fillWidth().frame(height: 200).onTap { count = count == \"0\" ? \"1\" : \"2\" }.id(\"row\") }.geometry($box)"), context(.standard))
+            try start(page)
+            page.document.onUpdate = { [unowned page] _ in page.barTitle = page.document.value(of: "count")?.asString ?? "" }
+            for title in ["1", "2"] {
+                try click("row", in: page.document)
+                settle()
+                XCTAssertEqual(page.navigationBarSurface?.element(id: "title")?.style.text, title, "in Rust: \(inRust)")
+            }
+        }
+    }
+
     func testEscapeAndASwipeGoBackAndAShortSwipeDoesNot() throws {
         let root = try startList()
         try click("first", in: root.document)

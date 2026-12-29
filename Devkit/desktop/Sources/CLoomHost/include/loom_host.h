@@ -616,6 +616,8 @@ LoomPageImage loom_host_fixture_animation(const char *_Nonnull name, double edge
 void loom_host_stage_frame(float width, float height, float scale, double time, void (*_Nonnull frame)(float width, float height, float scale, double time));
 void loom_host_page_begin(void);
 bool loom_host_page_guarded(void);
+typedef struct { uint32_t rows, count, id, tint, stamp; } LoomKeptPicture;
+LoomKeptPicture loom_host_page_kept_picture(uint64_t handle, uint32_t index);
 void loom_host_page_begin_at(double time);
 void loom_host_page_part(uint32_t part, uint32_t holds);
 bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y);

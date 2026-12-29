@@ -456,6 +456,8 @@ ZStack(alignment: .topLeading) {
         ("a part by its blur", f'VStack(spacing: 2) {{ {box}.blur(step > 0 ? 5 : 1).animation(0.5)\n{hint} }}'),
         ("a round card by its blur", f'VStack(spacing: 2) {{ ZStack {{ {box} }}.frame(width: 70, height: 40).background("#336699").cornerRadius(12).clip().blur(step > 0 ? 6 : 1).animation(0.5)\n{hint} }}'),
         ("a part of a round card by its place", f'ZStack {{ {box}.offset(x: step > 0 ? 30 : 0, y: step > 0 ? 10 : 0).animation(0.5) }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
+        ("a blurred part by its place", f'HStack(spacing: 6) {{ Rect().fill("#cc6633").frame(width: 44, height: 36).blur(4).offset(x: step > 0 ? 24 : 0, y: step > 0 ? 10 : 0).animation(0.5) {hint.replace("80", "20")} }}'),
+        ("a blurred part of a round card by its place", f'ZStack {{ Rect().fill("#cc6633").frame(width: 44, height: 36).blur(4).offset(x: step > 0 ? 24 : 0, y: step > 0 ? 10 : 0).animation(0.5) }}.frame(width: 60, height: 42).background("#336699").cornerRadius(16).clip()'),
         ("a part of a round card by its size", f'ZStack(alignment: .topLeading) {{ Rect().fill("#cc6633").frame(width: step > 0 ? 86 : 30, height: 24).animation(0.5) }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),
         ("a part by its opacity", f'VStack(spacing: 2) {{ {box}{dims}\n{hint} }}'),
         ("a part of a round card by its opacity", f'ZStack {{ {box}{dims} }}.frame(width: 90, height: 40).background("#336699").cornerRadius(14).clip()'),

@@ -3,7 +3,7 @@ import XCTest
 
 final class FieldStepTests: XCTestCase {
     func testReturnSubmitsAndBackspaceRemovesOnlyAnEmptyField() {
-        let field = Element(node: 0, kind: .textField, scope: .empty)
+        let field = Element(node: 0, kind: .textField)
         var reads = 0
         func step(_ command: LoomFieldCommand?, empty: Bool = true) -> LoomFieldStep {
             func isEmpty() -> Bool {
@@ -29,7 +29,7 @@ final class FieldStepTests: XCTestCase {
     }
 
     func testALineBreakIsAddedOnlyToATallFieldThatIsNotSecure() {
-        let field = Element(node: 0, kind: .textField, scope: .empty)
+        let field = Element(node: 0, kind: .textField)
         func step() -> LoomFieldStep { LoomFieldStep(.submit, in: field, breaksLine: true, empty: false) }
         XCTAssertFalse(LoomFieldStep.takesLines(field))
         XCTAssertEqual(step(), .handled)
@@ -42,7 +42,7 @@ final class FieldStepTests: XCTestCase {
         field.storedStyle.secure = true
         XCTAssertFalse(LoomFieldStep.takesLines(field))
         XCTAssertEqual(step(), .handled)
-        let search = Element(node: 0, kind: .searchField, scope: .empty)
+        let search = Element(node: 0, kind: .searchField)
         search.storedStyle.lineLimit = 2
         XCTAssertFalse(LoomFieldStep.takesLines(search))
     }

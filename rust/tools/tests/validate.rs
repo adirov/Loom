@@ -2,7 +2,10 @@
 use loom_tools::{
     json,
     protocol::Fields,
-    runner::{Fonts, drive::validate},
+    runner::{
+        Fonts,
+        drive::{tree, validate},
+    },
 };
 use std::{fs, path::PathBuf};
 
@@ -188,6 +191,60 @@ fn an_inset_moves_the_safe_area() {
     assert_eq!(
         folder.findings("field.loom --width 0x190 --inset +0x1.4p3"),
         both(&expected.each_ref().map(String::as_str))
+    );
+}
+
+#[test]
+fn contrast_follows_inherited_fonts_and_local_overrides() {
+    let page = r##"VStack {
+    Text("large").color("#888").id("large")
+    HStack {
+        Text("inherited").color("#888").id("inherited")
+        Text("small").color("#888").font(.caption).id("small")
+        Text("local").color("#888").fontWeight("regular").id("local")
+        Text("plain").color("#888").monospaced(false).id("plain")
+    }.fontSize(19).monospaced("digits")
+    HStack {
+        Text("semi").color("#888").id("semi")
+        Text("tnum").color("#888").fontFeatures(["tnum"]).id("tnum")
+    }.font(.title)
+}.fontSize(24).fontWeight("bold").background("#fff")"##;
+    let folder = Folder::new("validate-fonts", &[("row.loom", page)]);
+    assert_eq!(
+        folder.findings("row.loom"),
+        both(&[
+            "contrast | small | row.loom:5:9 | 3.54 below 4.5",
+            "contrast | local | row.loom:6:9 | 3.54 below 4.5",
+            "contrast | semi | row.loom:10:9 | 3.54 below 4.5",
+        ])
+    );
+    let args = [folder.0.join("row.loom").to_str().unwrap(), "--json"].map(str::to_owned);
+    let result = json::parse(&tree(&args, Fonts::Fixed).unwrap()).unwrap();
+    let labels: Vec<_> = result
+        .field("elements")
+        .as_list()
+        .unwrap()
+        .iter()
+        .filter_map(|row| {
+            let style = row.field("style");
+            Some((
+                row.string("id")?,
+                style.string("font")?,
+                style.string("fontFrom")?,
+            ))
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("large", ".AppleSystemUIFontBold 24.0", "default"),
+            ("inherited", ".SFNS-Bold 19.0", "default"),
+            ("small", ".SFNS-Regular 11.0", "caption"),
+            ("local", ".SFNS-Regular 19.0", ".font"),
+            ("plain", ".AppleSystemUIFontBold 19.0", ".font"),
+            ("semi", ".AppleSystemUIFontDemi 20.0", "title"),
+            ("tnum", ".SFNS-Semibold 20.0", "title"),
+        ]
     );
 }
 

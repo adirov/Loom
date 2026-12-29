@@ -60,7 +60,7 @@ final class RealizedRowTests: XCTestCase {
     }
 
     func testAViewOutsideOfALazyListArrives() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state on = false\nVStack { for row in [1, 2] { if on { Rect() } } }"))
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("state on = false\nVStack { for row in [1, 2] { if on { Rect() } } }"))
         _ = runtime.flush()
         runtime.set("on", .bool(true))
         let made = runtime.flush().changed.filter { $0.kind == .rect && $0.dirty.contains(.created) }

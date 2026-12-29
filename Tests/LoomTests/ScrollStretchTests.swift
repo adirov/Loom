@@ -82,12 +82,12 @@ final class ScrollStretchTests: XCTestCase {
     }
 
     func testAViewTellsWhereItStretches() {
-        let scroll = Element(node: 0, kind: .scroll, scope: .empty)
+        let scroll = Element(node: 0, kind: .scroll)
         scroll.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
         scroll.contentSize = CGSize(width: 200, height: 350)
         XCTAssertEqual(Track(scroll), Track(furthest: 250, length: 100, start: true, end: true))
         XCTAssertEqual(Track(scroll, bounces: false), Track(furthest: 250, length: 100, start: false, end: false))
-        let strip = Element(node: 0, kind: .hscroll, scope: .empty)
+        let strip = Element(node: 0, kind: .hscroll)
         strip.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
         strip.contentSize = CGSize(width: 500, height: 100)
         XCTAssertEqual(Track(strip), Track(furthest: 300, length: 200, start: false, end: false))
@@ -98,7 +98,7 @@ final class ScrollStretchTests: XCTestCase {
     }
 
     func testSettledOffsetOfElementRebasesWhenStripContentGrows() throws {
-        let strip = Element(node: 0, kind: .hscroll, scope: .empty)
+        let strip = Element(node: 0, kind: .hscroll)
         (strip.frame, strip.contentSize, strip.storedStyle.elastic, strip.scrollOffset.x) = (CGRect(x: 0, y: 0, width: 200, height: 40), CGSize(width: 500, height: 40), .both, 300)
         XCTAssertTrue(Track(strip).stretches(strip, by: -10))
         strip.scrollOffset.x = 100

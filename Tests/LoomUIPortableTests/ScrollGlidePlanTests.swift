@@ -95,7 +95,7 @@ final class ScrollGlidePlanTests: XCTestCase {
 
     func testAPageStepLeavesASliverOfTheOldPageAndFollowsTheAxis() {
         func element(_ kind: NodeKind) -> Element {
-            let e = Element(node: 0, kind: kind, scope: .empty)
+            let e = Element(node: 0, kind: kind)
             e.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
             e.scrollOffset = CGPoint(x: 500, y: 400)
             return e

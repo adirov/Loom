@@ -82,7 +82,7 @@ final class HostedPlaybackRulesTests: XCTestCase {
     }
 
     func testViewportEdgesWithoutVisiblePixelsDoNotStartPlayback() {
-        let element = Element(node: 0, kind: .text, scope: .empty)
+        let element = Element(node: 0, kind: .text)
         for touching in [cell(-40, 0), cell(400, 0), cell(0, -40), cell(0, 300), .null] {
             XCTAssertFalse(LoomHostedPlayback.shows(element, in: visible) { _ in touching })
         }
@@ -126,7 +126,7 @@ final class HostedPlaybackRulesTests: XCTestCase {
 
     func testAnElementShowsThroughEveryScrollViewAroundIt() {
         let kinds: [NodeKind] = [.vstack, .scroll, .vstack, .scroll, .text]
-        let chain = kinds.enumerated().map { Element(node: Int32($0.offset), kind: $0.element, scope: .empty) }
+        let chain = kinds.enumerated().map { Element(node: Int32($0.offset), kind: $0.element) }
         for (parent, child) in zip(chain, chain.dropFirst()) { child.parent = parent }
         var rects = [1: CGRect(x: 0, y: 100, width: 400, height: 100), 3: CGRect(x: 0, y: 150, width: 400, height: 200), 4: cell(0, 180)]
         func shows() -> Bool {

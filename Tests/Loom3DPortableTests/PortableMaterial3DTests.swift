@@ -23,7 +23,7 @@ final class PortableMaterial3DTests: XCTestCase {
 
     private func draw(_ trust: LoomTrust, _ source: String = source) throws -> SceneDriver3D {
         let document = try LoomCompiler.compile(source, trust: trust)
-        let runtime = LoomRuntime(document: document, trust: trust)
+        let runtime = LoomTestPage(document: document, trust: trust)
         let scene = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: trust, materials: SceneDriver3D.materials(in: document))
         driver.sync(scene)

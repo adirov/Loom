@@ -5,6 +5,12 @@ import LoomCore
 import LoomUI
 
 final class StickyListOpsTests: XCTestCase {
+    private func makeList(_ doc: Document, rows: [Value], height: CGFloat = 240) throws -> (LoomView, LoomRustSession, Element) {
+        let view = LoomView(document: doc, initialState: ["rows": .list(rows)], frame: NSRect(x: 0, y: 0, width: 360, height: height), trust: .app)
+        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
+        return (view, view.runtime, try XCTUnwrap(view.runtime.lazyForEaches.first))
+    }
+
     func testTransparentGroupUsesTheChildHeaderCondition() throws {
         var doc = try LoomCompiler.compile("""
         state rows = [["id": 0, "header": false, "h": 40], ["id": 1, "header": true, "h": 40]]
@@ -22,7 +28,7 @@ final class StickyListOpsTests: XCTestCase {
         let runtime = try XCTUnwrap(LoomHeadlessPage.open(document: doc, trust: .app))
         runtime.restoreDeferredFlush()
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        XCTAssertEqual(list.stickyRows, [1])
+        XCTAssertEqual(try runtime.headers(list).sticky, [1])
     }
 
     func testReorderingWithHeightAndStickyFieldsKeepsTheRowAndOffscreenHeaders() throws {
@@ -40,10 +46,7 @@ final class StickyListOpsTests: XCTestCase {
             .record(["id": .string("item\(i)"), "h": .int(40 + i % 3),
                      "header": i == 3000 ? .string("fixed") : .bool(i == 0 || i == 4000)])
         }
-        let view = LoomView(document: doc, initialState: ["rows": .list(rows)], frame: NSRect(x: 0, y: 0, width: 360, height: 360), trust: .app)
-        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        let runtime = view.runtime
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let (view, runtime, list) = try makeList(doc, rows: rows, height: 360)
         let row = try XCTUnwrap(list.lazyRows?[2])
         let start = runtime.stats.evaluations
         XCTAssertTrue(runtime.moveRow(list, from: 2, to: 5))
@@ -51,19 +54,19 @@ final class StickyListOpsTests: XCTestCase {
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
         XCTAssertTrue(list.lazyRows?[5] === row)
         XCTAssertEqual(view.element(id: "item2")?.style.text, "5")
-        XCTAssertEqual(list.stickyRows, [0, 3000, 4000])
-        XCTAssertTrue(list.stickyFixed)
+        XCTAssertEqual(try runtime.headers(list).sticky, [0, 3000, 4000])
+        XCTAssertTrue(try runtime.headers(list).fixed)
         XCTAssertEqual(list.rowHeightList[3001], 41)
         XCTAssertTrue(runtime.moveRow(list, from: 3000, to: 4001))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [0, 3999, 4001])
-        XCTAssertEqual(list.sectionRows, list.stickyRows)
+        XCTAssertEqual(try runtime.headers(list).sticky, [0, 3999, 4001])
+        XCTAssertEqual(list.sectionRows, try runtime.headers(list).sticky)
         XCTAssertEqual(list.rowHeightList[3000], 41)
         XCTAssertEqual(list.rowHeightList[4001], 40)
-        XCTAssertTrue(list.stickyFixed)
+        XCTAssertTrue(try runtime.headers(list).fixed)
         XCTAssertTrue(runtime.moveRow(list, from: 4001, to: 3000))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [0, 3000, 4000])
+        XCTAssertEqual(try runtime.headers(list).sticky, [0, 3000, 4000])
         XCTAssertEqual(list.rowHeightList[3000], 40)
         XCTAssertEqual(list.rowHeightList[4001], 42)
     }
@@ -97,7 +100,7 @@ final class StickyListOpsTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(count, rows.count * 2)
                 }
                 XCTAssertEqual(list.sectionRows, [0, 23, 40, 60])
-                XCTAssertNil(list.stickyRows)
+                XCTAssertNil(try runtime.headers(list).sticky)
                 XCTAssertEqual(list.rowHeightList, Array(repeating: 32, count: rows.count))
             }
         }
@@ -127,12 +130,9 @@ final class StickyListOpsTests: XCTestCase {
                      "fixed": .bool(fixed), "alternate": .bool(alternate)])
         }
         let initial = (0..<10_000).map { row($0, header: $0 == 4 || $0 == 9_000, fixed: $0 == 4, alternate: $0 == 9_500) }
-        let view = LoomView(document: doc, initialState: ["rows": .list(initial)], frame: NSRect(x: 0, y: 0, width: 360, height: 240), trust: .app)
-        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        let runtime = view.runtime
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        XCTAssertEqual(list.stickyRows, [4, 9_000])
-        XCTAssertTrue(list.stickyFixed)
+        let (view, runtime, list) = try makeList(doc, rows: initial)
+        XCTAssertEqual(try runtime.headers(list).sticky, [4, 9_000])
+        XCTAssertTrue(try runtime.headers(list).fixed)
 
         let before = runtime.stats.evaluations
         XCTAssertTrue(runtime.applyListOps("rows", [
@@ -143,9 +143,9 @@ final class StickyListOpsTests: XCTestCase {
         ]))
         runtime.set("settings", .record(["enabled": .bool(true), "label": .string("!")]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [2, 50])
+        XCTAssertEqual(try runtime.headers(list).sticky, [2, 50])
         XCTAssertEqual(list.sectionRows, [2, 50])
-        XCTAssertFalse(list.stickyFixed)
+        XCTAssertFalse(try runtime.headers(list).fixed)
         XCTAssertLessThan(runtime.stats.evaluations - before, 1_000)
 
         runtime.set("showAlternate", .bool(true))
@@ -153,11 +153,11 @@ final class StickyListOpsTests: XCTestCase {
         XCTAssertEqual(list.sectionRows, [2, 50, 9_500])
         runtime.set("settings", .record(["enabled": .bool(false), "label": .string("!")]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertNil(list.stickyRows)
+        XCTAssertNil(try runtime.headers(list).sticky)
         XCTAssertEqual(list.sectionRows, [9_500])
         runtime.set("settings", .record(["enabled": .bool(true), "label": .string("!")]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [2, 50])
+        XCTAssertEqual(try runtime.headers(list).sticky, [2, 50])
     }
 
     func testHeaderPositionsAcrossPageEditsAndMoves() throws {
@@ -182,32 +182,30 @@ final class StickyListOpsTests: XCTestCase {
                      "section": .bool(id % 4 == 1), "fixed": .bool(id == 100)])
         }
         let initial = Array(0..<80)
-        let view = LoomView(document: doc, initialState: ["rows": .list(initial.map(row))], frame: NSRect(x: 0, y: 0, width: 360, height: 240), trust: .app)
-        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+        let (view, runtime, list) = try makeList(doc, rows: initial.map(row))
         let repeated = (100...103).map { LoomListOp.insert(at: 2, record: row($0)) }
         let ascending = (0..<3).map { LoomListOp.insert(at: 6 + $0, record: row(104 + $0)) }
-        XCTAssertTrue(view.runtime.applyListOps("rows", repeated + ascending + [
+        XCTAssertTrue(runtime.applyListOps("rows", repeated + ascending + [
             .move(key: .int(104), to: 0, from: 6),
             .patch(key: .int(102), fields: ["header": .bool(true)], at: 4)
         ]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
         let ids = [104, 0, 1, 103, 102, 101, 100, 105, 106] + Array(initial.dropFirst(2))
-        XCTAssertEqual(list.stickyRows, ids.indices.filter { ids[$0] % 4 == 0 || ids[$0] == 102 })
+        XCTAssertEqual(try runtime.headers(list).sticky, ids.indices.filter { ids[$0] % 4 == 0 || ids[$0] == 102 })
         XCTAssertEqual(list.sectionRows, ids.indices.filter { ids[$0] % 4 <= 1 || ids[$0] == 102 })
-        XCTAssertTrue(list.stickyFixed)
+        XCTAssertTrue(try runtime.headers(list).fixed)
 
-        XCTAssertTrue(view.runtime.applyListOps("rows", [
+        XCTAssertTrue(runtime.applyListOps("rows", [
             .remove(key: .int(100), at: 6), .remove(key: .int(101), at: 5),
             .remove(key: .int(105), at: 5), .remove(key: .int(102), at: 4),
             .remove(key: .int(103), at: 3), .remove(key: .int(106), at: 3),
             .remove(key: .int(104), at: 0)
         ]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(view.runtime.value(of: "rows"), .list(initial.map(row)))
-        XCTAssertEqual(list.stickyRows, initial.filter { $0 % 4 == 0 })
+        XCTAssertEqual(runtime.value(of: "rows"), .list(initial.map(row)))
+        XCTAssertEqual(try runtime.headers(list).sticky, initial.filter { $0 % 4 == 0 })
         XCTAssertEqual(list.sectionRows, initial.filter { $0 % 4 <= 1 })
-        XCTAssertFalse(list.stickyFixed)
+        XCTAssertFalse(try runtime.headers(list).fixed)
     }
 
     func testWholeListReplacementPatchesHeadersOfChangedRowsOutsideTheEditSpan() throws {
@@ -229,11 +227,8 @@ final class StickyListOpsTests: XCTestCase {
             .record(["id": .int(id), "header": .bool(header), "title": .string(title.isEmpty ? String(id) : title)])
         }
         var items = (0..<5_000).map { row($0, header: $0 % 12 == 0) }
-        let view = LoomView(document: doc, initialState: ["rows": .list(items)], frame: NSRect(x: 0, y: 0, width: 360, height: 240), trust: .app)
-        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        let runtime = view.runtime
-        let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        XCTAssertEqual(list.stickyRows, Array(stride(from: 0, to: 5_000, by: 12)))
+        let (view, runtime, list) = try makeList(doc, rows: items)
+        XCTAssertEqual(try runtime.headers(list).sticky, Array(stride(from: 0, to: 5_000, by: 12)))
 
         items[3] = row(3, header: false, title: "changed")
         items[40] = row(40, header: true)
@@ -243,13 +238,13 @@ final class StickyListOpsTests: XCTestCase {
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
         var expected = stride(from: 0, to: 5_000, by: 12).filter { $0 != 4_800 }.map { $0 > 2_000 ? $0 - 1 : $0 }
         expected.append(40)
-        XCTAssertEqual(list.stickyRows, expected.sorted())
-        XCTAssertTrue(list.stickyFixed)
+        XCTAssertEqual(try runtime.headers(list).sticky, expected.sorted())
+        XCTAssertTrue(try runtime.headers(list).fixed)
 
         items = (0..<4_999).map { row($0, header: $0 % 12 == 0) }
         runtime.set("rows", .list(items))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, Array(stride(from: 0, to: 4_999, by: 12)))
+        XCTAssertEqual(try runtime.headers(list).sticky, Array(stride(from: 0, to: 4_999, by: 12)))
     }
 
     func testIndexDependentStickyPredicateUsesNewPositions() throws {
@@ -263,19 +258,17 @@ final class StickyListOpsTests: XCTestCase {
             }
         }.fillHeight()
         """)
-        let view = LoomView(document: doc, initialState: ["rows": .list((0..<40).map(Value.int))], frame: NSRect(x: 0, y: 0, width: 360, height: 240), trust: .app)
+        let (view, runtime, list) = try makeList(doc, rows: (0..<40).map(Value.int))
+        XCTAssertEqual(try runtime.headers(list).sticky, [0, 6, 12, 18, 24, 30, 36])
+        XCTAssertTrue(runtime.applyListOps("rows", [.insert(at: 0, record: .int(41))]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        XCTAssertEqual(list.stickyRows, [0, 6, 12, 18, 24, 30, 36])
-        XCTAssertTrue(view.runtime.applyListOps("rows", [.insert(at: 0, record: .int(41))]))
-        view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [3, 9, 15, 21, 27, 33, 39])
-        XCTAssertTrue(view.runtime.applyListOps("rows", [
+        XCTAssertEqual(try runtime.headers(list).sticky, [3, 9, 15, 21, 27, 33, 39])
+        XCTAssertTrue(runtime.applyListOps("rows", [
             .insert(at: 0, record: .int(43)),
             .insert(at: 1, record: .int(44)),
             .insert(at: 2, record: .int(45))
         ]))
         view.updateNow(); XCTAssertTrue(adoptPlacedRows(view))
-        XCTAssertEqual(list.stickyRows, [6, 12, 18, 24, 30, 36, 42])
+        XCTAssertEqual(try runtime.headers(list).sticky, [6, 12, 18, 24, 30, 36, 42])
     }
 }

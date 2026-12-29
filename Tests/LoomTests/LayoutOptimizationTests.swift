@@ -5,7 +5,7 @@ import XCTest
 final class LayoutOptimizationTests: XCTestCase {
     func testEmptyGridsHaveNoTrailingOverlap() throws {
         for grid in ["Grid(columns: 2, spacing: -6)", "LazyGrid(columns: 2, rowSpacing: -6)"] {
-            let rt = LoomRuntime(document: try LoomCompiler.compile("""
+            let rt = LoomRustSession(document: try LoomCompiler.compile("""
             state show = false
             \(grid) {
                 if show { Rect().frame(height: 20) }
@@ -193,7 +193,7 @@ final class LayoutOptimizationTests: XCTestCase {
         }
         """)
         let size = CGSize(width: 200, height: 100)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let engine = LoomHostLayout(measurer: Measurer())
         engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let stack = runtime.root.layoutChildren[0]
@@ -220,7 +220,7 @@ final class LayoutOptimizationTests: XCTestCase {
         }
         """)
         let size = CGSize(width: 50, height: 100)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let engine = LoomHostLayout(measurer: Measurer())
         engine.placePage(runtime, in: size, realizedRowsOnly: true)
         let row = runtime.root.layoutChildren[0]
@@ -248,7 +248,7 @@ final class LayoutOptimizationTests: XCTestCase {
                 }
             }
             """
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             let layout = LoomHostLayout(measurer: Measurer())
             for index in 0..<100 { runtime.realize(list, row: index) }
@@ -271,7 +271,7 @@ final class LayoutOptimizationTests: XCTestCase {
             state rows = range(100)
             ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: \(extent)) } } }
             """
-            let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
             let list = try XCTUnwrap(runtime.lazyForEaches.first)
             let layout = LoomHostLayout(measurer: Measurer())
             let size = CGSize(width: 320, height: 480)
@@ -300,7 +300,7 @@ final class LayoutOptimizationTests: XCTestCase {
                     }
                 }
                 """
-                let runtime = LoomRuntime(document: try Document(data: LoomCompiler.compile(source).encoded()), trust: .app)
+                let runtime = LoomRustSession(document: try Document(data: LoomCompiler.compile(source).encoded()), trust: .app)
                 let list = try XCTUnwrap(runtime.lazyForEaches.first)
                 let layout = LoomHostLayout(measurer: Measurer())
                 _ = try XCTUnwrap(runtime.realize(list, row: 0))
@@ -327,7 +327,7 @@ final class LayoutOptimizationTests: XCTestCase {
         var layouts = 0
         for width: CGFloat in [71.25, 186.75, 295.5] {
             let proposal = CGSize(width: width, height: .infinity)
-            let runtime = LoomRuntime(document: document)
+            let runtime = LoomRustSession(document: document)
             let engine = LoomHostLayout(measurer: Measurer())
             engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
             clearDirty(runtime.root)
@@ -345,7 +345,7 @@ final class LayoutOptimizationTests: XCTestCase {
                     layouts += 1
                     engine.placePage(runtime, in: proposal, realizedRowsOnly: true)
                 }
-                let fresh = LoomRuntime(document: document, initialState: Dictionary(uniqueKeysWithValues: values))
+                let fresh = LoomRustSession(document: document, initialState: Dictionary(uniqueKeysWithValues: values))
                 LoomHostLayout(measurer: Measurer()).placePage(fresh, in: proposal, realizedRowsOnly: true)
                 assertLayout(runtime.root, fresh.root, at: "width \(width), step \(step)")
                 clearDirty(runtime.root)
@@ -365,7 +365,7 @@ final class LayoutOptimizationTests: XCTestCase {
                 Rect().frame(\(axis.lowercased()): 12)
             }
             """)
-            let runtime = LoomRuntime(document: try Document(data: document.encoded()))
+            let runtime = LoomRustSession(document: try Document(data: document.encoded()))
             let engine = LoomHostLayout(measurer: Measurer())
             for (extent, space) in [(180, 82), (90, 4), (86, 0), (85, 0), (60, 0), (40, 0), (90, 4), (180, 82)] {
                 engine.placePage(runtime, in: CGSize(width: extent, height: extent), realizedRowsOnly: true)
@@ -387,7 +387,7 @@ final class LayoutOptimizationTests: XCTestCase {
             Rect().frame(width: 10, height: 20)
         }.fillWidth()
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let engine = LoomHostLayout(measurer: Measurer())
         var text: Element?
         runtime.root.forEachDescendant { if $0.kind == .text { text = $0 } }
@@ -545,11 +545,11 @@ final class LayoutOptimizationTests: XCTestCase {
         let document = try LoomCompiler.compile("""
         VStack { HStack { Text("outer") } }
         """)
-        let runtime = LoomRuntime(document: document)
+        let runtime = LoomRustSession(document: document)
         let root = try XCTUnwrap(runtime.root, "placement re-entry root")
         let parent = try XCTUnwrap(root.children.first, "placement re-entry parent")
         let text = try XCTUnwrap(parent.children.first, "placement re-entry text")
-        let nested = LoomRuntime(document: try LoomCompiler.compile("Text(\"nested\")"))
+        let nested = LoomRustSession(document: try LoomCompiler.compile("Text(\"nested\")"))
         let measurer = Measurer()
         let engine = LoomHostLayout(measurer: measurer)
         engine.placePage(runtime, in: CGSize(width: 100, height: 50), realizedRowsOnly: true)

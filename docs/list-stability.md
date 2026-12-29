@@ -138,7 +138,7 @@ A running glide keeps its velocity: the correction shifts its origin like any an
 
 A lazy list estimates the height of a row it has not realised from the first row it measured, and corrects the offsets when the row is realised. Until some row is measured or hinted, a realisation round realises only the first row it needs, so a list of tall rows does not realise every row a default height would fit.
 
-A host that already knows every row's height sets `LoomRuntime.rowHeightHint`, a closure from the list's `for` element and an item to a height (or nil). The runtime asks it for every row it has not measured: when the list is built, on a full keyed reconcile and for the rows an incremental edit adds. A hinted height counts as measured, so offsets, the content height and the scroll range are exact before any row is realised, and scrolling through unrealised rows never compensates. A realised row is still measured; if the hint was wrong, the measured height wins and the change animates like any data-driven resize.
+A host that already knows every row's height sets `LoomRustSession.rowHeightHint`, a closure from the list's `for` element and an item to a height (or nil). The runtime asks it for every row it has not measured: when the list is built, on a full keyed reconcile and for the rows an incremental edit adds. A hinted height counts as measured, so offsets, the content height and the scroll range are exact before any row is realised, and scrolling through unrealised rows never compensates. A realised row is still measured; if the hint was wrong, the measured height wins and the change animates like any data-driven resize.
 
 ## `ScrollView(anchor: .bottom)`
 

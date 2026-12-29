@@ -1,6 +1,6 @@
 import Foundation
 
-extension LoomRuntime {
+extension LoomRustSession {
     @discardableResult
     public func write(_ value: Value, to element: Element, storing stored: Value? = nil, directInput: Bool = false) -> Bool {
         if element.style.binding != nil {

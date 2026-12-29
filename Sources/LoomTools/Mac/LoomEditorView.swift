@@ -219,7 +219,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     private var stateEdits: [String: (UUID, DispatchWorkItem)] = [:]
     var sourceMap: [Int32: Range<Int>] = [:]
     var caretNodes: Set<Int32> = []
-    private weak var cacheableOutlineRuntime: LoomRuntime?
+    private weak var cacheableOutlineRuntime: LoomRustSession?
     private var caretElements: (flush: Int, matches: [Element])?
     var hoverNode: Element?
     var lastError: NSRange?
@@ -3019,7 +3019,7 @@ final class DemoReplay {
     private var generation = 0
     private var pressedID: String?
     private weak var view: LoomView?
-    private weak var runtime: LoomRuntime?
+    private weak var runtime: LoomRustSession?
     private var document: Document?
     private var log = DemoReplayLog()
     var steps: [Step] { log.steps }

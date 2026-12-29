@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 protocol LoomPendingRevealHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var pendingReveal: LoomPendingReveal? { get set }
     var pendingRevealScheduled: Bool { get set }
     var isPlacingMinimalReveal: Bool { get set }

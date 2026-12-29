@@ -5,7 +5,7 @@ import LoomCompiler
 import LoomSIMD
 import LoomModelPayload
 
-let element = Element(node: 0, kind: .rect, scope: .empty)
+let element = Element(node: 0, kind: .rect)
 let mesh = MeshEntry(lo: F3(-0.5, -1, -2), hi: F3(1, 2, 3), triangles: 12)
 func words(_ v: F3) -> [UInt32] { [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern] }
 func words(_ v: F4) -> [UInt32] { [v.x.bitPattern, v.y.bitPattern, v.z.bitPattern, v.w.bitPattern] }
@@ -208,7 +208,7 @@ func more(_ a:[Int]) {
 func page(_ source: String, _ binary: String) throws {
     let document = try LoomCompiler.compile(String(contentsOfFile: source, encoding: .utf8))
     try Data(document.encoded()).write(to: URL(fileURLWithPath: binary))
-    let runtime = LoomRuntime(document: document, trust: .app)
+    let runtime = LoomRustSession(document: document, trust: .app)
     let driver = SceneDriver3D(trust: .app)
     for step in 0..<5 {
         if step == 1 { _ = runtime.set(slot: 0, .int(5)) }

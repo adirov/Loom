@@ -23,7 +23,7 @@ final class RowSwipeTests: XCTestCase {
     }
 
     private func element(id: String = "row", disabled: Bool = false, onReveal: Int32? = 7, reveal: Value? = nil) -> Element {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let baseReveal: Value = .record(LoomRecord(["trailing": .list([fields("pin")])]))
         element.updateStyle {
             $0.id = id

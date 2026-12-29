@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use crate::{
     Curve, CurveKind,
     counter_text::{CounterMatch, CounterSegment, is_nondecreasing},
@@ -54,6 +55,10 @@ pub struct CounterLine {
 impl CounterLine {
     pub fn new(segments: Vec<CounterSegment>, edges: Vec<f64>, origin: f64) -> Option<Self> {
         let width = *edges.last()?;
+        Self::with_width(segments, edges, width, origin)
+    }
+
+    pub fn with_width(segments: Vec<CounterSegment>, edges: Vec<f64>, width: f64, origin: f64) -> Option<Self> {
         (edges.len() == segments.len() + 1).then_some(Self {
             segments,
             edges,
@@ -66,12 +71,12 @@ impl CounterLine {
         Self { origin: self.origin + by, ..self }
     }
 
-    fn pieces(&self) -> Vec<Piece> {
+    fn pieces(self) -> Vec<Piece> {
         self.segments
-            .iter()
+            .into_iter()
             .zip(self.edges.windows(2))
             .map(|(segment, edges)| Piece {
-                segment: segment.clone(),
+                segment,
                 x: edges[0],
                 advance: edges[1] - edges[0],
                 slides: Vec::new(),
@@ -101,10 +106,10 @@ fn runs(start: f64, time: f64) -> bool {
     time < start + COUNTER_ROLL.duration
 }
 
-fn shift(slides: &[Slide], time: f64) -> f64 {
+fn shift(slides: &[Slide], progress: &mut impl FnMut(f64) -> f64) -> f64 {
     slides
         .iter()
-        .map(|s| s.distance * (1. - COUNTER_ROLL.progress(time - s.start)))
+        .map(|s| s.distance * (1. - progress(s.start)))
         .sum()
 }
 
@@ -128,24 +133,26 @@ impl Piece {
         runs(self.start, time)
     }
 
-    fn pose(&self, time: f64) -> ContentPose {
+    fn pose(&self, progress: impl FnOnce(f64) -> f64) -> ContentPose {
         if self.start == f64::NEG_INFINITY {
             return self.to;
         }
         self.from
-            .mixed(self.to, COUNTER_ROLL.progress(time - self.start))
+            .mixed(self.to, progress(self.start))
     }
 
-    fn moved(&self, next: &Piece, time: f64, keeps_text: bool) -> Piece {
-        let mut piece = self.clone();
+    fn moved(self, next: &Piece, time: f64, keeps_text: bool) -> Piece {
+        let middle = self.middle();
+        let mut piece = self;
         if !keeps_text {
             piece.segment.clone_from(&next.segment);
             piece.advance = next.advance;
         }
         piece.x = next.x + (next.advance - piece.advance) / 2.;
         piece.slides.retain(|s| runs(s.start, time));
-        let distance = self.middle() - piece.middle();
+        let distance = middle - piece.middle();
         if distance != 0. {
+            piece.slides.reserve_exact(1);
             piece.slides.push(Slide {
                 distance,
                 start: time,
@@ -155,49 +162,70 @@ impl Piece {
     }
 
     fn animated(mut self, to: ContentPose, time: f64) -> Piece {
-        self.from = self.pose(time);
+        self.from = self.pose(|start| COUNTER_ROLL.progress(time - start));
         self.to = to;
         self.start = time;
         self
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Planned {
-    segment: CounterSegment,
-    x: f64,
-    animates: bool,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Planned<S = CounterSegment> {
+    pub segment: S,
+    pub x: f64,
+    pub y: f64,
+    pub animates: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+pub enum Step {
     Keep(usize),
     Revive(usize, Option<usize>),
     Enter(Option<usize>),
 }
 
-struct Plan {
-    direction: f64,
-    removed: Vec<usize>,
-    steps: Vec<Step>,
+pub struct Plan {
+    pub direction: f64,
+    pub removed: Vec<usize>,
+    pub steps: Vec<Step>,
 }
 
 impl Plan {
-    fn new(old: &[Planned], mut leaving: Vec<Planned>, next: &[Planned], reversed: bool) -> Self {
-        let texts = |glyphs: &[Planned]| glyphs.iter().map(|g| g.segment.text.clone()).collect::<Vec<_>>();
-        let segments = |glyphs: &[Planned]| glyphs.iter().map(|g| g.segment.clone()).collect::<Vec<_>>();
+    pub fn new(old: &[Planned], leaving: &[Planned], next: &[Planned], animated: bool, reversed: bool) -> Self {
+        Self::build(old, leaving, next, animated, reversed, |p| Planned {
+            segment: &p.segment,
+            x: p.x,
+            y: p.y,
+            animates: p.animates,
+        })
+    }
+
+    fn build<'a, T: 'a>(
+        old: &'a [T],
+        leaving: impl IntoIterator<Item = &'a T>,
+        next: &'a [T],
+        animated: bool,
+        reversed: bool,
+        view: impl Fn(&'a T) -> Planned<&'a CounterSegment>,
+    ) -> Self {
+        let texts = |items: &'a [T]| items.iter().map(|g| view(g).segment.text.as_str()).collect::<Vec<_>>();
+        let segments = |items: &'a [T]| items.iter().map(|g| view(g).segment.clone()).collect::<Vec<_>>();
         let found = CounterMatch::new(&texts(old), &texts(next));
         let direction = if is_nondecreasing(&segments(old), &segments(next)) != reversed {
             1.
         } else {
             -1.
         };
-        let left = |i: usize, x: f64| Planned {
-            segment: old[i].segment.clone(),
-            x,
+        let mut leaving: VecDeque<_> = leaving.into_iter().map(&view).collect();
+        let left = |i: usize, at: Planned<&CounterSegment>| Planned {
+            segment: view(&old[i]).segment,
+            x: at.x,
+            y: at.y,
             animates: true,
         };
-        leaving.extend(found.removed.iter().map(|&i| left(i, old[i].x)));
+        if animated {
+            leaving.extend(found.removed.iter().map(|&i| left(i, view(&old[i]))));
+        }
         let steps = next
             .iter()
             .enumerate()
@@ -206,14 +234,18 @@ impl Plan {
                     return Step::Keep(i);
                 }
                 let replaced = found.replaced(j);
+                if !animated {
+                    return Step::Enter(replaced);
+                }
+                let glyph = view(glyph);
                 let revived = leaving.iter().position(|g| {
-                    g.animates && g.segment == glyph.segment && (g.x - glyph.x).abs() < 0.01
+                    g.animates && (g.x - glyph.x).abs() < 0.01 && (g.y - glyph.y).abs() < 0.01 && g.segment == glyph.segment
                 });
                 if let Some(i) = replaced {
-                    if revived.is_none() && old[i].animates {
+                    if revived.is_none() && view(&old[i]).animates {
                         return Step::Keep(i);
                     }
-                    leaving.push(left(i, glyph.x));
+                    leaving.push_back(left(i, glyph));
                 }
                 let Some(revived) = revived else {
                     return Step::Enter(replaced);
@@ -230,10 +262,17 @@ impl Plan {
     }
 }
 
+pub fn slide(old: f64, new: f64, widest: f64) -> Option<f64> {
+    let distance = old - new;
+    (distance != 0. && distance.abs() <= widest).then_some(distance)
+}
+
+#[derive(Clone)]
 pub struct CounterRoll {
-    line: CounterLine,
+    width: f64,
+    origin: f64,
     current: Vec<Piece>,
-    outgoing: Vec<Piece>,
+    outgoing: VecDeque<Piece>,
     slides: Vec<Slide>,
     end: f64,
 }
@@ -241,12 +280,22 @@ pub struct CounterRoll {
 impl CounterRoll {
     pub fn new(line: CounterLine) -> Self {
         Self {
+            width: line.width,
+            origin: line.origin,
             current: line.pieces(),
-            line,
-            outgoing: Vec::new(),
+            outgoing: VecDeque::new(),
             slides: Vec::new(),
             end: f64::NEG_INFINITY,
         }
+    }
+
+    pub fn end(&self) -> f64 {
+        self.end
+    }
+
+    pub fn glyph_capacity(&self) -> (usize, usize) {
+        let bytes = self.outgoing.iter().chain(&self.current).map(|p| p.segment.text.len()).sum();
+        (self.outgoing.len() + self.current.len(), bytes)
     }
 
     pub fn is_running(&self, time: f64) -> bool {
@@ -254,74 +303,82 @@ impl CounterRoll {
     }
 
     pub fn glyphs(&self, time: f64) -> impl Iterator<Item = CounterGlyph<'_>> {
-        let whole = shift(&self.slides, time);
+        let mut last = (f64::NEG_INFINITY, 1.);
+        let mut progress = move |start: f64| {
+            if last.0 != start {
+                last = (start, COUNTER_ROLL.progress(time - start));
+            }
+            last.1
+        };
+        let whole = shift(&self.slides, &mut progress);
         self.outgoing
             .iter()
             .filter(move |piece| piece.moves(time))
             .chain(&self.current)
             .map(move |piece| CounterGlyph {
                 text: &piece.segment.text,
-                x: piece.x + shift(&piece.slides, time) + whole,
+                x: piece.x + shift(&piece.slides, &mut progress) + whole,
                 advance: piece.advance,
-                pose: piece.pose(time),
+                pose: piece.pose(&mut progress),
             })
     }
 
     pub fn change(&mut self, next: CounterLine, reversed: bool, time: f64) {
+        let distance = slide(self.origin, next.origin, self.width.max(next.width));
+        self.width = next.width;
+        self.origin = next.origin;
         if self.current.is_empty() {
             self.current = next.pieces();
-            self.line = next;
             return;
         }
         self.outgoing.retain(|piece| piece.moves(time));
         self.slides.retain(|s| runs(s.start, time));
-        let distance = self.line.origin - next.origin;
-        if distance != 0. && distance.abs() <= self.line.width.max(next.width) {
+        if let Some(distance) = distance {
             self.slides.push(Slide {
                 distance,
                 start: time,
             });
         }
-        let old = std::mem::take(&mut self.current);
-        let pieces = next.pieces();
-        let planned = |pieces: &[Piece]| {
-            pieces
-                .iter()
-                .map(|piece| Planned {
-                    segment: piece.segment.clone(),
-                    x: piece.middle(),
-                    animates: piece.moves(time),
-                })
-                .collect::<Vec<_>>()
-        };
-        let plan = Plan::new(&planned(&old), planned(&self.outgoing), &planned(&pieces), reversed);
+        let mut old = std::mem::take(&mut self.current);
+        let mut pieces = next.pieces();
+        let plan = Plan::build(&old, &self.outgoing, &pieces, true, reversed, |piece| Planned {
+            segment: &piece.segment,
+            x: piece.middle(),
+            y: 0.,
+            animates: piece.moves(time),
+        });
         let gone = ContentPose::away(-plan.direction);
+        let mut take = |i: usize| {
+            let piece = &mut old[i];
+            Piece {
+                segment: std::mem::take(&mut piece.segment),
+                slides: std::mem::take(&mut piece.slides),
+                ..*piece
+            }
+        };
         for i in plan.removed {
-            self.outgoing.push(old[i].clone().animated(gone, time));
+            self.outgoing.push_back(take(i).animated(gone, time));
         }
-        for (step, mut piece) in plan.steps.into_iter().zip(pieces) {
-            let (Step::Enter(replaced) | Step::Revive(_, replaced)) = step else {
-                if let Step::Keep(i) = step {
-                    self.current.push(old[i].moved(&piece, time, false));
+        for (step, piece) in plan.steps.into_iter().zip(&mut pieces) {
+            let (revived, replaced) = match step {
+                Step::Keep(i) => {
+                    *piece = take(i).moved(piece, time, false);
+                    continue;
                 }
-                continue;
+                Step::Revive(i, replaced) => (self.outgoing.remove(i), replaced),
+                Step::Enter(replaced) => (None, replaced),
             };
             if let Some(i) = replaced {
-                let leaving = old[i].moved(&piece, time, true).animated(gone, time);
-                self.outgoing.push(leaving);
+                self.outgoing.push_back(take(i).moved(piece, time, true).animated(gone, time));
             }
-            self.current.push(match step {
-                Step::Revive(i, _) if i < self.outgoing.len() => {
-                    self.outgoing.remove(i).animated(ContentPose::REST, time)
-                }
-                _ => {
-                    piece.from = ContentPose::away(plan.direction);
-                    piece.start = time;
-                    piece
-                }
-            });
+            if let Some(back) = revived {
+                *piece = back.animated(ContentPose::REST, time);
+            } else {
+                piece.from = ContentPose::away(plan.direction);
+                piece.start = time;
+            }
         }
-        self.line = next;
+        self.current = pieces;
         self.end = time + COUNTER_ROLL.duration;
     }
 }
@@ -492,6 +549,47 @@ mod tests {
         assert!(roll.glyphs(2.).next().is_none());
     }
 
+    #[test]
+    fn slide_uses_the_measured_width_even_when_the_last_edge_is_shorter() {
+        let line = CounterLine::with_width(split("8", "8"), vec![0., 8.], 12., 12.).unwrap();
+        let mut roll = CounterRoll::new(line);
+        roll.change(CounterLine::new(split("8", "8"), vec![0., 8.], 0.).unwrap(), false, 0.);
+        assert_eq!(roll.glyphs(0.).next().unwrap().x, 12.);
+        assert_eq!(slide(12., 0., 12.), Some(12.));
+        assert_eq!(slide(13., 0., 12.), None);
+        assert_eq!(slide(0., 0., 12.), None);
+    }
+
+    #[test]
+    fn a_changed_copy_leaves_the_original_roll_running() {
+        let original = roll("8", "9", false);
+        let mut copy = original.clone();
+        copy.change(whole("7"), false, 0.1);
+        assert_eq!(text(&original, 1.), "9");
+        assert_eq!(text(&copy, 1.), "7");
+        assert!(!original.is_running(0.45));
+        assert!(copy.is_running(0.45));
+    }
+
+    #[test]
+    fn a_leading_point_can_be_a_literal_or_a_fraction() {
+        let mut old = glyphs(".9", false);
+        let next = glyphs("1", false);
+        assert_eq!(Plan::new(&old, &[], &next, true, false).direction, 1.);
+        old[0].segment.separator = false;
+        assert_eq!(Plan::new(&old, &[], &next, true, false).direction, -1.);
+    }
+
+    #[test]
+    fn revival_needs_the_same_height_and_an_animated_change() {
+        let old = glyphs("9", true);
+        let next = glyphs("8", false);
+        let mut leaving = glyphs("8", true);
+        assert_eq!(Plan::new(&old, &leaving, &next, false, false).steps, [Step::Enter(Some(0))]);
+        leaving[0].y = 0.5;
+        assert_eq!(Plan::new(&old, &leaving, &next, true, false).steps, [Step::Keep(0)]);
+    }
+
     fn glyphs(text: &str, animates: bool) -> Vec<Planned> {
         split(text, text)
             .into_iter()
@@ -499,13 +597,14 @@ mod tests {
             .map(|(i, segment)| Planned {
                 segment,
                 x: i as f64 * 8.,
+                y: 0.,
                 animates,
             })
             .collect()
     }
 
     fn plan(old: &[Planned], next: &str, leaving: Vec<Planned>, reversed: bool) -> Plan {
-        Plan::new(old, leaving, &glyphs(next, false), reversed)
+        Plan::new(old, &leaving, &glyphs(next, false), true, reversed)
     }
 
     #[test]

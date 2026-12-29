@@ -5,21 +5,22 @@ import XCTest
 
 final class HeldRowTests: XCTestCase {
     private final class Page {
-        let runtime: LoomRuntime
+        let runtime: LoomRustSession
         private let engine = LoomHostLayout(measurer: ZeroTextMeasurer())
 
         init(_ source: String) throws {
-            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            runtime = try XCTUnwrap(LoomHeadlessPage.open(document: LoomCompiler.compile(source), trust: .app))
             layout()
         }
 
         func layout(building: Bool = true) {
+            runtime.restoreDeferredFlush()
             _ = runtime.flush()
             if building {
                 for list in runtime.lazyForEaches { for index in 0..<list.rowCount { runtime.realize(list, row: index) } }
                 _ = runtime.flush()
             }
-            engine.placePage(runtime, in: CGSize(width: 200, height: 200))
+            engine.placePage(runtime, in: CGSize(width: 200, height: 200), realizedRowsOnly: true)
         }
 
         func set(_ name: String, _ rows: ClosedRange<Int>, building: Bool = true) {

@@ -8,7 +8,7 @@ final class TabGroupSessionTests: XCTestCase {
     private final class Bar: LoomTabGroupSession {
         private let engine = LoomHostLayout(measurer: ZeroMeasurer())
         private var steps: [Step] = []
-        var page: LoomRuntime?
+        var page: LoomRustSession?
         var lens = Lens.flat
         var isStill = false
         var hasLayer = true
@@ -16,7 +16,7 @@ final class TabGroupSessionTests: XCTestCase {
         var time = 0.0
         var answers: (String) -> Void = { _ in }
 
-        override var runtime: LoomRuntime? { page }
+        override var runtime: LoomRustSession? { page }
         override var rightToLeft: Bool { engine.rightToLeft }
         override var reducesMotion: Bool { isStill }
         override var wantsLens: Bool { lens != .flat }
@@ -74,7 +74,7 @@ final class TabGroupSessionTests: XCTestCase {
     """
 
     private func bar(_ source: String = page, selected: Int = 0, reorder: Bool = false, elastic: Bool = false, lens: LoomTabGroupSession.Lens = .flat) throws -> Bar {
-        let page = LoomRuntime(document: try LoomCompiler.compile((elastic ? "meta tabGroupElasticSelection = true\n" : "") + source), trust: .app)
+        let page = LoomRustSession(document: try LoomCompiler.compile((elastic ? "meta tabGroupElasticSelection = true\n" : "") + source), trust: .app)
         let bar = try XCTUnwrap(Bar(page.document))
         (bar.page, bar.lens) = (page, lens)
         _ = bar.show(["group": group(selected, reorder: reorder)])

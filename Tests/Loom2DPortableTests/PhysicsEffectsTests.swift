@@ -46,8 +46,8 @@ final class PhysicsEffectsTests: XCTestCase {
             madeLetters.append(made)
             return made
         }
-        override func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { events.append(name) }
-        override func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { update() }
+        override func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) { events.append(name) }
+        override func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { update() }
     }
 
     func testParticleSamplePreservesRGBOrderAndFade() {

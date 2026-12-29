@@ -13,7 +13,7 @@ public struct LoomHoverTargets {
         public static let segments = Questions(rawValue: 16)
         public static let chart = Questions(rawValue: 32)
 
-        public init(in runtime: LoomRuntime, color: Bool, content: Bool, segments: Bool, chart: Bool = false) {
+        public init(in runtime: LoomRustSession, color: Bool, content: Bool, segments: Bool, chart: Bool = false) {
             self = []
             if runtime.hoverHandlers { insert(.action) }
             if runtime.scrubHandlers { insert(.scrub) }

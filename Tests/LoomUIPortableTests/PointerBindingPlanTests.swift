@@ -8,7 +8,7 @@ final class PointerBindingPlanTests: XCTestCase {
     private typealias Plan = LoomPointerBindingPlan<Layer>
 
     func testControlChangesReuseBindingWithoutResolvingColors() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         let colors = Value.list([.string("accent")])
         let previous = Binding(layer: layer, reference: element, specification: .record(["colors": colors]))
@@ -26,8 +26,8 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testSameSpecificationReplacesBindingWhenReferenceChanges() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
-        let parent = Element(node: 1, kind: .vstack, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
+        let parent = Element(node: 1, kind: .vstack)
         let layer = Layer()
         element.parent = parent
         let specification = Value.record(["reference": .string("anchor")])
@@ -45,7 +45,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testThemeChangeRefreshesPaletteOnExistingBinding() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         element.updateStyle {
             $0.foreground = .token("baseInk")
@@ -83,7 +83,7 @@ final class PointerBindingPlanTests: XCTestCase {
     func testRestoredShapeBackgroundUsesForegroundOnlyWhenBackgroundIsAbsent() {
         let kinds: [NodeKind] = [.rect, .circle, .text]
         for kind in kinds {
-            let element = Element(node: 0, kind: kind, scope: .empty)
+            let element = Element(node: 0, kind: kind)
             element.updateStyle { $0.foreground = .token("ink") }
             XCTAssertEqual(Plan.backgroundRestore(for: element, hasShader: false)?.reference, kind == .text ? nil : .token("ink"))
             element.updateStyle { $0.background = .token("paper") }
@@ -92,8 +92,8 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testDividerAndTextFieldRestoreTheirThemeDefaults() throws {
-        let divider = Element(node: 0, kind: .divider, scope: .empty)
-        let field = Element(node: 1, kind: .textField, scope: .empty)
+        let divider = Element(node: 0, kind: .divider)
+        let field = Element(node: 1, kind: .textField)
 
         let defaultDivider = try XCTUnwrap(Plan.backgroundRestore(for: divider, hasShader: false))
         let defaultField = try XCTUnwrap(Plan.backgroundRestore(for: field, hasShader: false))
@@ -119,7 +119,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testPaletteReplacementTracksOnlyInheritedShaderColorAndClearsItOnce() throws {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         let applied = LoomColor.fallbackInk
         #if canImport(CoreGraphics)
@@ -156,7 +156,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testMissingReferenceRemovesBindingAndRestoresOnlyColoredBackground() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         element.updateStyle {
             $0.pointerTransform = .record(["reference": .string("missing"), "colors": .list([.string("accent")])])
@@ -172,7 +172,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testReplacementResolvesPaletteInOrderAndKeepsColoredBackground() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         let previous = Binding(layer: layer, reference: element, specification: .record([:]), colors: [.fallbackInk])
         element.updateStyle {
@@ -193,7 +193,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testInvalidOrUnresolvedColorDiscardsWholePaletteAndRestoresBackground() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         let previous = Binding(layer: layer, reference: element, specification: .record([:]), colors: [.fallbackInk])
         let failures: [(Value, [ColorRef])] = [
@@ -220,7 +220,7 @@ final class PointerBindingPlanTests: XCTestCase {
     }
 
     func testMissingMalformedAndOutOfBoundsPaletteSkipResolution() {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         let layer = Layer()
         let maxColors = LoomPointerTransformsPlan.maxColors
         let rejected: [Value] = [

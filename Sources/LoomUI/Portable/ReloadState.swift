@@ -7,7 +7,7 @@ import LoomCore
     private let first: CGFloat?
     private var scrolls: [(id: String, kind: NodeKind, offset: CGFloat)] = []
 
-    public init(_ runtime: LoomRuntime) {
+    public init(_ runtime: LoomRustSession) {
         slots = Self.slots(of: runtime)
         let list = runtime.root.scroll { $0.kind == .scroll }
         if runtime.rustOnly {
@@ -23,17 +23,17 @@ import LoomCore
         }
     }
 
-    static func slots(of runtime: LoomRuntime) -> [String: Value] {
+    static func slots(of runtime: LoomRustSession) -> [String: Value] {
         let secrets = runtime.secretSlotNames
         return runtime.document.state.reduce(into: [:]) { if !secrets.contains($1.name) { $0[$1.name] = runtime.value(of: $1.name) } }
     }
 
-    public func rowOffset(in runtime: LoomRuntime) -> (scroll: Element, offset: CGFloat)? {
+    public func rowOffset(in runtime: LoomRustSession) -> (scroll: Element, offset: CGFloat)? {
         guard let scroll = runtime.root.scroll(where: { $0.kind == .scroll }), let target = row?.place(in: scroll, of: runtime)?.target else { return nil }
         return (scroll, target)
     }
 
-    public func restoreScrolls(in runtime: LoomRuntime, _ place: (_ scroll: Element, _ offset: CGFloat) -> Void) {
+    public func restoreScrolls(in runtime: LoomRustSession, _ place: (_ scroll: Element, _ offset: CGFloat) -> Void) {
         if row == nil, let first, let scroll = runtime.root.scroll(where: { $0.kind == .scroll }) { place(scroll, first) }
         for (id, kind, offset) in scrolls {
             if let scroll = runtime.root.scroll(where: { $0.kind == kind && $0.style.id == id }) { place(scroll, scroll.leadingScrollOffset(offset)) }

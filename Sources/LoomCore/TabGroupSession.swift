@@ -43,7 +43,7 @@ open class LoomTabGroupSession {
         state = LoomTabGroupState(elastic: document.meta["tabGroupElasticSelection"] == .bool(true))
     }
 
-    open var runtime: LoomRuntime? { nil }
+    open var runtime: LoomRustSession? { nil }
     open var pixelScale: CGFloat { 2 }
     open var rightToLeft: Bool { false }
     open var reducesMotion: Bool { false }

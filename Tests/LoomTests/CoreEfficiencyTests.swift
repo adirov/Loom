@@ -69,8 +69,6 @@ final class CoreEfficiencyTests: XCTestCase {
         XCTAssertEqual(Expr(code: [.slot(1), .field(site), .local(0), .field(site), .binary(.eq)]).fast, .binary(.slotField(1, site), .localField(0, site), .eq))
         XCTAssertEqual(Expr(code: [.slot(1), .field(site), .slot(2), .field(site), .binary(.add)]).fast, .binary(.slotField(1, site), .slotField(2, site), .add))
         XCTAssertEqual(Expr(code: [.slot(1), .field(site), .field(site)]).fast, FastPath.none)
-        XCTAssertNil(Expr(code: [.slot(1), .field(site), .local(0), .binary(.eq)]).selector, "a slot field comparison is not a selector, as before the fusion")
-        XCTAssertNotNil(Expr(code: [.slot(1), .local(0), .binary(.eq)]).selector)
         XCTAssertEqual(Expr(code: [.slot(1), .slot(2)]).fast, FastPath.none)
         XCTAssertEqual(Expr(code: [.slot(1), .binary(.add)]).fast, FastPath.none)
         XCTAssertEqual(Expr(code: [.slot(1), .slot(2), .slot(3), .binary(.add)]).fast, FastPath.none)
@@ -109,7 +107,7 @@ final class CoreEfficiencyTests: XCTestCase {
             func imageSize(_ element: Element) -> CGSize { .zero }
         }
         let le = LoomHostLayout(measurer: M())
-        le.placePage(rt, in: CGSize(width: 300, height: 400))
+        le.placePage(rt, in: CGSize(width: 300, height: 400), realizedRowsOnly: true)
         XCTAssertEqual(fe.estimatedRowHeight, 20)
         XCTAssertEqual(Array(fe.rowOffsets.prefix(6)), [0, 22, 54, 76, 108, 130])
         XCTAssertEqual(fe.rowOffsets[49], 130 + 44 * 22)

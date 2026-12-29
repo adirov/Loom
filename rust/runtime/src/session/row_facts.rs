@@ -27,7 +27,7 @@ impl RowFacts {
     fn follow(&mut self, edit: Edit, news: Self) -> bool {
         let old = edit.start..edit.old_end;
         let moved = edit.old_end != edit.new_end;
-        let through = (edit.old_end + 1).min(self.keys.len());
+        let through = edit.old_end;
         let (kept, grown) = (self.keys.len() - through, news.keys.len());
         let mut changed = moved
             || self.keys[old.start..through] != news.keys
@@ -333,7 +333,8 @@ impl HeaderPlan {
         }
     }
 
-    fn compile(doc: &Document<'_>, values: Values<'_>, list: &Node, fast: bool) -> Result<Self> {
+    fn compile(session: &Session<'_>, list: &Node, fast: bool) -> Result<Self> {
+        let doc = &session.document;
         let item_local = fast.then_some(list.locals);
         let children = list.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?;
         let mut plan = Self {
@@ -349,7 +350,7 @@ impl HeaderPlan {
         let mut root_ids = Vec::with_capacity(children.len());
         let mut any = false;
         for &child in children {
-            let (step, headed) = plan.compile_node(doc, values, child, item_local, 0)?;
+            let (step, headed) = plan.compile_node(session, child, item_local, 0)?;
             root_ids.push(step);
             any |= headed;
         }
@@ -368,8 +369,7 @@ impl HeaderPlan {
 
     fn compile_node(
         &mut self,
-        doc: &Document<'_>,
-        values: Values<'_>,
+        session: &Session<'_>,
         id: NodeId,
         item_local: Option<u8>,
         depth: usize,
@@ -377,6 +377,7 @@ impl HeaderPlan {
         if depth > TEMPLATE_DEPTH {
             return Err(Error::Limit("element depth"));
         }
+        let doc = &session.document;
         let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
         match node.kind {
             15 => {
@@ -388,7 +389,7 @@ impl HeaderPlan {
                 let mut headed = false;
                 for &child in children {
                     let (step, child_headed) =
-                        self.compile_node(doc, values, child, item_local, depth + 1)?;
+                        self.compile_node(session, child, item_local, depth + 1)?;
                     child_steps.push(step);
                     headed |= child_headed;
                 }
@@ -399,7 +400,14 @@ impl HeaderPlan {
                 }
                 let cond_prop = property(doc, node, CONDITION).ok_or(Error::InvalidReference)?;
                 self.note(cond_prop);
-                let cond = FastExpr::classify(doc, item_local, cond_prop);
+                let mut cond = FastExpr::classify(doc, item_local, cond_prop);
+                if let (Some(local), FastExpr::General(PropertyValue::Expression(expr))) = (item_local, cond)
+                    && let [Instruction::Local(at), Instruction::Host(function, 1)] = kept_rows::Uses::code(doc, expr)?
+                    && *at == local
+                    && session.hosts.get(*function, Kind::Pure, 1, session.trust).is_ok()
+                {
+                    cond = FastExpr::RowCalculation(cond_prop);
+                }
                 self.needs_scope |= cond.needs_scope();
                 self.ties.add(cond);
                 let idx = self.steps.len() as u32;
@@ -421,7 +429,7 @@ impl HeaderPlan {
                 let mut headed = false;
                 for &child in children {
                     let (step, child_headed) =
-                        self.compile_node(doc, values, child, next_local, depth + 1)?;
+                        self.compile_node(session, child, next_local, depth + 1)?;
                     child_steps.push(step);
                     headed |= child_headed;
                 }
@@ -462,7 +470,7 @@ impl HeaderPlan {
             _ => {
                 let sticky = property(doc, node, STICKY);
                 if let Some(value) = sticky {
-                    if !matches!(value, PropertyValue::Constant(v) if !values.truth(v)?) {
+                    if !matches!(value, PropertyValue::Constant(v) if !session.values().truth(v)?) {
                         self.sticky_nodes.push(id.0);
                     }
                     self.note(value);
@@ -516,6 +524,17 @@ impl RowCursor<'_> {
 }
 
 impl Turn<'_, '_> {
+    pub(super) fn item_key(&mut self, local: u8, key: PropertyValue, item: Value, scope: &[Value]) -> Result<Value> {
+        if let Value::Record(id) = item
+            && !crate::probe::active()
+            && let FastExpr::ItemField(field, _) = FastExpr::classify(self.doc, Some(local), key)
+        {
+            self.budget.charge(2)?;
+            return self.state.arena.lookup_record_field(&self.doc.constants, id, field);
+        }
+        self.resolved(key, scope)
+    }
+
     pub(super) fn resolved(&mut self, value: PropertyValue, scope: &[Value]) -> Result<Value> {
         match value {
             PropertyValue::Constant(value) => Ok(value),
@@ -609,8 +628,7 @@ impl Turn<'_, '_> {
                 Ok(Value::Int(i64::from(row.index)))
             }
             FastExpr::ItemField(field, fallback) => {
-                if let Value::Record(rec_id) = row.item {
-                    let _probe = crate::probe::evaluation(fallback);
+                if self.trust == Trust::App && !crate::probe::active() && let Value::Record(rec_id) = row.item {
                     self.budget.charge(2)?;
                     return self.state.arena.lookup_record_field(
                         &self.doc.constants,
@@ -1626,7 +1644,7 @@ impl Turn<'_, '_> {
 impl Session<'_> {
     fn header_plan(&mut self, id: NodeId, node: &Node) -> Result<std::sync::Arc<HeaderPlan>> {
         if let Some(plan) = self.plans.headers.get(&id) { return Ok(plan.clone()); }
-        let plan = std::sync::Arc::new(HeaderPlan::compile(&self.document, self.values(), node, true)?);
+        let plan = std::sync::Arc::new(HeaderPlan::compile(self, node, true)?);
         self.plans.headers.insert(id, plan.clone());
         Ok(plan)
     }
@@ -1662,7 +1680,7 @@ impl Session<'_> {
         let plan = if self.trust == Trust::App && !profile {
             self.header_plan(id, &node)?
         } else {
-            std::sync::Arc::new(HeaderPlan::compile(&self.document, self.values(), &node, false)?)
+            std::sync::Arc::new(HeaderPlan::compile(self, &node, false)?)
         };
         let mark = self.frame.arena.mark();
         let result = self.with_turn(|turn| {
@@ -1693,8 +1711,10 @@ impl Session<'_> {
 
     pub fn row_facts(&mut self, id: InstanceId) -> Result<RowFacts> {
         let mut facts = RowFacts::default();
-        self.follow_facts(id, &mut facts, None)?;
-        Ok(facts)
+        let pending = self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?.pending_touched.take();
+        let result = self.follow_facts(id, &mut facts, None);
+        self.frame.lists.get_mut(&id).ok_or(Error::InvalidReference)?.pending_touched = pending;
+        result.map(|_| facts)
     }
 
     pub(crate) fn follow_facts(
@@ -1878,9 +1898,18 @@ impl Session<'_> {
             known.linked = facts.linked;
             return Ok(changed);
         }
+        if edit.is_some_and(Edit::is_nothing) {
+            return Ok(false);
+        }
+        let edit = edit.map(|mut edit| {
+            if ties.before.is_some() && edit.new_end < count as usize {
+                edit.old_end += 1;
+                edit.new_end += 1;
+            }
+            edit
+        });
         let rows = match edit {
-            Some(edit) if edit.is_nothing() => return Ok(false),
-            Some(edit) => edit.start as u32..(edit.new_end as u32 + 1).min(count),
+            Some(edit) => edit.start as u32..edit.new_end as u32,
             None => 0..count,
         };
         if edit.is_none() && known.keys.is_empty() {

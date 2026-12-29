@@ -8,13 +8,13 @@ How the engine is put together: the pipeline from source to layers, the modules,
 source.loom ──LoomCompiler──▶ Document ──encoded()──▶ .loomb bytes
                                   ▲                          │
                                   └──── Document(data:) ◀────┘  (bounded, validated)
-Document ──LoomRuntime──▶ Element tree ──Rust page──▶ frames ──Renderer──▶ CALayers on macOS, GPUI on Linux and Windows
+Document ──LoomRustSession──▶ Rust page ──▶ elements and frames ──Renderer──▶ CALayers on macOS, GPUI on Linux and Windows
               ▲ state slots, actions                                   (LoomView hosts)
 ```
 
 - **Compile.** `LoomCompiler.compile(source, prelude:, libraries:, trust:)` parses the language, inlines components, resolves module imports and checks every library call against the document's trust. The result is a `Document`: a tree of nodes with props, an expression table and action bytecode. Literal properties are folded directly. Dynamic properties reuse the emitted instructions when fold analysis found a runtime dependency before evaluation and produced no new helper expressions. A folder build also reuses parsed modules across source files when their bytes match. It records each screen’s dependencies and links each screen separately.
 - **Encode and decode.** `document.encoded()` writes the compact binary `.loomb`; `Document(data:limits:)` reads it back and validates every index, jump target, depth and size against `DecodeLimits`. The binary holds no native code, only data the runtime interprets. Its format version is described in [Format versions](#format-versions).
-- **Run.** `LoomRuntime` holds the state slots, evaluates expressions with dependency tracking, runs actions and handlers, and builds the `Element` tree, including lazy rows.
+- **Run.** The Rust page holds state slots, tracks expression dependencies, runs actions and handlers, and reconciles rows. Hosts send changes through `LoomRustSession` and read the resulting tree through `Element`.
 - **Lay out and render.** The Rust page computes frames. The portable host submits `place` and reads `placedFrames` for layout or `hostFrames` when the page already holds the layout. The renderer uses those frames for drawing and input. `LoomView` (an `NSView`) hosts the result and owns input, scrolling, native controls and accessibility. `LoomLayerHost` renders the same pipeline into a plain `CALayer` for components embedded as sublayers, without input (see the [hosting](../Sources/LoomCompiler/Docs/hosting.md#layer-hosts) topic).
 
 ## Format versions
@@ -213,7 +213,7 @@ Every screen is its own document with its own runtime and responder, so navigati
 
 An update that changes a `for`'s rows is structural and animates with the host's structural animation (`meta structuralAnimation`, 0.2 s by default; 0 applies updates at once):
 
-- existing rows move and resize on ease-out (or on the `LoomCurve` a host passes to `LoomRuntime.animateNextFlush(_:curve:)` for that flush); a flattened row that only moved keeps its bitmap, pinned to its top edge;
+- existing rows move and resize on ease-out (or on the `LoomCurve` a host passes to `LoomRustSession.animateNextFlush(_:curve:)` for that flush); a flattened row that only moved keeps its bitmap, pinned to its top edge;
 - inserted rows fade in; removed rows fade out while the gap closes; moves slide;
 - rows that enter because of a scroll, and a list's first population, don't fade.
 
@@ -253,7 +253,7 @@ on appear() { if focus != "" { ui.reveal(focus) } }
 
 `Document(data:)` validates the magic and version, every index (strings, state, expressions, actions, nodes), jump targets, that the node graph is a tree, depth, and every collection and string size against `DecodeLimits`. The VM has no I/O: actions change state slots, call declared library functions or `emit` an event, and the host decides what an event may do. Images come only from the theme registry, SF Symbols, plain bundle names (no `/`, `..` or `~`) or host image sources.
 
-`LoomRuntimeLimits` (`Sources/LoomCore/Limits.swift`) bounds what a document can make the app do: expression and action steps, string and value sizes, live elements, continuous evaluation time, native views, bitmap sizes and geometry. Hosts read `LoomRuntime.exceeded`. The full table, with the trust levels each limit applies at, is in [security.md](security.md#runtime-limits).
+`LoomRuntimeLimits` (`Sources/LoomCore/Limits.swift`) bounds what a document can make the app do: expression and action steps, string and value sizes, live elements, continuous evaluation time, native views, bitmap sizes and geometry. Hosts read `LoomRustSession.exceeded`. The full table, with the trust levels each limit applies at, is in [security.md](security.md#runtime-limits).
 
 Fuzz targets and how to run them are in [security.md](security.md#fuzzing).
 

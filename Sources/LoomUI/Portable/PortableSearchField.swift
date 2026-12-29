@@ -107,7 +107,7 @@ open class LoomSearchFieldBase {
         return Editor(view)
     }
 
-    private func syncEditorStyle(_ style: LoomSearchField.Style, in runtime: LoomRuntime? = nil) {
+    private func syncEditorStyle(_ style: LoomSearchField.Style, in runtime: LoomRustSession? = nil) {
         let input = runtime ?? editor.view.runtime
         input.set("placeholder", .string(style.placeholder))
         input.set("color", .string(LoomSearchField.searchHex(style.textColor)))

@@ -410,3 +410,36 @@ fn only_the_query_ends_the_searches_without_a_copy_for_the_rest_of_a_build() {
         assert_eq!(arena.used_bytes() > used, is_copied, "{text} {part}");
     }
 }
+
+#[test]
+fn interpolation_counts_result_bytes_on_the_same_vm_work_budget() {
+    let sizes = [0, 31, 32, 33, 95, 96, 97, 127, 128, 129];
+    for n in sizes {
+        let source = "x".repeat(n);
+        let mut doc = page(vec![vec![Push(Value::String(StringId(0))), Concat(1)]]);
+        doc.constants = crate::binary::Constants::from_strings(vec![&source]);
+        let mut plain = page(vec![vec![Push(Value::String(StringId(0))), Concat(1)]]);
+        plain.constants = crate::binary::Constants::from_strings(vec![""]);
+        let mut budget = Budget::frame();
+        let mut empty = Budget::frame();
+        let (value, _) = eval(&doc, Trust::Untrusted, &mut budget);
+        let (control, _) = eval(&plain, Trust::Untrusted, &mut empty);
+        assert!(matches!(value, Ok(Value::String(_))));
+        assert!(matches!(control, Ok(Value::String(_))));
+        assert_eq!(empty.left() - budget.left(), n >> 5);
+        let required = Budget::frame().left() - budget.left();
+        for work in [required - 1, required] {
+            let mut bounded = Budget {
+                work,
+                ..Budget::frame()
+            };
+            let (answer, _) = eval(&doc, Trust::Untrusted, &mut bounded);
+            if work == required {
+                assert!(matches!(answer, Ok(Value::String(_))));
+                assert_eq!(bounded.left(), 0);
+            } else {
+                assert_eq!(answer, Err(Error::Limit("frame work")));
+            }
+        }
+    }
+}

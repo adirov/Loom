@@ -334,6 +334,7 @@ pub struct Scene {
     pub resting_rows: usize,
     pub replayed_rows: usize,
     retained_rows: usize,
+    windows: Map<u32, keep::ClippedRows>,
     settling_rows: usize,
     last_spinner: usize,
     pictures: usize,
@@ -648,8 +649,6 @@ impl Scene {
     pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
         style.shown_tint(self.glass_tints)
     }
-
-    pub(crate) fn shown_stamp(&self) -> Option<[u64; 5]> { self.shown.map(|shown| shown.0) }
 
     pub(crate) fn is_behind(&self, layout: &PageLayout) -> bool {
         let numbered = |[serial, revision, _, _, passes]: [u64; 5]| [serial, revision, passes];
@@ -2515,6 +2514,23 @@ impl Traversal<'_> {
             if scope.stage().is_some() && self.may_stir(e) {
                 into.breaks += 1;
                 self.move_near(e, scope, into);
+            }
+            if into.records && !into.changing_width && !leaf
+                && let Self::Layout(page) = self
+                && page.reaches[e as usize].masked && keep::listing(&page.layout.tree, e).0
+                && !page.layout.tree.n(e).has(bit::ROAMS)
+            {
+                let place = [Place::Clipped; 2];
+                let view = [0.; 4];
+                let index = if into.keeps {
+                    keep::keep_scene_subtree(page, e, scope, scope.grid().density(), scope.origin, view, place, into)
+                } else { None };
+                if let Some(index) = index.or_else(|| {
+                    let mark = into.snapshot_mark(&page.movers);
+                    into.finish_mark(&page.movers, e, mark, scope.ink, scope.origin, view, place, true)
+                }) {
+                    page.reaches[e as usize].scene_seen = index;
+                }
             }
             return;
         }
@@ -4518,7 +4534,13 @@ impl Traversal<'_> {
                     0..0
                 } else {
                     let y = clip.y - inner.origin[1];
-                    self.in_view(e, [0.0, y, 0.0, y + clip.height])
+                    if kind == Kind::ForEach && into.records && !into.changing_width && self.reaches[e as usize].masked
+                        && !self.layout.tree.is_lazy(e)
+                    {
+                        into.masked_window(self, e, y, y + clip.height)
+                    } else {
+                        self.in_view(e, [0.0, y, 0.0, y + clip.height])
+                    }
                 }
             } else {
                 0..kids.len()

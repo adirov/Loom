@@ -212,7 +212,12 @@ impl PageLayout {
         moved
     }
     pub fn search_is_open(&self, instance: u32, identity: InstanceId) -> bool {
-        self.active_field(instance).is_some() || self.open_searches.contains(&identity)
+        self.search_focus(instance, identity).0
+    }
+
+    pub(crate) fn search_focus(&self, instance: u32, identity: InstanceId) -> (bool, Option<&ActiveField>) {
+        let active = self.active_field(instance);
+        (active.is_some() || self.open_searches.contains(&identity), active)
     }
 
     pub fn search_is_loading(&self, e: u32) -> bool {

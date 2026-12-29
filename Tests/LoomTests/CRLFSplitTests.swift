@@ -9,7 +9,7 @@ final class CRLFSplitTests: XCTestCase {
         on run(body, delimiter) { output = split(body, delimiter) }
         Text("x")
         """#
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
         XCTAssertTrue(runtime.handle("run", [.string(text), .string(delimiter)]))
         return runtime.value(of: "output")
     }

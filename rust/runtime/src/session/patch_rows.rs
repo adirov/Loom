@@ -71,7 +71,7 @@ impl Session<'_> {
             edit: Edit { start, old_end: start + removed, new_end: start + added },
         });
         *current = revision;
-        self.revision = revision;
+        self.accept_revision(revision);
     }
 }
 
@@ -2288,6 +2288,7 @@ impl Session<'_> {
                 self.frame.changed = None;
                 self.frame.altered = Some(dirty);
             } else {
+                self.frame.paint_only = false;
                 self.frame.changed = Some(dirty);
                 self.frame.altered = None;
                 self.frame.rearranged = None;

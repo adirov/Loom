@@ -12,7 +12,7 @@ final class ReplaceTests: XCTestCase {
     }
 
     private func replace(_ input: Value, _ delimiter: Value, _ replacement: Value) throws -> Value? {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(source), trust: .app)
         XCTAssertTrue(runtime.handle("run", [input, delimiter, replacement]))
         return runtime.value(of: "output")
     }
@@ -43,7 +43,7 @@ final class ReplaceTests: XCTestCase {
 
     private func call(_ name: String, _ arguments: [Value]) throws -> [String]? {
         let names = ["a", "b", "c"].prefix(arguments.count).joined(separator: ", ")
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("state output = nil\non run(\(names)) { output = \(name)(\(names)) }\nText(\"x\")"), trust: .app)
+        let runtime = LoomRustSession(document: try LoomCompiler.compile("state output = nil\non run(\(names)) { output = \(name)(\(names)) }\nText(\"x\")"), trust: .app)
         XCTAssertTrue(runtime.handle("run", arguments))
         guard let output = runtime.value(of: "output") else { return nil }
         return output.asList.map { $0.compactMap(\.asString) } ?? output.asString.map { [$0] }

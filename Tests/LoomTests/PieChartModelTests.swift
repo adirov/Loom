@@ -174,12 +174,12 @@ final class PieChartModelTests: XCTestCase {
     }
 
     func testStyleInitializerMapsDefaultsAndOverrides() {
-        let element = Element(node: 0, kind: .pieChart, scope: .empty)
+        let element = Element(node: 0, kind: .pieChart)
         (element.storedStyle.steps, element.storedStyle.text, element.storedStyle.lineWidth, element.storedStyle.borderColor) = (Value.list([.record(["id": .string("a"), "count": .double(4)])]), "4", 3, .token("edge"))
         let model = PieChartModel<String, String, String>(style: element.style, dark: true, particleScale: 3, color: { $0?.string ?? $1 }, badge: { $0.asString }, particle: { $0 })
         XCTAssertEqual([model.items.first?.color, model.stroke, model.textColor, model.labelColor, model.tooltipTint], ["accent", "edge", "text", "white", PieChartBubble.tint.string])
         XCTAssertEqual([model.strokeWidth, model.particleScale, model.dark ? 1 : 0], [3, 3, 1])
-        let plain = PieChartModel<String, String, String>(style: Element(node: 1, kind: .pieChart, scope: .empty).style, color: { $0?.string ?? $1 }, badge: { $0.asString }, particle: { $0 })
+        let plain = PieChartModel<String, String, String>(style: Element(node: 1, kind: .pieChart).style, color: { $0?.string ?? $1 }, badge: { $0.asString }, particle: { $0 })
         XCTAssertEqual(plain.stroke, "background")
         XCTAssertEqual(plain.strokeWidth, 1)
     }

@@ -10,7 +10,7 @@ package final class LoomAppearanceTracker {
     private var generation = -1
     private var alternativeSwitches = -1
 
-    package func update(_ runtime: LoomRuntime, switches: Int) -> Bool {
+    package func update(_ runtime: LoomRustSession, switches: Int) -> Bool {
         guard runtime.pageSession == nil else { return false }
         guard runtime.hierarchyGeneration != generation || switches != alternativeSwitches else { return false }
         generation = runtime.hierarchyGeneration

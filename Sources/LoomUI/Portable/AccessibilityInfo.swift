@@ -13,7 +13,7 @@ enum LoomShownControl {
 }
 
 protocol LoomAccessibilityHost: AnyObject {
-    var runtime: LoomRuntime { get }
+    var runtime: LoomRustSession { get }
     var trust: LoomTrust { get }
     var readsSensitive: Bool { get }
     func isInteractive(_ e: Element) -> Bool

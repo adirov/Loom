@@ -3,8 +3,8 @@ import XCTest
 @testable import LoomCore
 
 final class LimitsTests: XCTestCase {
-    func runtime(_ source: String, trust: LoomTrust = .untrusted, state: [String: Value] = [:]) throws -> LoomRuntime {
-        LoomRuntime(document: try Document(data: LoomCompiler.compile(source).encoded()), initialState: state, trust: trust)
+    func runtime(_ source: String, trust: LoomTrust = .untrusted, state: [String: Value] = [:]) throws -> LoomRustSession {
+        LoomRustSession(document: try Document(data: LoomCompiler.compile(source).encoded()), initialState: state, trust: trust)
     }
 
     func elapsed(_ body: () throws -> Void) rethrows -> Double {
@@ -116,7 +116,7 @@ final class LimitsTests: XCTestCase {
 
     func testNestedEagerForEachStopsAtTheElementBudget() throws {
         let source = "VStack { for i in range(2000) { VStack { for j in range(2000) { Text(\"x\") } } } }"
-        var r: LoomRuntime!
+        var r: LoomRustSession!
         let t = try elapsed { r = try runtime(source) }
         XCTAssertNotNil(r.exceeded)
         XCTAssertLessThan(r.liveElements, LoomRuntimeLimits.elements + 10_000)
@@ -160,7 +160,7 @@ final class LimitsTests: XCTestCase {
 
     func testLongEvaluationIsCutByTime() throws {
         let source = "state big = range(50000)\nVStack { for i in range(40000) { Text(\"\\(count(sort(big)))\") } }"
-        var r: LoomRuntime!
+        var r: LoomRustSession!
         let t = try elapsed { r = try runtime(source) }
         XCTAssertEqual(r.exceeded.map { $0.hasPrefix("evaluation ran longer") || $0 == "frame instruction limit" }, true)
         XCTAssertLessThan(t, LoomRuntimeLimits.evaluationSeconds + 20)
@@ -199,14 +199,14 @@ final class LimitsTests: XCTestCase {
     }
 
     func testSlotStringFieldInElementsIsCutByTime() throws {
-        var r: LoomRuntime!
+        var r: LoomRustSession!
         let t = try elapsed { r = try runtime("state s = \"\"\nVStack { for i in range(2000) { Text(s.count) } }", state: ["s": bigString()]) }
         XCTAssertEqual(r.exceeded.map { $0.hasPrefix("evaluation ran longer") || $0 == "frame instruction limit" }, true)
         XCTAssertLessThan(t, LoomRuntimeLimits.evaluationSeconds + 2)
     }
 
     func testSlotFieldComparisonInElementsIsCutByTime() throws {
-        var r: LoomRuntime!
+        var r: LoomRustSession!
         let t = try elapsed { r = try runtime("state s = \"\"\nstate t = \"\"\nVStack { for i in range(2000) { Text(s.upper == t) } }", state: ["s": bigString()]) }
         XCTAssertEqual(r.exceeded.map { $0.hasPrefix("evaluation ran longer") || $0 == "frame instruction limit" }, true)
         XCTAssertLessThan(t, LoomRuntimeLimits.evaluationSeconds + 2)

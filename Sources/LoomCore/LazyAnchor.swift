@@ -6,7 +6,7 @@ public struct LoomLazyAnchor {
     public let path: [Int]
     public let origin: Element
 
-    public static func capture(for element: Element, in runtime: LoomRuntime) -> LoomLazyAnchor? {
+    public static func capture(for element: Element, in runtime: LoomRustSession) -> LoomLazyAnchor? {
         var path: [Int] = []
         var current = element
         while let parent = current.parent {
@@ -21,13 +21,13 @@ public struct LoomLazyAnchor {
         return nil
     }
 
-    public static func isAttached(_ element: Element, in runtime: LoomRuntime) -> Bool {
+    public static func isAttached(_ element: Element, in runtime: LoomRustSession) -> Bool {
         var current = element
         while let parent = current.parent { current = parent }
         return current === runtime.root
     }
 
-    public static func rowKey(above element: Element, in runtime: LoomRuntime) -> Value? {
+    public static func rowKey(above element: Element, in runtime: LoomRustSession) -> Value? {
         var current = element
         while let parent = current.parent {
             if parent.isLazy { return runtime.rowKey(of: current) }
@@ -36,7 +36,7 @@ public struct LoomLazyAnchor {
         return nil
     }
 
-    public func resolve(current: Element?, in runtime: LoomRuntime) -> Element {
+    public func resolve(current: Element?, in runtime: LoomRustSession) -> Element {
         if let current, Self.isAttached(current, in: runtime), Self.rowKey(above: current, in: runtime) == key {
             return current
         }

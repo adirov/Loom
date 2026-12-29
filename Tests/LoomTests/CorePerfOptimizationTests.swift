@@ -65,8 +65,6 @@ final class CorePerfOptimizationTests: XCTestCase {
         final class StubRenderObject {}
         let retained = StubRenderObject()
         first.removed[0].renderObject = retained
-        let parkedCandidate = first.removed[1]
-        rt.parkDetachedLazyRows(first.removed)
 
         rt.set("query", .string(""))
         let second = rt.flush()
@@ -76,7 +74,6 @@ final class CorePerfOptimizationTests: XCTestCase {
         _ = rt.flush()
         let texts = (0..<24).compactMap { rows.lazyRows?[$0]?.children.first?.children.first?.style.text }
         XCTAssertEqual(texts, (0..<24).map { "E\($0)" })
-        XCTAssertTrue((0..<24).contains { rows.lazyRows?[$0] === parkedCandidate })
         XCTAssertFalse((0..<24).contains { rows.lazyRows?[$0] === first.removed[0] })
     }
 

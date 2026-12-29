@@ -5,7 +5,7 @@ public struct LoomScrollDestination {
 }
 
 public extension LoomScrollRequest {
-    func resolveTarget(target: Element? = nil, in runtime: LoomRuntime, find: (String) -> Element?, onRealized: (Element) -> Void) -> Element? {
+    func resolveTarget(target: Element? = nil, in runtime: LoomRustSession, find: (String) -> Element?, onRealized: (Element) -> Void) -> Element? {
         var found = target ?? find(id)
         var row: Element?
         while found == nil, let created = runtime.realizeRow(withId: id, in: row) {

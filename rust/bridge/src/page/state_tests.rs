@@ -96,6 +96,84 @@ fn a_handler_can_return_the_updated_slot_in_one_turn() {
 }
 
 #[test]
+fn matching_keys_reuse_the_last_presented_rows_only_until_the_next_observation() {
+    let document = motion_tests::test_document(r#"
+        state wave = 0
+        state items = [0, 1, 0, 1]
+        VStack { for i in items key "\(wave)_\(i)" { HStack { Rect().frame(width: 5, height: 5) } } }
+    "#);
+    for access in [0, 2] {
+        let page = open(Some(&document), access, Some(&motion_tests::packet(None, None)));
+        assert_eq!(page.state, crate::DONE);
+        let observe = |since| super::with_page_snapshot(page.id, |s| {
+            let current = s.session.instances().iter().map(|i| i.identity).collect::<Vec<_>>();
+            let previous = s.session.previous_elements(since);
+            s.session.host_changes(since);
+            (s.session.revision(), current, previous)
+        }).unwrap();
+        let set = |wave| ask(page.id, &[text("send"), int(1), list(&[int(0), int(0), int(wave)])]).unwrap();
+        let (first, original, _) = observe(None);
+        set(1);
+        set(0);
+        let (second, current, prior) = observe(Some(first));
+        assert_eq!(prior.as_ref(), Some(&original));
+        assert_ne!(current, original);
+        set(1);
+        let (third, visible, prior) = observe(Some(second));
+        assert!(prior.is_none());
+        set(0);
+        let (_, after, prior) = observe(Some(third));
+        assert!(prior.is_none());
+        assert_ne!(visible, after);
+        assert_ne!(current, after);
+        assert!(crate::free(page.id));
+    }
+}
+
+#[test]
+fn element_updates_distinguish_drawing_sizing_and_branch_changes_across_trust_levels() {
+    use super::Input;
+    let document = motion_tests::test_document(
+        "state alpha = 1\nstate width = 5\nstate visible = false\nVStack { Rect().opacity(alpha).frame(width: width) if visible { Rect() } }",
+    );
+    for access in [0, 2] {
+        let page = open(Some(&document), access, Some(&motion_tests::packet(None, None)));
+        assert_eq!(page.state, crate::DONE);
+        let elements = |since| super::queries::query(page.id, &[Input::Text("elements"), since]).unwrap();
+        let mut frame = elements(Input::Null);
+        for (slot, value, expected) in [(0, num(0.5), 2), (1, int(20), 0), (2, vec![2], 1)] {
+            let revision = i64::from_le_bytes(frame[16..24].try_into().unwrap());
+            ask(page.id, &[text("send"), int(1), list(&[int(0), int(slot), value])]).unwrap();
+            frame = elements(Input::Int(revision));
+            assert_eq!(frame[24], expected, "access {access}, slot {slot}");
+        }
+        assert!(crate::free(page.id));
+    }
+}
+
+#[test]
+fn reporting_without_changing_the_view_does_not_request_another_layout() {
+    use super::Input;
+    let document = motion_tests::test_document("state page = 1\nRect().frame(width: page)\non report() { emit(\"seen\", page) }");
+    for access in [0, 2] {
+        let page = open(Some(&document), access, Some(&motion_tests::packet(None, None)));
+        assert_eq!(page.state, crate::DONE);
+        let elements = |since| super::queries::query(page.id, &[Input::Text("elements"), since]).unwrap();
+        let frame = elements(Input::Null);
+        let revision = i64::from_le_bytes(frame[16..24].try_into().unwrap());
+        for n in 1..=3 {
+            ask(page.id, &[text("send"), int(n), list(&[int(1), text("report"), list(&[])])]).unwrap();
+        }
+        let update = elements(Input::Int(revision));
+        if update.len() > 24 {
+            assert_eq!(update[24], 2);
+            assert_eq!(update[41] & 2, 0);
+        }
+        assert!(crate::free(page.id));
+    }
+}
+
+#[test]
 fn placed_tree_applies_state_before_measuring_children() {
     let page = motion_tests::test_page("state side = 4\nHStack { Rect().frame(width: side, height: 8) }");
     let place = |writes: &[Vec<u8>]| {
@@ -1586,24 +1664,31 @@ fn page_pointer_scroll_bar() {
 
 #[test]
 fn hosted_scroll_bar_drags_use_the_displayed_thumb_at_each_scale() {
-    for (backing, offset) in [(1, 61.132075471698116), (2, 60.560747663551396)] {
+    for (native, backing, offset) in [
+        (true, 1, 61.132075471698116),
+        (true, 2, 60.560747663551396),
+        (false, 1, 60.75),
+        (false, 2, 60.75),
+    ] {
         let page = PointerPage::open(
             r#"ScrollView { Rect().frame(width: 90, height: 240).id("target") }.fillWidth().fillHeight()"#,
         );
-        let surface = list(&[100, 80, 2, 1, backing, 0, 0, 0].map(int));
+        if native { motion_tests::hosted(page.0); }
+        let flags = if native { 0 } else { 4096 };
+        let surface = list(&[100, 80, 2, 1, backing, flags, 0, 0].map(int));
         ask(page.0, &[text("render"), surface, list(&[])]).unwrap();
         let start = page.center()[1];
         let end = [95., 46.75];
         page.send(0, [95., 26.5], &[int(1)]);
         page.send(6, end, &[num(3.)]);
         page.send(1, end, &[list(&end.map(num)), vec![1]]);
-        assert_eq!(page.center()[1], start - offset, "{backing}x drag");
+        assert_eq!(page.center()[1], start - offset, "native {native}, {backing}x drag");
         page.send(0, [95., 30.], &[int(1)]);
         page.send(6, [95., 30.], &[num(3.)]);
         assert_eq!(
             page.center()[1],
             start - offset,
-            "{backing}x stationary press"
+            "native {native}, {backing}x stationary press"
         );
     }
 }
@@ -1765,6 +1850,11 @@ fn hosted_drops_keep_empty_text_and_reveal_files_only_on_landing_as_in_swift() {
 
 #[test]
 fn hosted_scroll_bar_inputs_match_swift() {
+    replay_scroll_bar_inputs(true);
+    replay_scroll_bar_inputs(false);
+}
+
+fn replay_scroll_bar_inputs(native: bool) {
     let mut lines = include_str!("../../../runtime/tests/fixtures/scroll-bar.txt").lines();
     let bytes = recorded_document(lines.next().unwrap());
     let mut counts = [(0, 0); 2];
@@ -1774,9 +1864,11 @@ fn hosted_scroll_bar_inputs_match_swift() {
         let count = &mut counts[usize::from(rtl)];
         count.0 += 1;
         let mut now = 1.;
-        let surface = |t| list(&[int(400), int(450), num(t), int(1), int(1), int(if rtl { 2 } else { 0 }), vec![0], int(0)]);
+        let flags = (if native { 0 } else { 4096 }) | if rtl { 2 } else { 0 };
+        let surface = |t| list(&[int(400), int(450), num(t), int(1), int(1), int(flags), vec![0], int(0)]);
         let page = recorded_page(&bytes, 2, surface(now));
-        let expected = expected.split_once(" or at 1x ").map_or(expected, |(_, scaled)| scaled);
+        if native { motion_tests::hosted(page.0); }
+        let expected = expected.split_once(" or at 1x ").map_or(expected, |(raw, scaled)| if native { scaled } else { raw });
         let expected = match expected.split_once(" or on Linux and Windows ") {
             Some((_, other)) if cfg!(any(target_os = "linux", target_os = "windows")) => other,
             Some((mac, _)) => mac,
@@ -1816,7 +1908,7 @@ fn hosted_scroll_bar_inputs_match_swift() {
                     _ => panic!("{action}"),
                 };
             }
-            assert_eq!(scroll_bar_state(page.0), expected, "rtl {rtl}, {steps}, step {i} ({action})");
+            assert_eq!(scroll_bar_state(page.0), expected, "native {native}, rtl {rtl}, {steps}, step {i} ({action})");
         }
     }
     assert_eq!(counts, [(39, 250); 2]);
@@ -2532,6 +2624,55 @@ fn scope_tracks_the_presented_revision_and_names_within_an_occurrence() {
     refused(scope(&[vec![2]]), super::Reason::Pending);
     assert!(crate::free(page));
     refused(scope(&[]), super::Reason::Stale);
+}
+
+#[test]
+fn source_list_edits_require_the_current_request_and_notify_once() {
+    extern "C" fn noop(_: u64, _: u32, _: u64, _: usize) {}
+    for watch in [false, true] {
+        let handler = if watch { "on change(slot) { times = times + 1; last = slot }" } else { "" };
+        let document = motion_tests::test_document(&format!(r#"
+            import time
+            state rows = [] from time.now(10)
+            state times = 0
+            state last = ""
+            {handler}
+            List {{ for item in rows key item {{ Rect() }} }}
+        "#));
+        let binding = list(&[text("time.now"), int(2), int(0), int(0), int(2)]);
+        let config = [b"LPI1".to_vec(), list(&[
+            list(&[100, 80, 0, 1, 1, 0, 0, 0].map(int)), list(&[binding]),
+            list(&[list(&[int(0), list(&[int(1)])])]), vec![7, 0, 0, 0, 0], vec![0], vec![2],
+        ])].concat();
+        let opened = open_hosted(Some(&document), 2, Some(&config), host::Asker::new(0, noop));
+        assert_eq!(opened.state, crate::DONE);
+        let page = opened.id;
+        let resume = || {
+            let reply = ask(page, &[text("resume")]).unwrap();
+            u64::from_le_bytes(reply[25..33].try_into().unwrap()) as usize
+        };
+        let send = |request, op| {
+            let edit = list(&[int(7), int(0), vec![0], int(request), list(&[op]), vec![2]]);
+            let packet = [b"LPS1LPI1".to_vec(), list(&[text("send"), int(1), edit])].concat();
+            step(page, Some(&packet), Output::Advance)
+        };
+        let first = resume();
+        ask(page, &[text("suspend")]).unwrap();
+        let next = resume();
+        let insert = || list(&[int(0), int(1), int(2)]);
+        assert_eq!(send(first, insert()).reason, super::Reason::Stale as u32);
+        let reply = read(send(next, insert())).unwrap();
+        if watch {
+            assert_eq!(&reply[reply.len() - 8..], &[1, 0, 0, 0, 0, 0, 0, 0]);
+        } else {
+            assert_eq!(&reply[24..], &[1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+        }
+        assert!(read(send(next, list(&[int(3), int(99), vec![0]]))).is_some());
+        assert_eq!(ask(page, &[text("read"), int(0)]).unwrap(), list(&[int(1), int(2)]));
+        assert_eq!(ask(page, &[text("read"), int(1)]).unwrap(), int(usize::from(watch)));
+        assert_eq!(ask(page, &[text("read"), int(2)]).unwrap(), text(if watch { "rows" } else { "" }));
+        assert!(crate::free(page));
+    }
 }
 
 #[test]
@@ -3421,4 +3562,29 @@ fn rows_that_the_mac_moves_itself_are_the_same_in_a_rigid_list() {
     assert_eq!((&free[2..], &rigid[2..]), (&end[2..], &end[2..]));
     assert!(free[..2] != end[..2] && rigid[..2] == end[..2], "{free:?} {rigid:?}");
     assert_ne!(play(0, false)[0][2..], end[2..]);
+}
+
+#[test]
+fn projecting_one_of_two_lists_from_the_same_node_leaves_the_other_alone() {
+    let page = motion_tests::test_page(r#"
+        state rows = [20, 30, 40]
+        VStack {
+            for group in [1, 2] key group {
+                List { for r in rows key r { Rect().frame(width: 5, height: 5) } }
+            }
+        }
+    "#);
+    let windows = || crate::with_page_snapshot(page, |s| s.session.instances().iter().filter_map(|i| {
+        s.session.lazy_rows(i.identity).map(|(_, range)| (i.node.0, i.identity.0, range))
+    }).collect::<Vec<_>>()).unwrap();
+    let before = windows();
+    assert_eq!(before.len(), 2);
+    assert_eq!(before[0].0, before[1].0);
+    let (node, id, _) = before[1];
+    let window = list(&[int(node as usize), int(1), int(3)]);
+    ask(page, &[text("projectChanges"), list(&[window]), int(id as usize)]).unwrap();
+    let after = windows();
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1], (node, id, 1..3));
+    assert!(crate::free(page));
 }

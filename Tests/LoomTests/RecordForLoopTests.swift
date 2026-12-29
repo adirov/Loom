@@ -8,7 +8,7 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testAViewLoopShowsTheEntriesOfARecordInKeyOrder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         state groups = groupBy([["s": "b"], ["s": "a"]], item => item.s)
         VStack { for group in groups { Text(group.key) } }
         """#))
@@ -17,7 +17,7 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testAnActionLoopGetsTheEntriesOfARecordInKeyOrder() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         state counts = ["b": 1, "a": 2]
         state out = ""
         on run { for entry in counts { out += "\(entry.key)=\(entry.value);" } }
@@ -28,7 +28,7 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testAViewLoopFollowsATypedDictionaryThatChanges() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         state counts: [string: int] = ["b": 1]
         on add { counts["a"] = 2 }
         VStack { for entry in counts key entry.key { Text(entry.key) } }
@@ -41,23 +41,23 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testALazyListBuildsARowForEachEntry() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         state counts = ["b": 1, "a": 2]
         on add { counts.c = 3 }
         ScrollView { List { for entry, i in counts { Text("\(i) \(entry.key) \(entry.value)") } } }
         """#), lazy: true)
         _ = runtime.flush()
         let list = try XCTUnwrap(first(runtime.root) { $0.isLazy })
-        XCTAssertEqual(runtime.itemCount(list), 2)
+        XCTAssertEqual(list.rowCount, 2)
         XCTAssertEqual((0..<2).flatMap { runtime.realize(list, row: $0).map(texts) ?? [] }, ["0 a 2", "1 b 1"])
         _ = runtime.handle("add")
         _ = runtime.flush()
-        XCTAssertEqual(runtime.itemCount(list), 3)
+        XCTAssertEqual(list.rowCount, 3)
         XCTAssertEqual(runtime.realize(list, row: 2).map(texts), ["2 c 3"])
     }
 
     func testRowsOfATypedDictionaryKeepTheirElements() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         type Message { title: string }
         state messages: [string: Message] = ["b": ["title": "Bee"]]
         on add { messages["a"] = ["title": "Ant"] }
@@ -72,7 +72,7 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testRowHeightsFollowTheEntries() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         type Message { height: int }
         state messages: [string: Message] = ["b": ["height": 30]]
         on add { messages["a"] = ["height": 50] }
@@ -108,7 +108,7 @@ final class RecordForLoopTests: XCTestCase {
     }
 
     func testAnActionLoopOverALongListStarts() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(#"""
+        let runtime = LoomRustSession(document: try LoomCompiler.compile(#"""
         state out = 0
         on run {
             let filter = x => x

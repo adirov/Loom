@@ -31,7 +31,7 @@ final class OutsideGlassTouchTests: XCTestCase {
     }
 
     private func button() -> Element {
-        let element = Element(node: 0, kind: .rect, scope: .empty)
+        let element = Element(node: 0, kind: .rect)
         element.frame = CGRect(x: 10, y: 20, width: 40, height: 40)
         return element
     }
