@@ -161,6 +161,42 @@ impl ParticleStep {
     }
 }
 
+pub(in super::super) struct SweepStep {
+    sweep: drawing::Sweep,
+    start: f64,
+    canvas: Canvas,
+    clips: Vec<RoundedRect>,
+}
+
+impl SweepStep {
+    pub(in super::super) fn bounds(&self) -> gpui::Bounds<gpui::Pixels> {
+        let [x, y, w, h] = placement(self.canvas.t.bounds(self.sweep.shell.frame));
+        host::rect(x, y, w, h)
+    }
+
+    pub(in super::super) fn play(&self, time: f64) -> f64 {
+        let mut batch = Batch::new(DisplayList::default(), false);
+        batch.depth = self.clips.len();
+        batch.clips[..batch.depth].copy_from_slice(&self.clips);
+        self.draw(&mut batch, time).unwrap_or(-1.)
+    }
+
+    fn draw(&self, batch: &mut Batch<'_>, time: f64) -> Result<f64, Error> {
+        let (light, wait) = self.sweep.sample(time - self.start);
+        let Some(light) = light else { return Ok(wait) };
+        let mut stops = Vec::with_capacity(7);
+        let gradients = light.shades(&mut stops);
+        let draw = |batch: &mut Batch<'_>| {
+            gradients.iter().flatten().try_for_each(|gradient| Painter::shade(batch, self.canvas, self.sweep.shell, false, gradient, &stops))
+        };
+        match light.clip {
+            Some(frame) => clipped(batch, self.canvas, BoxShape { frame, ..Default::default() }, draw)?,
+            None => draw(batch)?,
+        }
+        Ok(wait)
+    }
+}
+
 struct Painter<'a> {
     page_cuts: std::collections::VecDeque<(usize, u16)>,
     hosted_part: Option<loom_render::planes::Part<'a>>,
@@ -227,8 +263,8 @@ pub(super) fn page_part(
     }
     let shown = if batch.hosted_depth == 0 { batch.part } else { part };
     batch.window_tracks = batch.window_tracks.map(|n| n + match shown {
-        None => scene.picture_turn_commands().len() + scene.fade_commands().len(),
-        Some(part) => scene.picture_turn_commands().chain(scene.fade_commands()).filter(|&at| part.passes(at, scene.commands[at].step).is_none()).count(),
+        None => scene.picture_turn_commands().len() + scene.fade_commands().len() + scene.sweep_commands().len(),
+        Some(part) => scene.picture_turn_commands().chain(scene.fade_commands()).chain(scene.sweep_commands()).filter(|&at| part.passes(at, scene.commands[at].step).is_none()).count(),
     });
     canvas.flat = batch.pose.flat;
     if !batch.draws_content() {
@@ -1058,6 +1094,26 @@ impl Painter<'_> {
                     stage(|s| {
                         let draw = host::part::Draw::Particles(std::rc::Rc::new(draw), Default::default());
                         s.add_part(draw, clip, first..s.frame.items.len(), particles.wait);
+                    });
+                    at = end;
+                    continue;
+                }
+                batch.is_refused.set(true);
+            }
+            if let Some((end, start, sweep)) = scene.sweep_at(at) {
+                let separate = end <= range_end && canvas.alpha == 1. && !canvas.mixing && canvas.t.straight() && !self.has_fractional(command.element)
+                    && batch.blend.is_none() && !self.between(command.element, sweep.shell.frame, canvas);
+                if let Some((first, clip)) = stage(|s| {
+                    #[cfg(test)]
+                    if host::cycle::REFUSES.get() { return None; }
+                    (separate && s.can_play()).then_some((s.frame.items.len(), *s.clips.last()?))
+                }) {
+                    batch.spend(end - at - 1)?;
+                    let draw = SweepStep { sweep, start, canvas, clips: batch.clips[..batch.depth].to_vec() };
+                    let wait = draw.draw(batch, start)?;
+                    stage(|s| {
+                        let draw = host::part::Draw::Sweep(std::rc::Rc::new(draw), Default::default());
+                        s.add_part(draw, clip, first..s.frame.items.len(), wait);
                     });
                     at = end;
                     continue;
@@ -3016,7 +3072,8 @@ impl Painter<'_> {
             }
             Step::Shade { shell, gradient } => {
                 let between = self.between(command.element, shell.frame, canvas);
-                self.shade(batch, canvas, shell, between, gradient)
+                let gradient = scene.gradients.get(gradient as usize).ok_or(Error::Index)?;
+                Self::shade(batch, canvas, shell, between, gradient, &scene.stops)
             }
             Step::Border { shell, stroke } => {
                 let between = self.between(command.element, shell.frame, canvas);
@@ -3413,16 +3470,14 @@ impl Painter<'_> {
     }
 
     fn shade(
-        &mut self,
         batch: &mut Batch<'_>,
         canvas: Canvas,
         shell: Shell,
         between: bool,
-        gradient: u32,
+        gradient: &drawing::SceneGradient,
+        stops: &[(f64, Rgba)],
     ) -> Result<(), Error> {
-        let scene = self.scene;
-        let gradient = scene.gradients.get(gradient as usize).ok_or(Error::Index)?;
-        let source = gradient.stops.slice(&scene.stops).ok_or(Error::Index)?;
+        let source = gradient.stops.slice(stops).ok_or(Error::Index)?;
         let faded = if matches!(gradient.shape, GradientShape::Radial { .. }) {
             1.
         } else {

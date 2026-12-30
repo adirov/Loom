@@ -238,7 +238,7 @@ fn a_shimmer_sweeps_its_band_and_waits_when_nothing_moves() {
         peaks.push(last.stops.slice(&page.scene.stops).unwrap()[1].0);
     }
     assert!(peaks.is_sorted() && peaks[0] < peaks[2]);
-    assert!(page.scene.wake.is_some_and(|wake| wake < 0.02));
+    assert!(page.scene.next_wake().is_some_and(|wake| wake < 0.02));
 }
 
 #[test]

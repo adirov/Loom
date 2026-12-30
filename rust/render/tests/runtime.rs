@@ -3895,7 +3895,7 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
                 assert!(list.quads.iter().all(|q| q.shape.radii == [0.; 4]));
                 assert_eq!(list.quads[0].color, 0xddddddff);
                 if let Some(center) = center {
-                    assert_eq!(scene.wake, Some(1. / 60.));
+                    assert_eq!(scene.next_wake(), Some(1. / 60.));
                     let gradient = list.quads[1].gradient.unwrap();
                     let stops = gradient.stops.slice(list.stops).unwrap();
                     assert_eq!(
@@ -3904,7 +3904,7 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
                     );
                     assert_eq!(stops[1].at, center);
                 } else {
-                    assert_eq!(scene.wake, Some(1.));
+                    assert_eq!(scene.next_wake(), Some(1.));
                 }
                 if outside == "clear" {
                     assert!(list.paths.is_empty());

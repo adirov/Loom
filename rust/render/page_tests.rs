@@ -8032,6 +8032,124 @@ fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, paced:
     Some(picture)
 }
 
+fn check_window_sweep(options: &str, around: &str, scale: f32, times: &[f64]) {
+    use crate::desktop::{stage, window::staged_at};
+    use desktop_page::{DesktopPage, Placing};
+    let _guard = media::tests::exclusive();
+    let source = format!(r##"state progress = nil
+ZStack(alignment: .topLeading) {{
+    Rect().fill("#205080").frame(width: 120, height: 90)
+    ZStack {{ Rect().gradient(type: "shimmer", {options}).frame(width: 81, height: 47){around}
+}}.frame(width: 120, height: 90)"##);
+    let bytes = scroll_document(&source);
+    let mut surface = PageSurface {
+        viewport: Size { width: 120., height: 90. }, renders_frames: true,
+        grid: loom_render::runtime::Grid { backing: scale.into(), ..Default::default() }, ..Default::default()
+    };
+    let bounds = stage::rect(0., 0., 120., 90.);
+    let screen = Surface { width: 120., height: 90., scale, effects: false };
+    let place = Placing { x: 3.3, y: 2.7, zoom: 1., opacity: 1., is_flat: true, background: 0xffffffff };
+    let mut capture = Capture::open(120., 90., scale).unwrap();
+    let mut host = DesktopMeasurer::new(scale.into());
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let mut native = NativePage::default();
+    let mut presenter = Presenter::default();
+    let mut draw = |capture: &mut Capture, now, is_whole| {
+        surface.now = now;
+        page.step(&[], &[], surface, &mut host).unwrap();
+        page.set_host_clock(staged_at() - now);
+        let snapshot = page.snapshot().unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        stage::cycle::REFUSES.set(is_whole);
+        capture.render(scene.revision(), scene.frame()).unwrap();
+        presenter.update(screen, scene.revision(), scene.frame()).unwrap();
+        stage::cycle::REFUSES.set(false);
+        stage::begin(bounds, scale);
+        assert!(DesktopPage::default().put(presenter.scene.as_ref().unwrap(), bounds, place).unwrap());
+        let shown = stage::end();
+        assert_eq!(page.schedule_without(true), (false, f64::INFINITY), "{options}{around} at {now}");
+        assert_eq!(presenter.turns, shown.visible_parts().count() == 1, "{options}{around} at {now}");
+        shown
+    };
+    draw(&mut capture, 0., false);
+    let start = times[0];
+    let shown = draw(&mut capture, start, false);
+    let plays = shown.visible_parts().next().is_some();
+    assert_eq!(plays, !["opacity", "rotation"].iter().any(|look| around.contains(look)), "{options}{around} at {start}");
+    if !plays { return; }
+    let stepped: Vec<_> = times[1..].iter().map(|now| {
+        capture.present(shown.step(shown.time + now - start).unwrap()).unwrap()
+    }).collect();
+    for (now, stepped) in times[1..].iter().zip(stepped) {
+        let fresh = draw(&mut capture, *now, true);
+        assert!(!fresh.has_parts());
+        assert!(stepped == capture.present(fresh).unwrap(), "{options}{around} from {start} to {now} at {scale}");
+    }
+}
+
+#[test]
+fn the_window_moves_the_light_of_a_shimmer_without_the_screen() {
+    for (options, times) in [
+        (r##"colors: ["#dddddd", "#ff0000"], band: 40"##, &[1.01, 1.2, 1.55, 2.3, 2.7][..]),
+        (r##"colors: ["#dddddd", "#ff000080"], band: 40, static: true"##, &[1.2, 1.5, 2.1, 3.3]),
+        (r##"colors: ["#dddddd", "#ffffff40", "#00ff0060"], band: 30, vertical: true"##, &[1.2, 1.6, 2.8]),
+        (r##"colors: ["clear", "#ffffff"], band: 50, within: [200, 90], at: [30, 10]"##, &[1.05, 1.3, 1.7]),
+        (r##"colors: ["#dddddd", "#ff0000"], band: 40, outside: "#205080""##, &[1.2, 1.6]),
+    ] {
+        for around in [" }", ".cornerRadius(12) }", ".offset(x: 60, y: 20) }", " }.cornerRadius(20).clip()", " }.cornerRadius(20).clip().transition(\"fade/1/linear|fade/1/linear\")", " }.rotation(30)", " }.opacity(0.5)"] {
+            for scale in [1., 2.] {
+                for first in 0..times.len() - 1 {
+                    check_window_sweep(options, around, scale, &times[first..]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_light_in_round_corners_looks_the_same_while_its_view_leaves() {
+    use crate::desktop::stage;
+    let source = r##"state gone = false
+ZStack(alignment: .topLeading) {
+    Rect().fill("#205080").frame(width: 120, height: 90)
+    ZStack(alignment: .topLeading) {
+        if !gone {
+            ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 60).frame(width: 81, height: 47) }
+                .cornerRadius(12).clip().transition("fade/1/linear|LEAVE/1/linear")
+        }
+    }.frame(width: 81, height: 47).cornerRadius(20).clip().offset(x: 9, y: 7)
+}.frame(width: 120, height: 90)"##;
+    for (look, scale) in ["fade", "slideRight"].into_iter().flat_map(|look| [(look, 1.), (look, 2.)]) {
+        let bytes = scroll_document(&source.replace("LEAVE", look));
+        let _guard = media::tests::exclusive();
+        let [by_page, by_window] = [true, false].map(|is_whole| {
+            let mut surface = PageSurface {
+                viewport: Size { width: 120., height: 90. }, renders_frames: true,
+                grid: loom_render::runtime::Grid { backing: scale.into(), ..Default::default() }, ..Default::default()
+            };
+            let mut capture = Capture::open(120., 90., scale).unwrap();
+            let mut host = DesktopMeasurer::new(scale.into());
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let mut native = NativePage::default();
+            [(0., false), (1.3, false), (1.4, true), (1.6, true), (1.9, true), (2.6, true)].map(|(now, gone)| {
+                surface.now = now;
+                let state = loom_render::runtime::StateInput::Bool(gone);
+                let snapshot = page.step(&[loom_render::runtime::PageEvent::Set(loom_render::runtime::SlotId(0), state)], &[], surface, &mut host).unwrap();
+                let scene = native.proof_scene(&snapshot).unwrap();
+                stage::cycle::REFUSES.set(is_whole);
+                capture.render(scene.revision(), scene.frame()).unwrap();
+                stage::cycle::REFUSES.set(false);
+                capture.expose().unwrap()
+            })
+        });
+        assert!(by_page[2] != by_page[3], "{look} moves at {scale}");
+        assert!(by_page[3] != by_page[5], "{look} ends at {scale}");
+        for (at, (page, window)) in by_page.iter().zip(&by_window).enumerate() {
+            assert!(page == window, "{look}, picture {at} at {scale}");
+        }
+    }
+}
+
 fn check_radial_ring(marks: &str, advance: bool) {
     let source = format!(r#"ZStack {{ RadialProgress("impossible", progress: 0.3{marks} }}.frame(width: 60, height: 60)"#);
     let _ = step_hosted_ring(&source, 60., 0, 1.5, Some(1. / 60.), false, advance);

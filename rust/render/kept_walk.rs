@@ -311,7 +311,7 @@ impl Painter<'_> {
             }
         }
         let mut row = Row { command: kept.first, count: kept.count, look, origin, clip, stretch: LoomStretch::default(), pictures: 0..0, age: 0, is_still: false, has_path: false, is_refused: true };
-        if !commands.iter().all(repeats) || commands.iter().any(|c| matches!(c.step, Step::Group { end: until, .. } if until as usize > end)) {
+        if !commands.iter().all(repeats) || self.scene.sweeps_in(at..end) || commands.iter().any(|c| matches!(c.step, Step::Group { end: until, .. } if until as usize > end)) {
             walk.now.rows.push(row);
             return Ok(None);
         }

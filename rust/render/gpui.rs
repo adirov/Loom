@@ -74,7 +74,7 @@ pub(super) use runtime_batch::DustStep;
 mod token_batch;
 #[path = "scene_batch.rs"]
 mod scene_batch;
-pub(super) use scene_batch::ParticleStep;
+pub(super) use scene_batch::{ParticleStep, SweepStep};
 
 use loom_render::{clip::RoundedRect, planes::{self, CONTENT, Part}};
 

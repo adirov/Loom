@@ -135,6 +135,7 @@ pub(crate) use tab_group::Tabs;
 mod toggle;
 mod infinite;
 pub use infinite::Endless;
+pub use shimmer::{Light, Sweep};
 mod spinner;
 pub use spinner::Fin;
 mod outline;

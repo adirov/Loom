@@ -4299,12 +4299,14 @@ pub(crate) mod tests {
     #[test]
     fn a_rust_page_asks_for_its_own_frames_while_something_moves() {
         stage::runtime_render::DAMAGE_CHECKS.set(0);
-        for page in [RING, LIGHT] {
-            assert_eq!(frames_of_page(page, SHOWN), [0, 1, 0, 1, 0, 1, 0, 1]);
-            assert_eq!(frames_of_page(page, Shown { is_software: true, ..SHOWN }), [0, 0, 0, 1, 0, 0, 0, 1]);
-            assert_eq!(frames_of_page(page, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
-            assert_eq!(frames_of_page(page, Shown { is_hidden: true, ..SHOWN }), [0, 1, 0, 0, 0, 1, 0, 1]);
-        }
+        assert_eq!(frames_of_page(RING, SHOWN), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames_of_page(RING, Shown { is_software: true, ..SHOWN }), [0, 0, 0, 1, 0, 0, 0, 1]);
+        assert_eq!(frames_of_page(RING, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
+        assert_eq!(frames_of_page(RING, Shown { is_hidden: true, ..SHOWN }), [0, 1, 0, 0, 0, 1, 0, 1]);
+        assert_eq!(frames_of_page(LIGHT, SHOWN), [0; 8]);
+        assert_eq!(frames_of_page(LIGHT, Shown { is_software: true, ..SHOWN }), [0; 8]);
+        assert_eq!(frames_of_page(LIGHT, Shown { is_hidden: true, ..SHOWN }), [0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(frames_of_page(LIGHT, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, SHOWN), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { touches: &[1, 2, 3, 4, 5, 6, 7, 8], ..SHOWN }), [1; 8]);
         assert_eq!(frames_of_page(SWEEP, Shown { every: 0.1, ..SHOWN }), [1, 1, 1, 1, 1, 1, 1, 0]);
@@ -4341,12 +4343,13 @@ pub(crate) mod tests {
         let frames = |children| frames_of_page(HOLDER, Shown { children, ..SHOWN });
         assert_eq!(frames(&[]), [0; 8]);
         assert_eq!(frames(&[("first", PLAY), ("second", PLAY)]), [0; 8]);
-        assert_eq!(frames(&[("first", PLAY), ("second", LIGHT)]), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames(&[("first", PLAY), ("second", RING)]), [0, 1, 0, 1, 0, 1, 0, 1]);
+        assert_eq!(frames(&[("first", PLAY), ("second", LIGHT)]), [0; 8]);
         assert_eq!(frames(&[("first", SPINNER), ("second", PLAY)]), [0; 8]);
         assert_eq!(frames(&[("first", SPINNER), ("second", HALF_SPINNER)]), [0, 0, 0, 0, 1, 0, 0, 0]);
         assert_eq!(frames(&[("first", SPINNER), ("second", RING)]), [0, 1, 0, 1, 0, 1, 0, 1]);
         assert_eq!(frames(&[("first", SPINNER), ("below", RING)]), [0; 8]);
-        assert_eq!(frames(&[("below", RING), ("elsewhere", LIGHT)]), [0; 8]);
+        assert_eq!(frames(&[("below", RING), ("elsewhere", RING)]), [0; 8]);
     }
 
     #[test]

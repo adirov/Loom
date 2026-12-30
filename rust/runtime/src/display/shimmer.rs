@@ -23,6 +23,70 @@ pub struct Shimmer {
     vertical: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sweep {
+    pub shell: Shell,
+    look: Shimmer,
+    shine: Rgba,
+    fill: Option<Rgba>,
+    time: f64,
+}
+
+pub struct Light {
+    pub clip: Option<Frame>,
+    from: [f64; 2],
+    to: [f64; 2],
+    size: [f64; 2],
+    shine: Rgba,
+    fill: Option<Rgba>,
+}
+
+impl Light {
+    pub fn shades(&self, stops: &mut Vec<(f64, Rgba)>) -> [Option<SceneGradient>; 2] {
+        let Self { from, to, size, shine, .. } = *self;
+        let fill = self.fill.map(|fill| {
+            shade(from, to, size, &[(0.0, clear(fill)), (0.0, fill), (1.0, fill), (1.0, clear(fill))], stops)
+        });
+        [fill, Some(shade(from, to, size, &light(shine), stops))]
+    }
+}
+
+impl Sweep {
+    pub fn sample(&self, time: f64) -> (Option<Light>, f64) {
+        let Self { look, shell, shine, fill, .. } = *self;
+        let size = [shell.frame.width, shell.frame.height];
+        let (way, until_next) = match look.moment(size, self.time + time) {
+            Moment::Resting(seconds) => return (None, seconds),
+            Moment::Moving { way, until_next } => (way, until_next),
+        };
+        let area = look.area.unwrap_or(size);
+        let [mut x, mut y] = look.origin.map(|at| -at);
+        let (width, height) = if look.vertical {
+            y += way - look.band;
+            (area[0], look.band)
+        } else {
+            x += way - look.band;
+            (look.band, area[1])
+        };
+        if !(x + width > 0.0 && x < size[0] && y + height > 0.0 && y < size[1]) {
+            let passed = if look.vertical { y >= size[1] } else { x >= size[0] };
+            return (None, if passed { until_next } else { FRAME });
+        }
+        let lit = if look.vertical { [x, 0.0, x + width, size[1]] } else { [0.0, y, size[0], y + height] };
+        let clip = (lit[0] > 0.0 || lit[1] > 0.0 || lit[2] < size[0] || lit[3] < size[1]).then(|| {
+            let (left, top) = (lit[0].max(0.0), lit[1].max(0.0));
+            Frame {
+                x: shell.frame.x + left,
+                y: shell.frame.y + top,
+                width: lit[2].min(size[0]) - left,
+                height: lit[3].min(size[1]) - top,
+            }
+        });
+        let to = if look.vertical { [x, y + height] } else { [x + width, y] };
+        (Some(Light { clip, from: [x, y], to, size, shine, fill }), FRAME)
+    }
+}
+
 enum Moment {
     Moving { way: f64, until_next: f64 },
     Resting(f64),
@@ -106,8 +170,8 @@ impl Shimmer {
         }
     }
 
-    pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, moving: bool, pen: &mut Pen<'_>) {
-        self.band(theme, shell, time, moving, pen);
+    pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, [moving, plays]: [bool; 2], pen: &mut Pen<'_>) {
+        self.band(theme, shell, time, [moving, plays], pen);
         if let Some(ink) = self.outside.and_then(Ink::shown)
             && shell.radii != [0.; 4]
             && shell.frame.width > 0. && shell.frame.height > 0.
@@ -141,7 +205,7 @@ impl Shimmer {
         }
     }
 
-    fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, moving: bool, pen: &mut Pen<'_>) {
+    fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, [moving, plays]: [bool; 2], pen: &mut Pen<'_>) {
         let shell = if self.outside.is_some() { Shell { radii: [0.0; 4], ..shell } } else { shell };
         let [base, shine, fill] = [self.base, self.shine, self.fill].map(|ink| theme.color(ink, "clear"));
         if base[3] > 0.0 {
@@ -153,74 +217,53 @@ impl Shimmer {
         if !visible_sweep || !self.reaches_band(size) {
             return;
         }
-        let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
-        let light = [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))];
-        if pen.scene().native_loops {
-            if base[3] <= 0.0 {
-                let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
-                shade(pen, shell, [0.0; 2], to, &light);
-            }
+        let Some(time) = time else { return };
+        let native = pen.scene().native_loops;
+        if native && base[3] > 0.0 {
             return;
         }
-        let (way, until_next) = match moment {
-            Moment::Resting(seconds) => {
-                if moving {
-                    pen.again(seconds);
-                }
-                return;
+        if native {
+            let to = if self.vertical { [0.0, self.band] } else { [self.band, 0.0] };
+            let gradient = shade([0.0; 2], to, size, &light(shine), pen.stops());
+            return pen.lay(shell, gradient);
+        }
+        let fill = (fill[3] > 0.0 && (fill != base || base[3] < 1.0)).then_some(fill);
+        let sweep = Sweep { shell, look: *self, shine, fill, time };
+        let (light, wait) = sweep.sample(0.0);
+        let (above, first) = (pen.level(), pen.scene().commands.len());
+        if let Some(clip) = light.as_ref().and_then(|light| light.clip) {
+            pen.open(Effect::Clip(Shell { frame: clip, radii: [0.0; 4], smooth: false }));
+        }
+        if let Some(light) = light {
+            for gradient in light.shades(pen.stops()).into_iter().flatten() {
+                pen.lay(shell, gradient);
             }
-            Moment::Moving { way, until_next } => (way, until_next),
-        };
-        let area = self.area.unwrap_or(size);
-        let [mut x, mut y] = self.origin.map(|at| -at);
-        let (width, height) = if self.vertical {
-            y += way - self.band;
-            (area[0], self.band)
-        } else {
-            x += way - self.band;
-            (self.band, area[1])
-        };
-        if !(x + width > 0.0 && x < size[0] && y + height > 0.0 && y < size[1]) {
-            let passed = if self.vertical { y >= size[1] } else { x >= size[0] };
-            if moving {
-                pen.again(if passed { until_next } else { FRAME });
-            }
-            return;
         }
-        if moving {
-            pen.again(FRAME);
-        }
-        let lit = if self.vertical { [x, 0.0, x + width, size[1]] } else { [0.0, y, size[0], y + height] };
-        let above = pen.level();
-        if lit[0] > 0.0 || lit[1] > 0.0 || lit[2] < size[0] || lit[3] < size[1] {
-            let (left, top) = (lit[0].max(0.0), lit[1].max(0.0));
-            let frame = Frame {
-                x: bounds.x + left,
-                y: bounds.y + top,
-                width: lit[2].min(size[0]) - left,
-                height: lit[3].min(size[1]) - top,
-            };
-            pen.open(Effect::Clip(Shell { frame, radii: [0.0; 4], smooth: false }));
-        }
-        let to = if self.vertical { [x, y + height] } else { [x + width, y] };
-        if fill[3] > 0.0 && (fill != base || base[3] < 1.0) {
-            let stops = [(0.0, clear(fill)), (0.0, fill), (1.0, fill), (1.0, clear(fill))];
-            shade(pen, shell, [x, y], to, &stops);
-        }
-        shade(pen, shell, [x, y], to, &light);
         pen.close(above);
+        if plays {
+            pen.sweep(first, sweep, wait);
+        } else if moving {
+            pen.again(wait);
+        }
     }
 }
 
-fn shade(pen: &mut Pen<'_>, shell: Shell, from: [f64; 2], to: [f64; 2], colors: &[(f64, Rgba)]) {
-    let stops = pen.stops();
+fn light(shine: Rgba) -> [(f64, Rgba); 3] {
+    [(0.0, clear(shine)), (0.5, shine), (1.0, clear(shine))]
+}
+
+fn shade(from: [f64; 2], to: [f64; 2], size: [f64; 2], colors: &[(f64, Rgba)], stops: &mut Vec<(f64, Rgba)>) -> SceneGradient {
     let first = stops.len();
     stops.extend_from_slice(colors);
-    let shape = axial(from, to, [shell.frame.width, shell.frame.height], stops, first);
-    let count = (stops.len() - first) as u32;
-    let stops = TableRange { start: first as u32, count };
-    let gradient = pen.shade(SceneGradient { shape, stops });
-    pen.put(Step::Shade { shell, gradient });
+    let shape = axial(from, to, size, stops, first);
+    SceneGradient { shape, stops: TableRange { start: first as u32, count: (stops.len() - first) as u32 } }
+}
+
+impl Pen<'_> {
+    fn lay(&mut self, shell: Shell, gradient: SceneGradient) {
+        let gradient = self.shade(gradient);
+        self.put(Step::Shade { shell, gradient });
+    }
 }
 
 fn trace_surround(shell: Shell, tracer: &mut super::outline::Tracer<'_>) {
@@ -364,7 +407,7 @@ fn shimmer_tracks_one_band_across_two_blocks() {
     };
     let draw = |shimmer: Shimmer, time| {
         let mut scene = Scene::default();
-        shimmer.draw(&theme, shell, Some(time), true, &mut scene.pen(0, 0));
+        shimmer.draw(&theme, shell, Some(time), [true, false], &mut scene.pen(0, 0));
         scene
     };
     let placed = Shimmer { area: Some([120., 60.]), origin: [5., 8.], band: 12., is_static: true, ..sweep };
@@ -439,7 +482,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_cross.draw(&theme, shell, Some(1.2), true, &mut pen);
+    off_cross.draw(&theme, shell, Some(1.2), [true, false], &mut pen);
     assert_eq!(scene.wake, None);
 
     let off_sweep = Shimmer {
@@ -450,7 +493,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_sweep.draw(&theme, shell, Some(1.2), true, &mut pen);
+    off_sweep.draw(&theme, shell, Some(1.2), [true, false], &mut pen);
     assert_eq!(scene.wake, None);
 
     let off_sweep_right = Shimmer {
@@ -461,7 +504,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    off_sweep_right.draw(&theme, shell, Some(1.2), true, &mut pen);
+    off_sweep_right.draw(&theme, shell, Some(1.2), [true, false], &mut pen);
     assert_eq!(scene.wake, None);
 
     let clear_shine = Shimmer {
@@ -474,7 +517,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    clear_shine.draw(&theme, shell, Some(1.2), true, &mut pen);
+    clear_shine.draw(&theme, shell, Some(1.2), [true, false], &mut pen);
     assert_eq!(scene.wake, None);
 
     let visible = Shimmer {
@@ -484,7 +527,7 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    visible.draw(&theme, shell, Some(1.2), true, &mut pen);
+    visible.draw(&theme, shell, Some(1.2), [true, false], &mut pen);
     assert_eq!(scene.wake, Some(FRAME));
 
     let wide = Shimmer {
@@ -496,6 +539,6 @@ fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
     };
     let mut scene = Scene::default();
     let mut pen = scene.pen(0, 0);
-    wide.draw(&theme, shell, Some(2.0), true, &mut pen);
+    wide.draw(&theme, shell, Some(2.0), [true, false], &mut pen);
     assert!(scene.wake.is_some_and(|w| (w - 1.0).abs() < 1e-6));
 }

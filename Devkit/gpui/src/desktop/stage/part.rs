@@ -32,6 +32,8 @@ pub(super) enum Draw {
     #[cfg(feature = "desktop")]
     Particles(Rc<super::runtime_render::ParticleStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
+    Sweep(Rc<super::runtime_render::SweepStep>, gpui::Point<Pixels>),
+    #[cfg(feature = "desktop")]
     Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
     DustPage(DustPage),
@@ -202,6 +204,7 @@ impl Stage {
                 Draw::Inline(key, _) if !self.parts.is_open() => Draw::Inline(*key, None),
                 Draw::Quad(step) => Draw::Quad(TimedQuad { clip, bounds: step.bounds + by, ..step.clone() }),
                 Draw::Particles(step, offset) => Draw::Particles(step.clone(), *offset + by),
+                Draw::Sweep(step, offset) => Draw::Sweep(step.clone(), *offset + by),
                 Draw::Dust(step, offset) => Draw::Dust(step.clone(), *offset + by),
                 Draw::DustPage(page) => Draw::DustPage(DustPage { by: page.by + by, opacity: page.opacity * opacity, ..*page }),
                 Draw::Spin(step) => {
@@ -422,6 +425,15 @@ impl Parts {
 }
 
 impl Stage {
+    #[cfg(feature = "desktop")]
+    fn shift_items(&mut self, by: gpui::Point<Pixels>, clip: Bounds<Pixels>) -> bool {
+        if by == Default::default() { return true; }
+        self.frame.items.iter_mut().all(|item| {
+            item.clip = (item.clip + by).intersect(&clip);
+            super::replay::set_down(&item.shape, by, &clip, self.scale, |start, _| start).map(|shape| item.shape = shape).is_some()
+        })
+    }
+
     pub(super) fn can_play(&self) -> bool {
         let is_masked = !self.keeps_groups() && matches!(&self.groups[..], [open] if open.kept == 1);
         self.is_painting && !self.parts.is_open() && self.layering.fades.is_empty() && (self.groups.is_empty() || is_masked) && !self.layers.is_open() && self.blend.is_none() && self.stops.is_empty()
@@ -544,6 +556,8 @@ impl Part {
         let draw = match &self.draw {
             #[cfg(feature = "desktop")]
             Draw::Loop(_, draw) => draw,
+            #[cfg(feature = "desktop")]
+            Draw::Sweep(step, by) => return Some((step.bounds() + *by).intersect(&self.clip)),
             Draw::Inline(..) => {
                 let Shape::Image(draw) = &frame.items.get(self.items.start)?.shape else { return None };
                 draw
@@ -618,6 +632,8 @@ impl Part {
             Draw::Fade(..) => self.clip,
             #[cfg(feature = "desktop")]
             Draw::Particles(step, by) => step.bounds() + *by,
+            #[cfg(feature = "desktop")]
+            Draw::Sweep(step, by) => step.bounds() + *by,
             #[cfg(feature = "desktop")]
             Draw::Dust(..) | Draw::DustPage(..) => self.clip,
         };
@@ -747,6 +763,21 @@ impl Part {
                 step.play(time, *by)
             }
             #[cfg(feature = "desktop")]
+            Draw::Sweep(step, by) => {
+                let ready = stage(|s| {
+                    s.clips[0] = self.clip - *by;
+                    let ready = s.preparing;
+                    s.preparing = ready.map(|(viewport, full)| (viewport - *by, full - *by));
+                    ready
+                });
+                let wait = step.play(time);
+                let is_placed = stage(|s| {
+                    s.preparing = ready;
+                    s.shift_items(*by, s.inner_clip(self.clip))
+                });
+                if is_placed { wait } else { -1. }
+            }
+            #[cfg(feature = "desktop")]
             Draw::Dust(step, by) => step.play(time, *by),
             #[cfg(feature = "desktop")]
             Draw::DustPage(page) => crate::desktop::window::step_dust(*page, time - staged_at()),
@@ -854,7 +885,7 @@ impl Scene {
 
     #[cfg(feature = "desktop")]
     pub(super) fn window_track_count(&self) -> usize {
-        self.parts.iter().filter(|part| matches!(part.draw, Draw::Spin(_) | Draw::Fade(..))).count()
+        self.parts.iter().filter(|part| matches!(part.draw, Draw::Spin(_) | Draw::Fade(..) | Draw::Sweep(..))).count()
     }
 
     pub(in crate::desktop) fn replace_picture(&mut self, old: gpui::ImageId, image: &std::sync::Arc<gpui::RenderImage>, change: [f32; 4]) -> Option<bool> {

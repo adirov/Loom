@@ -426,6 +426,7 @@ pub struct Scene {
     turns_at: Option<f64>,
     fins: Vec<super::spinner::Fins>,
     arcs: Vec<(usize, super::Endless)>,
+    sweeps: Vec<(usize, usize, super::Sweep)>,
     picture_turns: Vec<(usize, PictureTurn)>,
     fade_turns: Vec<(usize, super::FadeTurn)>,
     scrollers: Vec<(usize, super::ScrollerFade)>,
@@ -984,6 +985,21 @@ impl Scene {
         Some(self.arcs[index].1.after(self.composed + self.clock))
     }
 
+    #[inline]
+    pub fn sweep_at(&self, command: usize) -> Option<(usize, f64, super::Sweep)> {
+        let index = self.sweeps.binary_search_by_key(&command, |known| known.0).ok()?;
+        let (_, end, sweep) = self.sweeps[index];
+        Some((end, self.composed + self.clock, sweep))
+    }
+
+    pub fn sweep_commands(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.sweeps.iter().map(|known| known.0)
+    }
+
+    pub fn sweeps_in(&self, commands: std::ops::Range<usize>) -> bool {
+        self.sweeps.get(self.sweeps.partition_point(|known| known.0 < commands.start)).is_some_and(|known| known.0 < commands.end)
+    }
+
     fn repeat_loops(&mut self, first: usize, copies: super::Replicas, [cx, cy]: [f64; 2], mut place: Affine, step: Affine) {
         let end = self.commands.len();
         let loops = self.loops.partition_point(|known| known.0 < first)..self.loops.len();
@@ -991,6 +1007,7 @@ impl Scene {
         let fins = self.fins.partition_point(|fins| (fins.first as usize) < first)..self.fins.len();
         let arcs = self.arcs.partition_point(|known| known.0 < first)..self.arcs.len();
         let scrollers = self.scrollers.partition_point(|known| known.0 < first)..self.scrollers.len();
+        let sweeps = self.sweeps.partition_point(|known| known.0 < first)..self.sweeps.len();
         let particles = self.particles.partition_point(|known| known.0 < first)..self.particles.len();
         for copy in 1..copies.count {
             let opacity = copies.opacity(copy);
@@ -1026,6 +1043,10 @@ impl Scene {
             for at in particles.clone() {
                 let (start, end, flow) = &self.particles[at];
                 self.particles.push((start + shift, end + shift, flow.clone()));
+            }
+            for at in sweeps.clone() {
+                let (start, end, sweep) = self.sweeps[at];
+                self.sweeps.push((start + shift, end + shift, sweep));
             }
             for at in arcs.clone() {
                 let (command, arc) = self.arcs[at];
@@ -1065,6 +1086,7 @@ impl Scene {
         self.cleanup = None;
         self.fins.clear();
         self.arcs.clear();
+        self.sweeps.clear();
         self.picture_turns.clear();
         self.fade_turns.clear();
         self.scrollers.clear();
@@ -1392,6 +1414,16 @@ impl Pen<'_> {
         if !self.unseen {
             self.turn_in(seconds);
             self.into.arcs.push((self.into.commands.len(), arc));
+        }
+    }
+
+    pub(super) fn sweep(&mut self, first: usize, sweep: super::Sweep, seconds: f64) {
+        if !self.unseen {
+            self.turn_in(seconds);
+            if self.into.commands.len() == first {
+                self.put(Step::Group { effect: Effect::Clip(Shell { frame: Frame::default(), radii: [0.; 4], smooth: false }), end: first as u32 + 1 });
+            }
+            self.into.sweeps.push((first, self.into.commands.len(), sweep));
         }
     }
 
@@ -5749,7 +5781,8 @@ impl PageLayout {
                 clock.follow(paused, now);
                 clock.time(now) - self.movers.lag
             });
-            return shimmer.draw(theme, shell, time, !paused, pen);
+            let plays = !paused && self.movers.lag == 0. && self.movers.tail == 0. && !self.movers.clocks.above(&self.layout.tree, pen.element);
+            return shimmer.draw(theme, shell, time, [!paused, plays], pen);
         }
         if let Some(wallpaper) = effects.wallpaper() {
             let id = self.identity(pen.element);

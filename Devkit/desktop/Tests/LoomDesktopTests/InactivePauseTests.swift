@@ -184,7 +184,7 @@ final class InactivePauseTests: OpenStageTestCase {
             let earlier = try shown(1.6)
             XCTAssertEqual(try shown(1.7) == earlier, inactive, mark)
             if inactive { XCTAssertGreaterThan(stride(from: 0, to: earlier.count, by: 4).filter { earlier[$0] == 255 }.count, 50) }
-            else if !mark.hasPrefix("Spinner") { XCTAssertNotNil(frames.asked, mark) }
+            else if mark.hasPrefix("RadialProgress") { XCTAssertNotNil(frames.asked, mark) }
             window.isKeyWindow = false
             let held = try shown(1.7)
             for time in [1.8, 2.05, 3.1] { XCTAssertTrue(try shown(time) == held, "\(mark) at \(time)") }
