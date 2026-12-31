@@ -8267,3 +8267,47 @@ ZStack(alignment: .topLeading) { InfiniteProgress(nil, lineWidth: 8).color("#ff0
     assert!((start - 69.).abs() <= 3., "start {start}");
     assert!((length - 194.9).abs() <= 6., "length {length}");
 }
+
+#[test]
+fn a_light_in_round_corners_looks_the_same_while_its_view_leaves() {
+    use crate::desktop::stage;
+    let source = r##"state gone = false
+ZStack(alignment: .topLeading) {
+    Rect().fill("#205080").frame(width: 120, height: 90)
+    ZStack(alignment: .topLeading) {
+        if !gone {
+            ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 60).frame(width: 81, height: 47) }
+                .cornerRadius(12).clip().transition("fade/1/linear|LEAVE/1/linear")
+        }
+    }.frame(width: 81, height: 47).cornerRadius(20).clip().offset(x: 9, y: 7)
+}.frame(width: 120, height: 90)"##;
+    for (look, scale) in ["fade", "slideRight"].into_iter().flat_map(|look| [(look, 1.), (look, 2.)]) {
+        let bytes = scroll_document(&source.replace("LEAVE", look));
+        let _guard = media::tests::exclusive();
+        let [by_page, by_window] = [true, false].map(|is_whole| {
+            let mut surface = PageSurface {
+                viewport: Size { width: 120., height: 90. }, renders_frames: true,
+                grid: loom_render::runtime::Grid { backing: scale.into(), ..Default::default() }, ..Default::default()
+            };
+            let mut capture = Capture::open(120., 90., scale).unwrap();
+            let mut host = DesktopMeasurer::new(scale.into());
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+            let mut native = NativePage::default();
+            [(0., false), (1.3, false), (1.4, true), (1.6, true), (1.9, true), (2.6, true)].map(|(now, gone)| {
+                surface.now = now;
+                let state = loom_render::runtime::StateInput::Bool(gone);
+                let snapshot = page.step(&[loom_render::runtime::PageEvent::Set(loom_render::runtime::SlotId(0), state)], &[], surface, &mut host).unwrap();
+                let scene = native.proof_scene(&snapshot).unwrap();
+                stage::cycle::REFUSES.set(is_whole);
+                capture.render(scene.revision(), scene.frame()).unwrap();
+                stage::cycle::REFUSES.set(false);
+                capture.expose().unwrap()
+            })
+        });
+        assert!(by_page[2] != by_page[3], "{look} moves at {scale}");
+        assert!(by_page[3] != by_page[5], "{look} ends at {scale}");
+        for (at, (page, window)) in by_page.iter().zip(&by_window).enumerate() {
+            assert!(page == window, "{look}, picture {at} at {scale}");
+        }
+    }
+}

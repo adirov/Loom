@@ -169,12 +169,16 @@ impl ParticleStep {
         let mut batch = Batch::new(DisplayList::default(), false);
         let particles = match &self.playing {
             drawing::Playing::Particles(particles) => particles,
-            drawing::Playing::Shimmer(shimmer) => return self.shine(shimmer, &mut batch, canvas, time).unwrap_or(-1.),
+            drawing::Playing::Shimmer(shimmer) if self.clips.is_empty() => return self.shine(shimmer, &mut batch, canvas, time).unwrap_or(-1.),
             drawing::Playing::Leaf(leaf) if self.clips.is_empty() => return self.leaf(leaf, &mut batch, canvas, time).unwrap_or(-1.),
-            drawing::Playing::Leaf(leaf) => {
+            cut => {
                 batch.depth = self.clips.len();
                 batch.clips[..batch.depth].copy_from_slice(&self.clips);
-                return host::part::carried(by, || self.leaf(leaf, &mut batch, self.canvas, time).unwrap_or(-1.));
+                return host::part::carried(by, || match cut {
+                    drawing::Playing::Shimmer(shimmer) => self.shine(shimmer, &mut batch, self.canvas, time),
+                    drawing::Playing::Leaf(leaf) => self.leaf(leaf, &mut batch, self.canvas, time),
+                    drawing::Playing::Particles(_) => Err(Error::Geometry),
+                }.unwrap_or(-1.));
             }
         };
         let picture = self.asset.as_ref().map(|asset| (asset, asset.size));
@@ -1156,7 +1160,7 @@ impl Painter<'_> {
                 let separate = end <= range_end && canvas.alpha == 1. && !canvas.mixing && canvas.t.straight()
                     && match playing {
                         drawing::Playing::Particles(_) => batch.depth == 0 || !batch.keeps_wholes,
-                        drawing::Playing::Shimmer(shimmer) => batch.depth == 0 || !batch.keeps_wholes || uncut(shimmer.shell().frame),
+                        drawing::Playing::Shimmer(_) => true,
                         drawing::Playing::Leaf(leaf) => canvas.refused.is_none()
                             && (!between && matches!(leaf.step, Step::Fill { .. }) || uncut(leaf.reach())),
                     } && batch.blend.is_none()
@@ -1171,7 +1175,7 @@ impl Painter<'_> {
                         Step::Spark { art: Some(id), .. } => self.frame.resources.particle_art(id).cloned(),
                         _ => None,
                     };
-                    let clips = if matches!(playing, drawing::Playing::Leaf(_)) { batch.clips[..batch.depth].into() } else { Box::default() };
+                    let clips = if matches!(playing, drawing::Playing::Particles(_)) { Box::default() } else { batch.clips[..batch.depth].into() };
                     let mut draw = ParticleStep { playing: playing.clone(), start, canvas, asset, between, clips };
                     let wait = match playing {
                         drawing::Playing::Particles(particles) => {
