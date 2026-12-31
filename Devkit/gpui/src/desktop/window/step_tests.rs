@@ -4971,7 +4971,7 @@ fn moving_dust_of_words_and_photos_leaves_the_page_alone_and_sleeps_when_hidden(
     }
 }
 
-const SHIMMERS: [&str; 5] = [
+const SHIMMERS: [&str; 7] = [
     r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 90, height: 40)"##,
     r##"VStack(spacing: 6) {
         Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ffffff"], within: [90, 46], band: 60).frame(width: 90, height: 20).cornerRadius(6)
@@ -4990,6 +4990,10 @@ const SHIMMERS: [&str; 5] = [
             }.padding(8).background("#ffffff").transition("|fade/1/linear")
         }
     }.cornerRadius(12).clip()"##,
+    r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 60).frame(width: 81, height: 47) }.cornerRadius(20).clip()"##,
+    r##"ZStack(alignment: .topLeading) {
+        ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 60).frame(width: 81, height: 47) }.cornerRadius(12).clip().transition("|fade/1/linear")
+    }.frame(width: 70, height: 47).cornerRadius(20).clip()"##,
 ];
 
 #[test]
@@ -5017,6 +5021,38 @@ fn a_shimmer_moves_without_the_page_and_matches_full_frames() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn round_shimmers_in_a_round_list_match_full_frames_while_it_scrolls() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let document = r##"ScrollView {
+        VStack(spacing: 6) {
+            for row in range(0, 12) key row {
+                ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 90, height: 30) }.cornerRadius(10).clip().transition("|fade/1/linear")
+            }
+        }
+    }.frame(width: 100, height: 80).cornerRadius(20).clip()"##;
+    for scale in [1., 1.5, 2.] {
+        let [alone, built] = [false, true].map(|refuses| {
+            REFUSES.set(refuses);
+            let mut stand = PageStand::new(Page { open: open_words, document, at: [7.3, 3.6, 1., 1.], ..PAGE }, scale);
+            let shown: Vec<_> = (1..=24).map(|step| {
+                let distance = [0, 0, 5, 0, 31, 0, 0, -9][step as usize % 8];
+                SCROLL.set(distance);
+                let before = STAGED.get();
+                stand.0.pass(moment(step));
+                if distance != 0 { stand.0.repaint(); }
+                assert!(refuses || distance != 0 || STAGED.get() == before, "step {step} at {scale}");
+                stand.0.pixels()
+            }).collect();
+            REFUSES.set(false);
+            shown
+        });
+        for at in 0..24 { assert!(alone[at] == built[at], "picture {at} at {scale}"); }
+        assert!(alone.windows(2).any(|pair| pair[0] != pair[1]));
     }
 }
 

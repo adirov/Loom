@@ -120,6 +120,7 @@ pub(in super::super) struct ParticleStep {
     canvas: Canvas,
     asset: Option<ImageAsset>,
     between: bool,
+    clips: Vec<RoundedRect>,
 }
 
 impl ParticleStep {
@@ -131,6 +132,10 @@ impl ParticleStep {
         };
         let [x, y, w, h] = placement(self.canvas.t.bounds(area));
         host::rect(x, y, w, h)
+    }
+
+    pub(in super::super) fn is_cut(&self) -> bool {
+        !self.clips.is_empty()
     }
 
     pub(in super::super) fn fixed_image(&self) -> bool {
@@ -165,6 +170,7 @@ impl ParticleStep {
         canvas.t.tx += f64::from(by.x);
         canvas.t.ty += f64::from(by.y);
         let mut batch = Batch::new(DisplayList::default(), false);
+        batch.round(self.clips.iter().copied());
         let particles = match &self.playing {
             drawing::Playing::Particles(particles) => particles,
             drawing::Playing::Shimmer(shimmer) => return self.shine(shimmer, &mut batch, canvas, time).unwrap_or(-1.),
@@ -1090,11 +1096,7 @@ impl Painter<'_> {
                 && let Some((end, start, playing)) = scene.playing_at(at)
             {
                 let separate = end <= range_end && canvas.alpha == 1. && !canvas.mixing && canvas.t.straight()
-                    && (batch.depth == 0 || !batch.keeps_wholes || matches!(playing, drawing::Playing::Shimmer(shimmer) if {
-                        let shape = BoxShape { frame: canvas.t.bounds(shimmer.shell().frame), ..Default::default() };
-                        let area = RoundedRect::pixels(shape, stage(|s| f64::from(s.scale))).rect;
-                        batch.clips[..batch.depth].iter().all(|clip| !clip.reaches(area) || clip.holds(area))
-                    })) && batch.blend.is_none()
+                    && (batch.depth == 0 || !batch.keeps_wholes || matches!(playing, drawing::Playing::Shimmer(_))) && batch.blend.is_none()
                     && self.mixed_fill.as_ref().is_none_or(|(own, _)| *own != command.element);
                 if let Some((first, clip)) = stage(|s| {
                     #[cfg(test)]
@@ -1107,7 +1109,8 @@ impl Painter<'_> {
                         _ => None,
                     };
                     let between = matches!(playing, drawing::Playing::Shimmer(shimmer) if self.between(command.element, shimmer.shell().frame, canvas));
-                    let draw = ParticleStep { playing: playing.clone(), start, canvas, asset, between };
+                    let clips = if batch.keeps_wholes { batch.clips[..batch.depth].to_vec() } else { Vec::new() };
+                    let draw = ParticleStep { playing: playing.clone(), start, canvas, asset, between, clips };
                     let wait = match playing {
                         drawing::Playing::Particles(particles) => {
                             for i in at..end {

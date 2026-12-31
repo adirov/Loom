@@ -503,6 +503,15 @@ impl Stage {
         })
     }
 
+    #[cfg(feature = "desktop")]
+    fn shift_items(&mut self, by: gpui::Point<Pixels>, clip: Bounds<Pixels>) -> bool {
+        if by == Default::default() { return true; }
+        self.frame.items.iter_mut().all(|item| {
+            item.clip = (item.clip + by).intersect(&clip);
+            super::replay::set_down(&item.shape, by, &clip, self.scale, |start, _| start).map(|shape| item.shape = shape).is_some()
+        })
+    }
+
     pub(super) fn end_parts(&mut self) -> Vec<Part> {
         let mut parts = take(&mut self.parts.drawn);
         let is_lost = |part: &mut Part| !self.frame.items.get(part.items.clone()).is_some_and(|items| self.holds(part, items));
@@ -786,7 +795,22 @@ impl Part {
             #[cfg(feature = "desktop")]
             Draw::Particles(step, by) => {
                 crate::desktop::frame_log::source(115);
-                step.play(time, *by)
+                if step.is_cut() {
+                    let ready = stage(|s| {
+                        s.clips[0] = self.clip - *by;
+                        let ready = s.preparing;
+                        s.preparing = ready.map(|(viewport, full)| (viewport - *by, full - *by));
+                        ready
+                    });
+                    let wait = step.play(time, Default::default());
+                    let is_placed = stage(|s| {
+                        s.preparing = ready;
+                        s.shift_items(*by, s.inner_clip(self.clip))
+                    });
+                    if is_placed { wait } else { -1. }
+                } else {
+                    step.play(time, *by)
+                }
             }
             #[cfg(feature = "desktop")]
             Draw::Dust(step, by) => step.play(time, *by),
